@@ -11,7 +11,8 @@ from autocue import director as director_module
 from autocue.director import Director, delete_key, key_saved, load_key, save_key
 from autocue.judge import (NOTE, PASS, PICKUP, Heard, align, decide, measure, same_word,
                            split_sentences)
-from autocue.linecheck import LineCheck, key_terms, needs_retake, public, said_keys
+from autocue.linecheck import (LineCheck, earlier_goes, key_terms, needs_retake, public,
+                               said_keys, said_on)
 from autocue.listener import Listener
 from autocue.server import render_script_with_word_indices
 
@@ -447,6 +448,94 @@ class TestTakeLog:
         assert stumble["timecode"] <= fresh["startTimecode"] < fresh["timecode"]
         assert rig.check.lines()[0]["best"]["take"] == 2
         assert rig.cutlist()[1][2:5] == ["2", "2", fresh["startTimecode"]]
+
+    def test_goes_at_a_line_are_found_in_what_was_heard(self):
+        """From a real read (2026-12-03): the line was begun three times."""
+        line = sentences("We're tracking developing stories on artificial intelligence breakthroughs, "
+                         "a major environmental milestone in our region.")[0]
+        before = heard("we're tracking developing story's on are a i "
+                       "we're tracking developing stories on a breaks")
+        assert earlier_goes(line, before) == [0, 8]
+        assert earlier_goes(line, heard("right so here we go")) == []
+        assert earlier_goes(sentences("Good evening.")[0], heard("good evening good")) == [0]
+        assert earlier_goes(sentences("Hello.")[0], heard("hello hello")) == []      # too short to tell
+
+    def test_an_ending_runs_to_the_longest_pause(self):
+        words = heard("my good friends / today we")
+        assert said_on(words, 0.0) == 3
+        assert said_on(heard("today we are"), -0.6) == 0            # the pause came first: the next line
+        assert said_on(heard("my good friends today we"), 0.0) == 0     # no pause to go by
+        assert said_on([], 0.0) == 0
+
+    async def test_a_line_begun_again_without_the_tracker_noticing(self, tmp_path):
+        """
+        The reader stumbles and starts the line afresh, twice. The tracker
+        just waits (no jump back), but the words heard show the opening
+        again: each earlier go is a false start, the take is the last go.
+        """
+        rig = Rig(tmp_path)
+        await rig.read(1, LINE_1)
+        rig.check.on_position(rig.sentences[2].first_raw)
+        rig.say("today we are looking at the new")
+        rig.now += 0.8
+        rig.say("today we are looking at the new camera from")
+        rig.now += 0.8
+        start = rig.now
+        rig.say(LINE_2)
+        rig.check.on_position(rig.sentences[2].last_raw + 1)
+        await rig.settle()
+        welcome, one, two, take = rig.check.results
+        assert welcome["heard"] == LINE_1
+        assert (one["falseStart"], one["take"], one["heard"]) == (True, 1, "today we are looking at the new")
+        assert (two["falseStart"], two["take"]) == (True, 2)
+        assert two["heard"] == "today we are looking at the new camera from"
+        assert (take["falseStart"], take["take"], take["heard"]) == (False, 3, LINE_2)
+        assert take["duration"] == pytest.approx(rig.now - 1.0 - start, abs=0.05)
+        line = rig.check.lines()[1]
+        assert line["best"] is take and len(line["takes"]) == 3
+        assert rig.cutlist()[2][2:4] == ["3", "3"]
+
+    async def test_words_before_a_line_that_are_not_the_line_stay_with_it(self, tmp_path):
+        """An ad-lib on the way in is not a false start."""
+        rig = Rig(tmp_path)
+        rig.check.on_position(rig.sentences[2].first_raw)
+        rig.say("right so today is the day")
+        rig.now += 0.5
+        rig.say(LINE_2)
+        rig.check.on_position(rig.sentences[2].last_raw + 1)
+        await rig.settle()
+        (take,) = rig.check.results
+        assert not take["falseStart"] and take["heard"] == "right so today is the day " + LINE_2
+
+    async def test_an_ending_said_differently_stays_with_its_line(self, tmp_path):
+        """Words after the last script word, before the pause, are the end of that line."""
+        rig = Rig(tmp_path)
+        rig.check.on_position(rig.sentences[1].first_raw)
+        rig.say("welcome back to the channel my good friends")
+        rig.now += 0.7
+        rig.say("today we")
+        rig.check.on_position(rig.sentences[2].first_raw + 2)       # the tracker moves on only now
+        rig.say("are looking at the new camera from sony and whether it is worth the upgrade")
+        rig.check.on_position(rig.sentences[2].last_raw + 1)
+        await rig.settle()
+        first, second = rig.check.results
+        assert first["heard"] == "welcome back to the channel my good friends"
+        assert second["heard"] == LINE_2
+
+    async def test_a_pause_then_a_lead_in_belongs_to_the_next_line(self, tmp_path):
+        rig = Rig(tmp_path)
+        rig.check.on_position(rig.sentences[1].first_raw)
+        rig.say(LINE_1)
+        rig.now += 0.9
+        rig.say("right so")
+        rig.now += 0.2
+        rig.say("today we")
+        rig.check.on_position(rig.sentences[2].first_raw + 2)
+        rig.say("are looking at the new camera from sony and whether it is worth the upgrade")
+        rig.check.on_position(rig.sentences[2].last_raw + 1)
+        await rig.settle()
+        first, second = rig.check.results
+        assert first["heard"] == LINE_1 and second["heard"] == "right so " + LINE_2
 
     async def test_a_false_start_alone_is_not_a_usable_take(self, tmp_path):
         """Stumbled, restarted, then moved away: the line still needs reading."""

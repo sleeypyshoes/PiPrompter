@@ -43,7 +43,8 @@ from typing import Any
 
 from . import subtitles
 from .director import Director
-from .judge import Heard, Sentence, measure, sentence_at, split_sentences
+from .judge import (Heard, Sentence, choose_words, measure, normalize_word, same_word,
+                    sentence_at, split_sentences)
 from .online import Online, Tape, wav_bytes
 from .script_diff import _key as word_key
 from .script_parser import ParsedScript
@@ -56,6 +57,7 @@ LEAD = 10.0         # and this long before the prompter entered it (after an
 UNSEEN = 20.0       # how far back to look for a sentence nobody saw begin
 JUMP_SETTLE = 1.5   # seconds after a manual move before sentences count again
 SAID = 60.0         # words said this long before a line are kept with its take
+ENDING_PAUSE = 0.3  # seconds: a pause this long ends a line's ad-libbed ending
 RESTART_MIN = 3     # words into a line before going back counts as a restart
 RESTART_NEAR = 4    # the tracker finds its place this many words into the reread
 WORD_TIME = 0.35    # seconds a word takes, for working back to when a reread began
@@ -125,6 +127,43 @@ def best_take(takes: list[dict[str, Any]]) -> dict[str, Any] | None:
     chosen = rated[-1]
     since = [t for t in good if t.get("at", 0.0) > chosen.get("ratedAt", float("inf"))]
     return since[-1] if since else chosen
+
+
+def earlier_goes(sentence: Sentence, before: list[Heard]) -> list[int]:
+    """
+    Where, in the words heard before a line's in-point, the reader began
+    the same line and gave up: each place its opening words are heard
+    again. The tracker often just waits when a line is started afresh, so
+    this is how most false starts are found.
+    """
+    words = [normalize_word(h.word) for h in before]
+    opening = [w for w, _ in choose_words(sentence, words)][:RESTART_MIN]
+    if len(opening) < 2:
+        return []       # too short a line to tell a restart from an ad-lib
+    found, i = [], 0
+    while i + len(opening) <= len(words):
+        if all(same_word(opening[k], words[i + k]) for k in range(len(opening))):
+            found.append(i)
+            i += len(opening)
+        else:
+            i += 1
+    return found
+
+
+def said_on(after: list[Heard], last_end: float) -> int:
+    """
+    How many of the words heard after a line's last script word still
+    belong to it: an ending said differently from the script. They are the
+    ones before the longest pause, when there is a clear one and it isn't
+    straight after the line (then they lead into the next line instead).
+    """
+    if not after:
+        return 0
+    gaps = [after[0].start - last_end] + [b.start - a.end for a, b in zip(after, after[1:])]
+    longest = max(range(len(gaps)), key=lambda k: gaps[k])
+    if longest == 0 or gaps[longest] < ENDING_PAUSE or gaps[longest] < 2 * gaps[0]:
+        return 0
+    return longest
 
 
 def said_keys(text: str) -> list[str]:
@@ -525,6 +564,7 @@ class LineCheck:
             # Everything said since the last take belongs to this one, so an
             # ad-lib on the way into a line is kept with it
             since = max(self._cursor, entered - SAID)
+            clip_since = since      # where this take's sound starts
             said: list[Heard] = []
             if listening and words is not None:
                 said = words(since, ended + TAIL)
@@ -540,7 +580,28 @@ class LineCheck:
                         # was said: the heard words give truer in and out points
                         finished = metrics.span_end
                         started = min(metrics.span_start, finished)
-                        said = [h for h in said if h.start < finished]
+                        # An ending said differently from the script is still this line's
+                        after = [h for h in said if finished <= h.start <= ended]
+                        more = said_on(after, finished)
+                        if more:
+                            finished = after[more - 1].end
+                        # Earlier goes at the line, given up and begun again:
+                        # each is a false start, and the take is the last go
+                        before = [h for h in said if h.start < started]
+                        goes = earlier_goes(sentence, before)
+                        for n, at in enumerate(goes):
+                            upto = goes[n + 1] if n + 1 < len(goes) else len(before)
+                            words_said = before[0 if n == 0 else at:upto]
+                            await self._publish(self._record(
+                                sentence, words_said, before[at].start, words_said[-1].end, True, 0))
+                        if goes:
+                            since = before[-1].end
+                            self._cursor = max(self._cursor, since)
+                            if tape is not None:
+                                # Cut in the gap before the go that counted
+                                gap = tape.quiet(since - 0.15, started + 0.1)
+                                clip_since = gap if gap is not None else max(since, started - 0.2)
+                        said = [h for h in said if since <= h.start < finished]
             elif unseen:
                 continue    # can't tell whether it was read
             self._cursor = max(self._cursor, finished)
@@ -554,7 +615,7 @@ class LineCheck:
                 clip_to = tape.quiet(finished - CUT_FROM, finished + CUT_TO)
                 if clip_to is None:
                     clip_to = finished + CLIP_TAIL
-                pcm, clip_from = tape.cut(max(since, self._clip_from), clip_to)
+                pcm, clip_from = tape.cut(max(clip_since, self._clip_from), clip_to)
                 self._clip_from = clip_to
                 if self.settings["keep_audio"]:
                     self._keep_audio(record, pcm, tape.sample_rate, started - clip_from)

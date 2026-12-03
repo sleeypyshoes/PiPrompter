@@ -513,6 +513,27 @@ class TestTakesOnline:
         # Together they cover from the first word to the cut after the second line, once
         assert sum(sizes) / 32000 == pytest.approx(end_of_second - start + 0.375, abs=0.03)
 
+    async def test_only_the_go_that_counted_is_sent(self, tmp_path):
+        """A line begun again: the earlier goes are false starts and stay off the take's clip."""
+        client = FakeClient()
+        rig = Rig(tmp_path, client)
+        rig.check.on_position(rig.sentences[1].first_raw)
+        rig.say("welcome back to")
+        rig.online.tape.add(pcm(0.8, value=0), rig.now + 0.8)       # a pause, then again from the top
+        rig.now += 0.8
+        rig.say(LINE_1)
+        rig.check.on_position(rig.sentences[1].last_raw + 1)
+        await rig.settle()
+        await rig.online.drain()
+        false_start, take = rig.check.results
+        assert false_start["falseStart"] and false_start["heard"] == "welcome back to"
+        assert false_start["audio"] == "" and false_start["online"] == ""
+        assert take["heard"] == "" or take["online"] == "done"
+        # One clip went: the last go, from the pause before it to just past its last word
+        assert len(client.tries) == 1
+        assert (client.tries[0][0] - 44) / 32000 == pytest.approx(0.4 + 1.5 + 0.375, abs=0.15)
+        assert take["audioLength"] == pytest.approx((client.tries[0][0] - 44) / 32000, abs=0.01)
+
     async def test_it_works_without_the_pis_own_recogniser(self, tmp_path):
         """Online on, 'note what was said' off: the audio still goes."""
         client = FakeClient(("Welcome back to the channel.", [("Welcome", 50, 300)]))
