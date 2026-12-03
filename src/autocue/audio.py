@@ -18,14 +18,22 @@ Split into two parts:
   queue: all conversion happens on the consumer side, outside the real-time
   thread. When the consumer falls behind (for example a busy Raspberry Pi),
   the oldest audio is dropped so latency stays bounded instead of growing.
+
+Hot-plugging: PortAudio only lists devices when it starts, so
+``rescan_devices`` restarts it (only while no stream is open) and
+``sound_cards`` gives a cheap fingerprint of the Linux sound cards to notice
+a mic being plugged in or out. Mics are found by name (``find_input``), as
+device numbers shift when USB devices come and go.
 """
 
 import contextlib
+import re
 import logging
 import math
 import queue
 import time as time_m
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -187,6 +195,8 @@ class AudioCapture:
         # Items are (arrival time, raw bytes); the time feeds the latency readout
         self.audio_queue: queue.Queue[tuple[float, bytes]] = queue.Queue(maxsize=max_chunks)
         self.last_chunk_time: float = 0.0  # time.monotonic() of newest block consumed
+        self.last_callback: float = 0.0    # time.monotonic() of newest block from the device
+        self.opened_at: float = 0.0
         self.description: str = ""  # human-readable summary of the open device
         self.stream: sd.RawInputStream | None = None
         self.converter: AudioConverter | None = None
@@ -241,7 +251,9 @@ class AudioCapture:
         """Real-time thread: copy bytes and return. No printing, no maths."""
         if status:
             self.status_events += 1
-        data = (time_m.monotonic(), bytes(indata))
+        now = time_m.monotonic()
+        self.last_callback = now
+        data = (now, bytes(indata))
         try:
             self.audio_queue.put_nowait(data)
         except queue.Full:
@@ -286,6 +298,7 @@ class AudioCapture:
                 out_rate=self.sample_rate,
             )
             self.stream = stream
+            self.opened_at = time_m.monotonic()
             self.stream.start()
             self.running = True
             listen = f"channel {self.channel}" if self.channel else "all channels (mono mix)"
@@ -304,9 +317,23 @@ class AudioCapture:
         """Stop capturing audio."""
         self.running = False
         if self.stream:
-            self.stream.stop()
-            self.stream.close()
+            # A mic that has been unplugged can fail to stop cleanly
+            with contextlib.suppress(Exception):
+                self.stream.stop()
+            with contextlib.suppress(Exception):
+                self.stream.close()
             self.stream = None
+
+    def is_alive(self, timeout: float = 2.0, now: float | None = None) -> bool:
+        """
+        False once the device has stopped delivering audio, e.g. a USB mic
+        unplugged mid-take (PortAudio doesn't always report that as an error).
+        """
+        if not self.running or self.stream is None:
+            return False
+        now = time_m.monotonic() if now is None else now
+        last = self.last_callback or self.opened_at
+        return now - last <= timeout
 
     # ---------------------------------------------------------------- consumer
 
@@ -376,6 +403,73 @@ def _get_default_hostapi_index() -> int:
         sd.query_devices(kind='input')  # type: ignore[arg-type]
     )
     return int(default_dev.get('hostapi', 0))
+
+
+# --------------------------------------------------------------- hot-plugging
+
+_HW_SUFFIX = re.compile(r"\s*\((hw:)?\d+(,\s*\d+)?\)\s*$")
+
+
+def base_name(name: str) -> str:
+    """A device name without the ALSA card number, which changes on replug:
+    'Vocaster One USB: Audio (hw:1,0)' -> 'Vocaster One USB: Audio'."""
+    return _HW_SUFFIX.sub("", name or "").strip()
+
+
+def input_devices() -> list[dict[str, Any]]:
+    """Input devices on the default host API: index, name, channels."""
+    devices: Sequence[Any] = sd.query_devices()
+    hostapi_index = _get_default_hostapi_index()
+    result = []
+    for i, device in enumerate(devices):
+        dev: dict[str, Any] = dict(device)
+        if dev.get("hostapi") != hostapi_index or int(dev.get("max_input_channels", 0)) <= 0:
+            continue
+        result.append({"index": i, "name": dev.get("name", "Unknown"),
+                       "channels": int(dev.get("max_input_channels", 0))})
+    return result
+
+
+def find_input(name: str | None, devices: list[dict[str, Any]] | None = None) -> int | None:
+    """Index of the input device with this name (ignoring the card number)."""
+    if not name:
+        return None
+    devices = input_devices() if devices is None else devices
+    for dev in devices:
+        if dev["name"] == name:
+            return int(dev["index"])
+    want = base_name(name)
+    for dev in devices:
+        if base_name(dev["name"]) == want:
+            return int(dev["index"])
+    return None
+
+
+def device_name(index: int | None, devices: list[dict[str, Any]] | None = None) -> str | None:
+    """Name of the input device at this index, if there is one."""
+    if index is None:
+        return None
+    devices = input_devices() if devices is None else devices
+    for dev in devices:
+        if dev["index"] == index:
+            return str(dev["name"])
+    return None
+
+
+def rescan_devices() -> None:
+    """Restart PortAudio so it sees mics plugged in since it started.
+    Only call this with no audio stream open."""
+    sd._terminate()   # noqa: SLF001 - sounddevice has no public rescan
+    sd._initialize()  # noqa: SLF001
+
+
+def sound_cards(path: str = "/proc/asound/cards") -> str | None:
+    """The Linux sound card list, to spot plug and unplug cheaply. None
+    where there is no such file (Windows, macOS)."""
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
 
 
 def list_devices() -> Sequence[Any]:

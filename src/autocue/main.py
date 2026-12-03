@@ -19,7 +19,14 @@ from pathlib import Path
 from typing import Any
 
 from . import debug_log
-from .audio import AudioCapture, list_devices
+from .audio import (
+    AudioCapture,
+    device_name,
+    find_input,
+    list_devices,
+    rescan_devices,
+    sound_cards,
+)
 from .config import (
     DEFAULT_CONFIG,
     Config,
@@ -83,6 +90,7 @@ class AutocueApp:
         port: int = 8000,
         audio_device: int | None = None,
         audio_channel: int | None = None,
+        audio_device_name: str | None = None,
         chunk_ms: int = 100,
         takes_dir: str = "takes",
         tc_fps: int = 25,
@@ -102,6 +110,13 @@ class AutocueApp:
         self.port: int = port
         self.audio_device: int | None = audio_device
         self.audio_channel: int | None = audio_channel
+        # The mic is found by name when it opens: device numbers shift
+        # when USB devices are plugged in or out
+        self.audio_device_name: str | None = audio_device_name
+        self._mic_missing = False          # chosen mic gone: reopen it when it's back
+        self._sound_cards: str | None = None
+        self._next_audio_check = 0.0
+        self._next_mic_retry = 0.0
         self.takes_dir: str = takes_dir
         self.tc_fps: int = tc_fps
         self.chunk_ms: int = chunk_ms
@@ -216,39 +231,124 @@ class AutocueApp:
             await self.server.send_model_loading_status("ready", provider, model_id)
             print(f"Transcription model loaded: {provider} / {model_id}")
 
-    async def _start_audio(self) -> bool:
-        """Open the selected audio input and tell the UI how it went."""
+    async def _start_audio(self, quiet: bool = False) -> bool:
+        """Open the selected audio input and tell the UI how it went.
+        quiet: a retry while waiting for an unplugged mic; only report success."""
         assert self.server is not None, "Server must be initialized"
-        print("Initializing audio capture...")
+        if not quiet:
+            print("Initializing audio capture...")
+        if self.audio is None:
+            # See mics plugged in since the last look. On this thread, like
+            # every PortAudio call, so it never overlaps opening a stream.
+            with contextlib.suppress(Exception):
+                rescan_devices()
+        device = self.audio_device
+        if self.audio_device_name:
+            found = find_input(self.audio_device_name)
+            if found is None:
+                self._mic_missing = True
+                if not quiet:
+                    print(f"[AUDIO] '{self.audio_device_name}' is not connected")
+                    await self.server.broadcast({
+                        "type": "audio_status", "ok": False, "flash": "Mic not connected",
+                        "message": f"{self.audio_device_name} isn't connected. Plug it in and it "
+                                   "will be picked up, or choose another input."})
+                return False
+            device = found
         self.audio = AudioCapture(
             chunk_duration_ms=self.chunk_ms,
-            device=self.audio_device,
+            device=device,
             channel=self.audio_channel,
         )
         try:
             self.audio.start()
-        except (RuntimeError, ValueError) as e:
+        except Exception as e:  # noqa: BLE001 - PortAudio errors vary
             # Keep the server running so the input can be changed from the UI
-            print(f"[AUDIO] {e}")
-            logger.error("Audio input failed to open: %s", e)
             self.audio = None
-            await self.server.broadcast({
-                "type": "audio_status", "ok": False,
-                "message": f"Could not open audio input: {str(e).splitlines()[0]}"})
+            self._mic_missing = True
+            if not quiet:
+                print(f"[AUDIO] {e}")
+                logger.error("Audio input failed to open: %s", e)
+                await self.server.broadcast({
+                    "type": "audio_status", "ok": False,
+                    "message": f"Could not open audio input: {str(e).splitlines()[0]}"})
             return False
+        self._mic_missing = False
         await self.server.broadcast({
             "type": "audio_status", "ok": True,
+            "flash": "Mic back" if quiet else None,
             "message": f"Listening: {self.audio.description}"})
         return True
+
+    async def _check_audio_hotplug(self) -> None:
+        """
+        About once a second: notice mics being plugged in or out.
+
+        * The chosen mic stops delivering audio (unplugged mid-take): close
+          it and wait for it to come back.
+        * The sound card list changes: look for devices again so the new mic
+          appears in Settings straight away. A working mic is reopened
+          around the rescan (a moment's gap), as PortAudio can't rescan
+          with a stream open.
+        * While prompting with the chosen mic missing: try to reopen it.
+        """
+        assert self.server is not None, "Server must be initialized"
+        now = time.monotonic()
+        if now < self._next_audio_check:
+            return
+        self._next_audio_check = now + 1.0
+
+        cards = sound_cards()
+        changed = cards is not None and self._sound_cards is not None and cards != self._sound_cards
+        if cards is not None:
+            self._sound_cards = cards
+
+        if self.audio is not None and not self.audio.is_alive(now=now):
+            lost = self.audio.description
+            print(f"[AUDIO] Lost the input: {lost}")
+            self.audio.stop()
+            self.audio = None
+            self._mic_missing = True
+            self._next_mic_retry = now + 2.0
+            await self.server.broadcast({
+                "type": "audio_status", "ok": False, "flash": "Mic lost",
+                "message": f"Lost the mic ({lost}). Waiting for it to come back, "
+                           "or choose another input."})
+
+        if changed:
+            print("[AUDIO] Sound devices changed")
+            if self.audio is not None:
+                self.audio.stop()
+                self.audio = None
+                if await self._start_audio(quiet=True):
+                    if self.transcriber:
+                        self.transcriber.reset()
+                else:
+                    await self._start_audio()   # report why
+            else:
+                with contextlib.suppress(Exception):
+                    rescan_devices()
+            await self.server.broadcast({"type": "audio_devices_changed"})
+
+        if (self._mic_missing and self.audio is None and self._prompting_active()
+                and (changed or now >= self._next_mic_retry)):
+            self._next_mic_retry = now + 3.0
+            if await self._start_audio(quiet=True):
+                print(f"[AUDIO] Input back: {self.audio.description if self.audio else ''}")
+                if self.transcriber:
+                    self.transcriber.reset()
 
     def _prompting_active(self) -> bool:
         """True while prompting (the recogniser is loaded)."""
         return self.transcriber is not None
 
-    async def _switch_audio_input(self, device: int | None, channel: int | None) -> None:
+    async def _switch_audio_input(
+        self, device: int | None, channel: int | None, name: str | None = None
+    ) -> None:
         """Change audio input now, without restarting prompting."""
         assert self.server is not None, "Server must be initialized"
-        unchanged = device == self.audio_device and channel == self.audio_channel
+        unchanged = (device == self.audio_device and channel == self.audio_channel
+                     and name == self.audio_device_name)
         if unchanged and (self.audio is not None or not self._prompting_active()):
             return
         if self.audio:
@@ -256,6 +356,8 @@ class AutocueApp:
             self.audio = None
         self.audio_device = device
         self.audio_channel = channel
+        self.audio_device_name = name
+        self._mic_missing = False
         print(f"Audio input changed to device {device}, channel {channel or 'mix'}")
         if self._prompting_active():
             if await self._start_audio() and self.transcriber:
@@ -356,6 +458,7 @@ class AutocueApp:
             self.audio.stop()
             self.audio = None
             print("Audio capture stopped")
+        self._mic_missing = False
 
         if self.transcriber:
             self.transcriber = None
@@ -375,6 +478,7 @@ class AutocueApp:
             tc_fps=self.tc_fps,
             remote_access=self.remote_access,
         )
+        self.server.audio_idle = lambda: self.audio is None
         await self.server.start()
         self._start_drive_sync()
 
@@ -431,7 +535,7 @@ class AutocueApp:
                 config = load_config()
                 if "audio" in requested:
                     file_audio = (config.get("audio_device"), config.get("audio_channel"))
-                    await self._switch_audio_input(*file_audio)
+                    await self._switch_audio_input(*file_audio, config.get("audio_device_name"))
                 if "transcription" in requested:
                     new_config = config.get("transcription", DEFAULT_CONFIG["transcription"])
                     file_transcription_config = dict(new_config)
@@ -444,6 +548,8 @@ class AutocueApp:
                     if self.tracker and current_script:
                         self._build_tracker(current_script, self._current_raw_position())
                     self._apply_vocabulary()
+
+            await self._check_audio_hotplug()
 
             # Check for start prompting request
             if self.server.start_prompting_requested:
@@ -471,6 +577,7 @@ class AutocueApp:
                 if new_file_audio != file_audio:
                     if new_file_audio[0] != file_audio[0]:
                         new_audio_device = new_file_audio[0]
+                        self.audio_device_name = config.get("audio_device_name")
                     if new_file_audio[1] != file_audio[1]:
                         new_audio_channel = new_file_audio[1]
                     file_audio = new_file_audio
@@ -890,6 +997,7 @@ def main() -> None:
         config["host"] = args.host
         config["port"] = args.port
         config["audio_device"] = args.device
+        config["audio_device_name"] = device_name(args.device)
         config["audio_channel"] = args.channel
         config["chunk_ms"] = args.chunk_ms
 
@@ -924,6 +1032,8 @@ def main() -> None:
         port=args.port,
         audio_device=args.device,
         audio_channel=args.channel,
+        audio_device_name=(config.get("audio_device_name")
+                           if args.device == config.get("audio_device") else None),
         chunk_ms=args.chunk_ms,
         takes_dir=args.takes_dir,
         tc_fps=args.tc_fps,

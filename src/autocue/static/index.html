@@ -1228,6 +1228,7 @@ Ready when you are."></textarea>
         let isRecordingTranscript = false;  // Transcript recording state
         let audioDevices = [];  // Available audio devices
         let currentAudioDevice = null;  // Currently selected audio device index
+        let missingAudioName = null;    // chosen mic, while it's unplugged
         let currentAudioChannel = null;  // Selected input channel (1-based), null = mix
         let transcriptionModels = [];  // Available transcription models
         let currentTranscriptionConfig = null;  // Current transcription configuration
@@ -1525,8 +1526,14 @@ Ready when you are."></textarea>
                         const statusEl = document.getElementById('audio-device-status');
                         statusEl.textContent = (data.ok ? '✓ ' : '✗ ') + data.message;
                         statusEl.style.color = data.ok ? 'var(--signal-green)' : 'var(--signal-red)';
-                        if (prompterActive()) showFlash(data.ok ? 'Audio input switched' : 'Audio input failed', data.ok ? '' : 'ng');
+                        if (prompterActive()) showFlash(data.flash || (data.ok ? 'Audio input switched' : 'Audio input failed'), data.ok ? '' : 'ng');
+                        fetchAudioDevices();
                     }
+                    break;
+
+                case 'audio_devices_changed':
+                    // A mic was plugged in or out
+                    fetchAudioDevices();
                     break;
 
                 case 'tracking_settings_updated':
@@ -2780,6 +2787,9 @@ Ready when you are."></textarea>
                 const data = await response.json();
                 if (data.status === 'ok') {
                     audioDevices = data.devices;
+                    // The chosen mic, found by name (its number can change on replug)
+                    if ('selected' in data && !data.missing) currentAudioDevice = data.selected;
+                    missingAudioName = data.missing ? data.selectedName : null;
                     populateAudioDevices();
                 } else {
                     console.error('Failed to fetch audio devices:', data.message);
@@ -2809,6 +2819,18 @@ Ready when you are."></textarea>
                 option.textContent = device.name;
                 select.appendChild(option);
             });
+
+            // The chosen mic is unplugged: show it, so it's clear what's missing
+            if (missingAudioName) {
+                const option = document.createElement('option');
+                option.value = '__missing';
+                option.disabled = true;
+                option.textContent = missingAudioName + ' (not connected)';
+                select.appendChild(option);
+                select.value = '__missing';
+                populateAudioChannels();
+                return;
+            }
 
             // Set current selection
             if (currentAudioDevice !== null && currentAudioDevice !== undefined) {

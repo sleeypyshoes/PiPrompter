@@ -1375,11 +1375,15 @@
 
     // Microphone
     let audioDevices = [];
+    let missingAudio = null;   // chosen mic, while it's unplugged
     async function fetchAudioDevices() {
         try {
             const r = await fetch('/audio-devices');
             const data = await r.json();
             audioDevices = data.devices || [];
+            // The chosen mic, found by name (its number can change on replug)
+            if ('selected' in data && !data.missing) state.audioDevice = data.selected;
+            missingAudio = data.missing ? data.selectedName : null;
         } catch (e) {
             audioDevices = [];
             $('audio-status').textContent = 'Could not list inputs';
@@ -1389,8 +1393,10 @@
     function renderAudio() {
         const dev = $('audio-device');
         dev.innerHTML = '<option value="">Default</option>' + audioDevices.map(d =>
-            `<option value="${d.index}">${escapeHtml(d.name)}</option>`).join('');
-        dev.value = state.audioDevice === null || state.audioDevice === undefined ? '' : String(state.audioDevice);
+            `<option value="${d.index}">${escapeHtml(d.name)}</option>`).join('') +
+            (missingAudio ? `<option value="__missing" disabled>${escapeHtml(missingAudio)} (not connected)</option>` : '');
+        dev.value = missingAudio ? '__missing'
+            : state.audioDevice === null || state.audioDevice === undefined ? '' : String(state.audioDevice);
         const chosen = audioDevices.find(d => String(d.index) === dev.value);
         const n = chosen ? chosen.channels : 2;
         let ch = '<option value="">Mix all</option>';
@@ -1717,6 +1723,12 @@
                 break;
             case 'audio_status':
                 if (data.message) $('audio-status').textContent = data.message;
+                if (data.flash) flash(data.message, data.ok ? '' : 'ng');
+                fetchAudioDevices();
+                break;
+            case 'audio_devices_changed':
+                // A mic was plugged in or out
+                fetchAudioDevices();
                 break;
 
             case 'transcription_models':

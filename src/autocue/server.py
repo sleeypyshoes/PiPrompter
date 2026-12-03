@@ -13,17 +13,16 @@ import json
 import logging
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
 import markdown
-import sounddevice as sd
 from aiohttp import web
 
 from . import debug_log
-from .audio import _get_default_hostapi_index
+from .audio import device_name, find_input, input_devices, rescan_devices
 from .config import DEFAULT_CONFIG, DisplaySettings, load_config, save_config, update_config_display
 from .providers import download_model_with_progress, get_all_available_models, is_model_downloaded
 from .script_diff import remap_index
@@ -237,6 +236,10 @@ class WebServer:
         self.settings = DEFAULT_CONFIG["display"].copy()
         if initial_settings:
             self.settings.update(initial_settings)
+
+        # True when no audio stream is open, so devices can be rescanned
+        # (main.py sets this)
+        self.audio_idle: Callable[[], bool] = lambda: True
 
         # Wi-Fi settings (NetworkManager; only does anything on the Pi)
         self.wifi: WiFi = WiFi()
@@ -656,6 +659,9 @@ class WebServer:
         try:
             config = load_config()
             config["audio_device"] = device_index  # type: ignore
+            # Remembered by name too: the number changes when USB devices come and go
+            config["audio_device_name"] = device_name(  # type: ignore[typeddict-unknown-key]
+                self._int_or_none(device_index))
             if "channel" in data:
                 config["audio_channel"] = self._int_or_none(data.get("channel"))
             if save_config(config):
@@ -1015,24 +1021,30 @@ class WebServer:
             )
 
     async def _handle_get_audio_devices(self, request: web.Request) -> web.Response:
-        """Get list of available audio input devices."""
+        """
+        Audio inputs, looked for afresh when no input is open (so a mic
+        plugged in since start-up shows), with the chosen one found by name.
+        """
         try:
-            devices: object = sd.query_devices()
-            device_list: list[dict[str, object]] = []
-            hostapi_index: int = _get_default_hostapi_index()
-            for i, device in enumerate(devices):  # type: ignore[arg-type]
-                dev: dict[str, object] = dict(device)  # type: ignore[arg-type]
-                if dev.get('hostapi') != hostapi_index:
-                    continue
-                if int(dev['max_input_channels']) > 0:  # type: ignore[arg-type]
-                    device_list.append({
-                        "index": i,
-                        "name": dev['name'],
-                        "channels": dev['max_input_channels']
-                    })
+            # On the event loop's thread, like every other PortAudio call,
+            # so a rescan can never overlap a mic being opened
+            if self.audio_idle():
+                rescan_devices()
+            device_list = input_devices()
+            config = load_config()
+            name = config.get("audio_device_name")
+            index = config.get("audio_device")
+            if name:
+                selected = find_input(name, device_list)
+            else:
+                selected = index if any(d["index"] == index for d in device_list) else None
             return web.json_response({
                 "status": "ok",
-                "devices": device_list
+                "devices": device_list,
+                "selected": selected,
+                "selectedName": name,
+                # The chosen mic is unplugged
+                "missing": bool(name) and selected is None,
             })
         except Exception as e:
             return web.json_response(
