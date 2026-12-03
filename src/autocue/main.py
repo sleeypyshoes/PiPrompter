@@ -11,10 +11,12 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import re
 import signal
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from . import debug_log
 from .audio import AudioCapture, list_devices
@@ -42,6 +44,31 @@ logger = logging.getLogger(__name__)
 TRANSCRIPT_DIR = Path(__file__).parent.parent.parent / "transcripts"
 
 
+def _model_key(config: Any) -> tuple[Any, Any]:
+    """Provider and model id, for spotting a model change."""
+    return (config.get("provider"), config.get("model_id"))
+
+
+def script_vocabulary(parsed: Any) -> list[str]:
+    """
+    Words the recogniser should listen for: every word of the script as
+    written (lower case, apostrophes kept, as in the model's dictionary) plus
+    the spoken forms of numbers and symbols.
+    """
+    words: set[str] = set()
+    for token in parsed.raw_tokens:
+        for part in re.split(r"[\s\-–—/]+", token.text.lower().replace("’", "'")):
+            word = re.sub(r"^[^\w']+|[^\w']+$", "", part).strip("'")
+            if word and re.search(r"[a-z]", word) and not re.search(r"\d", word):
+                words.add(word)
+    for spoken in parsed.speakable_words:
+        for expansion in spoken.all_expansions:
+            words.update(w.lower() for w in expansion if w and re.search(r"[a-z]", w.lower()))
+        if spoken.text and re.fullmatch(r"[a-z']+", spoken.text.lower()):
+            words.add(spoken.text.lower())
+    return sorted(words)
+
+
 class AutocueApp:
     """
     Main autocue application that coordinates all components.
@@ -53,7 +80,10 @@ class AutocueApp:
         host: str = "127.0.0.1",
         port: int = 8000,
         audio_device: int | None = None,
+        audio_channel: int | None = None,
         chunk_ms: int = 100,
+        takes_dir: str = "takes",
+        tc_fps: int = 25,
         display_settings: DisplaySettings | None = None,
         tracking_settings: TrackingSettings | None = None,
         save_transcript: bool = False,
@@ -66,6 +96,9 @@ class AutocueApp:
         self.host: str = host
         self.port: int = port
         self.audio_device: int | None = audio_device
+        self.audio_channel: int | None = audio_channel
+        self.takes_dir: str = takes_dir
+        self.tc_fps: int = tc_fps
         self.chunk_ms: int = chunk_ms
         # type: ignore[assignment]
         self.display_settings: DisplaySettings = (
@@ -93,6 +126,11 @@ class AutocueApp:
 
         # Cache latest transcript for UI display
         self._latest_transcript: str = ""
+
+        # Latency readout: arrival time of the audio behind the latest
+        # transcription, and a smoothed speech-to-screen delay
+        self._last_submitted_audio_time: float = 0.0
+        self._latency_ema: float | None = None
 
     def write_transcript(self, text: str, is_partial: bool) -> None:
         """Write recognized text to the transcript file."""
@@ -144,12 +182,7 @@ class AutocueApp:
         assert self.server is not None, "Server must be initialized"
 
         if self.audio is None:
-            print("Initializing audio capture...")
-            self.audio = AudioCapture(
-                chunk_duration_ms=self.chunk_ms,
-                device=self.audio_device
-            )
-            self.audio.start()
+            await self._start_audio()
 
         if self.transcriber is None:
             provider = self.transcription_config['provider']
@@ -170,9 +203,145 @@ class AutocueApp:
                 )
             )
 
+            self._apply_vocabulary()
+
             # Notify clients that model is ready
             await self.server.send_model_loading_status("ready", provider, model_id)
             print(f"Transcription model loaded: {provider} / {model_id}")
+
+    async def _start_audio(self) -> bool:
+        """Open the selected audio input and tell the UI how it went."""
+        assert self.server is not None, "Server must be initialized"
+        print("Initializing audio capture...")
+        self.audio = AudioCapture(
+            chunk_duration_ms=self.chunk_ms,
+            device=self.audio_device,
+            channel=self.audio_channel,
+        )
+        try:
+            self.audio.start()
+        except (RuntimeError, ValueError) as e:
+            # Keep the server running so the input can be changed from the UI
+            print(f"[AUDIO] {e}")
+            logger.error("Audio input failed to open: %s", e)
+            self.audio = None
+            await self.server.broadcast({
+                "type": "audio_status", "ok": False,
+                "message": f"Could not open audio input: {str(e).splitlines()[0]}"})
+            return False
+        await self.server.broadcast({
+            "type": "audio_status", "ok": True,
+            "message": f"Listening: {self.audio.description}"})
+        return True
+
+    def _prompting_active(self) -> bool:
+        """True while prompting (the recogniser is loaded)."""
+        return self.transcriber is not None
+
+    async def _switch_audio_input(self, device: int | None, channel: int | None) -> None:
+        """Change audio input now, without restarting prompting."""
+        assert self.server is not None, "Server must be initialized"
+        unchanged = device == self.audio_device and channel == self.audio_channel
+        if unchanged and (self.audio is not None or not self._prompting_active()):
+            return
+        if self.audio:
+            self.audio.stop()
+            self.audio = None
+        self.audio_device = device
+        self.audio_channel = channel
+        print(f"Audio input changed to device {device}, channel {channel or 'mix'}")
+        if self._prompting_active():
+            if await self._start_audio() and self.transcriber:
+                self.transcriber.reset()
+        else:
+            await self.server.broadcast({
+                "type": "audio_status", "ok": True,
+                "message": "Saved. Used when prompting starts."})
+
+    async def _reload_transcriber(self) -> None:
+        """
+        Load the newly selected model while prompting. The old model keeps
+        working until the new one has loaded, and stays if loading fails.
+        """
+        assert self.server is not None, "Server must be initialized"
+        if not self._prompting_active():
+            return  # loaded when prompting starts
+        provider = self.transcription_config['provider']
+        model_id = self.transcription_config['model_id']
+        await self.server.send_model_loading_status("loading", provider, model_id)
+        loop = asyncio.get_event_loop()
+        try:
+            new_transcriber = await loop.run_in_executor(
+                None,
+                lambda: Transcriber(
+                    provider=provider,
+                    model_id=model_id,
+                    model_path=self.transcription_config.get("model_path"),
+                )
+            )
+        except Exception as e:  # noqa: BLE001 - report and keep the old model
+            print(f"[MODEL] Could not load {model_id}: {e}")
+            await self.server.send_model_loading_status("error", provider, model_id)
+            await self.server.broadcast({
+                "type": "transcription_config_updated", "success": False,
+                "error": f"Could not load {model_id}: {str(e).splitlines()[0]}"})
+            return
+        self.transcriber = new_transcriber
+        self._apply_vocabulary()
+        await self.server.send_model_loading_status("ready", provider, model_id)
+        print(f"Transcription model loaded: {provider} / {model_id}")
+
+    def _apply_vocabulary(self) -> None:
+        """Point the recogniser at the script's words (or the full vocabulary)."""
+        if not self.transcriber or not self.server:
+            return
+        words: list[str] | None = None
+        if self.tracking_settings.get("restrict_vocabulary", True) and self.server.parsed_script:
+            words = script_vocabulary(self.server.parsed_script) or None
+        self.transcriber.set_vocabulary(words)
+
+    def _current_raw_position(self) -> int:
+        """The prompter's current word (raw token index)."""
+        if self._last_sent_word_index is not None:
+            return self._last_sent_word_index
+        return self.server.take_log.position if self.server else 0
+
+    def _speakable_index_for_raw(self, raw_index: int) -> int | None:
+        """First speakable word at or after a raw token (or the last before it)."""
+        parsed = self.server.parsed_script if self.server else None
+        if parsed is None:
+            return None
+        for r in range(max(0, raw_index), parsed.total_raw_tokens):
+            found = parsed.raw_to_speakable.get(r)
+            if found:
+                return found[0]
+        for r in range(min(raw_index, parsed.total_raw_tokens) - 1, -1, -1):
+            found = parsed.raw_to_speakable.get(r)
+            if found:
+                return found[-1]
+        return None
+
+    def _build_tracker(self, script: str, raw_position: int | None = None) -> None:
+        """(Re)create the tracker, optionally continuing from a word."""
+        if self.tracker:
+            self.tracker.shutdown()
+        self.tracker = ThreadedTracker(
+            script,
+            window_size=self.tracking_settings.get("window_size", 8),
+            match_threshold=self.tracking_settings.get("match_threshold", 65.0),
+            jump_threshold=self.tracking_settings.get("backtrack_threshold", 3),
+            max_jump_distance=self.tracking_settings.get("max_jump_distance", 50),
+            skip_headers=self.tracking_settings.get("skip_headers", False),
+            partial_throttle_ms=50,
+            max_queue_size=10,
+        )
+        if raw_position:
+            speakable = self._speakable_index_for_raw(raw_position)
+            if speakable:
+                self.tracker.jump_to(speakable)
+        self._last_sent_word_index = None
+        self._last_sent_line_index = None
+        self._last_sent_word_offset = None
 
     async def _cleanup_audio_and_transcriber(self) -> None:
         """Clean up audio capture and transcriber (called when prompting stops)."""
@@ -194,7 +363,9 @@ class AutocueApp:
             host=self.host,
             port=self.port,
             initial_settings=self.display_settings,
-            scripts_folder=self.scripts_folder
+            scripts_folder=self.scripts_folder,
+            takes_dir=self.takes_dir,
+            tc_fps=self.tc_fps,
         )
         await self.server.start()
 
@@ -203,6 +374,7 @@ class AutocueApp:
 
         print("\n✓ Autocue ready!")
         print(f"  Open http://{self.host}:{self.port} in your browser")
+        print(f"  Live script editor: http://{self.host}:{self.port}/edit")
         print("  Press Ctrl+C to stop\n")
 
         # Main processing loop - run as background task to keep event loop responsive
@@ -219,7 +391,20 @@ class AutocueApp:
         """Main loop that processes audio and updates position."""
         assert self.server is not None, "Server must be initialized"
         current_script: str = ""
-        current_transcription_config: TranscriptionConfig | None = None
+        # The model chosen at startup (command line or config) is the one in
+        # use. The config file only takes over when its model setting changes
+        # after startup, i.e. when the user picks a model in the settings
+        # panel. Previously the file's value always won on Start, so
+        # --model-id was silently ignored.
+        current_transcription_config: TranscriptionConfig = dict(  # type: ignore[assignment]
+            self.transcription_config)
+        startup_file_config = load_config()
+        file_transcription_config: dict[str, Any] = dict(
+            startup_file_config.get("transcription", DEFAULT_CONFIG["transcription"]))
+        # Same rule for the audio input: --device/--channel stay in force
+        # unless the device or channel is changed in the settings panel.
+        file_audio: tuple[Any, Any] = (
+            startup_file_config.get("audio_device"), startup_file_config.get("audio_channel"))
 
         loop_start = time.time()
         iteration = 0
@@ -230,30 +415,65 @@ class AutocueApp:
                 print(
                     f"[DEBUG] First loop iteration starting at {time.time()}, {time.time() - loop_start:.3f}s after loop entry")
 
+            # Settings changed in the UI: apply now, no restart needed
+            if self.server.apply_requested:
+                requested = self.server.apply_requested
+                self.server.apply_requested = set()
+                config = load_config()
+                if "audio" in requested:
+                    file_audio = (config.get("audio_device"), config.get("audio_channel"))
+                    await self._switch_audio_input(*file_audio)
+                if "transcription" in requested:
+                    new_config = config.get("transcription", DEFAULT_CONFIG["transcription"])
+                    file_transcription_config = dict(new_config)
+                    if _model_key(new_config) != _model_key(current_transcription_config):
+                        self.transcription_config = new_config
+                        current_transcription_config = dict(new_config)  # type: ignore[assignment]
+                        await self._reload_transcriber()
+                if "tracking" in requested:
+                    self.tracking_settings = get_tracking_settings(config)
+                    if self.tracker and current_script:
+                        self._build_tracker(current_script, self._current_raw_position())
+                    self._apply_vocabulary()
+
             # Check for start prompting request
             if self.server.start_prompting_requested:
                 self.server.start_prompting_requested = False
                 # Check if model configuration has changed
                 config = load_config()
                 new_config = config.get("transcription", DEFAULT_CONFIG["transcription"])
-                if (current_transcription_config is None or
-                    new_config.get("provider") != current_transcription_config.get("provider") or
-                    new_config.get("model_id") != current_transcription_config.get("model_id")):
-                    # Model changed - reload transcriber
+
+                file_changed = _model_key(new_config) != _model_key(file_transcription_config)
+                if file_changed:
+                    file_transcription_config = dict(new_config)
+                if file_changed and _model_key(new_config) != _model_key(current_transcription_config):
+                    # Model changed in settings - reload transcriber
                     if self.transcriber:
                         self.transcriber = None
                         print("Transcription model changed, reloading...")
                     self.transcription_config = new_config
-                    current_transcription_config = new_config.copy()
+                    current_transcription_config = dict(new_config)  # type: ignore[assignment]
 
-                # Also update audio device if it changed
-                new_audio_device = config.get("audio_device")
-                if new_audio_device != self.audio_device:
+                # Also update the audio input, but only if it was changed in
+                # settings since startup. Previously a config file with no
+                # device saved switched back to the Windows default input.
+                new_file_audio = (config.get("audio_device"), config.get("audio_channel"))
+                new_audio_device, new_audio_channel = self.audio_device, self.audio_channel
+                if new_file_audio != file_audio:
+                    if new_file_audio[0] != file_audio[0]:
+                        new_audio_device = new_file_audio[0]
+                    if new_file_audio[1] != file_audio[1]:
+                        new_audio_channel = new_file_audio[1]
+                    file_audio = new_file_audio
+                if (new_audio_device != self.audio_device
+                        or new_audio_channel != self.audio_channel):
                     if self.audio:
                         self.audio.stop()
                         self.audio = None
                     self.audio_device = new_audio_device
-                    print(f"Audio device changed to: {self.audio_device}")
+                    self.audio_channel = new_audio_channel
+                    print(f"Audio input changed to device {self.audio_device}, "
+                          f"channel {self.audio_channel or 'mix'}")
 
                 await self._initialize_audio_and_transcriber()
 
@@ -280,24 +500,17 @@ class AutocueApp:
             # Check if script has changed
             if self.server.script_text and self.server.script_text != current_script:
                 current_script = self.server.script_text
-                # Shutdown old tracker if exists
-                if self.tracker:
-                    self.tracker.shutdown()
-                # Create new threaded tracker
-                self.tracker = ThreadedTracker(
-                    current_script,
-                    window_size=self.tracking_settings.get("window_size", 8),
-                    match_threshold=self.tracking_settings.get(
-                        "match_threshold", 65.0),
-                    jump_threshold=self.tracking_settings.get(
-                        "backtrack_threshold", 3),
-                    max_jump_distance=self.tracking_settings.get(
-                        "max_jump_distance", 50),
-                    skip_headers=self.tracking_settings.get("skip_headers", False),
-                    partial_throttle_ms=50,  # Phase 3: 50ms throttle
-                    max_queue_size=10  # Phase 3: backpressure limit
-                )
-                print(f"Script loaded: {len(self.tracker.words)} words")
+                # A live edit while prompting carries on from the mapped word
+                # instead of jumping back to the top
+                live_edit = self.tracker is not None and self.server.script_position_hint is not None
+                hint = self.server.script_position_hint if live_edit else None
+                self.server.script_position_hint = None
+                self._build_tracker(current_script, hint)
+                self._apply_vocabulary()
+                if live_edit:
+                    print(f"Script edited live: continuing from word {hint}")
+                    continue
+                print(f"Script loaded: {len(self.tracker.words) if self.tracker else 0} words")
                 print(
                     f"Prompter started using transcription model: "
                     f"{self.transcription_config['model_id']} "
@@ -305,10 +518,6 @@ class AutocueApp:
                 )
                 # Clear debug logs for new session
                 debug_log.clear_logs()
-                # Reset last sent position for new script
-                self._last_sent_word_index = None
-                self._last_sent_line_index = None
-                self._last_sent_word_offset = None
                 # Start transcript if preference was set (via UI checkbox or CLI flag)
                 if self.server.start_transcript_on_script or self.save_transcript:
                     self.server.start_transcript_on_script = False  # Reset flag
@@ -375,6 +584,10 @@ class AutocueApp:
                         # Save transcript if enabled
                         self.write_transcript(result.text, result.is_partial)
 
+                        # Log what was heard against the current take
+                        if not result.is_partial:
+                            self.server.take_log.on_heard(result.text)
+
                         # Cache latest transcript for UI display
                         self._latest_transcript = result.text
 
@@ -384,6 +597,7 @@ class AutocueApp:
                             result.text,
                             is_partial=result.is_partial
                         )
+                        self._last_submitted_audio_time = self.audio.last_chunk_time
 
             # Poll for tracking results (independent of audio processing)
             if self.tracker:
@@ -401,6 +615,15 @@ class AutocueApp:
 
                     # Send update only when position changes
                     if position_changed:
+                        # Speech-to-screen delay: from when the audio arrived
+                        # to now, smoothed. Only meaningful right after speech.
+                        latency_ms: int | None = None
+                        if self._last_submitted_audio_time:
+                            lag = time.monotonic() - self._last_submitted_audio_time
+                            if lag < 2.0:
+                                self._latency_ema = lag if self._latency_ema is None else (
+                                    0.7 * self._latency_ema + 0.3 * lag)
+                                latency_ms = round(self._latency_ema * 1000)
                         # Send update to clients
                         await self.server.send_position(
                             word_index=position.word_index,
@@ -408,7 +631,8 @@ class AutocueApp:
                             word_offset=word_offset,
                             confidence=position.confidence,
                             is_backtrack=position.is_jump,
-                            transcript=self._latest_transcript
+                            transcript=self._latest_transcript,
+                            latency_ms=latency_ms,
                         )
 
                         # Update last sent position
@@ -503,6 +727,28 @@ def main() -> None:
         type=int,
         default=config.get("audio_device"),
         help="Audio input device index"
+    )
+
+    parser.add_argument(
+        "--channel", "-c",
+        type=int,
+        default=config.get("audio_channel"),
+        help="Input channel to listen to, 1-based (e.g. 2 for a lav on input 2). "
+             "Default: mix all channels"
+    )
+
+    parser.add_argument(
+        "--takes-dir",
+        default=config.get("takes_dir", "takes"),
+        help="Folder for take logs (CSV), relative to where autocue is started "
+             "(default: ./takes)"
+    )
+
+    parser.add_argument(
+        "--tc-fps",
+        type=int,
+        default=config.get("tc_fps", 25),
+        help="Frame rate for time-of-day timecode in take logs (default: 25)"
     )
 
     parser.add_argument(
@@ -604,6 +850,7 @@ def main() -> None:
         config["host"] = args.host
         config["port"] = args.port
         config["audio_device"] = args.device
+        config["audio_channel"] = args.channel
         config["chunk_ms"] = args.chunk_ms
 
         # Clear legacy fields
@@ -636,7 +883,10 @@ def main() -> None:
         host=args.host,
         port=args.port,
         audio_device=args.device,
+        audio_channel=args.channel,
         chunk_ms=args.chunk_ms,
+        takes_dir=args.takes_dir,
+        tc_fps=args.tc_fps,
         display_settings=get_display_settings(config),
         tracking_settings=get_tracking_settings(config),
         save_transcript=args.save_transcript,

@@ -28,11 +28,18 @@ class DisplaySettings(TypedDict):
     dimColor: str
     backgroundColor: str
     skipHeaders: bool
+    # Prompter glass settings
+    mirrorHorizontal: bool
+    mirrorVertical: bool
+    eyeLine: int  # Reading line position, percent of screen height from top
+    showEyeLine: bool
 
 
 class TrackingSettings(TypedDict):
     """Type definition for tracking configuration settings."""
     window_size: int
+    # Listen only for the script's words (faster, more accurate tracking)
+    restrict_vocabulary: bool
     match_threshold: float
     backtrack_threshold: int
     max_jump_distance: int
@@ -57,7 +64,12 @@ class Config(TypedDict):
     host: str
     port: int
     audio_device: int | None
+    # Input channel to listen to (1-based). None = mix all channels to mono.
+    audio_channel: int | None
     chunk_ms: int
+    # Take logging
+    takes_dir: str
+    tc_fps: int
     # Scripts folder (optional)
     scripts_folder: str | None
     # UI settings
@@ -82,7 +94,10 @@ DEFAULT_CONFIG: Config = {
     "host": "127.0.0.1",
     "port": 8000,
     "audio_device": None,
+    "audio_channel": None,
     "chunk_ms": 100,
+    "takes_dir": "takes",
+    "tc_fps": 25,
 
     # Scripts folder (optional - set to a folder path to show extra scripts in UI)
     "scripts_folder": None,
@@ -100,11 +115,16 @@ DEFAULT_CONFIG: Config = {
         "dimColor": "#666666",
         "backgroundColor": "#1a1a1a",
         "skipHeaders": False,
+        "mirrorHorizontal": False,
+        "mirrorVertical": False,
+        "eyeLine": 35,
+        "showEyeLine": True,
     },
 
     # Tracking thresholds
     "tracking": {
         "window_size": 8,
+        "restrict_vocabulary": True,
         "match_threshold": 65.0,
         "backtrack_threshold": 3,
         # Max words to jump (prevents jumping to similar text far away)

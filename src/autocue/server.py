@@ -26,7 +26,9 @@ from . import debug_log
 from .audio import _get_default_hostapi_index
 from .config import DEFAULT_CONFIG, DisplaySettings, load_config, save_config, update_config_display
 from .providers import download_model_with_progress, get_all_available_models, is_model_downloaded
+from .script_diff import remap_index
 from .script_parser import ParsedScript, RawToken, parse_script, strip_frontmatter
+from .takes import TakeLog
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +177,9 @@ class WebServer:
         port: int = 8000,
         initial_settings: DisplaySettings | None = None,
         samples_dir: str | None = None,
-        scripts_folder: str | None = None
+        scripts_folder: str | None = None,
+        takes_dir: str = "takes",
+        tc_fps: int = 25,
     ) -> None:
         self.host: str = host
         self.port: int = port
@@ -207,6 +211,15 @@ class WebServer:
         # Currently loaded script file (for reload from disk)
         self.loaded_script_filename: str | None = None
         self.loaded_script_source: str | None = None
+
+        # Take logging (sessions follow start/stop prompting)
+        self.take_log: TakeLog = TakeLog(out_dir=takes_dir, fps=tc_fps)
+
+        # Settings to apply now, picked up by the main loop:
+        # "audio", "transcription", "tracking"
+        self.apply_requested: set[str] = set()
+        # Where the reader should be after a live script edit (raw token index)
+        self.script_position_hint: int | None = None
 
         # Prompting state control
         self.start_prompting_requested: bool = False
@@ -280,6 +293,7 @@ class WebServer:
     def _setup_routes(self) -> None:
         """Set up HTTP routes."""
         self.app.router.add_get('/', self._handle_index)
+        self.app.router.add_get('/edit', self._handle_editor)
         self.app.router.add_get('/ws', self._handle_websocket)
         self.app.router.add_post('/script', self._handle_script_upload)
         self.app.router.add_post('/settings', self._handle_settings)
@@ -291,6 +305,11 @@ class WebServer:
     async def _handle_index(self, request: web.Request) -> web.Response:
         """Serve the main HTML page."""
         html = self._get_html()
+        return web.Response(text=html, content_type='text/html')
+
+    async def _handle_editor(self, request: web.Request) -> web.Response:
+        """Serve the live script editor (for a phone or laptop)."""
+        html = (Path(__file__).parent / "static" / "edit.html").read_text(encoding="utf-8")
         return web.Response(text=html, content_type='text/html')
 
     async def _handle_websocket(self, request: web.Request) -> web.WebSocketResponse:
@@ -318,7 +337,10 @@ class WebServer:
                 "settings": self.settings,
                 "samples": self._get_sample_scripts(),
                 "audioDevice": config.get("audio_device"),
-                "transcriptionConfig": config.get("transcription", DEFAULT_CONFIG["transcription"])
+                "audioChannel": config.get("audio_channel"),
+                "tracking": config.get("tracking", DEFAULT_CONFIG["tracking"]),
+                "transcriptionConfig": config.get("transcription", DEFAULT_CONFIG["transcription"]),
+                "takes": self.take_log.state(),
             })
 
             async for msg in ws:
@@ -359,6 +381,10 @@ class WebServer:
             "start_prompting": self._on_start_prompting_message,
             "stop_prompting": self._on_stop_prompting_message,
             "update_tracking_settings": self._on_update_tracking_settings_message,
+            "new_take": self._on_new_take_message,
+            "redo": self._on_redo_message,
+            "mark_take": self._on_mark_take_message,
+            "get_takes": self._on_get_takes_message,
         }
 
         handler: object | None = handlers.get(
@@ -370,9 +396,12 @@ class WebServer:
 
     async def _on_script_message(self, _ws: web.WebSocketResponse, data: dict[str, object]) -> None:
         """Handle script update message."""
-        self.script_text = str(data.get("text", ""))
-        self.start_transcript_on_script = bool(
-            data.get("saveTranscript", False))
+        text = str(data.get("text", ""))
+        if text == self.script_text and self.parsed_script is not None:
+            return  # nothing changed (e.g. editor autosave echo)
+        self.script_text = text
+        if "saveTranscript" in data:
+            self.start_transcript_on_script = bool(data.get("saveTranscript", False))
         # Clear loaded file tracking since the user manually edited the script
         self.loaded_script_filename = None
         self.loaded_script_source = None
@@ -395,6 +424,9 @@ class WebServer:
         """Handle reset message."""
         await self.broadcast({"type": "reset"})
         self.reset_requested = True
+        if self.take_log.in_session:
+            take = self.take_log.new_take(0, "from the top")
+            await self.broadcast_takes({"kind": "new", "number": take.number})
 
     async def _on_jump_to_message(
         self,
@@ -514,17 +546,17 @@ class WebServer:
         try:
             config = load_config()
             config["audio_device"] = device_index  # type: ignore
+            if "channel" in data:
+                config["audio_channel"] = self._int_or_none(data.get("channel"))
             if save_config(config):
-                await ws.send_json({
+                self.apply_requested.add("audio")
+                update = {
                     "type": "audio_device_updated",
                     "success": True,
-                    "deviceIndex": device_index
-                })
-                await self.broadcast({
-                    "type": "audio_device_updated",
-                    "success": True,
-                    "deviceIndex": device_index
-                })
+                    "deviceIndex": device_index,
+                    "channel": config.get("audio_channel"),
+                }
+                await self.broadcast(update)
             else:
                 await ws.send_json({
                     "type": "audio_device_updated",
@@ -583,16 +615,12 @@ class WebServer:
             config["transcription"]["model_path"] = None
 
             if save_config(config):
-                await ws.send_json({
-                    "type": "transcription_config_updated",
-                    "success": True,
-                    "message": "Settings saved. Stop and start prompting to apply changes."
-                })
-                # Broadcast to all clients
+                self.apply_requested.add("transcription")
                 await self.broadcast({
                     "type": "transcription_config_updated",
                     "success": True,
-                    "message": "Settings saved. Stop and start prompting to apply changes."
+                    "message": ("Loading new model…" if self.is_prompting
+                                else "Saved. Used next time you start prompting.")
                 })
             else:
                 await ws.send_json({
@@ -723,6 +751,9 @@ class WebServer:
         """Handle start prompting message."""
         self.start_prompting_requested = True
         self.is_prompting = True
+        take = self.take_log.start_session(0)
+        print(f"[TAKES] Logging to {self.take_log.file}")
+        await self.broadcast_takes({"kind": "new", "number": take.number})
         # Include transcript preference
         self.start_transcript_on_script = bool(data.get("saveTranscript", False))
         logger.info("Start prompting requested")
@@ -735,6 +766,9 @@ class WebServer:
         """Handle stop prompting message."""
         self.stop_prompting_requested = True
         self.is_prompting = False
+        if self.take_log.in_session:
+            self.take_log.end_session()
+            await self.broadcast_takes()
         logger.info("Stop prompting requested")
 
     async def _on_update_tracking_settings_message(
@@ -751,19 +785,17 @@ class WebServer:
                 # Also update display settings to keep UI in sync
                 config["display"]["skipHeaders"] = bool(data["skipHeaders"])
                 self.settings["skipHeaders"] = bool(data["skipHeaders"])
+            if "restrictVocabulary" in data:
+                config["tracking"]["restrict_vocabulary"] = bool(data["restrictVocabulary"])
 
             # Save configuration
             if save_config(config):
-                await ws.send_json({
-                    "type": "tracking_settings_updated",
-                    "success": True,
-                    "message": "Tracking settings updated. Restart prompter to apply."
-                })
-                # Broadcast to all clients
+                self.apply_requested.add("tracking")
                 await self.broadcast({
                     "type": "tracking_settings_updated",
                     "success": True,
-                    "message": "Tracking settings updated. Restart prompter to apply."
+                    "message": "Tracking settings applied.",
+                    "tracking": config["tracking"],
                 })
             else:
                 await ws.send_json({
@@ -780,31 +812,41 @@ class WebServer:
             })
 
     async def _render_and_broadcast_script(self) -> None:
-        """Render script to HTML and broadcast to all clients."""
+        """
+        Render script to HTML and broadcast to all clients.
+
+        While prompting, the reader's position is carried across the edit:
+        the old and new scripts are compared word by word and the current
+        word is mapped to its place in the new script.
+        """
+        old_script = self.parsed_script
         self.script_html, self.total_words, self.parsed_script = render_script_with_word_indices(
             self.script_text
         )
+        word_index: int | None = None
+        if self.is_prompting and old_script is not None and self.parsed_script is not None:
+            word_index = remap_index(
+                [t.text for t in old_script.raw_tokens],
+                [t.text for t in self.parsed_script.raw_tokens],
+                self.take_log.position,
+            )
+            self.script_position_hint = word_index
+            self.take_log.position = word_index
+            self.take_log.note("script edited")
+        self._update_take_script()
         await self.broadcast({
             "type": "script_updated",
             "script": self.script_text,
             "scriptHtml": self.script_html,
-            "totalWords": self.total_words
+            "totalWords": self.total_words,
+            "wordIndex": word_index,
         })
 
     async def _handle_script_upload(self, request: web.Request) -> web.Response:
         """Handle script upload via POST."""
         data: dict[str, object] = await request.json()
         self.script_text = str(data.get("text", ""))
-        # Render with word indices embedded in the HTML
-        self.script_html, self.total_words, self.parsed_script = render_script_with_word_indices(
-            self.script_text
-        )
-        await self.broadcast({
-            "type": "script_updated",
-            "script": self.script_text,
-            "scriptHtml": self.script_html,
-            "totalWords": self.total_words
-        })
+        await self._render_and_broadcast_script()
         return web.json_response({"status": "ok"})
 
     async def _handle_settings(self, request: web.Request) -> web.Response:
@@ -865,6 +907,66 @@ class WebServer:
                 status=500
             )
 
+    # ------------------------------------------------------------------ takes
+
+    def _update_take_script(self) -> None:
+        """Give the take log the script's display words for excerpts."""
+        words = [t.text for t in self.parsed_script.raw_tokens] if self.parsed_script else []
+        self.take_log.set_script(words, self.loaded_script_filename or "pasted script")
+
+    async def broadcast_takes(self, event: dict[str, object] | None = None) -> None:
+        """Send the take list (and optionally what just happened) to clients."""
+        message: dict[str, object] = {"type": "takes", **self.take_log.state()}
+        if event:
+            message["event"] = event
+        await self.broadcast(message)
+
+    @staticmethod
+    def _int_or_none(value: object) -> int | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            return int(value)
+        if isinstance(value, str) and value.strip().lstrip("-").isdigit():
+            return int(value)
+        return None
+
+    async def _on_new_take_message(
+        self, _ws: web.WebSocketResponse, data: dict[str, object]
+    ) -> None:
+        """Start a new take from the current position (or a given word)."""
+        take = self.take_log.new_take(self._int_or_none(data.get("wordIndex")))
+        await self.broadcast_takes({"kind": "new", "number": take.number})
+
+    async def _on_redo_message(
+        self, ws: web.WebSocketResponse, data: dict[str, object]
+    ) -> None:
+        """Go back to a word (start of a sentence) and start a new take there."""
+        word_index = self._int_or_none(data.get("wordIndex"))
+        if word_index is None:
+            return
+        take = self.take_log.redo(word_index)
+        await self._on_jump_to_message(ws, {"wordIndex": word_index})
+        await self.broadcast_takes({"kind": "redo", "number": take.number})
+
+    async def _on_mark_take_message(
+        self, _ws: web.WebSocketResponse, data: dict[str, object]
+    ) -> None:
+        """Rate a take good or no good (the active take unless a number is given)."""
+        rating = str(data.get("rating", ""))
+        if rating not in ("good", "ng"):
+            return
+        take = self.take_log.mark(rating, self._int_or_none(data.get("number")))
+        if take is not None:
+            await self.broadcast_takes(
+                {"kind": "mark", "number": take.number, "rating": take.rating})
+
+    async def _on_get_takes_message(
+        self, ws: web.WebSocketResponse, _data: dict[str, object]
+    ) -> None:
+        """Send the take list to one client."""
+        await ws.send_json({"type": "takes", **self.take_log.state()})
+
     async def broadcast(self, message: dict[str, object]) -> None:
         """Send a message to all connected WebSocket clients."""
         if not self.websockets:
@@ -910,9 +1012,11 @@ class WebServer:
         word_offset: int,
         confidence: float,
         is_backtrack: bool,
-        transcript: str = ""
+        transcript: str = "",
+        latency_ms: int | None = None,
     ) -> None:
         """Send position update to all clients."""
+        self.take_log.on_position(word_index)
         if is_backtrack:
             logger.warning(
                 "[SERVER BROADCAST] Sending isBacktrack=True to %d client(s), "
@@ -926,7 +1030,8 @@ class WebServer:
             "wordOffset": word_offset,
             "confidence": confidence,
             "isBacktrack": is_backtrack,
-            "transcript": transcript
+            "transcript": transcript,
+            "latencyMs": latency_ms,
         })
 
     async def start(self) -> None:

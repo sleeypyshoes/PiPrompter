@@ -84,8 +84,46 @@ class VoskProvider(TranscriptionProvider):
             )
 
         self.model = Model(self.model_path)
-        self.recognizer = KaldiRecognizer(self.model, sample_rate)
-        self.recognizer.SetWords(True)  # Include word-level timing
+        # Optional grammar: the words of the current script. Limiting the
+        # recogniser to these makes its guesses faster to settle and far
+        # more accurate for prompting. Anything else is heard as [unk].
+        self._grammar: str | None = None
+        self.recognizer = self._make_recognizer()
+
+    def _make_recognizer(self) -> KaldiRecognizer:
+        recognizer: KaldiRecognizer
+        if self._grammar:
+            try:
+                recognizer = KaldiRecognizer(self.model, self.sample_rate, self._grammar)
+            except Exception as e:  # noqa: BLE001 - fall back to open vocabulary
+                print(f"[VOSK] Script vocabulary not supported by this model ({e}); "
+                      "using full vocabulary")
+                self._grammar = None
+                recognizer = KaldiRecognizer(self.model, self.sample_rate)
+        else:
+            recognizer = KaldiRecognizer(self.model, self.sample_rate)
+        recognizer.SetWords(True)  # Include word-level timing
+        return recognizer
+
+    def set_vocabulary(self, words: list[str] | None) -> None:
+        """
+        Limit recognition to these words (plus [unk] for anything else), or
+        pass None for the model's full vocabulary. Words the model doesn't
+        know are skipped by Vosk with a warning.
+        """
+        if words:
+            self._grammar = json.dumps(sorted(set(words)) + ["[unk]"])
+            print(f"[VOSK] Listening for {len(set(words))} script words")
+        else:
+            if self._grammar:
+                print("[VOSK] Listening with full vocabulary")
+            self._grammar = None
+        self.recognizer = self._make_recognizer()
+
+    @staticmethod
+    def _clean(text: str) -> str:
+        """Drop [unk] markers that the script grammar produces."""
+        return " ".join(w for w in text.split() if w != "[unk]")
 
     def process_audio(self, audio_data: bytes) -> TranscriptionResult | None:
         """
@@ -100,14 +138,14 @@ class VoskProvider(TranscriptionProvider):
         if self.recognizer.AcceptWaveform(audio_data):
             # Final result - speech segment complete
             result: dict[str, Any] = json.loads(self.recognizer.Result())
-            text: str = result.get("text", "").strip()
+            text: str = self._clean(result.get("text", "")).strip()
             if text and not self._is_vosk_artifact(text):
                 return TranscriptionResult(text, is_partial=False)
         else:
             # Partial result - speech still in progress
             result: dict[str, Any] = json.loads(
                 self.recognizer.PartialResult())
-            text: str = result.get("partial", "").strip()
+            text: str = self._clean(result.get("partial", "")).strip()
             if text and not self._is_vosk_artifact(text):
                 return TranscriptionResult(text, is_partial=True)
 
@@ -115,13 +153,12 @@ class VoskProvider(TranscriptionProvider):
 
     def reset(self) -> None:
         """Reset the recognizer state (e.g., after a long pause)."""
-        self.recognizer = KaldiRecognizer(self.model, self.sample_rate)
-        self.recognizer.SetWords(True)
+        self.recognizer = self._make_recognizer()
 
     def get_final(self) -> TranscriptionResult | None:
         """Get any remaining buffered speech as final result."""
         result: dict[str, Any] = json.loads(self.recognizer.FinalResult())
-        text: str = result.get("text", "").strip()
+        text: str = self._clean(result.get("text", "")).strip()
         if text and not self._is_vosk_artifact(text):
             return TranscriptionResult(text, is_partial=False)
         return None

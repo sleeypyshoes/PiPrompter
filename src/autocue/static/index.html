@@ -7,7 +7,9 @@
     <title>Autocue</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Merriweather:wght@400;700&family=Oswald:wght@400;600;700&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet">
+    <!-- Loaded without blocking first paint, so an offline kiosk does not
+         stall on the font request. Fonts fall back to local serif/sans. -->
+    <link href="https://fonts.googleapis.com/css2?family=Merriweather:wght@400;700&family=Oswald:wght@400;600;700&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
     <style>
         * {
             margin: 0;
@@ -327,29 +329,67 @@
         }
 
         /* Prompter Mode */
+        /*
+         * The prompter never uses native scrolling. The script is laid out once
+         * and moved with a GPU-composited translate3d, eased in JS, so the
+         * current line glides to the eye-line. Native smooth scrolling restarts
+         * on every update and stutters on low-power boards like the Pi.
+         */
         #prompter-container {
             display: none;
             height: 100vh;
             flex-direction: column;
             justify-content: flex-start;
-            padding: 5vh 10vw;
+            padding: 0 10vw;
             position: relative;
-            overflow-y: auto;
+            overflow: hidden;
             background: #000000;
+            transform-origin: center center;
         }
 
         #prompter-container.active {
             display: flex;
         }
 
+        /* Mirroring for beam-splitter glass. Applied to the whole prompter so
+           the status overlays read correctly in the glass too. */
+        #prompter-container.mirror-h { transform: scale(-1, 1); }
+        #prompter-container.mirror-v { transform: scale(1, -1); }
+        #prompter-container.mirror-h.mirror-v { transform: scale(-1, -1); }
+
         #script-display {
-            max-height: 80vh;
-            overflow-y: auto;
-            padding-bottom: 40vh;
+            position: relative;  /* offsetParent for word measurements */
             font-family: var(--font-family);
             font-size: var(--font-size);
             line-height: var(--line-height);
+            will-change: transform;
+            transform: translate3d(0, 0, 0);
         }
+
+        #eye-line {
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: var(--eye-line, 35%);
+            height: 0;
+            border-top: 2px solid var(--highlight-color);
+            opacity: 0.35;
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        #eye-line::before {
+            content: '';
+            position: absolute;
+            left: 2vw;
+            top: -0.6em;
+            border-top: 0.6em solid transparent;
+            border-bottom: 0.6em solid transparent;
+            border-left: 0.9em solid var(--highlight-color);
+            font-size: var(--font-size);
+        }
+
+        #eye-line.hidden { display: none; }
 
         #script-display p {
             margin: 0.3em 0;
@@ -381,7 +421,9 @@
 
         .word {
             display: inline;
-            transition: all 0.2s ease;
+            /* Colour only: animating "all" on hundreds of spans after a jump
+               is expensive on the Pi's GPU. */
+            transition: color 0.2s ease;
             cursor: pointer;
         }
 
@@ -605,6 +647,131 @@
             border-color: #666;
         }
 
+        /* Take logging */
+        #take-display {
+            position: fixed;
+            top: 24px;
+            left: 572px;
+            font-family: "Courier Prime", monospace;
+            font-size: 18px;
+            font-weight: 700;
+            padding: 12px 20px;
+            background: rgba(0, 0, 0, 0.8);
+            border: 2px solid var(--border-color);
+            border-radius: 2px;
+            color: #FFF;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            cursor: pointer;
+            z-index: 10;
+        }
+        #take-display.good { border-color: #2ecc71; color: #2ecc71; }
+        #take-display.ng { border-color: var(--signal-red); color: var(--signal-red); }
+        #take-display.idle { color: #666; }
+
+        #take-flash {
+            position: fixed;
+            top: 96px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-family: "Courier Prime", monospace;
+            font-size: 28px;
+            font-weight: 700;
+            letter-spacing: 3px;
+            padding: 14px 28px;
+            background: rgba(0, 0, 0, 0.9);
+            border: 2px solid #FFF;
+            color: #FFF;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.25s ease;
+            z-index: 20;
+        }
+        #take-flash.show { opacity: 1; }
+        #take-flash.good { border-color: #2ecc71; color: #2ecc71; }
+        #take-flash.ng { border-color: var(--signal-red); color: var(--signal-red); }
+
+        #takes-panel {
+            position: fixed;
+            top: 90px;
+            right: 24px;
+            width: min(560px, 90vw);
+            max-height: 70vh;
+            overflow-y: auto;
+            background: rgba(10, 10, 10, 0.95);
+            border: 2px solid var(--border-color);
+            font-family: "Courier Prime", monospace;
+            font-size: 13px;
+            color: #CCC;
+            display: none;
+            z-index: 15;
+        }
+        #takes-panel.open { display: block; }
+        #takes-panel .takes-head {
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--border-color);
+            color: var(--highlight-color);
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            display: flex;
+            justify-content: space-between;
+        }
+        #takes-panel .take-row {
+            display: grid;
+            grid-template-columns: 42px 92px 1fr 64px;
+            gap: 8px;
+            align-items: start;
+            padding: 8px 14px;
+            border-bottom: 1px solid #222;
+        }
+        #takes-panel .take-row.active { background: rgba(255, 215, 0, 0.08); }
+        #takes-panel .take-num { font-weight: 700; color: #FFF; }
+        #takes-panel .take-row.good .take-num { color: #2ecc71; }
+        #takes-panel .take-row.ng .take-num { color: var(--signal-red); }
+        #takes-panel .take-script { color: #DDD; }
+        #takes-panel .take-note { color: #777; font-size: 11px; margin-top: 2px; }
+        #takes-panel .take-rate button {
+            background: none;
+            border: 1px solid #444;
+            color: #888;
+            font: inherit;
+            width: 26px;
+            cursor: pointer;
+        }
+        #takes-panel .take-rate button.on-good { border-color: #2ecc71; color: #2ecc71; }
+        #takes-panel .take-rate button.on-ng { border-color: var(--signal-red); color: var(--signal-red); }
+        #takes-panel .takes-empty { padding: 14px; color: #666; }
+
+        /* Settings over the prompter (opened with the gear button or S) */
+        #settings-panel.overlay {
+            position: fixed;
+            top: 0;
+            right: 0;
+            height: 100vh;
+            z-index: 100;
+            box-shadow: -10px 0 40px rgba(0, 0, 0, 0.8);
+        }
+        #settings-close-btn { display: none; }
+        #settings-panel.overlay #settings-close-btn { display: block; width: 100%; margin-bottom: 20px; }
+
+        #prompter-settings-btn {
+            position: fixed;
+            top: 24px;
+            left: 724px;
+            font-family: "Courier Prime", monospace;
+            font-size: 18px;
+            padding: 10px 16px;
+            background: rgba(0, 0, 0, 0.8);
+            border: 2px solid var(--border-color);
+            border-radius: 2px;
+            color: #CCC;
+            cursor: pointer;
+            z-index: 10;
+        }
+        #prompter-settings-btn:hover { border-color: var(--highlight-color); color: var(--highlight-color); }
+
+        #latency-text { opacity: 0.6; font-size: 0.85em; }
+
         #exit-btn:hover,
         #transcript-btn:hover,
         #fullscreen-btn:hover {
@@ -755,6 +922,7 @@ Ready when you are."></textarea>
         </div>
 
         <div id="settings-panel">
+            <button class="btn btn-secondary" id="settings-close-btn" onclick="toggleSettingsOverlay()">✕ Close settings (S)</button>
             <div class="settings-section">
                 <div class="settings-title">⚡ Typography</div>
                 <div class="setting-row">
@@ -790,10 +958,34 @@ Ready when you are."></textarea>
             </div>
 
             <div class="settings-section">
+                <div class="settings-title">⚡ Prompter Glass</div>
+                <div class="setting-row">
+                    <span class="setting-label">Mirror Horizontal</span>
+                    <input type="checkbox" id="setting-mirrorHorizontal" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--highlight-color);">
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label">Mirror Vertical</span>
+                    <input type="checkbox" id="setting-mirrorVertical" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--highlight-color);">
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label">Eye-line (% from top)</span>
+                    <input type="number" class="setting-input" id="setting-eyeLine" value="35" min="10" max="80">
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label">Show Eye-line</span>
+                    <input type="checkbox" id="setting-showEyeLine" checked style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--highlight-color);">
+                </div>
+            </div>
+
+            <div class="settings-section">
                 <div class="settings-title">⚡ Tracking</div>
                 <div class="setting-row">
                     <span class="setting-label">Skip Headers</span>
                     <input type="checkbox" id="setting-skipHeaders" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--highlight-color);">
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label" title="Listen only for words in the script. Faster and more accurate; turn off if ad-libs confuse it.">Script words only</span>
+                    <input type="checkbox" id="setting-restrictVocabulary" checked style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--highlight-color);">
                 </div>
             </div>
 
@@ -811,6 +1003,10 @@ Ready when you are."></textarea>
                     <span class="setting-label">Input Device</span>
                     <select class="setting-select" id="audio-device-select" style="width: 100%;">
                         <option value="">Loading devices...</option>
+                    </select>
+                    <span class="setting-label">Input Channel</span>
+                    <select class="setting-select" id="audio-channel-select" style="width: 100%;">
+                        <option value="">All channels (mix)</option>
                     </select>
                     <span id="audio-device-status" style="font-family: 'Courier Prime', monospace; font-size: 10px; color: #666;"></span>
                 </div>
@@ -881,6 +1077,62 @@ Ready when you are."></textarea>
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[F]</span>
                     <span class="setting-label">Toggle fullscreen</span>
                 </div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[T] / [PgDn]</span>
+                    <span class="setting-label">New take from here</span>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[B] / [PgUp]</span>
+                    <span class="setting-label">Redo sentence as new take (press twice: one more back)</span>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[G] / [N]</span>
+                    <span class="setting-label">Mark take good / no good</span>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[↑] / [↓]</span>
+                    <span class="setting-label">Previous / next sentence</span>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[L]</span>
+                    <span class="setting-label">Show takes list</span>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[S]</span>
+                    <span class="setting-label">Settings while prompting</span>
+                </div>
+            </div>
+
+            <div class="settings-section">
+                <div class="settings-title">🎮 Controller</div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">A / B</span>
+                    <span class="setting-label">Mark take good / no good</span>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">X / Y</span>
+                    <span class="setting-label">Redo sentence / new take</span>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">LB / RB, D-pad ↑↓</span>
+                    <span class="setting-label">Previous / next sentence</span>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">LT / RT</span>
+                    <span class="setting-label">Scroll back / forward by hand (press harder = faster)</span>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">Menu / View</span>
+                    <span class="setting-label">Pause / takes list</span>
+                </div>
+            </div>
+
+            <div class="settings-section">
+                <div class="settings-title">✎ Live Script Editor</div>
+                <div class="setting-row" style="flex-direction: column; align-items: flex-start; gap: 6px;">
+                    <span class="setting-label">Edit the script while prompting, from this or another device on the network:</span>
+                    <a id="editor-link" href="/edit" target="_blank" style="color: var(--highlight-color); font-family: 'Courier Prime', monospace;">/edit</a>
+                </div>
             </div>
 
             <div class="settings-section">
@@ -892,11 +1144,13 @@ Ready when you are."></textarea>
 
     <!-- Prompter Mode -->
     <div id="prompter-container">
+        <div id="eye-line"></div>
         <div id="script-display"></div>
         <div id="progress-bar" style="width: 0%"></div>
         <div id="status">
             <span class="status-dot listening"></span>
             <span id="status-text">On Air</span>
+            <span id="latency-text"></span>
         </div>
         <button id="exit-btn" onclick="exitPrompter()">◼ Stop</button>
         <button id="transcript-btn" onclick="toggleTranscript()">
@@ -905,6 +1159,10 @@ Ready when you are."></textarea>
         </button>
         <button id="fullscreen-btn" onclick="toggleFullscreen()">⛶ Full</button>
         <div id="timer-display">00:00</div>
+        <div id="take-display" class="idle" onclick="toggleTakesPanel()" title="Takes (L)">Take –</div>
+        <button id="prompter-settings-btn" onclick="toggleSettingsOverlay()" title="Settings (S)">⚙</button>
+        <div id="take-flash"></div>
+        <div id="takes-panel"></div>
         <div id="transcript"></div>
     </div>
 
@@ -925,6 +1183,7 @@ Ready when you are."></textarea>
         let isRecordingTranscript = false;  // Transcript recording state
         let audioDevices = [];  // Available audio devices
         let currentAudioDevice = null;  // Currently selected audio device index
+        let currentAudioChannel = null;  // Selected input channel (1-based), null = mix
         let transcriptionModels = [];  // Available transcription models
         let currentTranscriptionConfig = null;  // Current transcription configuration
         let waitingForModelLoad = false;  // Track if we're waiting for model to load
@@ -932,6 +1191,147 @@ Ready when you are."></textarea>
         let timerElapsed = 0;  // Accumulated elapsed time in milliseconds
         let timerInterval = null;  // Timer update interval
         let loadedScriptFile = null;  // Currently loaded script filename (for reload)
+
+        /**
+         * Prompter view: owns the script DOM.
+         * The script HTML is inserted once per script, word elements are
+         * indexed into an array, and position changes only touch the words
+         * between the old and new index.
+         */
+        const prompterView = {
+            renderedHtml: null,
+            wordEls: [],   // wordIndex -> element (may be sparse)
+            current: -1,
+
+            build(force = false) {
+                if (!force && this.renderedHtml === scriptHtml && this.wordEls.length) {
+                    return;
+                }
+                const display = document.getElementById('script-display');
+                // scriptHtml comes from trusted server-side processing of the user's own script
+                display.innerHTML = scriptHtml;
+                this.wordEls = [];
+                display.querySelectorAll('.word').forEach(el => {
+                    const i = parseInt(el.dataset.wordIndex, 10);
+                    if (!isNaN(i)) this.wordEls[i] = el;
+                });
+                this.renderedHtml = scriptHtml;
+                this.current = -1;
+            },
+
+            _style(i, index) {
+                const el = this.wordEls[i];
+                if (!el) return;
+                el.classList.toggle('spoken', i < index);
+                el.classList.toggle('current', i === index);
+            },
+
+            setIndex(index) {
+                this.build();
+                const prev = this.current;
+                if (index === prev) return;
+                if (prev < 0) {
+                    for (let i = 0; i < this.wordEls.length; i++) this._style(i, index);
+                } else {
+                    const lo = Math.max(0, Math.min(prev, index));
+                    const hi = Math.min(this.wordEls.length - 1, Math.max(prev, index));
+                    for (let i = lo; i <= hi; i++) this._style(i, index);
+                }
+                this.current = index;
+            },
+
+            currentEl() {
+                return this.wordEls[this.current] || null;
+            },
+
+            // Element to align with the eye-line: the current word, or the
+            // nearest word before it if the index has no element of its own.
+            anchorEl() {
+                for (let i = Math.min(this.current, this.wordEls.length - 1); i >= 0; i--) {
+                    if (this.wordEls[i]) return this.wordEls[i];
+                }
+                return this.wordEls.find(Boolean) || null;
+            }
+        };
+
+        /**
+         * Prompter scroller: glides the script so the current line sits on the
+         * eye-line. Uses exponential easing driven by requestAnimationFrame and
+         * a composited translate3d, so new targets blend into the motion
+         * instead of restarting it. Small backward corrections within a line
+         * do not move the script, because the target is the line's position.
+         */
+        const prompterScroller = {
+            y: 0,
+            target: 0,
+            raf: null,
+            lastTs: 0,
+            TAU_MS: 100,  // Easing time constant; lower is snappier
+            eyeLine: 35,  // Percent of screen height, set by applySettings
+
+            _els() {
+                return {
+                    container: document.getElementById('prompter-container'),
+                    display: document.getElementById('script-display')
+                };
+            },
+
+            computeTarget() {
+                const { container, display } = this._els();
+                const el = prompterView.anchorEl();
+                if (!el || !container.classList.contains('active')) return null;
+                const eyeY = container.clientHeight * this.eyeLine / 100;
+                return eyeY - display.offsetTop - (el.offsetTop + el.offsetHeight / 2);
+            },
+
+            retarget(snap = false) {
+                const t = this.computeTarget();
+                if (t === null) return;
+                this.target = t;
+                const { container } = this._els();
+                // Very large moves (jumps, resets) snap rather than racing past
+                if (snap || Math.abs(this.target - this.y) > container.clientHeight * 1.5) {
+                    this.y = this.target;
+                    this.apply();
+                    return;
+                }
+                if (this.raf === null) {
+                    this.lastTs = performance.now();
+                    this.raf = requestAnimationFrame(ts => this.step(ts));
+                }
+            },
+
+            step(ts) {
+                const dt = Math.min(100, Math.max(0, ts - this.lastTs));
+                this.lastTs = ts;
+                this.y += (this.target - this.y) * (1 - Math.exp(-dt / this.TAU_MS));
+                if (Math.abs(this.target - this.y) < 0.5) this.y = this.target;
+                this.apply();
+                this.raf = this.y === this.target
+                    ? null
+                    : requestAnimationFrame(t => this.step(t));
+            },
+
+            apply() {
+                this._els().display.style.transform = `translate3d(0, ${this.y.toFixed(2)}px, 0)`;
+            }
+        };
+
+        // Click a word to jump there (one delegated listener, not one per word)
+        document.getElementById('script-display').addEventListener('click', (e) => {
+            const el = e.target.closest('.word');
+            if (!el) return;
+            const wordIndex = parseInt(el.dataset.wordIndex, 10);
+            if (!isNaN(wordIndex) && ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'jump_to', wordIndex: wordIndex }));
+            }
+        });
+
+        // Layout changes (window size, late-loading fonts) move the eye-line target
+        window.addEventListener('resize', () => prompterScroller.retarget(true));
+        if (document.fonts) {
+            document.fonts.addEventListener('loadingdone', () => prompterScroller.retarget(true));
+        }
 
         // Connect WebSocket
         function connect() {
@@ -961,8 +1361,13 @@ Ready when you are."></textarea>
                     applySettings(settings);
                     // Populate sample scripts dropdown
                     populateSamples(data.samples || []);
-                    // Store current audio device
+                    // Store current audio device and channel
                     currentAudioDevice = data.audioDevice;
+                    currentAudioChannel = data.audioChannel ?? null;
+                    if (data.tracking) {
+                        document.getElementById('setting-restrictVocabulary').checked =
+                            data.tracking.restrict_vocabulary !== false;
+                    }
                     // Fetch and populate audio devices
                     fetchAudioDevices();
                     // Store transcription config and fetch models
@@ -971,12 +1376,25 @@ Ready when you are."></textarea>
                         document.getElementById('transcription-provider-select').value = currentTranscriptionConfig.provider;
                     }
                     fetchTranscriptionModels();
+                    if (data.takes) handleTakesMessage(data.takes);
+                    break;
+                case 'takes':
+                    handleTakesMessage(data);
                     break;
 
                 case 'script_updated':
                     document.getElementById('script-input').value = data.script;
                     scriptHtml = data.scriptHtml || '';
                     totalWords = data.totalWords || 0;
+                    // Script edited while prompting: rebuild the view in place,
+                    // at the reader's word as mapped by the server
+                    if (data.wordIndex !== undefined && data.wordIndex !== null) {
+                        currentWordIndex = data.wordIndex;
+                    }
+                    if (document.getElementById('prompter-container').classList.contains('active')) {
+                        prompterView.build(true);
+                        renderScriptByWordIndex(currentWordIndex, true);
+                    }
                     // If we were waiting to start the prompter, activate it now
                     // (unless we're waiting for the model to load)
                     if (waitingForScript && !waitingForModelLoad) {
@@ -1023,13 +1441,30 @@ Ready when you are."></textarea>
                         const statusEl = document.getElementById('audio-device-status');
                         if (data.success) {
                             currentAudioDevice = data.deviceIndex;
-                            statusEl.textContent = '✓ Device updated. Restart prompter.';
-                            statusEl.style.color = 'var(--signal-green)';
+                            if ('channel' in data) currentAudioChannel = data.channel;
+                            populateAudioDevices();
+                            statusEl.textContent = 'Switching input…';
+                            statusEl.style.color = '#AAA';
                         } else {
                             statusEl.textContent = '✗ Failed: ' + (data.error || 'Unknown error');
                             statusEl.style.color = 'var(--signal-red)';
                         }
                         setTimeout(() => { statusEl.textContent = ''; }, 5000);
+                    }
+                    break;
+
+                case 'audio_status': {
+                        const statusEl = document.getElementById('audio-device-status');
+                        statusEl.textContent = (data.ok ? '✓ ' : '✗ ') + data.message;
+                        statusEl.style.color = data.ok ? 'var(--signal-green)' : 'var(--signal-red)';
+                        if (prompterActive()) showFlash(data.ok ? 'Audio input switched' : 'Audio input failed', data.ok ? '' : 'ng');
+                    }
+                    break;
+
+                case 'tracking_settings_updated':
+                    if (data.tracking) {
+                        document.getElementById('setting-restrictVocabulary').checked =
+                            data.tracking.restrict_vocabulary !== false;
                     }
                     break;
 
@@ -1170,6 +1605,24 @@ Ready when you are."></textarea>
             } else {
                 scriptDisplay.classList.remove('skip-headers');
             }
+
+            // Prompter glass: mirroring and eye-line
+            const prompter = document.getElementById('prompter-container');
+            prompter.classList.toggle('mirror-h', !!s.mirrorHorizontal);
+            prompter.classList.toggle('mirror-v', !!s.mirrorVertical);
+            const eyeLine = clampEyeLine(s.eyeLine);
+            prompterScroller.eyeLine = eyeLine;
+            root.style.setProperty('--eye-line', eyeLine + '%');
+            document.getElementById('eye-line').classList.toggle('hidden', s.showEyeLine === false);
+
+            // Font size, line height or eye-line may have changed the layout
+            prompterScroller.retarget(true);
+        }
+
+        function clampEyeLine(value) {
+            const n = Number(value);
+            if (!Number.isFinite(n)) return 35;
+            return Math.min(80, Math.max(10, n));
         }
 
         function getSettings() {
@@ -1180,6 +1633,10 @@ Ready when you are."></textarea>
                 pastLines: parseInt(document.getElementById('setting-pastLines').value),
                 futureLines: parseInt(document.getElementById('setting-futureLines').value),
                 skipHeaders: document.getElementById('setting-skipHeaders').checked,
+                mirrorHorizontal: document.getElementById('setting-mirrorHorizontal').checked,
+                mirrorVertical: document.getElementById('setting-mirrorVertical').checked,
+                eyeLine: clampEyeLine(document.getElementById('setting-eyeLine').value),
+                showEyeLine: document.getElementById('setting-showEyeLine').checked,
                 highlightColor: document.getElementById('setting-highlightColor').value,
                 textColor: document.getElementById('setting-textColor').value,
                 dimColor: document.getElementById('setting-dimColor').value,
@@ -1229,18 +1686,22 @@ Ready when you are."></textarea>
             document.getElementById('editor-container').classList.add('hidden');
             document.getElementById('prompter-container').classList.add('active');
 
-            // Initial render using server-provided indexed HTML
+            // Initial render using server-provided indexed HTML.
+            // Build once now that the script has arrived; the container has
+            // just become visible, so measure on the next frame.
             currentWordIndex = 0;
-            renderScriptByWordIndex(0);
-
-            // Apply settings
+            prompterView.build(true);
             applySettings(settings);
+            requestAnimationFrame(() => renderScriptByWordIndex(0, true));
 
             // Start the timer
             startTimer();
         }
 
         function exitPrompter() {
+            if (document.getElementById('settings-panel').classList.contains('overlay')) {
+                toggleSettingsOverlay();
+            }
             // Send stop_prompting to cleanup audio and transcriber
             if (ws && ws.readyState === WebSocket.OPEN) {
                 ws.send(JSON.stringify({ type: 'stop_prompting' }));
@@ -1253,40 +1714,14 @@ Ready when you are."></textarea>
             document.getElementById('prompter-container').classList.remove('active');
         }
 
-        function renderScriptByWordIndex(wordIndex) {
-            const display = document.getElementById('script-display');
-
-            // Render the pre-indexed HTML from server
-            // Note: scriptHtml comes from trusted server-side processing of user's own script
-            display.innerHTML = scriptHtml;
-
-            // Update word styling based on current position
-            display.querySelectorAll('.word').forEach(el => {
-                const wordIdx = parseInt(el.dataset.wordIndex, 10);
-                el.classList.remove('spoken', 'current');
-
-                if (wordIdx < wordIndex) {
-                    el.classList.add('spoken');
-                } else if (wordIdx === wordIndex) {
-                    el.classList.add('current');
-                }
-
-                // Add click handler
-                el.addEventListener('click', handleWordClick);
-            });
-
-            // Scroll the current word into view
-            const currentEl = display.querySelector('.word.current');
-            if (currentEl) {
-                currentEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }
-        }
-
-        function handleWordClick(e) {
-            const wordIndex = parseInt(e.target.dataset.wordIndex, 10);
-            if (!isNaN(wordIndex)) {
-                ws.send(JSON.stringify({ type: 'jump_to', wordIndex: wordIndex }));
-            }
+        /**
+         * Move the prompter to a word index.
+         * Only the words between the old and new index change class, and the
+         * scroll eases towards the new target instead of restarting.
+         */
+        function renderScriptByWordIndex(wordIndex, snap = false) {
+            prompterView.setIndex(wordIndex);
+            prompterScroller.retarget(snap);
         }
 
         function jumpToWord(wordIndex) {
@@ -1301,13 +1736,18 @@ Ready when you are."></textarea>
         function updatePosition(data) {
             if (isPaused) return;
 
+            // Speech-to-screen delay, measured by the server
+            if (data.latencyMs !== undefined && data.latencyMs !== null) {
+                document.getElementById('latency-text').textContent = ' · ' + data.latencyMs + ' ms';
+            }
+
             // Use wordIndex directly - no line/offset conversion needed
             // since we use server-provided word indices in the HTML
             currentWordIndex = data.wordIndex;
             renderScriptByWordIndex(data.wordIndex);
 
             // Report what word we're highlighting back to server for debugging
-            const currentEl = document.querySelector('.word.current');
+            const currentEl = prompterView.currentEl();
             if (currentEl && ws && ws.readyState === WebSocket.OPEN) {
                 ws.send(JSON.stringify({
                     type: 'frontend_highlight',
@@ -1347,7 +1787,7 @@ Ready when you are."></textarea>
 
         function resetDisplay() {
             currentWordIndex = 0;
-            renderScriptByWordIndex(0);
+            renderScriptByWordIndex(0, true);
             document.getElementById('progress-bar').style.width = '0%';
             // Reset timer - restart only if not paused
             stopTimer();
@@ -1417,6 +1857,10 @@ Ready when you are."></textarea>
             if (!document.getElementById('prompter-container').classList.contains('active')) {
                 return;
             }
+            // Typing in a settings field must not trigger prompter shortcuts
+            if (e.target.closest && e.target.closest('input, textarea, select')) {
+                return;
+            }
 
             switch (e.key) {
                 case 'Escape':
@@ -1424,14 +1868,7 @@ Ready when you are."></textarea>
                     break;
                 case ' ':
                     e.preventDefault();
-                    isPaused = !isPaused;
-                    document.getElementById('status-text').textContent = isPaused ? 'Paused' : 'On Air';
-                    // Pause/resume the timer
-                    if (isPaused) {
-                        pauseTimer();
-                    } else {
-                        resumeTimer();
-                    }
+                    togglePause();
                     break;
                 case 'r':
                 case 'R':
@@ -1442,8 +1879,370 @@ Ready when you are."></textarea>
                 case 'F':
                     toggleFullscreen();
                     break;
+                // Takes. PageUp/PageDown are what most presentation clickers send.
+                case 't':
+                case 'T':
+                case 'PageDown':
+                    e.preventDefault();
+                    newTake();
+                    break;
+                case 'b':
+                case 'B':
+                case 'Backspace':
+                case 'PageUp':
+                    e.preventDefault();
+                    redoSentence();
+                    break;
+                case 'g':
+                case 'G':
+                    sendWs({ type: 'mark_take', rating: 'good' });
+                    break;
+                case 'n':
+                case 'N':
+                    sendWs({ type: 'mark_take', rating: 'ng' });
+                    break;
+                case 'l':
+                case 'L':
+                    toggleTakesPanel();
+                    break;
+                case 's':
+                case 'S':
+                    toggleSettingsOverlay();
+                    break;
+                case 'ArrowUp':
+                    e.preventDefault();
+                    jumpToWordIndex(prevSentenceStart(currentWordIndex));
+                    break;
+                case 'ArrowDown':
+                    e.preventDefault();
+                    jumpToWordIndex(nextSentenceStart(currentWordIndex));
+                    break;
             }
         });
+
+        function togglePause() {
+            isPaused = !isPaused;
+            document.getElementById('status-text').textContent = isPaused ? 'Paused' : 'On Air';
+            if (isPaused) {
+                pauseTimer();
+            } else {
+                resumeTimer();
+            }
+        }
+
+        function newTake() {
+            sendWs({ type: 'new_take', wordIndex: newTakeStart(currentWordIndex) });
+        }
+
+        // ------------------------------------------------------------ takes
+
+        let takesState = { inSession: false, current: null, takes: [] };
+        let lastRedo = { time: 0, target: -1 };
+        let takeFlashTimer = null;
+
+        function sendWs(message) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify(message));
+            }
+        }
+
+        function jumpToWordIndex(index) {
+            if (index === null || index === undefined || index < 0) return;
+            sendWs({ type: 'jump_to', wordIndex: index });
+        }
+
+        // Sentence boundaries come from the rendered script: a word ending in
+        // . ! ? or … (optionally followed by quotes/brackets) ends a sentence,
+        // and so does the end of a paragraph, heading or list item.
+        function wordBlock(el) {
+            return el ? el.closest('p, li, h1, h2, h3, h4, h5, h6, blockquote') : null;
+        }
+
+        function endsSentence(el) {
+            return /[.!?…]["'”’)\]]*$/.test((el.textContent || '').trim());
+        }
+
+        function prevWordIndex(i) {
+            for (let j = i - 1; j >= 0; j--) {
+                if (prompterView.wordEls[j]) return j;
+            }
+            return -1;
+        }
+
+        function nextWordIndex(i) {
+            for (let j = i + 1; j < prompterView.wordEls.length; j++) {
+                if (prompterView.wordEls[j]) return j;
+            }
+            return -1;
+        }
+
+        function isSentenceStart(i) {
+            const el = prompterView.wordEls[i];
+            const p = prevWordIndex(i);
+            if (!el || p < 0) return true;
+            const prev = prompterView.wordEls[p];
+            return endsSentence(prev) || wordBlock(prev) !== wordBlock(el);
+        }
+
+        function sentenceStart(i) {
+            prompterView.build();
+            let j = Math.min(Math.max(0, i), prompterView.wordEls.length - 1);
+            if (!prompterView.wordEls[j]) j = prevWordIndex(j) >= 0 ? prevWordIndex(j) : nextWordIndex(j);
+            while (j > 0 && !isSentenceStart(j)) j = prevWordIndex(j);
+            return Math.max(0, j);
+        }
+
+        function prevSentenceStart(i) {
+            const s = sentenceStart(i);
+            // Near the start of a sentence already: go to the one before
+            if (i - s <= 1) {
+                const p = prevWordIndex(s);
+                return p >= 0 ? sentenceStart(p) : 0;
+            }
+            return s;
+        }
+
+        function nextSentenceStart(i) {
+            prompterView.build();
+            for (let j = nextWordIndex(i); j >= 0; j = nextWordIndex(j)) {
+                if (isSentenceStart(j)) return j;
+            }
+            return i;
+        }
+
+        // Where a new take begins: here, or the next sentence if the current
+        // word finishes one (the usual case when calling a new take).
+        function newTakeStart(i) {
+            prompterView.build();
+            const el = prompterView.wordEls[i];
+            if (el && endsSentence(el)) {
+                const n = nextWordIndex(i);
+                if (n >= 0) return n;
+            }
+            return i;
+        }
+
+        // Go back to the start of the current sentence and start a new take.
+        // A second press within 2 seconds goes back one more sentence.
+        function redoSentence() {
+            const now = Date.now();
+            let target;
+            if (now - lastRedo.time < 2000 && lastRedo.target >= 0) {
+                const p = prevWordIndex(lastRedo.target);
+                target = p >= 0 ? sentenceStart(p) : 0;
+            } else {
+                target = sentenceStart(currentWordIndex);
+            }
+            lastRedo = { time: now, target: target };
+            sendWs({ type: 'redo', wordIndex: target });
+        }
+
+        function toggleTakesPanel() {
+            document.getElementById('takes-panel').classList.toggle('open');
+            renderTakes();
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text == null ? '' : String(text);
+            return div.innerHTML;
+        }
+
+        function renderTakes() {
+            const badge = document.getElementById('take-display');
+            const takes = takesState.takes || [];
+            const shown = takesState.current
+                ? takes.find(t => t.number === takesState.current)
+                : takes[takes.length - 1];
+            badge.className = '';
+            if (!shown) {
+                badge.textContent = 'Take –';
+                badge.classList.add('idle');
+            } else {
+                badge.textContent = 'Take ' + shown.number +
+                    (shown.rating === 'good' ? ' ✓' : shown.rating === 'ng' ? ' ✗' : '');
+                if (shown.rating) badge.classList.add(shown.rating);
+                if (!takesState.inSession) badge.classList.add('idle');
+            }
+
+            const panel = document.getElementById('takes-panel');
+            if (!panel.classList.contains('open')) return;
+            const good = takes.filter(t => t.rating === 'good').length;
+            let html = `<div class="takes-head"><span>Takes (${takes.length})</span>` +
+                       `<span>${good} good</span></div>`;
+            if (!takes.length) {
+                html += '<div class="takes-empty">No takes yet. Takes start when prompting starts.</div>';
+            }
+            // Newest first
+            for (const t of [...takes].reverse()) {
+                html += `<div class="take-row ${t.rating} ${t.active ? 'active' : ''}">` +
+                    `<div class="take-num">${t.number}</div>` +
+                    `<div>${escapeHtml(t.startTc)}<div class="take-note">${escapeHtml(t.duration)}${t.active ? ' · rolling' : ''}</div></div>` +
+                    `<div><div class="take-script">${escapeHtml(t.script)}</div>` +
+                    (t.note ? `<div class="take-note">${escapeHtml(t.note)}</div>` : '') + `</div>` +
+                    `<div class="take-rate">` +
+                    `<button class="${t.rating === 'good' ? 'on-good' : ''}" data-take="${t.number}" data-rating="good" title="Good">✓</button> ` +
+                    `<button class="${t.rating === 'ng' ? 'on-ng' : ''}" data-take="${t.number}" data-rating="ng" title="No good">✗</button>` +
+                    `</div></div>`;
+            }
+            panel.innerHTML = html;
+        }
+
+        document.getElementById('takes-panel').addEventListener('click', (e) => {
+            const btn = e.target.closest('button[data-take]');
+            if (!btn) return;
+            sendWs({ type: 'mark_take', rating: btn.dataset.rating, number: Number(btn.dataset.take) });
+        });
+
+        function showFlash(text, cls = '') {
+            const flash = document.getElementById('take-flash');
+            flash.textContent = text.toUpperCase();
+            flash.className = 'show' + (cls ? ' ' + cls : '');
+            clearTimeout(takeFlashTimer);
+            takeFlashTimer = setTimeout(() => { flash.className = cls; }, 1400);
+        }
+
+        function flashTake(event) {
+            const flash = document.getElementById('take-flash');
+            let text = 'Take ' + event.number;
+            let cls = '';
+            if (event.kind === 'redo') {
+                text = 'Redo · Take ' + event.number;
+            } else if (event.kind === 'mark') {
+                text += event.rating === 'good' ? ' · Good' : event.rating === 'ng' ? ' · No good' : ' · Unmarked';
+                cls = event.rating || '';
+            }
+            flash.textContent = text.toUpperCase();
+            flash.className = 'show' + (cls ? ' ' + cls : '');
+            clearTimeout(takeFlashTimer);
+            takeFlashTimer = setTimeout(() => { flash.className = cls; }, 1400);
+        }
+
+        function handleTakesMessage(data) {
+            takesState = {
+                inSession: !!data.inSession,
+                current: data.current,
+                takes: data.takes || [],
+                file: data.file
+            };
+            renderTakes();
+            if (data.event) flashTake(data.event);
+        }
+
+        // --------------------------------------------------------- controller
+        //
+        // Game controllers via the browser Gamepad API (Xbox, PlayStation and
+        // most Bluetooth pads report the "standard" button layout). Buttons
+        // map to the same actions as the keyboard. The triggers scroll the
+        // script by hand, as an override for when voice tracking loses its
+        // place: right trigger forward, left trigger back, faster the harder
+        // you press. Browsers only report a controller after a button is
+        // pressed while the page has focus.
+
+        const GAMEPAD_BUTTONS = {
+            0: { name: 'A', run: () => sendWs({ type: 'mark_take', rating: 'good' }) },
+            1: { name: 'B', run: () => sendWs({ type: 'mark_take', rating: 'ng' }) },
+            2: { name: 'X', run: () => redoSentence() },
+            3: { name: 'Y', run: () => newTake() },
+            4: { name: 'LB', run: () => jumpToWordIndex(prevSentenceStart(currentWordIndex)) },
+            5: { name: 'RB', run: () => jumpToWordIndex(nextSentenceStart(currentWordIndex)) },
+            8: { name: 'View', run: () => toggleTakesPanel() },
+            9: { name: 'Menu', run: () => togglePause() },
+            12: { name: 'Up', run: () => jumpToWordIndex(prevSentenceStart(currentWordIndex)) },
+            13: { name: 'Down', run: () => jumpToWordIndex(nextSentenceStart(currentWordIndex)) },
+        };
+        const TRIGGER_DEADZONE = 0.08;
+        const TRIGGER_MAX_WORDS_PER_SEC = 8;
+        const TRIGGER_SEND_MS = 100;
+
+        const gamepadState = {
+            pressed: {},          // "padIndex:button" -> bool, for edge detection
+            polling: false,
+            manualIndex: null,    // word position while a trigger is held
+            manualCarry: 0,       // fractional words accumulated
+            lastSent: 0,
+            lastTs: 0,
+        };
+
+        function prompterActive() {
+            return document.getElementById('prompter-container').classList.contains('active');
+        }
+
+        function pollGamepads(ts) {
+            const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
+            if (!pads.length) {
+                gamepadState.polling = false;
+                return;
+            }
+            const dt = gamepadState.lastTs ? Math.min(0.1, (ts - gamepadState.lastTs) / 1000) : 0;
+            gamepadState.lastTs = ts;
+            let triggerValue = 0;
+
+            for (const pad of pads) {
+                pad.buttons.forEach((button, i) => {
+                    const key = pad.index + ':' + i;
+                    const down = button.pressed;
+                    if (down && !gamepadState.pressed[key] && prompterActive() && GAMEPAD_BUTTONS[i]) {
+                        GAMEPAD_BUTTONS[i].run();
+                    }
+                    gamepadState.pressed[key] = down;
+                });
+                const rt = pad.buttons[7] ? pad.buttons[7].value : 0;
+                const lt = pad.buttons[6] ? pad.buttons[6].value : 0;
+                const v = rt - lt;
+                if (Math.abs(v) > Math.abs(triggerValue)) triggerValue = v;
+            }
+
+            handleTriggerScroll(triggerValue, dt, ts);
+            requestAnimationFrame(pollGamepads);
+        }
+
+        function handleTriggerScroll(value, dt, ts) {
+            if (!prompterActive() || Math.abs(value) < TRIGGER_DEADZONE) {
+                gamepadState.manualIndex = null;
+                gamepadState.manualCarry = 0;
+                return;
+            }
+            if (gamepadState.manualIndex === null) {
+                gamepadState.manualIndex = currentWordIndex;
+            }
+            // Gentle at light pressure, full speed when fully pressed
+            const magnitude = (Math.abs(value) - TRIGGER_DEADZONE) / (1 - TRIGGER_DEADZONE);
+            gamepadState.manualCarry += Math.sign(value) * Math.pow(magnitude, 1.5)
+                * TRIGGER_MAX_WORDS_PER_SEC * dt;
+            const steps = Math.trunc(gamepadState.manualCarry);
+            if (steps !== 0) {
+                gamepadState.manualCarry -= steps;
+                const last = Math.max(0, prompterView.wordEls.length - 1);
+                gamepadState.manualIndex = Math.min(last, Math.max(0, gamepadState.manualIndex + steps));
+            }
+            if (ts - gamepadState.lastSent >= TRIGGER_SEND_MS
+                    && gamepadState.manualIndex !== currentWordIndex) {
+                gamepadState.lastSent = ts;
+                jumpToWordIndex(gamepadState.manualIndex);
+            }
+        }
+
+        function startGamepadPolling() {
+            if (!gamepadState.polling) {
+                gamepadState.polling = true;
+                gamepadState.lastTs = 0;
+                requestAnimationFrame(pollGamepads);
+            }
+        }
+
+        window.addEventListener('gamepadconnected', (e) => {
+            showFlash('Controller connected');
+            console.log('Gamepad connected:', e.gamepad.id, e.gamepad.mapping);
+            startGamepadPolling();
+        });
+        window.addEventListener('gamepaddisconnected', () => {
+            showFlash('Controller disconnected', 'ng');
+        });
+        // A controller connected before the page loaded is picked up on its first button press
+        if (navigator.getGamepads && Array.from(navigator.getGamepads()).some(Boolean)) {
+            startGamepadPolling();
+        }
 
         // Populate sample scripts dropdown
         function populateSamples(samples) {
@@ -1577,17 +2376,53 @@ Ready when you are."></textarea>
             } else {
                 select.value = '';
             }
+            populateAudioChannels();
+        }
+
+        // Channel choices for the selected device: mix, or one input
+        function populateAudioChannels() {
+            const select = document.getElementById('audio-channel-select');
+            const device = audioDevices.find(d => String(d.index) === String(currentAudioDevice));
+            const count = device ? Number(device.channels) || 1 : 2;
+            select.innerHTML = '<option value="">All channels (mix)</option>';
+            for (let c = 1; c <= count; c++) {
+                const option = document.createElement('option');
+                option.value = c;
+                option.textContent = 'Input ' + c;
+                select.appendChild(option);
+            }
+            select.value = currentAudioChannel ? String(currentAudioChannel) : '';
+            if (select.value === '' && currentAudioChannel) {
+                // Saved channel no longer available on this device
+                const option = document.createElement('option');
+                option.value = currentAudioChannel;
+                option.textContent = 'Input ' + currentAudioChannel + ' (not available)';
+                select.appendChild(option);
+                select.value = String(currentAudioChannel);
+            }
+        }
+
+        function sendAudioSelection() {
+            const deviceValue = document.getElementById('audio-device-select').value;
+            const channelValue = document.getElementById('audio-channel-select').value;
+            sendWs({
+                type: 'set_audio_device',
+                deviceIndex: deviceValue === '' ? null : parseInt(deviceValue),
+                channel: channelValue === '' ? null : parseInt(channelValue)
+            });
         }
 
         // Audio device selection handler
         document.getElementById('audio-device-select').addEventListener('change', (e) => {
-            const deviceIndex = e.target.value === '' ? null : parseInt(e.target.value);
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({
-                    type: 'set_audio_device',
-                    deviceIndex: deviceIndex
-                }));
-            }
+            currentAudioDevice = e.target.value === '' ? null : parseInt(e.target.value);
+            // A different device may not have the same inputs: default to mix
+            currentAudioChannel = null;
+            populateAudioChannels();
+            sendAudioSelection();
+        });
+        document.getElementById('audio-channel-select').addEventListener('change', (e) => {
+            currentAudioChannel = e.target.value === '' ? null : parseInt(e.target.value);
+            sendAudioSelection();
         });
 
         // Fetch transcription models from backend
@@ -1765,6 +2600,10 @@ Ready when you are."></textarea>
                 waitingForModelLoad = true;
                 modelNameEl.textContent = `${data.provider} / ${data.modelId}`;
                 overlay.classList.add('visible');
+            } else if (data.status === 'error') {
+                waitingForModelLoad = false;
+                overlay.classList.remove('visible');
+                if (prompterActive()) showFlash('Model failed to load', 'ng');
             } else if (data.status === 'ready') {
                 // Hide loading spinner and activate prompter
                 waitingForModelLoad = false;
@@ -1782,6 +2621,8 @@ Ready when you are."></textarea>
             // Skip elements with their own handlers
             if (el.id === 'setting-saveTranscript' ||
                 el.id === 'audio-device-select' ||
+                el.id === 'audio-channel-select' ||
+                el.id === 'setting-restrictVocabulary' ||
                 el.id === 'transcription-provider-select' ||
                 el.id === 'transcription-model-select') return;
 
@@ -1802,6 +2643,25 @@ Ready when you are."></textarea>
                 ws.send(JSON.stringify({ type: 'update_tracking_settings', skipHeaders: e.target.checked }));
             }
         });
+
+        document.getElementById('setting-restrictVocabulary').addEventListener('change', (e) => {
+            sendWs({ type: 'update_tracking_settings', restrictVocabulary: e.target.checked });
+        });
+
+        // Settings over the prompter: move the panel to the top level while
+        // open (its usual parent is hidden in prompter mode), and back after.
+        function toggleSettingsOverlay() {
+            const panel = document.getElementById('settings-panel');
+            if (panel.classList.contains('overlay')) {
+                panel.classList.remove('overlay');
+                const home = document.getElementById('editor-container');
+                home.appendChild(panel);
+            } else {
+                panel.classList.add('overlay');
+                document.body.appendChild(panel);
+                fetchAudioDevices();
+            }
+        }
 
         // Transcript checkbox handler - just stores the preference locally
         // Recording will start when the prompter is started

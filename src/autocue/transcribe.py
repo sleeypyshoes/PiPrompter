@@ -67,6 +67,12 @@ class Transcriber:
         """Process an audio chunk and return transcription result."""
         return self._provider.process_audio(audio_data)
 
+    def set_vocabulary(self, words: list[str] | None) -> None:
+        """Limit recognition to the script's words, if the provider supports it."""
+        setter = getattr(self._provider, "set_vocabulary", None)
+        if setter is not None:
+            setter(words)
+
     def reset(self) -> None:
         """Reset the recognizer state."""
         self._provider.reset()

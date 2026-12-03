@@ -199,7 +199,73 @@ Settings are saved to `.autocue.yaml` in your current directory.
 |----------|--------------------------|
 | `Escape` | Exit prompter mode       |
 | `Space`  | Pause/resume tracking    |
-| `R`      | Reset to start of script |
+| `R`      | Reset to start of script (starts a new take) |
+| `T` / `PageDown` | New take from here (or from the next sentence if one just ended) |
+| `B` / `PageUp` / `Backspace` | Redo: back to the start of the sentence as a new take. Press again within 2 s to go back one more sentence |
+| `G` / `N` | Mark the current take good / no good (press again to clear) |
+| `↑` / `↓` | Previous / next sentence (no new take) |
+| `L`      | Show the takes list (click ✓ / ✗ to rate any take) |
+
+Presentation clickers usually send `PageUp`/`PageDown`, so a clicker in the
+presenter's hand gives "redo that line" and "next take" with no other setup.
+
+### Game controller
+
+Xbox, PlayStation and most Bluetooth controllers work in Chrome or Edge. Press
+any button once with the prompter page focused so the browser picks it up.
+
+| Button | Action |
+|--------|--------|
+| A / B | Mark take good / no good |
+| X | Redo sentence (new take) |
+| Y | New take |
+| LB / RB, D-pad ↑ / ↓ | Previous / next sentence |
+| RT / LT | Scroll forward / back by hand, faster the harder you press (overrides voice tracking while held) |
+| Menu | Pause / resume |
+| View | Takes list |
+
+### Changing settings while prompting
+
+Press `S` (or the ⚙ button) in the prompter to open settings over it.
+Changes apply immediately, with no restart:
+
+- **Audio input and channel** switch on the spot (pick a single input of a
+  multi-channel interface, or mix all)
+- **Transcription model** loads in the background; the current one keeps
+  working until the new one is ready, and stays if loading fails
+- **Script words only** (on by default) limits the recogniser to the words in
+  the script, which makes tracking faster and more accurate. Turn it off if
+  lots of ad-libbing confuses it.
+
+The status pill shows the speech-to-screen delay (e.g. `On Air · 240 ms`).
+
+### Live script editing
+
+Open `http://<address>:8000/edit` on a phone, tablet or laptop. Edits save
+automatically after a short pause and appear on the prompter straight away.
+The presenter keeps their place: the word they are on stays on the eye-line
+even when text is added or removed before it. The editor shows the sentence
+being read, and **Find** selects it in the text. Edits during a take are
+noted in the take log.
+
+### Take logging
+
+Each time you start prompting, a new take log is written to `./takes/` as
+`takes_<date>_<time>.csv` (rewritten after every change, so nothing is lost if
+the app closes). Each row is one take:
+
+| Column | Meaning |
+|--------|---------|
+| Take | Take number |
+| Rating | GOOD, NG or blank |
+| Start TC / End TC | Time-of-day timecode (default 25 fps). Match against a camera or recorder running time-of-day TC |
+| Duration | Length of the take |
+| Script covered | From where the take started to the furthest point reached |
+| Note | e.g. `redo from: …`, `stopped for redo`, `from the top` |
+| Heard | What the speech recogniser heard during the take |
+
+Options: `--takes-dir PATH` and `--tc-fps 25|30|…` (also `takes_dir` and
+`tc_fps` in the config file).
 
 ### Command Line Options
 
@@ -221,6 +287,7 @@ Server Options:
 
 Audio Options:
   --device, -d INDEX    Audio input device index
+  --channel, -c N       Listen to one input channel, 1-based (default: mix all)
   --list-devices        List available audio input devices
   --chunk-ms MS         Audio chunk size in milliseconds (default: 100)
 
@@ -241,7 +308,16 @@ autocue --list-devices
 
 # Use a specific device (e.g., device 2)
 autocue --device 2
+
+# Listen only to input 2 of a multi-channel interface (e.g. a lav on input 2)
+autocue --device 2 --channel 2
 ```
+
+Interfaces that only open in stereo, at 44.1/48 kHz, or in float format are
+handled automatically: the input is converted to 16 kHz mono with an
+anti-aliasing filter. If transcription falls behind (for example on a busy
+Raspberry Pi), the oldest audio is dropped so the prompter never lags further
+and further behind the speaker. A warning is logged when that happens.
 
 ### Access from another device on your network
 
@@ -263,6 +339,9 @@ The settings panel lets you configure:
 | **Past Lines** | Lines of already-spoken text to show (default: 1) |
 | **Future Lines** | Lines of upcoming text to show (default: 8) |
 | **Colors** | Highlight, text, dim, and background colors |
+| **Mirror Horizontal / Vertical** | Flip the prompter for beam-splitter glass |
+| **Eye-line** | Where the current line sits, as % of screen height from the top (default: 35) |
+| **Show Eye-line** | Show or hide the reading-line marker |
 
 ## How It Works
 
