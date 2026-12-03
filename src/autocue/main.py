@@ -34,7 +34,7 @@ from .config import (
     save_config,
 )
 from .providers import get_all_available_models
-from .drive_sync import DriveSync
+from .drive_sync import AppsScriptClient, DriveSync
 from .server import WebServer
 from .threaded_tracker import ThreadedTracker
 from .transcribe import Transcriber, download_model
@@ -653,20 +653,22 @@ class AutocueApp:
         """Mirror the configured Google Drive folder into scripts_folder."""
         assert self.server is not None
         cfg = self.drive_sync_config
-        if not cfg or not cfg.get("remote"):
+        if not cfg or not cfg.get("url"):
             return
         if not self.scripts_folder:
             print("Drive sync off: set scripts_folder in .autocue.yaml")
             return
+        if not cfg.get("key"):
+            print("Drive sync off: set drive_sync.key (the KEY in the Apps Script)")
+            return
         self.drive_sync = DriveSync(
-            remote=str(cfg["remote"]),
+            client=AppsScriptClient(str(cfg["url"]), str(cfg["key"])),
             dest=Path(self.scripts_folder),
             on_change=self.server.on_scripts_changed,
             interval=float(cfg.get("interval", 5.0)),
-            rclone=str(cfg.get("rclone", "rclone")),
         )
         self.drive_sync.start()
-        print(f"Drive sync: {cfg['remote']} -> {self.scripts_folder}")
+        print(f"Drive sync: Google Drive -> {self.scripts_folder}")
 
     async def stop(self) -> None:
         """Stop the autocue application."""

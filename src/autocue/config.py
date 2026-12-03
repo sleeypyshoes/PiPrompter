@@ -54,13 +54,14 @@ class TranscriptionConfig(TypedDict):
 
 
 class DriveSyncConfig(TypedDict):
-    """Mirror a Google Drive folder into scripts_folder with rclone."""
-    # rclone remote and folder, e.g. "gdrive:Autocue Scripts". None = off.
-    remote: str | None
+    """Mirror a Google Drive folder into scripts_folder (via Apps Script)."""
+    # Web app URL of the deployed Apps Script (tools/drive-apps-script.gs).
+    # None = off.
+    url: str | None
+    # Shared key, the same as KEY in the Apps Script
+    key: str | None
     # Seconds between syncs
     interval: float
-    # rclone binary (name on PATH or full path)
-    rclone: str
 
 
 class Config(TypedDict):
@@ -114,11 +115,11 @@ DEFAULT_CONFIG: Config = {
     # Scripts folder (optional - set to a folder path to show extra scripts in UI)
     "scripts_folder": None,
 
-    # Google Drive sync (needs rclone and scripts_folder)
+    # Google Drive sync (needs the Apps Script deployed and scripts_folder)
     "drive_sync": {
-        "remote": None,
+        "url": None,
+        "key": None,
         "interval": 5.0,
-        "rclone": "rclone",
     },
 
     # UI display settings
