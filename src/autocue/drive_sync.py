@@ -1,26 +1,28 @@
 """
 Keep the scripts folder in step with a Google Drive folder.
 
-A small Google Apps Script web app, deployed from the user's own Google
-account, lists the Google Docs (and plain text or Markdown files) in their
-"Autocue Scripts" folder and serves each one as Markdown. Every few
-seconds this module asks it what is there, downloads only what changed,
-and mirrors renames and deletions. After each pass the folder is compared
-with how it looked before, and the callback is told which scripts changed
-and whether the list of scripts changed, so the server can update the
-prompter live.
+The folder is shared "Anyone with the link: Viewer", so no Google sign-in,
+tokens or app permissions are needed (Google blocks self-written apps from
+Drive on some accounts). The folder's public listing gives the Docs in it,
+and each Doc is downloaded with Google's own "export as Markdown" link.
 
-Using Apps Script means no Google Cloud project, client IDs or tokens on
-the Pi: the web app's URL and a shared key are all it needs. The script
-itself, with set-up steps, is tools/drive-apps-script.gs.
+The listing has no reliable modified times, so changes are found by
+comparing the text. To stay light on Google, the script on screen is
+checked every few seconds and the whole folder about once a minute; when
+nobody is prompting or using the controls, everything slows to once a
+minute. After each pass the folder is compared with how it looked before,
+and the callback is told which scripts changed and whether the list of
+scripts changed, so the server can update the prompter live.
 """
 
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Protocol
@@ -162,45 +164,99 @@ class DriveClient(Protocol):
     async def get_file(self, file_id: str) -> dict[str, Any]: ...
 
 
-class AppsScriptClient:
-    """Talks to the Apps Script web app (tools/drive-apps-script.gs)."""
+def folder_id(link_or_id: str) -> str:
+    """The folder ID from a Drive share link (or an ID given as is)."""
+    s = link_or_id.strip()
+    m = re.search(r"/folders/([A-Za-z0-9_-]{10,})", s) or re.search(r"[?&]id=([A-Za-z0-9_-]{10,})", s)
+    if m:
+        return m.group(1)
+    if re.fullmatch(r"[A-Za-z0-9_-]{10,}", s):
+        return s
+    raise ValueError(f"not a Google Drive folder link: {link_or_id!r}")
 
-    def __init__(self, url: str, key: str, timeout: float = 30.0) -> None:
-        self.url = url
-        self.key = key
+
+# One entry in Google's public folder view: a link and a title
+_ENTRY = re.compile(
+    r'<div class="flip-entry"[^>]*id="entry-([A-Za-z0-9_-]+)".*?<a href="([^"]+)".*?'
+    r'<div class="flip-entry-title">(.*?)</div>',
+    re.S,
+)
+TEXT_EXTENSIONS = (".md", ".markdown", ".txt")
+
+
+def parse_folder_view(page: str) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """
+    Read Google's public folder view (drive.google.com/embeddedfolderview).
+    Returns (scripts, subfolders); scripts are Google Docs and text files.
+    """
+    if "flip-list" not in page and "flip-entry" not in page:
+        raise DriveError("cannot read the folder: check it is shared "
+                         "'Anyone with the link: Viewer'")
+    scripts: list[dict[str, str]] = []
+    folders: list[dict[str, str]] = []
+    for file_id, href, title in _ENTRY.findall(page):
+        name = html.unescape(re.sub(r"<[^>]+>", "", title)).strip()
+        href = html.unescape(href)
+        if "/folders/" in href:
+            folders.append({"id": file_id, "name": name})
+        elif "docs.google.com/document/" in href:
+            scripts.append({"id": file_id, "name": name, "kind": "doc"})
+        elif name.lower().endswith(TEXT_EXTENSIONS):
+            scripts.append({"id": file_id, "name": name, "kind": "file"})
+    return scripts, folders
+
+
+class PublicFolderClient:
+    """Reads a Drive folder shared 'Anyone with the link' without signing in."""
+
+    def __init__(self, link_or_id: str, timeout: float = 30.0, max_depth: int = 3) -> None:
+        self.folder = folder_id(link_or_id)
         self.timeout = aiohttp.ClientTimeout(total=timeout)
+        self.max_depth = max_depth
+        self.kinds: dict[str, str] = {}  # file id -> "doc" or "file"
         self._session: aiohttp.ClientSession | None = None
 
-    async def _call(self, **params: str) -> dict[str, Any]:
+    async def _fetch(self, url: str) -> str:
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(timeout=self.timeout)
+            self._session = aiohttp.ClientSession(
+                timeout=self.timeout, headers={"User-Agent": "autocue-prompter"})
         try:
-            # Apps Script answers with a redirect to the result; aiohttp follows it
-            async with self._session.get(self.url, params={"key": self.key, **params}) as r:
-                body = await r.text()
-                if r.status != 200:
-                    raise DriveError(f"HTTP {r.status} from Apps Script")
+            async with self._session.get(url) as r:
+                body = await r.text(encoding="utf-8", errors="replace")
+                status = r.status
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-            raise DriveError(f"cannot reach Apps Script: {e or type(e).__name__}") from e
-        try:
-            data = json.loads(body)
-        except ValueError as e:
-            # A Google sign-in or error page instead of JSON: usually the
-            # deployment's access is not set to "Anyone"
-            raise DriveError("Apps Script did not return JSON (check it is deployed "
-                             "with access 'Anyone')") from e
-        if not isinstance(data, dict):
-            raise DriveError("unexpected reply from Apps Script")
-        if data.get("error"):
-            raise DriveError(str(data["error"]))
-        return data
+            raise DriveError(f"cannot reach Google Drive: {e or type(e).__name__}") from e
+        if status != 200:
+            raise DriveError(f"HTTP {status} from Google Drive "
+                             "(is the folder shared 'Anyone with the link'?)")
+        return body
 
     async def list_files(self) -> list[dict[str, Any]]:
-        files = (await self._call(action="list")).get("files", [])
-        return [f for f in files if isinstance(f, dict) and f.get("id")]
+        out: list[dict[str, Any]] = []
+        await self._walk(self.folder, "", 0, out)
+        return out
+
+    async def _walk(self, fid: str, prefix: str, depth: int, out: list[dict[str, Any]]) -> None:
+        page = await self._fetch(f"https://drive.google.com/embeddedfolderview?id={fid}")
+        scripts, folders = parse_folder_view(page)
+        for s in scripts:
+            self.kinds[s["id"]] = s["kind"]
+            # No reliable modified time in the public view: the text is compared
+            out.append({"id": s["id"], "name": prefix + s["name"], "modified": None})
+        if depth < self.max_depth:
+            for f in folders:
+                await self._walk(f["id"], prefix + f["name"] + "/", depth + 1, out)
 
     async def get_file(self, file_id: str) -> dict[str, Any]:
-        return await self._call(action="get", id=file_id)
+        if self.kinds.get(file_id, "doc") == "doc":
+            url = f"https://docs.google.com/document/d/{file_id}/export?format=md"
+        else:
+            url = f"https://drive.google.com/uc?export=download&id={file_id}"
+        text = await self._fetch(url)
+        if text.lstrip().lower().startswith(("<!doctype html", "<html")):
+            raise DriveError("Google sent a web page instead of the script "
+                             "(is the Doc shared with the folder?)")
+        return {"id": file_id, "text": text}
 
     async def close(self) -> None:
         if self._session is not None:
@@ -211,37 +267,46 @@ class AppsScriptClient:
 # ------------------------------------------------------------------ mirror
 
 
-async def mirror(client: DriveClient, dest: Path) -> None:
+async def mirror(client: DriveClient, dest: Path, only: set[str] | None = None) -> None:
     """
     Make dest match the Drive folder: download new and changed scripts,
     follow renames, remove deleted ones. Only files this module created
     (listed in the manifest) are ever removed.
+
+    With `only` (a set of local paths), just re-download those scripts
+    without listing the folder: the quick check for the script on screen.
     """
     dest.mkdir(parents=True, exist_ok=True)
     manifest = load_manifest(dest)
-    files = await client.list_files()
 
-    # Where each Drive file should live locally
-    used: set[str] = set()
-    wanted: dict[str, tuple[str, Any]] = {}
-    for f in sorted(files, key=lambda f: (str(f.get("name", "")).lower(), str(f["id"]))):
-        wanted[str(f["id"])] = (unique_path(safe_path(str(f.get("name", ""))), used),
-                                f.get("modified"))
-
-    # Deleted in Drive
-    gone = [fid for fid in manifest if fid not in wanted]
-    if len(gone) > MAX_DELETE and len(gone) > len(manifest) / 2:
-        logger.warning("Drive sync: %d scripts missing from Drive; not deleting them "
-                       "in case this is a Drive problem", len(gone))
+    if only is not None:
+        wanted = {fid: (e["path"], e.get("modified")) for fid, e in manifest.items()
+                  if e.get("path") in only}
+        force = True
     else:
-        for fid in gone:
-            _remove(dest, manifest.pop(fid)["path"])
+        files = await client.list_files()
+        used: set[str] = set()
+        wanted = {}
+        for f in sorted(files, key=lambda f: (str(f.get("name", "")).lower(), str(f["id"]))):
+            wanted[str(f["id"])] = (unique_path(safe_path(str(f.get("name", ""))), used),
+                                    f.get("modified"))
+        force = False
+
+        # Deleted in Drive
+        gone = [fid for fid in manifest if fid not in wanted]
+        if len(gone) > MAX_DELETE and len(gone) > len(manifest) / 2:
+            logger.warning("Drive sync: %d scripts missing from Drive; not deleting them "
+                           "in case this is a Drive problem", len(gone))
+        else:
+            for fid in gone:
+                _remove(dest, manifest.pop(fid)["path"])
 
     try:
         for fid, (rel, modified) in wanted.items():
             old = manifest.get(fid)
-            if (old and old.get("path") == rel and old.get("modified") == modified
-                    and (dest / rel).exists()):
+            # Skip only when Drive gives a modified time and it is unchanged
+            if (not force and old and modified is not None and old.get("path") == rel
+                    and old.get("modified") == modified and (dest / rel).exists()):
                 continue
             data = await client.get_file(fid)
             text = str(data.get("text", "")).replace("\r\n", "\n")
@@ -255,7 +320,13 @@ async def mirror(client: DriveClient, dest: Path) -> None:
 
 
 class DriveSync:
-    """Background loop that mirrors a Drive folder into a local folder."""
+    """
+    Background loop that mirrors a Drive folder into a local folder.
+
+    Every `interval` seconds the scripts named by `watch()` (the one on
+    screen) are re-checked; every `full_interval` seconds the whole folder
+    is. While `busy()` is False everything waits `idle_interval` instead.
+    """
 
     def __init__(
         self,
@@ -263,20 +334,31 @@ class DriveSync:
         dest: Path,
         on_change: OnChange,
         interval: float = 5.0,
+        full_interval: float = 60.0,
+        idle_interval: float = 60.0,
+        watch: Callable[[], set[str]] | None = None,
+        busy: Callable[[], bool] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.client = client
         self.dest = dest
         self.on_change = on_change
         self.interval = max(2.0, interval)
+        self.full_interval = max(self.interval, full_interval)
+        self.idle_interval = max(self.interval, idle_interval)
+        self.watch = watch or (lambda: set())
+        self.busy = busy or (lambda: True)
+        self.clock = clock
+        self.last_full: float | None = None
         self.last_error: str | None = None
         self._task: asyncio.Task[None] | None = None
 
-    async def sync_once(self) -> bool:
+    async def sync_once(self, only: set[str] | None = None) -> bool:
         """Run one pass and report changes. Returns True on success."""
         before = snapshot(self.dest)
         error: str | None = None
         try:
-            await mirror(self.client, self.dest)
+            await mirror(self.client, self.dest, only)
         except DriveError as e:
             error = str(e)
         after = snapshot(self.dest)
@@ -295,20 +377,35 @@ class DriveSync:
         self.last_error = None
         return True
 
+    async def tick(self) -> bool:
+        """One step of the loop: a full pass when due, else the quick check."""
+        now = self.clock()
+        if self.last_full is None or now - self.last_full >= self.full_interval:
+            self.last_full = now
+            return await self.sync_once()
+        watched = self.watch()
+        if watched:
+            return await self.sync_once(only=watched)
+        return True
+
     async def run(self) -> None:
         """Sync forever. Backs off to a minute while syncs keep failing."""
-        logger.info("Drive sync: Apps Script -> %s every %.0fs", self.dest, self.interval)
+        logger.info("Drive sync -> %s (on screen every %.0fs, folder every %.0fs)",
+                    self.dest, self.interval, self.full_interval)
         failures = 0
         while True:
             try:
-                ok = await self.sync_once()
+                ok = await self.tick()
             except asyncio.CancelledError:
                 raise
             except Exception:
                 logger.exception("Drive sync error")
                 ok = False
             failures = 0 if ok else failures + 1
-            delay = self.interval if failures == 0 else min(60.0, self.interval * 2 ** failures)
+            if failures:
+                delay = min(60.0, self.interval * 2 ** failures)
+            else:
+                delay = self.interval if self.busy() else self.idle_interval
             await asyncio.sleep(delay)
 
     def start(self) -> None:

@@ -54,14 +54,13 @@ class TranscriptionConfig(TypedDict):
 
 
 class DriveSyncConfig(TypedDict):
-    """Mirror a Google Drive folder into scripts_folder (via Apps Script)."""
-    # Web app URL of the deployed Apps Script (tools/drive-apps-script.gs).
-    # None = off.
-    url: str | None
-    # Shared key, the same as KEY in the Apps Script
-    key: str | None
-    # Seconds between syncs
+    """Mirror a Google Drive folder, shared by link, into scripts_folder."""
+    # Share link of the folder ("Anyone with the link: Viewer"). None = off.
+    folder: str | None
+    # Seconds between checks of the script on screen
     interval: float
+    # Seconds between checks of the whole folder (and of everything when idle)
+    full_interval: float
 
 
 class Config(TypedDict):
@@ -115,11 +114,11 @@ DEFAULT_CONFIG: Config = {
     # Scripts folder (optional - set to a folder path to show extra scripts in UI)
     "scripts_folder": None,
 
-    # Google Drive sync (needs the Apps Script deployed and scripts_folder)
+    # Google Drive sync (needs scripts_folder and a folder shared by link)
     "drive_sync": {
-        "url": None,
-        "key": None,
+        "folder": None,
         "interval": 5.0,
+        "full_interval": 60.0,
     },
 
     # UI display settings

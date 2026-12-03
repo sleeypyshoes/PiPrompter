@@ -227,6 +227,8 @@ class WebServer:
         self.is_prompting: bool = False
         # Display frozen (shared by every screen and the phone remote)
         self.is_paused: bool = False
+        # When someone last used a control or editor (time.monotonic())
+        self.last_activity: float = time.monotonic()
 
         # Merge initial settings with defaults
         self.settings = DEFAULT_CONFIG["display"].copy()
@@ -373,6 +375,8 @@ class WebServer:
         msg_type: object | None = data.get("type")
         if not msg_type:
             return
+        if msg_type != "frontend_highlight":  # the display's own chatter
+            self.last_activity = time.monotonic()
 
         # Message type to handler dispatch
         handlers: dict[str, object] = {
@@ -544,6 +548,16 @@ class WebServer:
             "type": "scripts_refreshed",
             "samples": scripts
         })
+
+    def drive_watch(self) -> set[str]:
+        """Scripts the Drive sync should check often: the one on screen."""
+        if self.loaded_script_source == "extras" and self.loaded_script_filename:
+            return {self.loaded_script_filename}
+        return set()
+
+    def drive_busy(self) -> bool:
+        """True while prompting or within 15 minutes of someone using a control."""
+        return self.is_prompting or time.monotonic() - self.last_activity < 15 * 60
 
     async def on_scripts_changed(self, changed: set[str], listing_changed: bool) -> None:
         """

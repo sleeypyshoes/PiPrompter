@@ -8,15 +8,16 @@ import os
 from pathlib import Path
 
 import pytest
-from aiohttp import web
 
 from autocue.drive_sync import (
     MANIFEST_NAME,
-    AppsScriptClient,
     DriveError,
     DriveSync,
+    PublicFolderClient,
     diff,
+    folder_id,
     mirror,
+    parse_folder_view,
     safe_path,
     snapshot,
     unique_path,
@@ -268,85 +269,161 @@ async def _noop():
     return None
 
 
-# ------------------------------------------------------- Apps Script client
+# ------------------------------------------------------ public folder client
 
-@pytest.fixture
-async def apps_script():
-    """
-    A local stand-in for the Apps Script web app. Like the real one it
-    answers with a redirect to the result.
-    """
-    state = {"reply": {"files": []}, "status": 200, "body": None, "seen": []}
-
-    async def exec_(request):
-        state["seen"].append(dict(request.query))
-        raise web.HTTPFound("/result")
-
-    async def result(_request):
-        if state["body"] is not None:
-            return web.Response(text=state["body"], status=state["status"])
-        return web.json_response(state["reply"], status=state["status"])
-
-    app = web.Application()
-    app.router.add_get("/exec", exec_)
-    app.router.add_get("/result", result)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", 0)
-    await site.start()
-    port = site._server.sockets[0].getsockname()[1]
-    client = AppsScriptClient(f"http://127.0.0.1:{port}/exec", "secret", timeout=5)
-    yield client, state
-    await client.close()
-    await runner.cleanup()
+FOLDER_VIEW = """<html><body><div class="flip-list">
+<div class="flip-entry" id="entry-1AbCdEfGhIjKlMn" tabindex="0" role="link">
+ <a href="https://docs.google.com/document/d/1AbCdEfGhIjKlMn/edit?usp=drive_web" target="_blank">
+ <div class="flip-entry-info"><div class="flip-entry-title">Evening News &amp; Weather</div></div></a></div>
+<div class="flip-entry" id="entry-2SubFolder00000" tabindex="0" role="link">
+ <a href="https://drive.google.com/drive/folders/2SubFolder00000" target="_blank">
+ <div class="flip-entry-info"><div class="flip-entry-title">Series 2</div></div></a></div>
+<div class="flip-entry" id="entry-3TextFile000000" tabindex="0" role="link">
+ <a href="https://drive.google.com/file/d/3TextFile000000/view?usp=drive_web" target="_blank">
+ <div class="flip-entry-info"><div class="flip-entry-title">notes.md</div></div></a></div>
+<div class="flip-entry" id="entry-4Picture00000000" tabindex="0" role="link">
+ <a href="https://drive.google.com/file/d/4Picture00000000/view?usp=drive_web" target="_blank">
+ <div class="flip-entry-info"><div class="flip-entry-title">photo.jpg</div></div></a></div>
+</div></body></html>"""
 
 
-class TestAppsScriptClient:
-    async def test_list_follows_redirect_and_sends_key(self, apps_script):
-        """list_files sends the key and action, and follows the redirect."""
-        client, state = apps_script
-        state["reply"] = {"files": [{"id": "a", "name": "Doc", "modified": 1}, {"bad": 1}]}
-        files = await client.list_files()
-        assert files == [{"id": "a", "name": "Doc", "modified": 1}]
-        assert state["seen"][0] == {"key": "secret", "action": "list"}
+class TestFolderLink:
+    def test_share_link(self):
+        """The ID is taken from a normal share link."""
+        assert folder_id("https://drive.google.com/drive/folders/1AbCdEfGhIjKlMn?usp=sharing") \
+            == "1AbCdEfGhIjKlMn"
 
-    async def test_get_returns_text(self, apps_script):
-        """get_file asks for one id and returns its text."""
-        client, state = apps_script
-        state["reply"] = {"id": "a", "modified": 1, "text": "# Hi"}
-        data = await client.get_file("a")
-        assert data["text"] == "# Hi"
-        assert state["seen"][0]["id"] == "a"
+    def test_account_link_and_bare_id(self):
+        """Links with /u/0/ and a bare ID both work."""
+        assert folder_id("https://drive.google.com/drive/u/0/folders/1AbCdEfGhIjKlMn") \
+            == "1AbCdEfGhIjKlMn"
+        assert folder_id(" 1AbCdEfGhIjKlMn ") == "1AbCdEfGhIjKlMn"
 
-    async def test_error_reply_raises(self, apps_script):
-        """An error from the script (e.g. folder missing) raises DriveError."""
-        client, state = apps_script
-        state["reply"] = {"error": 'No folder called "Autocue Scripts" in your Drive'}
-        with pytest.raises(DriveError, match="No folder"):
-            await client.list_files()
+    def test_not_a_folder(self):
+        """Anything else is refused clearly."""
+        with pytest.raises(ValueError):
+            folder_id("hello world")
 
-    async def test_sign_in_page_explained(self, apps_script):
-        """An HTML page instead of JSON points at the deployment's access setting."""
-        client, state = apps_script
-        state["body"] = "<html>Sign in</html>"
-        with pytest.raises(DriveError, match="Anyone"):
-            await client.list_files()
 
-    async def test_http_error_raises(self, apps_script):
-        """A non-200 reply raises DriveError."""
-        client, state = apps_script
-        state["status"] = 500
-        with pytest.raises(DriveError, match="HTTP 500"):
-            await client.list_files()
+class TestParseFolderView:
+    def test_docs_text_files_and_folders(self):
+        """Docs and text files are scripts, folders are folders, pictures ignored."""
+        scripts, folders = parse_folder_view(FOLDER_VIEW)
+        assert scripts == [
+            {"id": "1AbCdEfGhIjKlMn", "name": "Evening News & Weather", "kind": "doc"},
+            {"id": "3TextFile000000", "name": "notes.md", "kind": "file"},
+        ]
+        assert folders == [{"id": "2SubFolder00000", "name": "Series 2"}]
 
-    async def test_unreachable_raises(self):
-        """No server at the URL raises DriveError rather than crashing."""
-        client = AppsScriptClient("http://127.0.0.1:9/exec", "k", timeout=2)
-        try:
-            with pytest.raises(DriveError, match="cannot reach"):
-                await client.list_files()
-        finally:
-            await client.close()
+    def test_empty_folder(self):
+        """A shared folder with nothing in it is not an error."""
+        assert parse_folder_view('<div class="flip-list"></div>') == ([], [])
+
+    def test_private_folder_explained(self):
+        """A sign-in page (folder not shared) says how to fix it."""
+        with pytest.raises(DriveError, match="Anyone with the link"):
+            parse_folder_view("<html>Sign in to continue</html>")
+
+
+class TestPublicFolderClient:
+    def _client(self, pages):
+        client = PublicFolderClient("1RootFolder0000")
+        fetched = []
+
+        async def fake_fetch(url):
+            fetched.append(url)
+            return pages[url]
+
+        client._fetch = fake_fetch  # type: ignore[method-assign]
+        client.fetched = fetched  # type: ignore[attr-defined]
+        return client
+
+    async def test_lists_subfolders_with_paths(self):
+        """Scripts in subfolders get the folder name in front."""
+        view = "https://drive.google.com/embeddedfolderview?id="
+        sub = ('<div class="flip-list"><div class="flip-entry" id="entry-5EpisodeOne00000">'
+               '<a href="https://docs.google.com/document/d/5EpisodeOne00000/edit">'
+               '<div class="flip-entry-title">Ep 1</div></a></div></div>')
+        client = self._client({view + "1RootFolder0000": FOLDER_VIEW, view + "2SubFolder00000": sub})
+        names = [f["name"] for f in await client.list_files()]
+        assert names == ["Evening News & Weather", "notes.md", "Series 2/Ep 1"]
+
+    async def test_doc_exported_as_markdown(self):
+        """Docs use the Markdown export link; text files the download link."""
+        client = self._client({
+            "https://docs.google.com/document/d/D1xxxxxxxxxx/export?format=md": "# Hi",
+            "https://drive.google.com/uc?export=download&id=F1xxxxxxxxxx": "plain",
+        })
+        client.kinds = {"D1xxxxxxxxxx": "doc", "F1xxxxxxxxxx": "file"}
+        assert (await client.get_file("D1xxxxxxxxxx"))["text"] == "# Hi"
+        assert (await client.get_file("F1xxxxxxxxxx"))["text"] == "plain"
+
+    async def test_web_page_instead_of_script(self):
+        """A sign-in page in place of a Doc raises DriveError."""
+        client = self._client({
+            "https://docs.google.com/document/d/D1xxxxxxxxxx/export?format=md": "<!DOCTYPE html><html>",
+        })
+        with pytest.raises(DriveError, match="web page"):
+            await client.get_file("D1xxxxxxxxxx")
+
+
+class TestMirrorWithoutModifiedTimes:
+    async def test_text_compared_when_no_modified_time(self, tmp_path):
+        """With no modified times every pass re-downloads, but unchanged files stay untouched."""
+        drive = FakeDrive({"a": {"name": "Doc", "modified": None, "text": "Same."}})
+        await mirror(drive, tmp_path)
+        stamp = 1_500_000_000_000_000_000
+        os.utime(tmp_path / "Doc.md", ns=(stamp, stamp))
+        await mirror(drive, tmp_path)
+        assert drive.gets == ["a", "a"]
+        assert (tmp_path / "Doc.md").stat().st_mtime_ns == stamp
+
+    async def test_quick_check_only_fetches_watched(self, tmp_path):
+        """The quick check re-downloads only the script on screen, without listing."""
+        drive = FakeDrive({
+            "a": {"name": "On screen", "modified": None, "text": "One."},
+            "b": {"name": "Other", "modified": None, "text": "Two."},
+        })
+        await mirror(drive, tmp_path)
+        drive.gets.clear()
+        drive.fail_list = True  # listing must not be needed
+        drive.files["a"]["text"] = "One, edited."
+        await mirror(drive, tmp_path, only={"On screen.md"})
+        assert drive.gets == ["a"]
+        assert (tmp_path / "On screen.md").read_text(encoding="utf-8") == "One, edited."
+
+
+class TestSchedule:
+    async def test_full_pass_then_quick_checks(self, tmp_path):
+        """First tick lists the folder; until a minute passes, only the watched script."""
+        now = [0.0]
+        drive = FakeDrive({
+            "a": {"name": "On screen", "modified": None, "text": "One."},
+            "b": {"name": "Other", "modified": None, "text": "Two."},
+        })
+        sync = DriveSync(drive, tmp_path, lambda c, l: _noop(), full_interval=60,
+                         watch=lambda: {"On screen.md"}, clock=lambda: now[0])
+        await sync.tick()
+        assert sorted(drive.gets) == ["a", "b"]
+        drive.gets.clear()
+        now[0] = 5
+        await sync.tick()
+        assert drive.gets == ["a"]
+        drive.gets.clear()
+        now[0] = 61
+        await sync.tick()
+        assert sorted(drive.gets) == ["a", "b"]
+
+    async def test_nothing_watched_no_requests(self, tmp_path):
+        """Between full passes, with no Drive script on screen, nothing is fetched."""
+        now = [0.0]
+        drive = FakeDrive({"a": {"name": "Doc", "modified": None, "text": "x"}})
+        sync = DriveSync(drive, tmp_path, lambda c, l: _noop(), clock=lambda: now[0])
+        await sync.tick()
+        drive.gets.clear()
+        now[0] = 10
+        await sync.tick()
+        assert drive.gets == []
 
 
 # ------------------------------------------------------------ server side
@@ -422,3 +499,28 @@ class TestServerScriptsChanged:
         await server.on_scripts_changed({"show.md"}, False)
         tokens = [t.text for t in server.parsed_script.raw_tokens]
         assert tokens[server.sent[0]["wordIndex"]] == "four"
+
+
+class TestServerDriveHooks:
+    async def test_watch_is_the_script_on_screen(self, server):
+        """Only a script loaded from the scripts folder is watched."""
+        assert server.drive_watch() == set()
+        (server.folder / "show.md").write_text("Hi.", encoding="utf-8")
+        await server._on_load_sample_message(None, {"filename": "show.md", "source": "extras"})
+        assert server.drive_watch() == {"show.md"}
+
+    async def test_busy_while_prompting_or_recently_used(self, server):
+        """Busy while prompting, or within 15 minutes of a control being used."""
+        server.last_activity -= 16 * 60
+        assert server.drive_busy() is False
+        server.is_prompting = True
+        assert server.drive_busy() is True
+        server.is_prompting = False
+        await server._handle_ws_message(None, {"type": "get_takes_unknown"})
+        assert server.drive_busy() is True
+
+    async def test_display_chatter_is_not_activity(self, server):
+        """The prompter display's own highlight reports do not count as use."""
+        server.last_activity -= 16 * 60
+        await server._handle_ws_message(None, {"type": "frontend_highlight", "wordIndex": 1})
+        assert server.drive_busy() is False
