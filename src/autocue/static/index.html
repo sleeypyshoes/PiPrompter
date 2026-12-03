@@ -1465,6 +1465,9 @@ Ready when you are."></textarea>
                     upsertTake(data.line);
                     renderTakes();
                     break;
+                case 'line_updated':
+                    upsertTake(data.line);
+                    break;
                 case 'line_rated': {
                     upsertTake(data.line);
                     renderTakes();

@@ -90,6 +90,8 @@ class Config(TypedDict):
     remote_access: dict[str, Any]
     # Takes: whether to note what was said on each one (see linecheck.py)
     line_check: dict[str, Any]
+    # Online transcript of each take (see online.py)
+    online: dict[str, Any]
     # PiSugar UPS: battery warnings and shutdown (see ups.py)
     ups: dict[str, Any]
     # UI settings
@@ -140,6 +142,14 @@ DEFAULT_CONFIG: Config = {
     # also notes roughly what was said on each take, ad-libs included.
     "line_check": {
         "enabled": False,
+    },
+
+    # Online transcript (optional, see online.py): each take's audio goes to
+    # AssemblyAI for an accurate transcript. The API key is kept in
+    # ~/.autocue-speech-key, never in this file. region: us or eu.
+    "online": {
+        "enabled": False,
+        "region": "us",
     },
 
     # PiSugar UPS under the Pi (see ups.py). On battery: warn the screens at

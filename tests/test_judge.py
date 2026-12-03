@@ -11,7 +11,7 @@ from autocue import director as director_module
 from autocue.director import Director, delete_key, key_saved, load_key, save_key
 from autocue.judge import (NOTE, PASS, PICKUP, Heard, align, decide, measure, same_word,
                            split_sentences)
-from autocue.linecheck import LineCheck
+from autocue.linecheck import LineCheck, key_terms, public
 from autocue.listener import Listener
 from autocue.server import render_script_with_word_indices
 
@@ -353,7 +353,9 @@ class Rig:
 
     @property
     def lines(self) -> list[dict]:
-        return [m["line"] for m in self.sent if m["type"] == "line_verdict"]
+        """The takes the screens were told about, as they stand now."""
+        live = {r["id"]: r for r in self.check.results}
+        return [live.get(m["line"]["id"], m["line"]) for m in self.sent if m["type"] == "line_verdict"]
 
     def cutlist(self) -> list[list[str]]:
         return list(csv.reader(self.check.cutlist.open(encoding="utf-8-sig")))
@@ -534,7 +536,8 @@ class TestTakeLog:
         assert rig.check.lines()[0]["best"]["take"] == 2
         await rig.check.rate("ng", two["id"])
         assert rig.check.lines()[0]["best"]["take"] == 1
-        assert rig.sent[-1] == {"type": "line_rated", "line": two}
+        assert rig.sent[-1] == {"type": "line_rated", "line": public(two)}
+        assert "words" not in rig.sent[-1]["line"] and two["words"]     # times stay off the screens
         await rig.check.rate("ng", one["id"])
         assert rig.check.lines()[0]["best"] is None
         assert rig.cutlist()[1][2:7] == ["2", "", "", "", "NO GOOD TAKE"]

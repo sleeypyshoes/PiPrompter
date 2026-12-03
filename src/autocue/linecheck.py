@@ -13,8 +13,13 @@ With "note what was said" switched on, a second recogniser hears what was
 really said, ad-libs included, and each take carries those words. They also
 give truer in and out times for the line. It is rough, and it works offline.
 
+With the online transcript on as well (see online.py), each take's audio
+goes to a speech-to-text service and its accurate words replace the rough
+ones when they come back, a few seconds later.
+
 The cut list (one row per line: which take to use and where it is) is
-rewritten after every take, so nothing is lost if the power goes.
+rewritten after every take, so nothing is lost if the power goes. The words
+of each take are kept with their times, for subtitles (see subtitles.py).
 """
 
 from __future__ import annotations
@@ -27,8 +32,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from . import subtitles
 from .director import Director
 from .judge import Heard, Sentence, measure, sentence_at, split_sentences
+from .online import Online
 from .script_parser import ParsedScript
 from .takes import timecode
 
@@ -42,6 +49,9 @@ SAID = 60.0         # words said this long before a line are kept with its take
 RESTART_MIN = 3     # words into a line before going back counts as a restart
 RESTART_NEAR = 4    # the tracker finds its place this many words into the reread
 WORD_TIME = 0.35    # seconds a word takes, for working back to when a reread began
+CLIP_TAIL = 0.25    # seconds of audio after a take's last word sent with it,
+                    # when no pause can be found to cut in
+CUT_FROM, CUT_TO = 0.15, 0.9    # seconds before and after a take's end to look for that pause
 RATINGS = ("good", "ng")
 KEPT = 1000         # takes kept in memory and sent to the screens
 
@@ -55,6 +65,25 @@ def usable(take: dict[str, Any]) -> bool:
     if take.get("rating"):
         return take["rating"] == "good"
     return not take.get("falseStart")
+
+
+def key_terms(sentences: list[Sentence], limit: int = 100) -> list[str]:
+    """
+    Names from the script, as hints for the online transcript ("Sony", not
+    "sunny"): words with a capital that don't start a sentence.
+    """
+    found: list[str] = []
+    for sentence in sentences:
+        for token in sentence.text.split()[1:]:
+            word = token.strip(".,;:!?()[]\"'’“”")
+            if len(word) >= 3 and word[0].isupper() and word.isalpha() and word not in found:
+                found.append(word)
+    return found[:limit]
+
+
+def public(take: dict[str, Any]) -> dict[str, Any]:
+    """A take as the screens get it: without the per-word times."""
+    return {k: v for k, v in take.items() if k != "words"}
 
 
 def best_take(takes: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -95,6 +124,8 @@ class LineCheck:
         self.file: Path | None = None           # every take, in detail (JSON lines)
         self.cutlist: Path | None = None        # one row per line, for the edit (CSV)
         self.in_session = False
+        self.online: Online | None = None       # set by the server
+        self.terms: list[str] = []              # names in the script, for the online transcript
         self._next_id = 1
         self.listening = False        # main.py: the second recogniser is running
         self.unavailable = ""         # why it can't run, if it can't
@@ -112,6 +143,7 @@ class LineCheck:
         self._jump_until = 0.0                # ignore movement until a manual jump settles
         self._cursor = 0.0                    # heard words before this are spoken for
         self._ratings: dict[int, str] = {}    # rated before the take was logged
+        self._clip_from = 0.0                 # audio before this has gone with an earlier take
 
     # --------------------------------------------------------------- settings
 
@@ -132,7 +164,7 @@ class LineCheck:
             "listening": self.listening,
             "unavailable": self.unavailable,
             "keySaved": key_saved(self.director.key_file),
-            "results": self.results[-KEPT:],
+            "results": [public(r) for r in self.results[-KEPT:]],
             "inSession": self.in_session,
             "file": str(self.file) if self.file else None,
             "cutlist": str(self.cutlist) if self.cutlist else None,
@@ -142,6 +174,7 @@ class LineCheck:
 
     def set_script(self, parsed: ParsedScript | None, text: str = "") -> None:
         self.sentences = split_sentences(parsed, False) if parsed else []
+        self.terms = key_terms(self.sentences)
         self._clear_progress()
 
     # --------------------------------------------------------------- sessions
@@ -281,6 +314,7 @@ class LineCheck:
             return
         self._pending = [p for p in self._pending if p not in due]
         listening = words is not None and self.enabled
+        online = self.online if self.online is not None and self.online.active else None
         for index, ended in due:
             false_from = self._false.pop((index, ended), None)
             sentence = self.sentences[index] if index < len(self.sentences) else None
@@ -290,16 +324,17 @@ class LineCheck:
             if unseen:
                 self._unseen.discard(index)
             entered = false_from if false_from is not None else self._entered.get(index, ended)
-            started, finished, said = entered, ended, ""
+            started, finished = entered, ended
+            # Everything said since the last take belongs to this one, so an
+            # ad-lib on the way into a line is kept with it
+            since = max(self._cursor, entered - SAID)
+            said: list[Heard] = []
             if listening and words is not None:
-                # Everything said since the last take belongs to this one,
-                # so an ad-lib on the way into a line is kept with it
-                said_words = words(max(self._cursor, entered - SAID), ended + TAIL)
+                said = words(since, ended + TAIL)
                 if false_from is not None:
-                    said_words = [h for h in said_words if h.start < ended]
-                    self._cursor = max(self._cursor, ended)
+                    said = [h for h in said if h.start < ended]
                 else:
-                    near = [h for h in said_words if h.start >= entered - LEAD]
+                    near = [h for h in said if h.start >= entered - LEAD]
                     metrics = measure(sentence, near, 0)
                     if unseen and metrics.word_accuracy < 0.5:
                         continue    # no sign it was read: the prompter just started here
@@ -308,20 +343,34 @@ class LineCheck:
                         # was said: the heard words give truer in and out points
                         finished = metrics.span_end
                         started = min(metrics.span_start, finished)
-                        said_words = [h for h in said_words if h.start < finished]
-                    self._cursor = max(self._cursor, finished)
-                said = " ".join(h.word for h in said_words)
+                        said = [h for h in said if h.start < finished]
             elif unseen:
                 continue    # can't tell whether it was read
+            self._cursor = max(self._cursor, finished)
             restarts = 0 if false_from is not None else self._restarts.get(index, 0)
-            await self._publish(self._record(sentence, said, started, finished,
-                                             false_from is not None, restarts))
+            record = self._record(sentence, said, started, finished,
+                                  false_from is not None, restarts)
+            if online is not None and false_from is None:
+                # The take's end is only known to a few tenths of a second.
+                # Cut in the pause after it, and start the next take's clip
+                # there, so no word is split or sent twice.
+                clip_to = online.tape.quiet(finished - CUT_FROM, finished + CUT_TO)
+                if clip_to is None:
+                    clip_to = finished + CLIP_TAIL
+                pcm, clip_from = online.tape.cut(max(since, self._clip_from), clip_to)
+                self._clip_from = clip_to
+                session = (self.results, self.file, self.cutlist)
+                if online.submit(pcm, online.tape.sample_rate, self.terms,
+                                 lambda result, r=record, o=clip_from - started, s=session:
+                                 self._said_online(r, o, s, result)):
+                    record["online"] = "waiting"
+            await self._publish(record)
 
     def _wall(self, at: float) -> float:
         """Time of day for a moment on the monotonic clock."""
         return self.wall() - (self.clock() - at)
 
-    def _record(self, sentence: Sentence, said: str, started: float, ended: float,
+    def _record(self, sentence: Sentence, said: list[Heard], started: float, ended: float,
                 false_start: bool = False, restarts: int = 0) -> dict[str, Any]:
         """One take of one line. It joins the list straight away."""
         end_wall = self._wall(ended)
@@ -336,7 +385,13 @@ class LineCheck:
             "firstWord": sentence.first_raw,
             "lastWord": sentence.last_raw,
             "text": sentence.text,
-            "heard": said,
+            "duration": round(max(0.0, ended - started), 3),
+            # What was said: by the Pi's rough recogniser until the online
+            # transcript replaces it. Word times are ms from the in-point.
+            "heard": " ".join(h.word for h in said),
+            "words": [[h.word, round((h.start - started) * 1000), round((h.end - started) * 1000)]
+                      for h in said],
+            "online": "",       # "waiting", "done" or "failed"
             "falseStart": false_start,
             "restarts": restarts,
             "rating": "" if false_start else self._ratings.pop(sentence.index, ""),
@@ -351,7 +406,25 @@ class LineCheck:
         print(f"[TAKE] {kind} {record['take']} {record['text'][:60]!r}"
               + (f" said: {record['heard'][:80]!r}" if record["heard"] else ""))
         self._save()
-        await self.notify({"type": "line_verdict", "line": record, "action": "log"})
+        await self.notify({"type": "line_verdict", "line": public(record), "action": "log"})
+
+    async def _said_online(self, record: dict[str, Any], offset: float,
+                           session: tuple[list[dict[str, Any]], Path | None, Path | None],
+                           result: tuple[str, list[tuple[str, int, int]]] | None) -> None:
+        """The online transcript of a take has come back (or couldn't be had)."""
+        if result is None:
+            record["online"] = "failed"
+        else:
+            text, words = result
+            shift = round(offset * 1000)    # the clip began this long after the in-point
+            record["heardRough"] = record["heard"]
+            record["heard"] = text
+            record["words"] = [[w, shift + start, shift + end] for w, start, end in words]
+            record["online"] = "done"
+        results, file, cutlist = session
+        self._save(results, file, cutlist)
+        if results is self.results:     # else a new session has begun: the files are right
+            await self.notify({"type": "line_updated", "line": public(record)})
 
     # ----------------------------------------------------------------- rating
 
@@ -376,15 +449,15 @@ class LineCheck:
             return None
         record["rating"] = "" if record["rating"] == rating else rating
         self._save()
-        await self.notify({"type": "line_rated", "line": record})
+        await self.notify({"type": "line_rated", "line": public(record)})
         return record
 
     # ------------------------------------------------------------------ files
 
-    def lines(self) -> list[dict[str, Any]]:
+    def lines(self, results: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         """One entry per line read, in script order: its takes and the one to use."""
         by_line: dict[int, list[dict[str, Any]]] = {}
-        for record in self.results:
+        for record in self.results if results is None else results:
             by_line.setdefault(record["sentence"], []).append(record)
         out = []
         for index in sorted(by_line):
@@ -393,10 +466,10 @@ class LineCheck:
                         "best": best_take(takes)})
         return out
 
-    def cutlist_rows(self) -> list[list[Any]]:
+    def cutlist_rows(self, results: list[dict[str, Any]] | None = None) -> list[list[Any]]:
         rows: list[list[Any]] = [["Line", "Script", "Takes", "Use take", "Start TC", "End TC",
                                   "Rating", "Said", "FPS"]]
-        for number, line in enumerate(self.lines(), start=1):
+        for number, line in enumerate(self.lines(results), start=1):
             best = line["best"]
             if best is None:
                 rows.append([number, line["text"], len(line["takes"]), "", "", "",
@@ -408,16 +481,23 @@ class LineCheck:
                          best["heard"], self.fps])
         return rows
 
-    def _save(self) -> None:
+    def subtitles(self) -> str:
+        """SRT for the takes in the cut list, cut back to back in script order."""
+        return subtitles.srt([line["best"] for line in self.lines() if line["best"]])
+
+    def _save(self, results: list[dict[str, Any]] | None = None, file: Path | None = None,
+              cutlist: Path | None = None) -> None:
         """Rewrite both files: they are small, and a rating can change any row."""
-        if self.file is None or self.cutlist is None or not self.results:
+        if results is None:
+            results, file, cutlist = self.results, self.file, self.cutlist
+        if file is None or cutlist is None or not results:
             return
         try:
             self.out_dir.mkdir(parents=True, exist_ok=True)
-            with open(self.file, "w", encoding="utf-8", newline="\n") as f:
-                for record in self.results:
+            with open(file, "w", encoding="utf-8", newline="\n") as f:
+                for record in results:
                     f.write(json.dumps(record, ensure_ascii=False) + "\n")
-            with open(self.cutlist, "w", encoding="utf-8-sig", newline="") as f:
-                csv.writer(f).writerows(self.cutlist_rows())
+            with open(cutlist, "w", encoding="utf-8-sig", newline="") as f:
+                csv.writer(f).writerows(self.cutlist_rows(results))
         except OSError as e:
-            print(f"[LINE] couldn't write the log: {e}")
+            print(f"[TAKE] couldn't write the log: {e}")

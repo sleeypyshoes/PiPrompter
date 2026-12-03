@@ -319,6 +319,7 @@
     .line-v .tk .tk-info { flex: 1; min-width: 0; }
     .line-v .tk .tk-head { font-family: var(--mono); color: #CCC; }
     .line-v .tk.used .tk-head { color: var(--green); }
+    .line-v .tk .by { color: #777; font-style: italic; }
     .line-v .tk .rate { width: 34px; height: 30px; font-size: 14px; }
     .cutlist-link { color: var(--accent); font-size: 13px; text-decoration: none; margin-left: 10px; }
 
@@ -529,6 +530,21 @@
                 <label class="switch"><input type="checkbox" id="lc-enabled"><span></span></label></div>
             <div class="status-line" id="lc-status"></div>
             <div class="note">Takes log themselves either way: every read of a line is a take of that line, and you say which are good (✓ and ✗ in the Takes tab, G and N on the keyboard, A and B on the controller). With this on, a second recogniser on the Pi writes down roughly what was said on each take, ad-libs included. It needs no internet, and it makes mistakes.</div>
+            <div class="row"><span class="lbl">Accurate transcript online (AssemblyAI)</span>
+                <label class="switch"><input type="checkbox" id="on-enabled"><span></span></label></div>
+            <div id="on-more" hidden>
+                <div class="row"><span class="lbl">Where the audio is processed</span><select id="on-region">
+                    <option value="us">United States</option>
+                    <option value="eu">European Union</option></select></div>
+                <div class="wifi-form">
+                    <input type="password" id="on-key" placeholder="AssemblyAI API key" autocomplete="off" autocapitalize="none" spellcheck="false">
+                    <div class="btns"><button class="go-btn" id="on-key-save" type="button">Save key</button>
+                        <button class="small-btn" id="on-key-remove" type="button" hidden>Remove key</button></div>
+                    <div class="warn">The key is stored on the Pi and never shown again.</div>
+                </div>
+            </div>
+            <div class="status-line" id="on-status"></div>
+            <div class="note">Optional, and it needs the internet. With this on, the sound of each take is sent to AssemblyAI, and a few seconds later its accurate words replace the Pi's rough ones in the Takes tab, the cut list and the subtitles. The recording is deleted from their servers as soon as the words are back. Without the internet everything else carries on as normal.</div>
             <div class="row" id="lc-key-row" hidden><span class="lbl">A Claude key is saved on the Pi. Nothing uses it now.</span>
                 <button class="small-btn" id="lc-key-remove" type="button">Remove key</button></div>
 
@@ -1168,7 +1184,10 @@
             t.rating === 'good' ? 'good' : t.rating === 'ng' ? 'no good' : (t.falseStart ? 'false start' : ''),
             t.restarts ? 'went back mid-line' + (t.restarts > 1 ? ' ×' + t.restarts : '') : '',
             ].filter(Boolean).join(' · ');
-        const body = t.heard ? 'Said: ' + escapeHtml(t.heard) : '';
+        const by = t.online === 'done' ? '' : t.online === 'waiting' ? ' (rough: the accurate words are on their way)'
+            : t.online === 'failed' ? ' (rough: the online transcript failed)' : (t.heard ? ' (rough)' : '');
+        const body = t.heard ? 'Said: ' + escapeHtml(t.heard) + `<span class="by">${by}</span>`
+            : (t.online === 'waiting' ? '<span class="by">Waiting for the online transcript…</span>' : '');
         return `<div class="tk${used ? ' used' : ''}"><div class="tk-info">` +
             `<div class="tk-head">${escapeHtml(head)}${used ? ' · use this one' : ''}</div>${body}</div>` +
             `<button class="rate good${t.rating === 'good' ? ' on' : ''}" data-id="${t.id}" data-rating="good" type="button" title="Good">✓</button>` +
@@ -1206,6 +1225,7 @@
             : '';
         let html = `<div class="section-title"><span>Takes</span><span class="line-tally">${tally}` +
             (lines.length ? `<a class="cutlist-link" href="/line-check/cutlist.csv" download>Cut list ⬇</a>` : '') +
+            (lines.some(l => l.best && l.best.heard) ? `<a class="cutlist-link" href="/line-check/subtitles.srt" download title="Timed for the takes in the cut list, cut back to back">Subtitles ⬇</a>` : '') +
             `</span></div>`;
         if (!lines.length) {
             html += '<div class="note">Takes log themselves. Start the prompter and read: each line shows here ' +
@@ -1262,6 +1282,51 @@
     function fetchLineCheck() { lineCheckRequest('GET', '/line-check', null, true); }
 
     $('lc-enabled').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { enabled: e.target.checked }));
+    // ---------------------------------------------------- online transcript
+    let online = { enabled: false };
+    function renderOnline() {
+        $('on-enabled').checked = !!online.enabled;
+        $('on-more').hidden = !online.enabled;
+        $('on-region').value = online.region || 'us';
+        $('on-key').placeholder = online.keySaved ? 'Key saved. Paste a new one to replace it' : 'AssemblyAI API key';
+        $('on-key-remove').hidden = !online.keySaved;
+        const waiting = online.waiting ? ` · ${online.waiting} take${online.waiting === 1 ? '' : 's'} on the way` : '';
+        $('on-status').textContent = {
+            'off': '', 'no key': 'Add your AssemblyAI key',
+            'ready': 'Ready' + waiting,
+            'offline': "Can't reach AssemblyAI: takes keep their rough words for now" + waiting,
+            'error': 'AssemblyAI: ' + (online.detail || 'error'),
+        }[online.status] || '';
+    }
+    async function onlineRequest(method, path, body, quiet) {
+        try {
+            const r = await fetch(path, {
+                method, headers: { 'Content-Type': 'application/json' },
+                body: body ? JSON.stringify(body) : undefined });
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok) { if (!quiet) flash(data.error || 'Could not save', 'ng'); renderOnline(); return false; }
+            online = data;
+            renderOnline();
+            return true;
+        } catch (e) {
+            if (!quiet) flash('Could not reach the Pi', 'ng'); renderOnline(); return false;
+        }
+    }
+    function fetchOnline() { onlineRequest('GET', '/online', null, true); }
+    $('on-enabled').addEventListener('change', e => onlineRequest('POST', '/online', { enabled: e.target.checked }));
+    $('on-region').addEventListener('change', e => onlineRequest('POST', '/online', { region: e.target.value }));
+    $('on-key-save').addEventListener('click', async () => {
+        const key = $('on-key').value.trim();
+        if (!key) { flash('Paste the key first', 'ng'); return; }
+        if (await onlineRequest('POST', '/online/key', { key })) {
+            $('on-key').value = '';
+            flash('Key saved');
+        }
+    });
+    $('on-key-remove').addEventListener('click', async () => {
+        if (await onlineRequest('DELETE', '/online/key')) flash('Key removed');
+    });
+
     $('lc-key-remove').addEventListener('click', async () => {
         if (await lineCheckRequest('DELETE', '/line-check/key')) flash('Key removed');
     });
@@ -1939,6 +2004,14 @@
                 upsertLine(data.line);
                 renderLines();
                 break;
+            case 'line_updated':
+                upsertLine(data.line);
+                renderLines();
+                break;
+            case 'online_state':
+                online = data;
+                renderOnline();
+                break;
             case 'line_rated': {
                 const word = data.line ? data.line.rating : data.rating;
                 upsertLine(data.line);
@@ -1990,7 +2063,7 @@
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const sock = new WebSocket(`${proto}://${location.host}/ws`);
         ws = sock;
-        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchUps(); };
+        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchOnline(); fetchUps(); };
         sock.onclose = () => {
             if (ws !== sock) return;  // an older socket
             $('conn-dot').classList.remove('ok');

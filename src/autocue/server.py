@@ -30,6 +30,8 @@ from .script_parser import ParsedScript, RawToken, parse_script, strip_frontmatt
 from .takes import TakeLog
 from . import director as director_keys
 from .linecheck import LineCheck
+from . import online as online_keys
+from .online import Online
 from .power import Power
 from .ups import Board, Ups
 from .remote_access import PinGate, make_gate
@@ -228,6 +230,11 @@ class WebServer:
         self.line_check: LineCheck = LineCheck(takes_dir, self.broadcast, fps=tc_fps)
         self.line_check.configure(load_config().get("line_check"))
 
+        # Optional: an accurate transcript of each take from a speech service
+        self.online: Online = Online(self.broadcast)
+        self.online.configure(load_config().get("online"))
+        self.line_check.online = self.online
+
         # Settings to apply now, picked up by the main loop:
         # "audio", "transcription", "tracking", "line_check"
         self.apply_requested: set[str] = set()
@@ -344,6 +351,11 @@ class WebServer:
         self.app.router.add_get('/ups', self._handle_ups)
         self.app.router.add_get('/line-check', self._handle_line_check)
         self.app.router.add_get('/line-check/cutlist.csv', self._handle_cutlist)
+        self.app.router.add_get('/line-check/subtitles.srt', self._handle_subtitles)
+        self.app.router.add_get('/online', self._handle_online)
+        self.app.router.add_post('/online', self._handle_online_save)
+        self.app.router.add_post('/online/key', self._handle_online_key)
+        self.app.router.add_delete('/online/key', self._handle_online_key)
         self.app.router.add_post('/line-check', self._handle_line_check_save)
         self.app.router.add_post('/line-check/key', self._handle_line_check_key)
         self.app.router.add_delete('/line-check/key', self._handle_line_check_key)
@@ -431,6 +443,65 @@ class WebServer:
             body=("\ufeff" + out.getvalue()).encode("utf-8"),
             content_type="text/csv", charset="utf-8",
             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    async def _handle_subtitles(self, request: web.Request) -> web.Response:
+        """Subtitles (SRT) for the takes in the cut list, cut back to back."""
+        text = self.line_check.subtitles()
+        if not text:
+            return web.Response(status=404, text="No words have been noted for these takes yet")
+        cutlist = self.line_check.cutlist
+        name = "subtitles.srt"
+        if cutlist:
+            name = cutlist.name.replace("cutlist_", "subtitles_").replace(".csv", ".srt")
+        return web.Response(
+            body=text.encode("utf-8"), content_type="application/x-subrip", charset="utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    # ----------------------------------------------------------------- online
+
+    async def _handle_online(self, request: web.Request) -> web.Response:
+        return web.json_response(self.online.state())
+
+    async def _online_changed(self) -> web.Response:
+        state = self.online.state()
+        await self.broadcast({"type": "online_state", **state})
+        return web.json_response(state)
+
+    async def _handle_online_save(self, request: web.Request) -> web.Response:
+        """Switch the online transcript on or off, or change where it is processed."""
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return web.json_response({"error": "Bad request"}, status=400)
+        config = load_config()
+        current = dict(config.get("online") or {})
+        if "enabled" in data:
+            current["enabled"] = bool(data["enabled"])
+        if data.get("region") in online_keys.HOSTS:
+            current["region"] = data["region"]
+        config["online"] = current
+        if not save_config(config):
+            return web.json_response({"error": "Couldn't save the settings"}, status=500)
+        self.online.configure(current)
+        return await self._online_changed()
+
+    async def _handle_online_key(self, request: web.Request) -> web.Response:
+        """Save or remove the speech service's API key. It is never sent back."""
+        try:
+            if request.method == "DELETE":
+                online_keys.delete_key(self.online.key_file)
+            else:
+                data = await request.json()
+                online_keys.save_key(str(data.get("key", "")) if isinstance(data, dict) else "",
+                                     self.online.key_file)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        except OSError as e:
+            return web.json_response({"error": f"Couldn't store the key: {e}"}, status=500)
+        self.online.key_changed()
+        return await self._online_changed()
 
     async def _line_check_changed(self) -> web.Response:
         self.apply_requested.add("line_check")

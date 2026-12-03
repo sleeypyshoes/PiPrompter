@@ -727,6 +727,10 @@ class AutocueApp:
                 if audio_chunk:
                     if self.listener:
                         self.listener.feed(audio_chunk, self.audio.last_chunk_time)
+                    if self.server.online.active:
+                        # Kept for a few minutes, to cut each take's audio from
+                        self.server.online.tape.add(
+                            audio_chunk, self.audio.last_chunk_time, self.audio.sample_rate)
                     # Run blocking Vosk transcription in thread pool
                     result = await loop.run_in_executor(
                         None, self.transcriber.process_audio, audio_chunk

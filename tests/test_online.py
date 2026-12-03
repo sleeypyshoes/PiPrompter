@@ -1,0 +1,650 @@
+"""
+Tests for the online transcript (online.py), the subtitles made from it
+(subtitles.py), and how the take log uses both.
+"""
+
+import asyncio
+import csv
+import io
+import json
+import stat
+import sys
+import wave
+
+import pytest
+from aiohttp import web
+
+from autocue import subtitles
+from autocue.judge import Heard
+from autocue.linecheck import LineCheck, key_terms
+from autocue.online import (
+    AssemblyAI,
+    Online,
+    Refused,
+    Tape,
+    Unreachable,
+    delete_key,
+    key_saved,
+    load_key,
+    save_key,
+    wav_bytes,
+)
+from autocue.server import render_script_with_word_indices
+
+KEY = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+SCRIPT = """# Intro
+
+Welcome back to the channel. Today we are looking at the new camera from Sony, \
+and whether it is worth the upgrade. Thanks to Fujifilm and Sony for the loan.
+"""
+
+
+def pcm(seconds: float, rate: int = 16000, value: int = 1) -> bytes:
+    return int(seconds * rate) * value.to_bytes(2, "little", signed=True)
+
+
+class TestKey:
+    def test_saved_privately_and_checked(self, tmp_path):
+        """The key is stored for this user only, and nonsense is refused."""
+        path = tmp_path / "key"
+        assert not key_saved(path) and load_key(path) is None
+        for bad in ("", "short", "has a space in it, which keys never do", "é" * 30):
+            with pytest.raises(ValueError):
+                save_key(bad, path)
+        save_key("  " + KEY + "\n", path)
+        assert load_key(path) == KEY and key_saved(path)
+        if not sys.platform.startswith("win"):
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        delete_key(path)
+        delete_key(path)        # twice is fine
+        assert not key_saved(path)
+
+
+class TestTape:
+    def test_cuts_between_two_moments(self):
+        """Chunks are stamped with when they ended; a cut can start and end mid-chunk."""
+        tape = Tape()
+        for i in range(10):     # ten 0.1 s chunks, covering 100.0 to 101.0
+            tape.add(pcm(0.1, value=i + 1), 100.1 + i * 0.1)
+        audio, first = tape.cut(100.25, 100.55)
+        assert len(audio) == pytest.approx(0.3 * 16000 * 2, abs=4)      # to the sample
+        assert first == pytest.approx(100.25, abs=0.001)
+        assert audio[:2] == (3).to_bytes(2, "little") and audio[-2:] == (6).to_bytes(2, "little")
+
+    def test_before_the_tape_begins(self):
+        """Asking for earlier than it has gives what there is, and says when that starts."""
+        tape = Tape()
+        tape.add(pcm(0.5), 50.5)
+        audio, first = tape.cut(10.0, 60.0)
+        assert len(audio) == 16000 and first == pytest.approx(50.0)
+        assert tape.cut(60.0, 70.0) == (b"", 60.0)
+
+    def test_old_audio_is_dropped(self):
+        tape = Tape(keep=1.0)
+        for i in range(30):
+            tape.add(pcm(0.1), 0.1 * (i + 1))
+        assert len(tape.cut(0.0, 99.0)[0]) <= round(1.2 * 16000) * 2
+
+    def test_a_new_sample_rate_starts_afresh(self):
+        tape = Tape()
+        tape.add(pcm(0.5), 1.0)
+        tape.add(pcm(0.5, rate=48000), 1.5, 48000)
+        assert tape.sample_rate == 48000 and len(tape.cut(0, 9)[0]) == 48000
+
+    def test_the_pause_between_two_lines_is_found(self):
+        """The cut goes in the middle of the pause, not in the short gap inside a word."""
+        tape = Tape()
+        now = 10.0
+        for seconds, loud in ((1.0, 3000), (0.06, 0), (0.3, 3000), (0.5, 4), (1.0, 3000)):
+            now += seconds
+            tape.add(pcm(seconds, value=loud), now)
+        # Speech, a 60 ms gap, the end of the word, a half-second pause, speech
+        assert tape.quiet(10.9, 12.2) == pytest.approx(11.61, abs=0.05)
+        assert tape.quiet(50.0, 51.0) is None           # nothing on the tape there
+
+    def test_wav(self):
+        """What is uploaded is an ordinary 16-bit mono WAV."""
+        with wave.open(io.BytesIO(wav_bytes(pcm(0.5), 16000))) as w:
+            assert (w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()) == (1, 2, 16000, 8000)
+
+
+class FakeService:
+    """AssemblyAI's four calls, as documented, on a local port."""
+
+    def __init__(self):
+        self.calls: list[tuple[str, str]] = []
+        self.uploaded = b""
+        self.asked: dict = {}
+        self.auth: list[str] = []
+        self.statuses = ["queued", "processing", "completed"]
+        self.fail: dict[str, tuple[int, object]] = {}     # call name -> (status, body)
+        self.deleted: list[str] = []
+        self.words = [{"text": "Welcome", "start": 250, "end": 600, "confidence": 0.99, "speaker": None},
+                      {"text": "back.", "start": 640, "end": 900, "confidence": 0.98, "speaker": None}]
+
+    def _answer(self, name, request, body):
+        self.calls.append((request.method, request.path))
+        self.auth.append(request.headers.get("authorization", ""))
+        if name in self.fail:
+            status, problem = self.fail[name]
+            if isinstance(problem, str):
+                return web.Response(status=status, text=problem)
+            return web.json_response(problem, status=status)
+        return web.json_response(body)
+
+    async def upload(self, request):
+        self.uploaded = await request.read()
+        return self._answer("upload", request, {"upload_url": "https://cdn.example/upload/abc"})
+
+    async def submit(self, request):
+        self.asked = await request.json()
+        return self._answer("submit", request, {"id": "t1", "status": self.statuses.pop(0)})
+
+    async def get(self, request):
+        status = self.statuses.pop(0) if self.statuses else "completed"
+        body = {"id": "t1", "status": status}
+        if status == "completed":
+            body.update(text="Welcome back.", words=self.words)
+        if status == "error":
+            body["error"] = "Audio duration is too short."
+        return self._answer("get", request, body)
+
+    async def delete(self, request):
+        self.deleted.append(request.match_info["id"])
+        return self._answer("delete", request, {"id": "t1", "status": "completed"})
+
+    async def start(self, port):
+        app = web.Application(client_max_size=50_000_000)
+        app.router.add_post("/v2/upload", self.upload)
+        app.router.add_post("/v2/transcript", self.submit)
+        app.router.add_get("/v2/transcript/{id}", self.get)
+        app.router.add_delete("/v2/transcript/{id}", self.delete)
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        await web.TCPSite(self.runner, "127.0.0.1", port).start()
+        return f"http://127.0.0.1:{port}"
+
+
+@pytest.fixture
+async def service(unused_tcp_port):
+    fake = FakeService()
+    fake.host = await fake.start(unused_tcp_port)
+    yield fake
+    await fake.runner.cleanup()
+
+
+class TestAssemblyAI:
+    async def test_the_four_calls(self, service):
+        """Upload, ask, poll until done, then delete: with the key in the header, British English."""
+        client = AssemblyAI(KEY, service.host, poll=0.01)
+        audio = wav_bytes(pcm(1.0), 16000)
+        text, words = await client.transcribe(audio, ["Sony", "Fujifilm"])
+        assert text == "Welcome back." and words == [("Welcome", 250, 600), ("back.", 640, 900)]
+        assert service.calls == [("POST", "/v2/upload"), ("POST", "/v2/transcript"),
+                                 ("GET", "/v2/transcript/t1"), ("GET", "/v2/transcript/t1"),
+                                 ("DELETE", "/v2/transcript/t1")]
+        assert service.uploaded == audio
+        assert set(service.auth) == {KEY}           # as it is: no "Bearer"
+        assert service.asked == {"audio_url": "https://cdn.example/upload/abc",
+                                 "language_code": "en_uk",
+                                 "speech_models": ["assemblyai-stt-3-7", "universal-2"],
+                                 "keyterms_prompt": ["Sony", "Fujifilm"]}
+
+    async def test_no_hints_no_field(self, service):
+        await AssemblyAI(KEY, service.host, poll=0.01).transcribe(wav_bytes(pcm(1.0), 16000), [])
+        assert "keyterms_prompt" not in service.asked
+
+    async def test_a_bad_key_is_refused(self, service):
+        service.fail["upload"] = (401, {"error": "Authentication error, API token missing/invalid"})
+        with pytest.raises(Refused, match="key was refused"):
+            await AssemblyAI(KEY, service.host).transcribe(b"x" * 100, [])
+
+    async def test_no_credit_is_refused_with_their_words(self, service):
+        service.fail["submit"] = (400, {"error": "Your current account balance is negative."})
+        with pytest.raises(Refused, match="balance is negative"):
+            await AssemblyAI(KEY, service.host).transcribe(b"x" * 100, [])
+
+    async def test_a_failed_transcript_is_refused_and_still_deleted(self, service):
+        service.statuses = ["queued", "error"]
+        with pytest.raises(Refused, match="too short"):
+            await AssemblyAI(KEY, service.host, poll=0.01).transcribe(b"x" * 100, [])
+        assert service.deleted == ["t1"]
+
+    @pytest.mark.parametrize("status,body", [(503, {"error": "busy"}), (429, {"error": "Too Many Requests"}),
+                                             (500, "plain text, not JSON")])
+    async def test_busy_is_worth_another_try(self, service, status, body):
+        service.fail["upload"] = (status, body)
+        with pytest.raises(Unreachable):
+            await AssemblyAI(KEY, service.host).transcribe(b"x" * 100, [])
+
+    async def test_no_internet(self, unused_tcp_port):
+        with pytest.raises(Unreachable):
+            await AssemblyAI(KEY, f"http://127.0.0.1:{unused_tcp_port}").transcribe(b"x" * 100, [])
+
+    async def test_never_done_gives_up(self, service):
+        service.statuses = ["queued"] * 50
+        with pytest.raises(Unreachable, match="too long"):
+            await AssemblyAI(KEY, service.host, poll=0.01, patience=0.05).transcribe(b"x" * 100, [])
+        assert service.deleted == ["t1"]
+
+
+class FakeClient:
+    """Stands in for the service: a list of results or exceptions, one per try."""
+
+    def __init__(self, *outcomes):
+        self.outcomes = list(outcomes)
+        self.tries: list[tuple[int, list[str]]] = []
+        self.made: list[tuple[str, str]] = []
+
+    def make(self, key, host):
+        self.made.append((key, host))
+        return self
+
+    async def transcribe(self, wav, terms):
+        self.tries.append((len(wav), terms))
+        outcome = self.outcomes.pop(0) if self.outcomes else ("", [])
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def make_online(tmp_path, client, key=True, **kwargs):
+    sent: list[dict] = []
+
+    async def notify(message):
+        sent.append(message)
+    if key:
+        save_key(KEY, tmp_path / "speech-key")
+    online = Online(notify, key_file=tmp_path / "speech-key", make_client=client.make,
+                    retry=(0.0,), **kwargs)
+    online.configure({"enabled": True})
+    online.sent = sent
+    return online
+
+
+class TestOnline:
+    async def test_off_or_keyless_takes_nothing(self, tmp_path):
+        """Without the switch or the key nothing is queued and nothing is kept."""
+        results = []
+
+        async def done(result):
+            results.append(result)
+        online = make_online(tmp_path, FakeClient(), key=False)
+        assert online.status == "no key" and not online.active
+        assert online.submit(pcm(2), 16000, [], done) is False
+        save_key(KEY, online.key_file)
+        online.key_changed()
+        assert online.active and online.status == "ready"
+        online.tape.add(pcm(1), 5.0)
+        online.configure({"enabled": False})
+        assert online.status == "off" and online.tape.cut(0, 9)[0] == b""
+        assert online.submit(pcm(2), 16000, [], done) is False and results == []
+
+    async def test_a_take_goes_and_comes_back(self, tmp_path):
+        client = FakeClient(("Welcome back.", [("Welcome", 250, 600), ("back.", 640, 900)]))
+        online = make_online(tmp_path, client)
+        results = []
+
+        async def done(result):
+            results.append(result)
+        assert online.submit(pcm(2), 16000, ["Sony"], done) is True
+        assert online.waiting == 1
+        await online.drain()
+        assert results == [("Welcome back.", [("Welcome", 250, 600), ("back.", 640, 900)])]
+        assert online.waiting == 0 and online.status == "ready"
+        assert client.made == [(KEY, "https://api.assemblyai.com")]
+        assert client.tries[0][1] == ["Sony"] and client.tries[0][0] > 60000    # a WAV of the clip
+        states = [m for m in online.sent if m["type"] == "online_state"]
+        assert states[0]["waiting"] == 1 and states[-1]["waiting"] == 0
+
+    async def test_too_short_is_not_sent(self, tmp_path):
+        online = make_online(tmp_path, FakeClient())
+
+        async def done(result):
+            raise AssertionError
+        assert online.submit(pcm(0.1), 16000, [], done) is False
+
+    async def test_the_eu_setting_uses_the_eu_server(self, tmp_path):
+        client = FakeClient()
+        online = make_online(tmp_path, client)
+        online.configure({"enabled": True, "region": "eu"})
+
+        async def done(result):
+            pass
+        online.submit(pcm(1), 16000, [], done)
+        await online.drain()
+        assert client.made[0][1] == "https://api.eu.assemblyai.com"
+        online.configure({"enabled": True, "region": "mars"})
+        assert online.settings["region"] == "us"
+
+    async def test_no_internet_is_tried_again(self, tmp_path):
+        client = FakeClient(Unreachable("ClientConnectorError"), ("hello", [("hello", 0, 300)]))
+        online = make_online(tmp_path, client)
+        results = []
+
+        async def done(result):
+            results.append(result)
+        online.submit(pcm(1), 16000, [], done)
+        await online.drain()
+        assert len(client.tries) == 2 and results == [("hello", [("hello", 0, 300)])]
+        assert [m["status"] for m in online.sent if m["type"] == "online_state"][1] == "offline"
+        assert online.status == "ready"
+
+    async def test_gives_up_after_a_while(self, tmp_path):
+        """With the internet gone for good the take keeps its rough words."""
+        now = [0.0]
+        client = FakeClient(*[Unreachable("down")] * 5)
+        online = make_online(tmp_path, client, max_age=100.0, clock=lambda: now[0])
+        results = []
+
+        async def done(result):
+            results.append(result)
+            now[0] += 0     # nothing
+        online.submit(pcm(1), 16000, [], done)
+        await asyncio.sleep(0.01)
+        now[0] = 500.0
+        await online.drain()
+        assert results == [None] and online.status == "offline" and online.waiting == 0
+
+    async def test_a_refusal_is_not_retried(self, tmp_path):
+        client = FakeClient(Refused("the key was refused"))
+        online = make_online(tmp_path, client)
+        results = []
+
+        async def done(result):
+            results.append(result)
+        online.submit(pcm(1), 16000, [], done)
+        await online.drain()
+        assert results == [None] and len(client.tries) == 1
+        state = online.state()
+        assert state["status"] == "error" and state["detail"] == "the key was refused"
+        assert KEY not in json.dumps(state) + json.dumps(online.sent)
+
+    async def test_three_at_a_time(self, tmp_path):
+        """A free account allows five at once: never more than three in flight."""
+        flying = [0, 0]
+
+        class Slow(FakeClient):
+            async def transcribe(self, wav, terms):
+                flying[0] += 1
+                flying[1] = max(flying)
+                await asyncio.sleep(0.02)
+                flying[0] -= 1
+                return "", []
+        online = make_online(tmp_path, Slow())
+
+        async def done(result):
+            pass
+        for _ in range(8):
+            online.submit(pcm(1), 16000, [], done)
+        assert online.waiting == 8
+        await online.drain()
+        assert flying[1] == 3 and online.waiting == 0
+
+
+class TestSubtitles:
+    def test_grouping(self):
+        """A full stop or a pause ends a subtitle; fillers are left out."""
+        words = [("Welcome", 0.2, 0.5), ("back", 0.5, 0.8), ("to", 0.8, 0.9), ("the", 0.9, 1.0),
+                 ("channel.", 1.0, 1.5), ("Um,", 1.6, 1.8), ("today", 1.9, 2.2), ("we", 2.2, 2.3),
+                 ("look", 3.5, 3.8)]
+        assert subtitles.cues(words) == [
+            (0.2, 1.75, "Welcome back to the channel."), (1.9, 2.55, "today we"), (3.5, 4.05, "look")]
+
+    def test_long_speech_is_split_and_never_overlaps(self):
+        words = [(f"word{i}", i * 0.3, i * 0.3 + 0.28) for i in range(40)]
+        out = subtitles.cues(words)
+        assert len(out) > 2 and all(len(text) <= 84 for _, _, text in out)
+        assert all(out[i][1] <= out[i + 1][0] for i in range(len(out) - 1))
+
+    def test_two_lines_and_stamp(self):
+        text = "Today we are looking at the new camera from Sony and whether it is worth it"
+        top, bottom = subtitles.two_lines(text).split("\n")
+        assert len(top) <= 42 and len(bottom) <= 42 and top + " " + bottom == text
+        assert subtitles.two_lines("Short one.") == "Short one."
+        assert subtitles.stamp(3725.5) == "01:02:05,500" and subtitles.stamp(-1) == "00:00:00,000"
+
+    def test_takes_are_laid_back_to_back(self):
+        """The second take's words start where the first take's out-point is."""
+        takes = [
+            {"duration": 2.0, "words": [["Right,", -1500, -1200], ["Welcome", 100, 500], ["back.", 500, 900]]},
+            {"duration": 3.0, "words": []},
+            {"duration": 1.5, "words": [["Thanks.", 200, 700], ["Lovely", 1900, 2300]]},
+        ]
+        assert subtitles.srt(takes) == (
+            "1\n00:00:00,100 --> 00:00:01,150\nWelcome back.\n\n"
+            "2\n00:00:05,200 --> 00:00:05,950\nThanks.\n")
+        assert subtitles.srt([]) == ""
+
+
+class Rig:
+    """A take log with the online transcript on, a hand-wound clock and a fake service."""
+
+    def __init__(self, tmp_path, client, listening=True):
+        self.now = 1000.0
+        self.sent: list[dict] = []
+        self.heard: list[Heard] = []
+
+        async def notify(message):
+            self.sent.append(message)
+        self.online = make_online(tmp_path, client)
+        self.online.notify = notify
+        self.check = LineCheck(tmp_path / "takes", notify, clock=lambda: self.now,
+                               wall=lambda: 1_800_000_000.0 + self.now)
+        self.check.online = self.online
+        self.check.configure({"enabled": listening})
+        self.check.set_script(render_script_with_word_indices(SCRIPT)[2], SCRIPT)
+        self.check.start_session()
+        self.sentences = self.check.sentences
+
+    def words(self, since, until):
+        return [h for h in self.heard if h.start >= since and (until is None or h.start <= until)]
+
+    def say(self, text, each=0.3):
+        """Speak: the Pi's recogniser hears the words, the tape gets the sound."""
+        for word in text.split():
+            self.heard.append(Heard(word, self.now, self.now + each, 1.0))
+            self.now += each
+            self.online.tape.add(pcm(each), self.now)
+
+    async def read(self, index, text):
+        self.check.on_position(self.sentences[index].first_raw)
+        self.say(text)
+        self.check.on_position(self.sentences[index].last_raw + 1)
+
+    async def settle(self):
+        self.online.tape.add(pcm(1.0), self.now + 1.0)
+        self.now += 1.0
+        await self.check.tick(self.words if self.check.enabled else None)
+
+
+LINE_1 = "welcome back to the channel"
+
+
+class TestTakesOnline:
+    def test_names_from_the_script_are_the_hints(self, tmp_path):
+        rig = Rig(tmp_path, FakeClient())
+        assert rig.check.terms == ["Sony", "Fujifilm"] == key_terms(rig.sentences)
+
+    async def test_the_accurate_words_replace_the_rough_ones(self, tmp_path):
+        client = FakeClient(("Right. Welcome back to the channel.",
+                             [("Right.", 100, 300), ("Welcome", 700, 1000), ("back", 1000, 1300),
+                              ("to", 1300, 1400), ("the", 1400, 1500), ("channel.", 1500, 2100)]))
+        rig = Rig(tmp_path, client)
+        rig.say("right")
+        rig.say("", 0)
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        take = rig.check.results[0]
+        assert take["online"] == "waiting" and take["heard"] == "right " + LINE_1
+        shown = [m for m in rig.sent if m["type"] == "line_verdict"][0]["line"]
+        assert shown["online"] == "waiting" and "words" not in shown
+        await rig.online.drain()
+        assert take["online"] == "done" and take["heard"] == "Right. Welcome back to the channel."
+        assert take["heardRough"] == "right " + LINE_1
+        # The clip began with "right", 0.3 s before the line's in-point
+        assert take["words"][0] == ["Right.", -200, 0] and take["words"][1] == ["Welcome", 400, 700]
+        assert take["duration"] == pytest.approx(1.5)
+        updated = [m for m in rig.sent if m["type"] == "line_updated"]
+        assert len(updated) == 1 and updated[0]["line"]["heard"].startswith("Right.")
+        # The clip that went: from the ad-lib to just past the last word
+        assert client.tries[0][0] == pytest.approx(44 + (0.3 + 1.5 + 0.375) * 32000, abs=700)
+        assert client.tries[0][1] == ["Sony", "Fujifilm"]
+        saved = [json.loads(x) for x in rig.check.file.read_text(encoding="utf-8").splitlines()]
+        assert saved[0]["heard"].startswith("Right.") and saved[0]["words"][1][0] == "Welcome"
+        rows = list(csv.reader(rig.check.cutlist.open(encoding="utf-8-sig")))
+        assert rows[1][7] == "Right. Welcome back to the channel."
+        assert rig.check.subtitles() == "1\n00:00:00,000 --> 00:00:01,800\nRight. Welcome back to the channel.\n"
+
+    async def test_clips_meet_and_never_overlap(self, tmp_path):
+        """Each take's clip starts where the one before ended: no word goes twice."""
+        client = FakeClient()
+        rig = Rig(tmp_path, client)
+        start = rig.now
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        rig.say("today we are looking at the new camera from sony and whether it is worth the upgrade")
+        rig.check.on_position(rig.sentences[2].last_raw + 1)
+        end_of_second = rig.now
+        await rig.settle()
+        await rig.online.drain()
+        sizes = [size - 44 for size, _ in client.tries]
+        assert len(sizes) == 2
+        # Together they cover from the first word to the cut after the second line, once
+        assert sum(sizes) / 32000 == pytest.approx(end_of_second - start + 0.375, abs=0.03)
+
+    async def test_it_works_without_the_pis_own_recogniser(self, tmp_path):
+        """Online on, 'note what was said' off: the audio still goes."""
+        client = FakeClient(("Welcome back to the channel.", [("Welcome", 50, 300)]))
+        rig = Rig(tmp_path, client, listening=False)
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        take = rig.check.results[0]
+        assert take["heard"] == "" and take["online"] == "waiting"
+        await rig.online.drain()
+        assert take["heard"] == "Welcome back to the channel." and take["heardRough"] == ""
+
+    async def test_a_failure_keeps_the_rough_words(self, tmp_path):
+        rig = Rig(tmp_path, FakeClient(Refused("no credit")))
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        await rig.online.drain()
+        take = rig.check.results[0]
+        assert take["online"] == "failed" and take["heard"] == LINE_1 and "heardRough" not in take
+        assert rig.check.subtitles().endswith("welcome back to the channel\n")   # rough subtitles still
+
+    async def test_false_starts_are_not_sent(self, tmp_path):
+        client = FakeClient(("Welcome back to the channel.", []))
+        rig = Rig(tmp_path, client)
+        first = rig.sentences[1]
+        rig.check.on_position(first.first_raw)
+        rig.say("welcome back to the")
+        rig.check.on_position(first.first_raw + 4)
+        rig.say("welcome back")
+        rig.check.on_position(first.first_raw + 2, is_jump=True)
+        rig.say("to the channel")
+        rig.check.on_position(rig.sentences[2].first_raw)
+        await rig.settle()
+        await rig.online.drain()
+        stumble, fresh = rig.check.results
+        assert stumble["falseStart"] and stumble["online"] == "" and fresh["online"] == "done"
+        assert len(client.tries) == 1
+        # Only the reread's audio went: about 1.5 s of it, not the stumble before
+        assert client.tries[0][0] < (1.5 + 0.25 + 0.4) * 32000
+
+    async def test_words_that_come_back_after_a_new_session_go_to_the_old_files(self, tmp_path):
+        gate = asyncio.Event()
+
+        class Late(FakeClient):
+            async def transcribe(self, wav, terms):
+                await gate.wait()
+                return "Welcome back to the channel.", [("Welcome", 0, 300)]
+        rig = Rig(tmp_path, Late())
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        old_file, old_results = rig.check.file, rig.check.results
+        rig.now += 60
+        rig.check.start_session()
+        gate.set()
+        await rig.online.drain()
+        assert old_results[0]["online"] == "done" and rig.check.results == []
+        assert json.loads(old_file.read_text(encoding="utf-8"))["heard"] == "Welcome back to the channel."
+        assert not [m for m in rig.sent if m["type"] == "line_updated"]
+
+    async def test_online_off_sends_nothing(self, tmp_path):
+        client = FakeClient()
+        rig = Rig(tmp_path, client)
+        rig.online.configure({"enabled": False})
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        assert rig.check.results[0]["online"] == "" and client.tries == []
+
+
+class FakeRequest:
+    def __init__(self, body=None, method="POST"):
+        self.body, self.method = body, method
+
+    async def json(self):
+        if self.body is None:
+            raise ValueError("no body")
+        return self.body
+
+
+@pytest.fixture
+def server(tmp_path, monkeypatch):
+    from autocue.server import WebServer
+    monkeypatch.chdir(tmp_path)
+    srv = WebServer(samples_dir=str(tmp_path), takes_dir=str(tmp_path / "t"))
+    srv.online.key_file = tmp_path / "speech-key"
+    srv.online.key_changed()
+    sent: list[dict] = []
+
+    async def broadcast(message):
+        sent.append(message)
+    srv.broadcast = broadcast
+    srv.sent = sent
+    return srv
+
+
+def body(response) -> dict:
+    return json.loads(response.body)
+
+
+class TestServerRoutes:
+    async def test_off_by_default_and_wired_to_the_take_log(self, server):
+        state = body(await server._handle_online(FakeRequest()))
+        assert state["enabled"] is False and state["keySaved"] is False and state["status"] == "off"
+        assert server.line_check.online is server.online
+
+    async def test_settings_are_saved(self, server, tmp_path):
+        from autocue.config import load_config
+        state = body(await server._handle_online_save(FakeRequest({"enabled": True, "region": "eu", "junk": 1})))
+        assert state["enabled"] is True and state["region"] == "eu" and state["status"] == "no key"
+        assert load_config()["online"] == {"enabled": True, "region": "eu"}
+        assert body(await server._handle_online_save(FakeRequest({"region": "mars"})))["region"] == "eu"
+        assert server.sent[-1]["type"] == "online_state"
+        assert (await server._handle_online_save(FakeRequest())).status == 400
+
+    async def test_key_goes_in_and_never_comes_out(self, server, tmp_path):
+        await server._handle_online_save(FakeRequest({"enabled": True}))
+        assert (await server._handle_online_key(FakeRequest({"key": "nope"}))).status == 400
+        good = await server._handle_online_key(FakeRequest({"key": KEY}))
+        assert body(good)["keySaved"] is True and body(good)["status"] == "ready"
+        assert (tmp_path / "speech-key").read_text() == KEY
+        everything = good.body.decode() + json.dumps(server.sent) + (tmp_path / ".autocue.yaml").read_text()
+        assert KEY not in everything
+        gone = await server._handle_online_key(FakeRequest(method="DELETE"))
+        assert body(gone)["keySaved"] is False and body(gone)["status"] == "no key"
+
+    async def test_subtitles_download(self, server):
+        assert (await server._handle_subtitles(FakeRequest())).status == 404
+        check = server.line_check
+        check.set_script(render_script_with_word_indices(SCRIPT)[2], SCRIPT)
+        check.start_session()
+        record = check._record(check.sentences[1], [Heard("welcome", check.clock(), check.clock() + 0.4)],
+                               check.clock(), check.clock() + 1.0)
+        response = await server._handle_subtitles(FakeRequest())
+        assert response.status == 200 and "subtitles_" in response.headers["Content-Disposition"]
+        assert response.body.decode().startswith("1\n00:00:00,000 --> ") and record["words"]
+        state = body(await server._handle_line_check(FakeRequest()))
+        assert "words" not in state["results"][0]       # times stay off the screens
