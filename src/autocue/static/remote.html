@@ -296,7 +296,7 @@
     .wifi-form label { font-size: 13px; color: var(--dim); display: flex; gap: 6px; align-items: center; }
     .bars { font-family: var(--mono); font-size: 12px; color: var(--dim); }
 
-    /* -------------------------------------------------------- line check */
+    /* ------------------------------------------------------------- takes */
     .beta { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #000;
             background: var(--accent); border-radius: 4px; padding: 2px 6px; }
     .line-v { display: flex; gap: 10px; align-items: flex-start; padding: 10px 16px; border-bottom: 1px solid var(--border); }
@@ -313,7 +313,7 @@
     .line-v .heard { display: none; font-size: 12px; color: var(--dim); margin-top: 4px; line-height: 1.4; }
     .line-v.open .heard { display: block; }
     .line-tally { font-family: var(--mono); font-size: 12px; color: var(--dim); }
-    .line-v.LOGGED .badge { background: #555; color: #FFF; }
+    .line-v.LOGGED .badge, .line-v.FALSE .badge { background: #555; color: #FFF; }
     .line-v .goto { flex: none; align-self: center; }
     .line-v .tk { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px; display: flex; gap: 8px; align-items: flex-start; }
     .line-v .tk .tk-info { flex: 1; min-width: 0; }
@@ -524,36 +524,13 @@
             <div class="row"><span class="lbl">Skip headings</span>
                 <label class="switch"><input type="checkbox" id="skip-headers"><span></span></label></div>
 
-            <div class="section-title"><span>Line check</span><span class="beta">beta</span></div>
-            <div class="row"><span class="lbl">Check each line as it's read</span>
+            <div class="section-title"><span>What was said</span></div>
+            <div class="row"><span class="lbl">Note what was said on each take</span>
                 <label class="switch"><input type="checkbox" id="lc-enabled"><span></span></label></div>
-            <div id="lc-more" hidden>
-                <div class="row"><span class="lbl">Strictness</span><select id="lc-strictness">
-                    <option value="strict">Strict (sponsor and legal copy)</option>
-                    <option value="normal">Normal</option>
-                    <option value="loose">Loose (ad-libs welcome)</option></select></div>
-                <div class="row"><span class="lbl">Numbers must be exact</span>
-                    <label class="switch"><input type="checkbox" id="lc-numbers"><span></span></label></div>
-                <div class="row"><span class="lbl">When a line needs another go</span><select id="lc-pickup">
-                    <option value="log">Only log it</option>
-                    <option value="show">Tell me on the prompter</option>
-                    <option value="back">Tell me and go back to the line</option></select></div>
-                <div class="row"><span class="lbl">Ask Claude about borderline lines</span>
-                    <label class="switch"><input type="checkbox" id="lc-director"><span></span></label></div>
-                <div id="lc-claude" hidden>
-                    <div class="row"><span class="lbl">Claude model</span><select id="lc-model">
-                        <option value="claude-haiku-5-5">Haiku 5.5 (fast, cheapest)</option>
-                        <option value="claude-sonnet-5-5">Sonnet 5.5 (stricter judge)</option></select></div>
-                    <div class="wifi-form">
-                        <input type="password" id="lc-key" placeholder="Claude API key (sk-ant-…)" autocomplete="off" autocapitalize="none" spellcheck="false">
-                        <div class="btns"><button class="go-btn" id="lc-key-save" type="button">Save key</button>
-                            <button class="small-btn" id="lc-key-remove" type="button" hidden>Remove key</button></div>
-                        <div class="warn">The key is stored on the Pi and never shown again. It needs the internet: without it, the Pi's own rules decide.</div>
-                    </div>
-                </div>
-            </div>
             <div class="status-line" id="lc-status"></div>
-            <div class="note">Takes log themselves either way: every read of a line is a take of that line. With this on, a second recogniser listens for what was really said and each take gets a verdict: ✓ good, ! usable with a note, ↻ needs another go. The Takes tab shows which take of each line to use.</div>
+            <div class="note">Takes log themselves either way: every read of a line is a take of that line, and you say which are good (✓ and ✗ in the Takes tab, G and N on the keyboard, A and B on the controller). With this on, a second recogniser on the Pi writes down roughly what was said on each take, ad-libs included. It needs no internet, and it makes mistakes.</div>
+            <div class="row" id="lc-key-row" hidden><span class="lbl">A Claude key is saved on the Pi. Nothing uses it now.</span>
+                <button class="small-btn" id="lc-key-remove" type="button">Remove key</button></div>
 
             <div class="section-title">Microphone</div>
             <div class="row"><span class="lbl">Input</span><select id="audio-device"></select></div>
@@ -1151,17 +1128,18 @@
 
     // =============================================================== takes
     // Every read of a line is a take of that line: nobody presses anything.
-    // With the line check on, each take has a verdict, and a tap on ✓ or ✗
-    // overrules it. Lines are listed in script order with the take to use.
+    // Nothing judges a take: the reader rates it with ✓ or ✗. A stumble that
+    // was restarted from the top of the line is logged as a false start.
+    // Lines are listed in script order with the take to use.
     let lineCheck = { enabled: false, results: [] };
     const openLines = new Set();
-    const BADGE = { PASS: '✓', NOTE: '!', PICKUP: '↻', LOGGED: '•' };
+    const BADGE = { PASS: '✓', PICKUP: '✗', LOGGED: '•', FALSE: '•' };
 
-    function takeUsable(t) { return t.rating ? t.rating === 'good' : t.verdict !== 'PICKUP'; }
+    function takeUsable(t) { return t.rating ? t.rating === 'good' : !t.falseStart; }
     function takeState(t) {
         if (t.rating === 'good') return 'PASS';
         if (t.rating === 'ng') return 'PICKUP';
-        return t.verdict || 'LOGGED';
+        return t.falseStart ? 'FALSE' : 'LOGGED';
     }
     function groupLines() {
         const by = new Map();
@@ -1186,20 +1164,11 @@
     }
 
     function takeDetail(t, used) {
-        const m = t.metrics || {};
         const head = ['Take ' + t.take, t.startTimecode + ' to ' + t.timecode,
-            t.rating === 'good' ? 'good (by hand)' : t.rating === 'ng' ? 'no good (by hand)' : '',
-            t.verdict ? Math.round((m.wordAccuracy || 0) * 100) + '%' : '',
-            t.source === 'claude' ? 'Claude' : ''].filter(Boolean).join(' · ');
-        const body = [
-            t.reason && t.verdict !== 'PASS' ? t.reason : '',
-            t.verdict ? 'Heard: ' + (t.heard || '(nothing)') : '',
-            m.missed && m.missed.length ? 'Missed: ' + m.missed.join(', ') : '',
-            m.extra && m.extra.length ? 'Extra: ' + m.extra.join(' ') : '',
-            [m.wpm ? m.wpm + ' wpm' : '', m.maxPauseMs > 700 ? 'pause ' + (m.maxPauseMs / 1000).toFixed(1) + ' s' : '',
-             m.restarts ? 'restarts ' + m.restarts : ''].filter(Boolean).join(' · '),
-            t.source === 'claude' && t.rulesVerdict !== t.verdict ? 'The rules said ' + t.rulesVerdict + ': ' + t.rulesReason : '',
-        ].filter(Boolean).map(escapeHtml).join('<br>');
+            t.rating === 'good' ? 'good' : t.rating === 'ng' ? 'no good' : (t.falseStart ? 'false start' : ''),
+            t.restarts ? 'went back mid-line' + (t.restarts > 1 ? ' ×' + t.restarts : '') : '',
+            ].filter(Boolean).join(' · ');
+        const body = t.heard ? 'Said: ' + escapeHtml(t.heard) : '';
         return `<div class="tk${used ? ' used' : ''}"><div class="tk-info">` +
             `<div class="tk-head">${escapeHtml(head)}${used ? ' · use this one' : ''}</div>${body}</div>` +
             `<button class="rate good${t.rating === 'good' ? ' on' : ''}" data-id="${t.id}" data-rating="good" type="button" title="Good">✓</button>` +
@@ -1210,18 +1179,16 @@
     function lineRow(line, section) {
         const best = line.best;
         const stateName = best ? takeState(best) : 'PICKUP';
-        const last = line.takes[line.takes.length - 1];
         const count = line.takes.length;
         const meta = best
-            ? [count > 1 ? `Use take ${best.take} of ${count}` : 'Take 1', best.startTimecode].join(' · ')
-            : (count > 1 ? `${count} takes, none usable yet` : 'Needs another go');
-        const why = best ? (stateName === 'NOTE' ? best.reason : '') : last.reason;
+            ? [count > 1 ? `Use take ${best.take} of ${count}` : 'Take 1', best.startTimecode,
+               best.rating === 'good' ? 'marked good' : 'not rated'].join(' · ')
+            : (count > 1 ? `${count} takes, no good one yet` : 'No good take yet');
         const key = section + ':' + line.sentence;
         return `<div class="line-v ${stateName}${openLines.has(key) ? ' open' : ''}" data-key="${key}">` +
             `<span class="badge">${BADGE[stateName] || '?'}</span>` +
             `<div class="info"><div class="text">${escapeHtml(line.text || '')}</div>` +
             `<div class="meta">${escapeHtml(meta)}</div>` +
-            (why ? `<div class="why">${escapeHtml(why)}</div>` : '') +
             `<div class="heard">${line.takes.map(t => takeDetail(t, best && t.id === best.id)).join('')}</div></div>` +
             `<button class="small-btn goto" data-word="${line.firstWord}" type="button" title="Move the prompter to this line">Go to</button>` +
             `</div>`;
@@ -1234,15 +1201,17 @@
         const needs = lines.filter(l => !l.best);
         const tally = lines.length
             ? `${lines.length} line${lines.length === 1 ? '' : 's'} read · ` +
-              (needs.length ? `${needs.length} need${needs.length === 1 ? 's' : ''} another go` : 'all usable')
+              `${lines.filter(l => l.best && l.best.rating === 'good').length} marked good` +
+              (needs.length ? ` · ${needs.length} need${needs.length === 1 ? 's' : ''} another go` : '')
             : '';
         let html = `<div class="section-title"><span>Takes</span><span class="line-tally">${tally}` +
             (lines.length ? `<a class="cutlist-link" href="/line-check/cutlist.csv" download>Cut list ⬇</a>` : '') +
             `</span></div>`;
         if (!lines.length) {
             html += '<div class="note">Takes log themselves. Start the prompter and read: each line shows here ' +
-                'once you have read it. Go back and read a line again and that is take 2 of the line.' +
-                (lineCheck.enabled ? '' : ' Switch on the line check in Settings to have each take judged.') + '</div>';
+                'once you have read it. Go back and read a line again and that is take 2 of the line. ' +
+                'Tap a line to see its takes and mark them ✓ or ✗.' +
+                (lineCheck.enabled ? '' : ' Switch on "Note what was said" in Settings to have the words of each take written down.') + '</div>';
         }
         if (needs.length) {
             html += `<div class="section-title"><span>Needs another go</span></div>` +
@@ -1271,26 +1240,9 @@
     function renderLineCheck() {
         const lc = lineCheck;
         $('lc-enabled').checked = !!lc.enabled;
-        $('lc-more').hidden = !lc.enabled;
-        $('lc-strictness').value = lc.strictness || 'normal';
-        $('lc-pickup').value = lc.on_pickup || 'show';
-        $('lc-numbers').checked = lc.critical_numbers !== false;
-        $('lc-director').checked = !!lc.director;
-        $('lc-claude').hidden = !lc.director;
-        $('lc-model').value = lc.director_model || 'claude-haiku-5-5';
-        $('lc-key').placeholder = lc.keySaved ? 'Key saved. Paste a new one to replace it' : 'Claude API key (sk-ant-…)';
-        $('lc-key-remove').hidden = !lc.keySaved;
-        let status = '';
-        if (lc.enabled) {
-            const claude = {
-                'off': '', 'no key': 'Claude: add an API key',
-                'ready': 'Claude: ready', 'offline': "Claude: can't be reached, the Pi's rules are deciding",
-                'error': 'Claude: ' + (lc.directorDetail || 'error') + ". The Pi's rules are deciding",
-            }[lc.directorStatus] || '';
-            status = [lc.unavailable || (lc.listening ? 'Listening' : 'Starts with the prompter'), claude]
-                .filter(Boolean).join(' · ');
-        }
-        $('lc-status').textContent = status;
+        $('lc-key-row').hidden = !lc.keySaved;
+        $('lc-status').textContent = lc.enabled
+            ? (lc.unavailable || (lc.listening ? 'Listening' : 'Starts with the prompter')) : '';
     }
 
     async function lineCheckRequest(method, path, body, quiet) {
@@ -1310,19 +1262,6 @@
     function fetchLineCheck() { lineCheckRequest('GET', '/line-check', null, true); }
 
     $('lc-enabled').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { enabled: e.target.checked }));
-    $('lc-strictness').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { strictness: e.target.value }));
-    $('lc-pickup').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { on_pickup: e.target.value }));
-    $('lc-numbers').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { critical_numbers: e.target.checked }));
-    $('lc-director').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { director: e.target.checked }));
-    $('lc-model').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { director_model: e.target.value }));
-    $('lc-key-save').addEventListener('click', async () => {
-        const key = $('lc-key').value.trim();
-        if (!key) { flash('Paste the key first', 'ng'); return; }
-        if (await lineCheckRequest('POST', '/line-check/key', { key })) {
-            $('lc-key').value = '';
-            flash('Key saved');
-        }
-    });
     $('lc-key-remove').addEventListener('click', async () => {
         if (await lineCheckRequest('DELETE', '/line-check/key')) flash('Key removed');
     });
@@ -1998,13 +1937,7 @@
                 break;
             case 'line_verdict':
                 upsertLine(data.line);
-                lineCheck.directorStatus = data.directorStatus;
-                lineCheck.directorDetail = data.directorDetail;
-                if (data.action === 'show' || data.action === 'back') {
-                    flash((data.action === 'back' ? '↻ Going back: ' : '↻ Needs another go: ') +
-                        (data.line.reason || data.line.text), 'ng');
-                }
-                renderLineCheck(); renderLines();
+                renderLines();
                 break;
             case 'line_rated': {
                 const word = data.line ? data.line.rating : data.rating;
@@ -2043,7 +1976,7 @@
             case 'model_loading_status':
                 if (data.status === 'loading') flash('Loading speech model…');
                 else if (data.status === 'error') flash('Speech model failed to load', 'ng');
-                else setTimeout(fetchLineCheck, 300);   // is the line check listening?
+                else setTimeout(fetchLineCheck, 300);   // is the second recogniser listening?
                 break;
         }
         // A new session starts a fresh list of lines

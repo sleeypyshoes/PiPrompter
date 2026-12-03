@@ -1,4 +1,4 @@
-"""Line judge: sentences, alignment, metrics and verdicts."""
+"""The take log, the words heard, and the (now dormant) judge and Director."""
 
 import asyncio
 import csv
@@ -317,7 +317,7 @@ class TestDirector:
 class Rig:
     """A LineCheck on a hand-wound clock with a scripted set of heard words."""
 
-    def __init__(self, tmp_path, claude=None, **settings):
+    def __init__(self, tmp_path, **settings):
         self.now = 1000.0
         self.sent: list[dict] = []
         self.heard: list[Heard] = []
@@ -325,7 +325,7 @@ class Rig:
         async def notify(message):
             self.sent.append(message)
 
-        self.check = LineCheck(tmp_path, notify, claude or Director(key_file=tmp_path / "key"),
+        self.check = LineCheck(tmp_path, notify, Director(key_file=tmp_path / "key"),
                                clock=lambda: self.now, wall=lambda: 1_800_000_000.0 + self.now)
         self.check.configure({"enabled": True, **settings})
         parsed = render_script_with_word_indices(SCRIPT)[2]
@@ -349,18 +349,23 @@ class Rig:
 
     async def settle(self) -> None:
         self.now += 1.0
-        await self.check.tick(self.words)
-        if self.check._tasks:
-            await asyncio.wait(self.check._tasks)
+        await self.check.tick(self.words if self.check.enabled else None)
 
     @property
     def lines(self) -> list[dict]:
         return [m["line"] for m in self.sent if m["type"] == "line_verdict"]
 
+    def cutlist(self) -> list[list[str]]:
+        return list(csv.reader(self.check.cutlist.open(encoding="utf-8-sig")))
 
-class TestLineCheck:
-    @pytest.mark.asyncio
-    async def test_sentences_are_judged_as_they_finish(self, tmp_path):
+
+LINE_1 = "welcome back to the channel"
+LINE_2 = "today we are looking at the new camera from sony and whether it is worth the upgrade"
+
+
+class TestTakeLog:
+    async def test_takes_log_as_sentences_finish(self, tmp_path):
+        """Each sentence is logged once, when the position passes its last word."""
         rig = Rig(tmp_path)
         rig.check.on_position(rig.sentences[1].first_raw)
         rig.say("welcome back to the")
@@ -369,83 +374,136 @@ class TestLineCheck:
         assert rig.lines == []                      # one word still to go
         rig.say("channel")
         rig.check.on_position(rig.sentences[2].first_raw)
-        await rig.read(2, "today we are looking at the new camera from sony "
-                          "and whether it is worth the upgrade")
+        await rig.read(2, LINE_2)
         await rig.settle()
-        assert [(line["sentence"], line["verdict"]) for line in rig.lines] == [(1, PASS), (2, PASS)]
-        await rig.read(3, "the price is nine pounds a month which is a bargain")
+        assert [(x["sentence"], x["take"]) for x in rig.lines] == [(1, 1), (2, 1)]
+        rig.check.on_position(rig.sentences[2].last_raw + 1)   # still there
         await rig.settle()
-        assert [(line["sentence"], line["verdict"]) for line in rig.lines] == [
-            (1, PASS), (2, PASS), (3, PICKUP)]
-        rig.check.on_position(rig.sentences[3].last_raw + 1)   # still at the end
-        await rig.settle()
-        assert len(rig.lines) == 3                  # judged once only
-        assert rig.lines[2]["metrics"]["criticalMissed"] == ["£4.99"]
+        assert len(rig.lines) == 2                  # logged once only
+        assert rig.lines[0]["heard"] == LINE_1 and rig.lines[1]["heard"] == LINE_2
         logged = [json.loads(x) for x in rig.check.file.read_text(encoding="utf-8").splitlines()]
-        assert [x["sentence"] for x in logged] == [1, 2, 3]
+        assert [x["sentence"] for x in logged] == [1, 2]
         assert logged[0]["timecode"].count(":") == 3
 
-    @pytest.mark.asyncio
-    async def test_with_the_check_off_takes_are_still_logged_unjudged(self, tmp_path):
+    async def test_nothing_judges_a_take(self, tmp_path):
+        """A mangled read, a wrong price: logged like any other. The reader decides."""
+        rig = Rig(tmp_path)
+        await rig.read(3, "the price is nine pounds a month um which is a bargain")
+        await rig.settle()
+        take = rig.lines[0]
+        assert "verdict" not in take and "reason" not in take and "metrics" not in take
+        assert take["rating"] == "" and take["falseStart"] is False
+        assert all(m["action"] == "log" for m in rig.sent if m["type"] == "line_verdict")
+        assert rig.check.lines()[0]["best"]["id"] == take["id"]
+        assert rig.cutlist()[1][3:] == ["1", take["startTimecode"], take["timecode"], "not rated",
+                                        "the price is nine pounds a month um which is a bargain", "25"]
+
+    async def test_without_listening_takes_have_times_only(self, tmp_path):
         """Automatic takes don't depend on the second recogniser."""
         rig = Rig(tmp_path, enabled=False)
-        await rig.read(1, "welcome back to the channel")
+        await rig.read(1, LINE_1)
         await rig.settle()
         rig.check.on_position(rig.sentences[1].first_raw, is_jump=True)   # read it again
         rig.now += 3
         rig.check.on_position(rig.sentences[2].first_raw)
-        rig.now += 1.0
-        await rig.check.tick(None)
-        assert [(x["sentence"], x["take"], x["verdict"]) for x in rig.lines] == [(1, 1, ""), (1, 2, "")]
-        assert all(m["action"] == "log" for m in rig.sent if m["type"] == "line_verdict")
+        await rig.settle()
+        assert [(x["sentence"], x["take"], x["heard"]) for x in rig.lines] == [(1, 1, ""), (1, 2, "")]
         assert rig.lines[1]["startTimecode"] < rig.lines[1]["timecode"]
-        rows = list(csv.reader(rig.check.cutlist.open(encoding="utf-8-sig")))
-        assert rows[1][2:4] == ["2", "2"] and rows[1][6] == "LOGGED"
+        rows = rig.cutlist()
+        assert rows[0] == ["Line", "Script", "Takes", "Use take", "Start TC", "End TC",
+                           "Rating", "Said", "FPS"]
+        assert rows[1][2:4] == ["2", "2"] and rows[1][6] == "not rated"
 
-    @pytest.mark.asyncio
     async def test_nothing_is_logged_outside_a_session(self, tmp_path):
         rig = Rig(tmp_path)
         await rig.check.end_session(rig.words)
-        await rig.read(1, "welcome back to the channel")
+        await rig.read(1, LINE_1)
         await rig.settle()
         assert rig.lines == [] and not rig.check.file.exists()
 
-    @pytest.mark.asyncio
-    async def test_restart_within_a_sentence_is_counted(self, tmp_path):
+    async def test_a_restart_from_the_top_is_a_false_start_and_a_fresh_take(self, tmp_path):
+        """Stumble, start the line again: the stumble is take 1 (a false start), the reread take 2."""
         rig = Rig(tmp_path)
         first = rig.sentences[1]
         rig.check.on_position(first.first_raw)
-        rig.say("welcome back to")
-        rig.check.on_position(first.first_raw + 2)
-        rig.check.on_position(first.first_raw, is_jump=True)
-        rig.say("welcome back to the channel")
+        rig.say("welcome back to the")
+        rig.check.on_position(first.first_raw + 4)
+        rig.say("welcome back")                     # the tracker needs a couple of words
+        rig.check.on_position(first.first_raw + 2, is_jump=True)
+        rig.say("to the channel")
         rig.check.on_position(rig.sentences[2].first_raw)
         await rig.settle()
-        line = rig.lines[0]
-        assert line["metrics"]["restarts"] == 1 and line["metrics"]["wordAccuracy"] == 1.0
-        assert line["grey"] and line["verdict"] == NOTE and line["take"] == 1
+        stumble, fresh = rig.lines
+        assert (stumble["take"], stumble["falseStart"], stumble["heard"]) == (1, True, "welcome back to the")
+        assert (fresh["take"], fresh["falseStart"], fresh["heard"]) == (2, False, LINE_1)
+        assert stumble["timecode"] <= fresh["startTimecode"] < fresh["timecode"]
+        assert rig.check.lines()[0]["best"]["take"] == 2
+        assert rig.cutlist()[1][2:5] == ["2", "2", fresh["startTimecode"]]
 
-    @pytest.mark.asyncio
+    async def test_a_false_start_alone_is_not_a_usable_take(self, tmp_path):
+        """Stumbled, restarted, then moved away: the line still needs reading."""
+        rig = Rig(tmp_path, enabled=False)
+        first = rig.sentences[1]
+        rig.check.on_position(first.first_raw)
+        rig.now += 1.5
+        rig.check.on_position(first.first_raw + 4)
+        rig.now += 0.6
+        rig.check.on_position(first.first_raw + 1, is_jump=True)
+        rig.check.on_manual_jump()
+        await rig.settle()
+        assert [(x["take"], x["falseStart"], x["heard"]) for x in rig.lines] == [(1, True, "")]
+        assert rig.check.lines()[0]["best"] is None
+        assert rig.cutlist()[1][2:7] == ["1", "", "", "", "NO GOOD TAKE"]
+        # The reader can still say it was fine after all
+        await rig.check.rate("good", rig.lines[0]["id"])
+        assert rig.check.lines()[0]["best"]["take"] == 1
+
+    async def test_going_back_a_few_words_mid_line_is_the_same_take(self, tmp_path):
+        """Repeating a phrase in the middle of a line isn't a new take."""
+        rig = Rig(tmp_path)
+        second = rig.sentences[2]
+        rig.check.on_position(second.first_raw)
+        rig.say("today we are looking at the new camera")
+        rig.check.on_position(second.first_raw + 8)
+        rig.say("the new camera")
+        rig.check.on_position(second.first_raw + 8, is_jump=False)
+        rig.check.on_position(second.first_raw + 6, is_jump=True)
+        rig.say("from sony and whether it is worth the upgrade")
+        rig.check.on_position(second.last_raw + 1)
+        await rig.settle()
+        assert [(x["take"], x["falseStart"], x["restarts"]) for x in rig.lines] == [(1, False, 1)]
+
+    async def test_a_slip_on_the_first_words_is_not_a_false_start(self, tmp_path):
+        """Nothing much was read before going back: no take is spent on it."""
+        rig = Rig(tmp_path)
+        first = rig.sentences[1]
+        rig.check.on_position(first.first_raw)
+        rig.say("welcome")
+        rig.check.on_position(first.first_raw + 1)
+        rig.check.on_position(first.first_raw, is_jump=True)
+        rig.say(LINE_1)
+        rig.check.on_position(rig.sentences[2].first_raw)
+        await rig.settle()
+        assert [(x["take"], x["falseStart"]) for x in rig.lines] == [(1, False)]
+
     async def test_going_back_reads_the_line_again(self, tmp_path):
+        """A line read twice: two takes, and the later one is used unless the reader says otherwise."""
         rig = Rig(tmp_path)
         await rig.read(1, "welcome to channel")
         rig.check.on_position(rig.sentences[2].first_raw)
         await rig.settle()
         rig.check.on_position(rig.sentences[1].first_raw, is_jump=True)
-        rig.say("welcome back to the channel")
+        rig.say(LINE_1)
         rig.check.on_position(rig.sentences[2].first_raw)
         await rig.settle()
-        assert [(x["sentence"], x["take"], x["verdict"]) for x in rig.lines] == [
-            (1, 1, PICKUP), (1, 2, PASS)]
-        # The cut list says which take of the line to use, and where it is
+        assert [(x["sentence"], x["take"], x["heard"]) for x in rig.lines] == [
+            (1, 1, "welcome to channel"), (1, 2, LINE_1)]
         line = rig.check.lines()[0]
         assert len(line["takes"]) == 2 and line["best"]["take"] == 2
-        rows = list(csv.reader(rig.check.cutlist.open(encoding="utf-8-sig")))
-        assert rows[0][:4] == ["Line", "Script", "Takes", "Use take"]
+        rows = rig.cutlist()
         assert rows[1][:4] == ["1", "Welcome back to the channel.", "2", "2"]
-        assert rows[1][4] == line["best"]["startTimecode"] and rows[1][6] == PASS
+        assert rows[1][4] == line["best"]["startTimecode"] and rows[1][7] == LINE_1
 
-    @pytest.mark.asyncio
     async def test_a_read_abandoned_part_way_is_not_a_take(self, tmp_path):
         """Start line 2, go back for line 1, then read on: line 2 is still take 1."""
         rig = Rig(tmp_path)
@@ -458,94 +516,49 @@ class TestLineCheck:
         for _ in range(3):                                           # updates while it settles
             rig.check.on_position(rig.sentences[1].first_raw)
         rig.now += 2
-        await rig.read(1, "welcome back to the channel")
-        await rig.read(2, "today we are looking at the new camera from sony "
-                          "and whether it is worth the upgrade")
+        await rig.read(1, LINE_1)
+        await rig.read(2, LINE_2)
         await rig.settle()
         assert [(x["sentence"], x["take"]) for x in rig.lines] == [(1, 1), (1, 2), (2, 1)]
 
-    @pytest.mark.asyncio
-    async def test_a_line_with_no_usable_take_needs_a_pickup(self, tmp_path):
+    async def test_the_reader_decides_which_take_is_good(self, tmp_path):
+        """Ratings pick the take: good wins, no good is ruled out, the same again clears."""
         rig = Rig(tmp_path)
-        await rig.read(1, "welcome to channel")
-        rig.check.on_position(rig.sentences[2].first_raw)
-        await rig.settle()
-        assert rig.check.lines()[0]["best"] is None
-        rows = list(csv.reader(rig.check.cutlist.open(encoding="utf-8-sig")))
-        assert rows[1][3] == "" and rows[1][6] == "NEEDS PICKUP"
-
-    @pytest.mark.asyncio
-    async def test_a_rating_by_hand_overrules_the_verdict(self, tmp_path):
-        rig = Rig(tmp_path)
-        await rig.read(1, "welcome to channel")
-        rig.check.on_position(rig.sentences[2].first_raw)
-        await rig.settle()
-        take = await rig.check.rate("good")          # the line just read
-        assert take["id"] == rig.lines[0]["id"] and take["rating"] == "good"
-        assert rig.sent[-1] == {"type": "line_rated", "line": take}
-        assert rig.check.lines()[0]["best"]["id"] == take["id"]
-        rows = list(csv.reader(rig.check.cutlist.open(encoding="utf-8-sig")))
-        assert rows[1][3] == "1" and rows[1][6] == "GOOD (by hand)"
-        assert (await rig.check.rate("ng", take["id"]))["rating"] == "ng"
-        assert rig.check.lines()[0]["best"] is None
-        assert (await rig.check.rate("ng", take["id"]))["rating"] == ""     # again clears it
-        assert await rig.check.rate("good", 999) is None
-        assert await rig.check.rate("brilliant") is None
-
-    @pytest.mark.asyncio
-    async def test_a_rating_given_straight_after_the_line_waits_for_it(self, tmp_path):
-        """A press of 'no good' lands before the take has been logged."""
-        rig = Rig(tmp_path)
-        await rig.read(1, "welcome back to the channel")
-        assert await rig.check.rate("ng") is None
-        await rig.settle()
-        assert rig.lines[0]["verdict"] == PASS and rig.lines[0]["rating"] == "ng"
-        assert rig.sent[-1]["action"] == "show"       # no good by hand: it needs a pickup
-
-    @pytest.mark.asyncio
-    async def test_a_pickup_is_shown_or_only_logged(self, tmp_path):
-        for setting, expected in (("show", "show"), ("log", "log"), ("nonsense", "show")):
-            rig = Rig(tmp_path, on_pickup=setting)
-            await rig.read(1, "welcome to channel")
+        for _ in range(2):
+            rig.check.on_manual_jump()
+            rig.now += 2
+            await rig.read(1, LINE_1)
             rig.check.on_position(rig.sentences[2].first_raw)
             await rig.settle()
-            assert rig.lines[0]["verdict"] == PICKUP and rig.sent[-1]["action"] == expected
+        one, two = rig.lines
+        assert rig.check.lines()[0]["best"]["take"] == 2
+        await rig.check.rate("ng", two["id"])
+        assert rig.check.lines()[0]["best"]["take"] == 1
+        assert rig.sent[-1] == {"type": "line_rated", "line": two}
+        await rig.check.rate("ng", one["id"])
+        assert rig.check.lines()[0]["best"] is None
+        assert rig.cutlist()[1][2:7] == ["2", "", "", "", "NO GOOD TAKE"]
+        await rig.check.rate("ng", two["id"])                   # the same again clears it
+        assert two["rating"] == "" and rig.check.lines()[0]["best"]["take"] == 2
+        await rig.check.rate("ng", two["id"])
+        await rig.check.rate("good", one["id"])
+        assert rig.check.lines()[0]["best"]["take"] == 1
+        assert rig.cutlist()[1][3] == "1" and rig.cutlist()[1][6] == "GOOD"
+        assert await rig.check.rate("superb", one["id"]) is None
+        logged = [json.loads(x) for x in rig.check.file.read_text(encoding="utf-8").splitlines()]
+        assert [x["rating"] for x in logged] == ["good", "ng"]
 
-    @pytest.mark.asyncio
-    async def test_a_pickup_can_take_the_prompter_back_once(self, tmp_path):
-        rig = Rig(tmp_path, on_pickup="back")
-        went = []
-
-        async def go_back(word):
-            went.append(word)
-            rig.check.on_manual_jump()
-            return True
-
-        rig.check.go_back = go_back
-        await rig.read(1, "welcome to channel")
+    async def test_a_rating_given_straight_after_the_line_waits_for_it(self, tmp_path):
+        """G pressed the moment the line ends, before it is logged, still lands on it."""
+        rig = Rig(tmp_path)
+        await rig.read(1, LINE_1)
         rig.check.on_position(rig.sentences[2].first_raw)
+        assert await rig.check.rate("good") is None             # not logged yet
         await rig.settle()
-        assert went == [rig.sentences[1].first_raw] and rig.sent[-1]["action"] == "back"
-        # Fluffed again: it says so, but doesn't trap the reader on the line
-        rig.now += 2
-        await rig.read(1, "welcome to channel")
-        rig.check.on_position(rig.sentences[2].first_raw)
-        await rig.settle()
-        assert [x["take"] for x in rig.lines] == [1, 2] and len(went) == 1
-        assert rig.sent[-1]["action"] == "show"
+        assert rig.lines[0]["rating"] == "good"
+        await rig.check.rate("ng")                              # now it is: the line just read
+        assert rig.lines[0]["rating"] == "ng"
 
-    @pytest.mark.asyncio
-    async def test_no_pickup_banner_when_already_back_on_the_line(self, tmp_path):
-        """Claude's answer can arrive after the reader has gone back by themselves."""
-        rig = Rig(tmp_path, on_pickup="show")
-        await rig.read(1, "welcome to channel")
-        rig.check.on_position(rig.sentences[2].first_raw)
-        await rig.settle()
-        assert rig.sent[-1]["action"] == "show"
-        rig.check.on_position(rig.sentences[1].first_raw, is_jump=True)
-        assert await rig.check._act_on(rig.lines[0]) == "log"
-
-    @pytest.mark.asyncio
     async def test_manual_jump_abandons_the_sentence(self, tmp_path):
         rig = Rig(tmp_path)
         rig.check.on_position(rig.sentences[1].first_raw)
@@ -557,60 +570,47 @@ class TestLineCheck:
         rig.now += 2
         await rig.read(3, "the price is four ninety nine a month which is a bargain")
         await rig.settle()
-        assert [(x["sentence"], x["verdict"]) for x in rig.lines] == [(3, PASS)]
+        assert [x["sentence"] for x in rig.lines] == [3]
 
-    @pytest.mark.asyncio
-    async def test_sentence_nobody_saw_begin_is_still_judged(self, tmp_path):
+    async def test_sentence_nobody_saw_begin_is_still_logged(self, tmp_path):
         """The tracker can catch up a whole sentence in one step."""
         rig = Rig(tmp_path)
         rig.check.on_position(0)
-        rig.say("welcome back to the channel")
+        rig.say(LINE_1)
         rig.check.on_position(rig.sentences[2].first_raw)
         await rig.settle()
-        assert [(x["sentence"], x["verdict"]) for x in rig.lines] == [(1, PASS)]
+        assert [(x["sentence"], x["heard"]) for x in rig.lines] == [(1, LINE_1)]
 
-    @pytest.mark.asyncio
-    async def test_claude_settles_the_grey_zone(self, tmp_path):
-        director, messages = make_director(tmp_path, answer={
-            "verdict": "PASS", "meaning_preserved": True, "reason": "Sony misheard"})
-        rig = Rig(tmp_path, claude=director, director=True)
-        await rig.read(2, "today we are looking at a new camera from sunny "
-                          "and whether it is worth an upgrade")
-        rig.check.on_position(rig.sentences[3].first_raw)
-        await rig.settle()
-        line = rig.lines[0]
-        assert (line["verdict"], line["rulesVerdict"], line["source"]) == (PASS, NOTE, "claude")
-        assert line["reason"] == "Sony misheard" and len(messages.requests) == 1
-        assert json.loads(messages.requests[0]["messages"][0]["content"])["strictness"] == "normal"
-
-    @pytest.mark.asyncio
-    async def test_clear_calls_never_reach_claude(self, tmp_path):
-        director, messages = make_director(tmp_path, answer={})
-        rig = Rig(tmp_path, claude=director, director=True)
-        await rig.read(1, "welcome back to the channel")
+    async def test_starting_part_way_does_not_log_the_line_before(self, tmp_path):
+        """The prompter was put at line 2 and nothing of line 1 was heard: no take of line 1."""
+        rig = Rig(tmp_path)
         rig.check.on_position(rig.sentences[2].first_raw)
         await rig.settle()
-        assert rig.lines[0]["verdict"] == PASS and not messages.requests
+        assert rig.lines == []
 
-    @pytest.mark.asyncio
-    async def test_claude_down_keeps_the_rules_verdict(self, tmp_path):
-        director, _ = make_director(tmp_path, error=ConnectionError("no route"))
-        rig = Rig(tmp_path, claude=director, director=True)
-        await rig.read(2, "today we are looking at a new camera from sunny "
-                          "and whether it is worth an upgrade")
-        rig.check.on_position(rig.sentences[3].first_raw)
+    async def test_an_ad_lib_is_kept_with_the_take(self, tmp_path):
+        """Words said on the way into a line are in what was said; the in-point is the line itself."""
+        rig = Rig(tmp_path)
+        rig.say("right so here we go")
+        await rig.read(1, LINE_1)
+        rig.say("lovely")
+        await rig.read(2, LINE_2)
         await rig.settle()
-        line = rig.lines[0]
-        assert line["verdict"] == NOTE and line["source"] == "rules (Claude unavailable)"
-        assert rig.sent[-1]["directorStatus"] == "offline"
+        one, two = rig.lines
+        assert one["heard"] == "right so here we go " + LINE_1
+        assert two["heard"] == "lovely " + LINE_2            # each word belongs to one take
+        plain = Rig(tmp_path / "plain")
+        await plain.read(1, LINE_1)
+        await plain.settle()
+        assert one["startTimecode"] > plain.lines[0]["startTimecode"]   # after the ad-lib
 
-    @pytest.mark.asyncio
     async def test_state_never_holds_the_key(self, tmp_path):
-        save_key("sk-ant-" + "s" * 30, tmp_path / "key")
-        rig = Rig(tmp_path, director=True)
+        rig = Rig(tmp_path)
+        save_key("sk-ant-" + "s" * 40, tmp_path / "key")
         state = rig.check.state()
-        assert state["keySaved"] is True and state["directorStatus"] == "ready"
-        assert "sk-ant" not in json.dumps(state)
+        assert state["keySaved"] is True and state["enabled"] is True
+        assert "sk-ant-" not in json.dumps(state)
+        assert "director" not in state and "strictness" not in state
 
 
 class FakeRequest:
@@ -652,35 +652,30 @@ class TestServerRoutes:
     @pytest.mark.asyncio
     async def test_off_by_default(self, server):
         state = body(await server._handle_line_check(FakeRequest()))
-        assert state["enabled"] is False and state["director"] is False
-        assert state["directorStatus"] == "off" and state["keySaved"] is False
+        assert state["enabled"] is False and state["keySaved"] is False
+        assert "director" not in state and "strictness" not in state
 
     @pytest.mark.asyncio
     async def test_settings_are_saved_and_applied(self, server, tmp_path):
+        """Only the switch is a setting now; the judging options are gone."""
         from autocue.config import load_config
         response = await server._handle_line_check_save(FakeRequest(
-            {"enabled": True, "strictness": "strict", "director": True, "junk": 1,
-             "director_model": "something-else"}))
+            {"enabled": True, "strictness": "strict", "director": True, "junk": 1}))
         state = body(response)
-        assert state["enabled"] and state["strictness"] == "strict"
-        assert state["director_model"] == "claude-haiku-5-5"     # unknown model ignored
-        assert state["directorStatus"] == "no key"
+        assert state["enabled"] is True and "strictness" not in state
         saved = load_config()["line_check"]
-        assert saved["enabled"] is True and saved["strictness"] == "strict" and "junk" not in saved
+        assert saved["enabled"] is True and "junk" not in saved
         assert "line_check" in server.apply_requested
         assert server.sent[-1]["type"] == "line_check_state" and "results" not in server.sent[-1]
         assert (await server._handle_line_check_save(FakeRequest())).status == 400
 
     @pytest.mark.asyncio
-    async def test_key_goes_in_and_never_comes_out(self, server, tmp_path):
-        await server._handle_line_check_save(FakeRequest({"enabled": True, "director": True}))
-        bad = await server._handle_line_check_key(FakeRequest({"key": "password123"}))
-        assert bad.status == 400 and "sk-ant-" in body(bad)["error"]
+    async def test_a_saved_key_can_be_removed_and_never_comes_out(self, server, tmp_path):
+        """Nothing uses the Claude key now, but one saved earlier can still be removed."""
         secret = "sk-ant-" + "k" * 40
         good = await server._handle_line_check_key(FakeRequest({"key": secret}))
-        assert body(good)["keySaved"] is True and body(good)["directorStatus"] == "ready"
-        assert (tmp_path / "key").read_text() == secret
-        everything = good.body.decode() + json.dumps(server.sent) + (tmp_path / ".autocue.yaml").read_text()
+        assert body(good)["keySaved"] is True
+        everything = good.body.decode() + json.dumps(server.sent)
         assert secret not in everything
         gone = await server._handle_line_check_key(FakeRequest(method="DELETE"))
         assert body(gone)["keySaved"] is False and not (tmp_path / "key").exists()
@@ -731,15 +726,3 @@ class TestServerRoutes:
         assert response.status == 200 and "attachment" in response.headers["Content-Disposition"]
         rows = list(csv.reader(response.body.decode("utf-8-sig").splitlines()))
         assert rows[1][:4] == ["1", "Welcome back to the channel.", "2", "1"]
-
-    @pytest.mark.asyncio
-    async def test_going_back_for_a_pickup_needs_the_prompter_running(self, server):
-        saved = body(await server._handle_line_check_save(FakeRequest({"on_pickup": "back"})))
-        assert saved["on_pickup"] == "back"
-        assert body(await server._handle_line_check_save(FakeRequest({"on_pickup": "x"})))["on_pickup"] == "back"
-        assert await server._line_go_back(7) is False
-        server.is_prompting = True
-        assert await server._line_go_back(7) is True and server.jump_requested == 7
-        assert {"type": "jump_to", "wordIndex": 7} in server.sent
-        server.is_paused = True
-        assert await server._line_go_back(3) is False

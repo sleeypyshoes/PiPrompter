@@ -226,7 +226,6 @@ class WebServer:
         # The line log: every read of a sentence is a take of that line,
         # with a verdict when the line check is on
         self.line_check: LineCheck = LineCheck(takes_dir, self.broadcast, fps=tc_fps)
-        self.line_check.go_back = self._line_go_back
         self.line_check.configure(load_config().get("line_check"))
 
         # Settings to apply now, picked up by the main loop:
@@ -433,14 +432,6 @@ class WebServer:
             content_type="text/csv", charset="utf-8",
             headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
-    async def _line_go_back(self, word_index: int) -> bool:
-        """The line check wants a line read again: go back to its first word."""
-        if not self.is_prompting or self.is_paused:
-            return False
-        print(f"[LINE] Going back to word {word_index} for another go")
-        await self._on_jump_to_message(None, {"wordIndex": word_index})
-        return True
-
     async def _line_check_changed(self) -> web.Response:
         self.apply_requested.add("line_check")
         state = self.line_check.state()
@@ -449,7 +440,7 @@ class WebServer:
         return web.json_response(state)
 
     async def _handle_line_check_save(self, request: web.Request) -> web.Response:
-        """Change the line check settings (applied straight away)."""
+        """Switch "note what was said" on or off (applied straight away)."""
         try:
             data = await request.json()
         except ValueError:
@@ -458,15 +449,8 @@ class WebServer:
             return web.json_response({"error": "Bad request"}, status=400)
         config = load_config()
         current = dict(config.get("line_check") or {})
-        for key in ("enabled", "critical_numbers", "director"):
-            if key in data:
-                current[key] = bool(data[key])
-        if data.get("strictness") in ("strict", "normal", "loose"):
-            current["strictness"] = data["strictness"]
-        if data.get("director_model") in director_keys.MODELS:
-            current["director_model"] = data["director_model"]
-        if data.get("on_pickup") in ("log", "show", "back"):
-            current["on_pickup"] = data["on_pickup"]
+        if "enabled" in data:
+            current["enabled"] = bool(data["enabled"])
         config["line_check"] = current
         if not save_config(config):
             return web.json_response({"error": "Couldn't save the settings"}, status=500)
@@ -476,7 +460,11 @@ class WebServer:
         return await self._line_check_changed()
 
     async def _handle_line_check_key(self, request: web.Request) -> web.Response:
-        """Save or remove the Claude API key. It is never sent back."""
+        """
+        Save or remove the Claude API key. It is never sent back. Nothing
+        uses the key any more (takes are no longer judged); the route stays
+        so a key saved earlier can be removed from the remote.
+        """
         try:
             if request.method == "DELETE":
                 director_keys.delete_key(self.line_check.director.key_file)
@@ -488,7 +476,6 @@ class WebServer:
             return web.json_response({"error": str(e)}, status=400)
         except OSError as e:
             return web.json_response({"error": f"Couldn't store the key: {e}"}, status=500)
-        self.line_check.director.key_changed()
         return await self._line_check_changed()
 
     async def _handle_remote(self, request: web.Request) -> web.Response:
@@ -987,7 +974,7 @@ class WebServer:
         self.is_prompting = True
         self.take_log.position = 0
         self.line_check.start_session()
-        print(f"[LINE] Cut list: {self.line_check.cutlist}")
+        print(f"[TAKE] Cut list: {self.line_check.cutlist}")
         # The screens clear the last session's lines
         await self.broadcast({"type": "line_check_state", **self.line_check.state()})
         # Include transcript preference

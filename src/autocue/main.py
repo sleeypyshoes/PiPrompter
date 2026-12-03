@@ -136,7 +136,7 @@ class AutocueApp:
 
         self.audio: AudioCapture | None = None
         self.transcriber: Transcriber | None = None
-        # Second, open-vocabulary recogniser for the line check
+        # Second, open-vocabulary recogniser: notes what was said on each take
         self.listener: Listener | None = None
         self.tracker: ThreadedTracker | None = None
         self.server: WebServer | None = None
@@ -252,9 +252,9 @@ class AutocueApp:
             model = getattr(getattr(self.transcriber, "_provider", None), "model", None)
             if self.transcription_config.get("provider") == "vosk" and model is not None:
                 self.listener = Listener.for_vosk(model, self.transcriber.sample_rate)
-                print("[LINE] Line check listening")
+                print("[TAKE] Noting what was said")
             else:
-                check.unavailable = "The line check needs a Vosk speech model"
+                check.unavailable = "Noting what was said needs a Vosk speech model"
                 print(f"[LINE] {check.unavailable}")
         check.listening = self.listener is not None
 

@@ -756,29 +756,6 @@
         #takes-panel .line-btn:hover, #takes-panel .line-btn:focus { background: rgba(255, 215, 0, 0.08); }
         #takes-panel .line-why { color: #777; font-size: 11px; margin-top: 2px; }
 
-        /* A line needs another go (from the line check) */
-        #pickup-banner {
-            position: fixed;
-            top: 96px;
-            left: 50%;
-            transform: translateX(-50%);
-            max-width: 86vw;
-            font-family: "Courier Prime", monospace;
-            text-align: center;
-            padding: 14px 28px;
-            background: rgba(0, 0, 0, 0.92);
-            border: 2px solid var(--signal-red);
-            color: #FFF;
-            opacity: 0;
-            pointer-events: none;
-            transition: opacity 0.25s ease;
-            z-index: 20;
-        }
-        #pickup-banner.show { opacity: 1; }
-        /* Sized to the screen: it is read through the glass from a distance */
-        #pickup-banner .pb-head { font-size: clamp(28px, 4vw, 64px); font-weight: 700; letter-spacing: 2px; color: var(--signal-red); }
-        #pickup-banner .pb-why { font-size: clamp(20px, 2.8vw, 44px); margin-top: 6px; }
-        #pickup-banner .pb-line { font-size: clamp(16px, 2vw, 32px); margin-top: 6px; color: #AAA; }
 
         /* Settings over the prompter (opened with the gear button or S) */
         #settings-panel.overlay {
@@ -1249,7 +1226,6 @@ Ready when you are."></textarea>
         <div id="take-display" class="idle" onclick="toggleTakesPanel()" title="Lines to read again (L)">Takes</div>
         <button id="prompter-settings-btn" onclick="toggleSettingsOverlay()" title="Settings (S)">⚙</button>
         <div id="take-flash"></div>
-        <div id="pickup-banner"></div>
         <div id="takes-panel"></div>
         <div id="transcript"></div>
     </div>
@@ -1488,7 +1464,6 @@ Ready when you are."></textarea>
                 case 'line_verdict':
                     upsertTake(data.line);
                     renderTakes();
-                    if (data.action === 'show' || data.action === 'back') showPickup(data.line, data.action);
                     break;
                 case 'line_rated': {
                     upsertTake(data.line);
@@ -2097,13 +2072,12 @@ Ready when you are."></textarea>
         // ------------------------------------------------------------ takes
 
         // Takes are automatic: every read of a line is logged as a take of
-        // that line, judged if the line check is on. This screen shows a
-        // tally, the lines that still need another go, and a banner when
-        // one has just been flagged.
+        // that line. Nothing judges them: the reader marks a take good or
+        // no good. This screen shows a tally and the lines marked no good
+        // that haven't had a better take since.
         let lineTakes = [];
         let lineCheckOn = false;
         let takesFromMenu = false;
-        let pickupTimer = null;
         let lastRedo = { time: 0, target: -1 };
         let takeFlashTimer = null;
 
@@ -2206,7 +2180,7 @@ Ready when you are."></textarea>
         }
 
         function takeUsable(t) {
-            return t.rating ? t.rating === 'good' : t.verdict !== 'PICKUP';
+            return t.rating ? t.rating === 'good' : !t.falseStart;
         }
 
         function upsertTake(take) {
@@ -2247,8 +2221,9 @@ Ready when you are."></textarea>
                 badge.textContent = '↻ ' + needs.length + ' redo';
                 badge.classList.add('ng');
             } else {
-                badge.textContent = '✓ ' + lines.length + ' ok';
-                if (lineCheckOn) badge.classList.add('good');
+                const good = lines.filter(l => l.takes.some(t => t.rating === 'good')).length;
+                badge.textContent = good ? '✓ ' + good + ' of ' + lines.length : lines.length + ' read';
+                if (good === lines.length) badge.classList.add('good');
             }
 
             const panel = document.getElementById('takes-panel');
@@ -2261,7 +2236,7 @@ Ready when you are."></textarea>
             }
             for (const l of needs) {
                 const count = l.takes.length + (l.takes.length === 1 ? ' take' : ' takes');
-                const why = l.last.rating === 'ng' ? 'marked no good' : (l.last.reason || '');
+                const why = l.last.rating === 'ng' ? 'marked no good' : (l.last.falseStart ? 'false start' : '');
                 html += `<button class="line-btn" type="button" data-word="${l.last.firstWord}">` +
                     `<div>${escapeHtml(l.last.text)}</div>` +
                     `<div class="line-why">${escapeHtml(count + (why ? ' · ' + why : ''))}</div></button>`;
@@ -2276,19 +2251,6 @@ Ready when you are."></textarea>
             jumpToWordIndex(Number(btn.dataset.word));
             toggleTakesPanel();
         });
-
-        function showPickup(line, action) {
-            const banner = document.getElementById('pickup-banner');
-            const words = (line.text || '').split(' ');
-            const excerpt = words.slice(0, 7).join(' ') + (words.length > 7 ? ' …' : '');
-            banner.innerHTML =
-                `<div class="pb-head">${action === 'back' ? '↻ Again from here' : '↻ Needs another go'}</div>` +
-                `<div class="pb-why">${escapeHtml(line.reason || (line.rating === 'ng' ? 'Marked no good' : ''))}</div>` +
-                (action === 'back' ? '' : `<div class="pb-line">${escapeHtml(excerpt)}</div>`);
-            banner.classList.add('show');
-            clearTimeout(pickupTimer);
-            pickupTimer = setTimeout(() => banner.classList.remove('show'), 6000);
-        }
 
         function showFlash(text, cls = '') {
             const flash = document.getElementById('take-flash');
