@@ -142,6 +142,8 @@ DEFAULT_CONFIG: Config = {
     # also notes roughly what was said on each take, ad-libs included.
     "line_check": {
         "enabled": False,
+        "keep_audio": True,     # keep each take's sound, to play back in the remote
+        "audio_mb": 5000,       # most disk for it; the oldest sessions' sound goes first
     },
 
     # Online transcript (optional, see online.py): each take's audio goes to

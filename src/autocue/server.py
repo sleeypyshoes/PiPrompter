@@ -352,6 +352,7 @@ class WebServer:
         self.app.router.add_get('/line-check', self._handle_line_check)
         self.app.router.add_get('/line-check/cutlist.csv', self._handle_cutlist)
         self.app.router.add_get('/line-check/subtitles.srt', self._handle_subtitles)
+        self.app.router.add_get('/line-check/audio/{id}', self._handle_take_audio)
         self.app.router.add_get('/online', self._handle_online)
         self.app.router.add_post('/online', self._handle_online_save)
         self.app.router.add_post('/online/key', self._handle_online_key)
@@ -457,6 +458,17 @@ class WebServer:
             body=text.encode("utf-8"), content_type="application/x-subrip", charset="utf-8",
             headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
+    async def _handle_take_audio(self, request: web.Request) -> web.StreamResponse:
+        """The sound of one take of this session, to play in the remote."""
+        try:
+            path = self.line_check.audio_file(int(request.match_info["id"]))
+        except ValueError:
+            path = None
+        if path is None:
+            return web.Response(status=404, text="No sound was kept for that take")
+        # Take numbers start again each session: never serve a stale copy
+        return web.FileResponse(path, headers={"Cache-Control": "no-cache"})
+
     # ----------------------------------------------------------------- online
 
     async def _handle_online(self, request: web.Request) -> web.Response:
@@ -520,8 +532,9 @@ class WebServer:
             return web.json_response({"error": "Bad request"}, status=400)
         config = load_config()
         current = dict(config.get("line_check") or {})
-        if "enabled" in data:
-            current["enabled"] = bool(data["enabled"])
+        for name in ("enabled", "keep_audio"):
+            if name in data:
+                current[name] = bool(data[name])
         config["line_check"] = current
         if not save_config(config):
             return web.json_response({"error": "Couldn't save the settings"}, status=500)

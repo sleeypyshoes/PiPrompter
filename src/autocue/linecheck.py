@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import csv
 import json
+import re
+import shutil
 import time
 from difflib import SequenceMatcher
 from collections.abc import Awaitable, Callable
@@ -42,7 +44,7 @@ from typing import Any
 from . import subtitles
 from .director import Director
 from .judge import Heard, Sentence, measure, sentence_at, split_sentences
-from .online import Online
+from .online import Online, Tape, wav_bytes
 from .script_diff import _key as word_key
 from .script_parser import ParsedScript
 from .takes import timecode
@@ -66,7 +68,11 @@ KEPT = 1000         # takes kept in memory and sent to the screens
 
 DEFAULTS: dict[str, Any] = {
     "enabled": False,   # note what was said (the second recogniser)
+    "keep_audio": True,     # keep the sound of each take, to play back in the remote
+    "audio_mb": 5000,       # most disk the kept sound may use; oldest sessions go first (0: no limit)
 }
+MIN_AUDIO = 0.3     # seconds: a clip shorter than this isn't worth keeping
+PLAY_LEAD = 0.25    # seconds before the first word that playback starts
 
 
 def usable(take: dict[str, Any]) -> bool:
@@ -91,21 +97,73 @@ def key_terms(sentences: list[Sentence], limit: int = 100) -> list[str]:
 
 
 def public(take: dict[str, Any]) -> dict[str, Any]:
-    """A take as the screens get it: without the per-word times."""
-    return {k: v for k, v in take.items() if k != "words"}
+    """
+    A take as the screens get it: without the per-word times, and with
+    where in its sound to start playing (just before the first word).
+    """
+    out = {k: v for k, v in take.items() if k != "words"}
+    if take.get("audio"):
+        first = take["words"][0][1] / 1000 if take.get("words") else 0.0
+        out["audioFrom"] = round(max(0.0, take.get("audioLead", 0.0) + first - PLAY_LEAD), 2)
+    return out
 
 
 def best_take(takes: list[dict[str, Any]]) -> dict[str, Any] | None:
     """
-    The take of a line to use: the last one rated good, else the last one
-    not ruled out (a line is read again because the earlier reads weren't
-    right, so later is better).
+    The take of a line to use. A line is read again because the earlier
+    reads weren't right, so the latest take not ruled out wins; marking a
+    take good picks it over those there at the time, until the line is
+    read again.
     """
-    rated = [t for t in takes if t.get("rating") == "good"]
-    if rated:
-        return rated[-1]
     good = [t for t in takes if usable(t)]
-    return good[-1] if good else None
+    if not good:
+        return None
+    rated = [t for t in good if t.get("rating") == "good"]
+    if not rated:
+        return good[-1]
+    chosen = rated[-1]
+    since = [t for t in good if t.get("at", 0.0) > chosen.get("ratedAt", float("inf"))]
+    return since[-1] if since else chosen
+
+
+def said_keys(text: str) -> list[str]:
+    """The words of a line, without case or punctuation, to compare wording by."""
+    return [k for k in (re.sub(r"[\W_]+", "", w.lower()) for w in text.split()) if k]
+
+
+def needs_retake(now: str, take: dict[str, Any] | None) -> bool:
+    """
+    Has the line been reworded since this take of it? Not if it still reads
+    as it did then, nor if it now reads as what was said on the take.
+    """
+    if take is None or not now:
+        return False
+    keys = said_keys(now)
+    return keys != said_keys(take["text"]) and keys != said_keys(take.get("heard", ""))
+
+
+def prune_audio(out_dir: Path, limit_mb: float, keep: Path | None = None) -> list[Path]:
+    """
+    Keep the takes' sound within its share of the disk: whole sessions are
+    removed, oldest first, never the one in hand. Returns what went.
+    """
+    if limit_mb <= 0:
+        return []
+    try:
+        folders = sorted(p for p in out_dir.glob("audio_*") if p.is_dir())
+        sizes = {p: sum(f.stat().st_size for f in p.glob("*.wav")) for p in folders}
+    except OSError:
+        return []
+    total, gone = sum(sizes.values()), []
+    for folder in folders:
+        if total <= limit_mb * 1_000_000:
+            break
+        if folder == keep:
+            continue
+        shutil.rmtree(folder, ignore_errors=True)
+        total -= sizes[folder]
+        gone.append(folder)
+    return gone
 
 
 class LineCheck:
@@ -132,6 +190,7 @@ class LineCheck:
         self.results: list[dict[str, Any]] = []
         self.file: Path | None = None           # every take, in detail (JSON lines)
         self.cutlist: Path | None = None        # one row per line, for the edit (CSV)
+        self.audio_dir: Path | None = None      # the sound of each take (WAV)
         self.in_session = False
         self.online: Online | None = None       # set by the server
         self.terms: list[str] = []              # names in the script, for the online transcript
@@ -161,6 +220,25 @@ class LineCheck:
     @property
     def enabled(self) -> bool:
         return bool(self.settings.get("enabled"))
+
+    @property
+    def tape(self) -> Tape | None:
+        """The last few minutes of the microphone, to cut each take's sound from."""
+        return self.online.tape if self.online is not None else None
+
+    @property
+    def wants_audio(self) -> bool:
+        """Should the microphone be kept on the tape?"""
+        return self.online is not None and (bool(self.settings["keep_audio"]) or self.online.active)
+
+    def audio_file(self, record_id: int) -> Path | None:
+        """The sound of a take of this session, if it was kept."""
+        record = next((r for r in self.results if r["id"] == record_id), None)
+        if record is None or not record.get("audio"):
+            return None
+        path = (self.out_dir / record["audio"]).resolve()
+        inside = self.out_dir.resolve() in path.parents
+        return path if inside and path.is_file() else None
 
     def configure(self, settings: dict[str, Any] | None) -> None:
         merged = dict(DEFAULTS)
@@ -288,6 +366,9 @@ class LineCheck:
         stamp = datetime.fromtimestamp(self.wall()).strftime("%Y-%m-%d_%H-%M-%S")
         self.file = self.out_dir / f"lines_{stamp}.jsonl"
         self.cutlist = self.out_dir / f"cutlist_{stamp}.csv"
+        self.audio_dir = self.out_dir / f"audio_{stamp}"
+        for folder in prune_audio(self.out_dir, float(self.settings["audio_mb"]), self.audio_dir):
+            print(f"[TAKE] Made room: removed the sound of an old session ({folder.name})")
         self.in_session = True
 
     async def end_session(self, words: Callable[[float, float | None], list[Heard]] | None) -> None:
@@ -415,6 +496,7 @@ class LineCheck:
         self._pending = [p for p in self._pending if p not in due]
         listening = words is not None and self.enabled
         online = self.online if self.online is not None and self.online.active else None
+        tape = self.tape if self.wants_audio else None
         for index, ended in due:
             false_from = self._false.pop((index, ended), None)
             sentence = self.sentences[index] if index < len(self.sentences) else None
@@ -450,21 +532,38 @@ class LineCheck:
             restarts = 0 if false_from is not None else self._restarts.get(index, 0)
             record = self._record(sentence, said, started, finished,
                                   false_from is not None, restarts)
-            if online is not None and false_from is None:
+            if tape is not None and false_from is None:
                 # The take's end is only known to a few tenths of a second.
                 # Cut in the pause after it, and start the next take's clip
                 # there, so no word is split or sent twice.
-                clip_to = online.tape.quiet(finished - CUT_FROM, finished + CUT_TO)
+                clip_to = tape.quiet(finished - CUT_FROM, finished + CUT_TO)
                 if clip_to is None:
                     clip_to = finished + CLIP_TAIL
-                pcm, clip_from = online.tape.cut(max(since, self._clip_from), clip_to)
+                pcm, clip_from = tape.cut(max(since, self._clip_from), clip_to)
                 self._clip_from = clip_to
+                if self.settings["keep_audio"]:
+                    self._keep_audio(record, pcm, tape.sample_rate, started - clip_from)
                 session = (self.results, self.file, self.cutlist)
-                if online.submit(pcm, online.tape.sample_rate, self.terms,
-                                 lambda result, r=record, o=clip_from - started, s=session:
-                                 self._said_online(r, o, s, result)):
+                if online is not None and online.submit(
+                        pcm, tape.sample_rate, self.terms,
+                        lambda result, r=record, o=clip_from - started, s=session:
+                        self._said_online(r, o, s, result)):
                     record["online"] = "waiting"
             await self._publish(record)
+
+    def _keep_audio(self, record: dict[str, Any], pcm: bytes, sample_rate: int, lead: float) -> None:
+        """Save a take's sound beside the logs, for playing back in the remote."""
+        if self.audio_dir is None or len(pcm) < MIN_AUDIO * sample_rate * 2:
+            return
+        try:
+            self.audio_dir.mkdir(parents=True, exist_ok=True)
+            path = self.audio_dir / f"take_{record['id']:04d}.wav"
+            path.write_bytes(wav_bytes(pcm, sample_rate))
+        except OSError as e:
+            print(f"[TAKE] couldn't keep the sound of a take: {e}")
+            return
+        record["audio"] = f"{self.audio_dir.name}/{path.name}"
+        record["audioLead"] = round(lead, 3)    # seconds from the start of the sound to the in-point
 
     def _wall(self, at: float) -> float:
         """Time of day for a moment on the monotonic clock."""
@@ -477,6 +576,7 @@ class LineCheck:
         record: dict[str, Any] = {
             "id": self._next_id,
             "time": datetime.fromtimestamp(end_wall).isoformat(timespec="milliseconds"),
+            "at": round(end_wall, 3),
             "startTimecode": timecode(self._wall(started), self.fps),
             "timecode": timecode(end_wall, self.fps),
             "sentence": sentence.index,
@@ -492,11 +592,15 @@ class LineCheck:
             "words": [[h.word, round((h.start - started) * 1000), round((h.end - started) * 1000)]
                       for h in said],
             "online": "",       # "waiting", "done" or "failed"
+            "audio": "",        # its sound, as a file under the takes folder
             "falseStart": false_start,
             "retired": False,   # True once its line has been deleted from the script
             "restarts": restarts,
             "rating": "" if false_start else self._ratings.pop(sentence.index, ""),
+            "ratedAt": 0.0,
         }
+        if record["rating"]:
+            record["ratedAt"] = record["at"]
         self._next_id += 1
         self.results.append(record)
         del self.results[:-KEPT]
@@ -549,6 +653,7 @@ class LineCheck:
         if record is None:
             return None
         record["rating"] = "" if record["rating"] == rating else rating
+        record["ratedAt"] = round(self.wall(), 3) if record["rating"] else 0.0
         self._save()
         await self.notify({"type": "line_rated", "line": public(record)})
         return record
@@ -571,8 +676,11 @@ class LineCheck:
             # The line as the script has it now; the takes keep it as it was read
             text = (self.sentences[index].text if current and 0 <= index < len(self.sentences)
                     else takes[-1]["text"])
-            out.append({"sentence": index, "text": text, "takes": takes,
-                        "best": best_take(takes), "retired": index < 0})
+            best = best_take(takes)
+            out.append({"sentence": index, "text": text, "takes": takes, "best": best,
+                        "retired": index < 0,
+                        # Reworded since it was read: it wants a pickup
+                        "retake": current and index >= 0 and needs_retake(text, best)})
         return out
 
     def cutlist_rows(self, results: list[dict[str, Any]] | None = None) -> list[list[Any]]:
@@ -586,6 +694,8 @@ class LineCheck:
                              "", self.fps])
                 continue
             rating = "GOOD" if best["rating"] == "good" else "not rated"
+            if line["retake"]:
+                rating = "RETAKE: SCRIPT CHANGED"
             rows.append([number, line["text"], len(line["takes"]), best["take"],
                          best["startTimecode"], best["timecode"],
                          "REMOVED FROM SCRIPT" if line["retired"] else rating,

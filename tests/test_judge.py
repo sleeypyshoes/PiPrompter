@@ -11,7 +11,7 @@ from autocue import director as director_module
 from autocue.director import Director, delete_key, key_saved, load_key, save_key
 from autocue.judge import (NOTE, PASS, PICKUP, Heard, align, decide, measure, same_word,
                            split_sentences)
-from autocue.linecheck import LineCheck, key_terms, public
+from autocue.linecheck import LineCheck, key_terms, needs_retake, public, said_keys
 from autocue.listener import Listener
 from autocue.server import render_script_with_word_indices
 
@@ -557,6 +557,29 @@ class TestTakeLog:
         logged = [json.loads(x) for x in rig.check.file.read_text(encoding="utf-8").splitlines()]
         assert [x["rating"] for x in logged] == ["good", "ng"]
 
+    async def test_reading_a_line_again_replaces_a_take_marked_good(self, tmp_path):
+        """Good picks among the takes there at the time; a retake after that wins."""
+        rig = Rig(tmp_path)
+
+        async def take():
+            rig.check.on_manual_jump()
+            rig.now += 2
+            await rig.read(1, LINE_1)
+            rig.check.on_position(rig.sentences[2].first_raw)
+            await rig.settle()
+        await take()
+        await take()
+        one, two = rig.check.results
+        await rig.check.rate("good", one["id"])
+        assert one["ratedAt"] > two["at"] and rig.check.lines()[0]["best"] is one
+        await take()
+        three = rig.check.results[2]
+        assert rig.check.lines()[0]["best"] is three
+        await rig.check.rate("ng", three["id"])                 # ruled out: back to the one chosen
+        assert rig.check.lines()[0]["best"] is one
+        await rig.check.rate("good", one["id"])                 # cleared
+        assert one["ratedAt"] == 0.0 and rig.check.lines()[0]["best"] is two
+
     async def test_a_rating_given_straight_after_the_line_waits_for_it(self, tmp_path):
         """G pressed the moment the line ends, before it is logged, still lands on it."""
         rig = Rig(tmp_path)
@@ -688,6 +711,38 @@ class TestTakesFollowEdits:
         await rig.read(2, "sony has a new camera")
         await rig.settle()
         assert [(r["sentence"], r["take"]) for r in rig.check.results] == [(1, 1), (2, 1), (2, 2)]
+
+    def test_wording_is_compared_without_case_or_punctuation(self):
+        assert said_keys("Hello — it's £4.99, OK?") == ["hello", "its", "499", "ok"]
+        take = {"text": "Welcome back to the channel.", "heard": "Hi, welcome back!"}
+        assert needs_retake("welcome back, to the channel", take) is False     # as it was read
+        assert needs_retake("Hi. Welcome back.", take) is False                # as it was said
+        assert needs_retake("Welcome back to my channel.", take) is True
+        assert needs_retake("Welcome back to my channel.", None) is False      # never read
+
+    async def test_a_reworded_line_wants_a_retake_until_it_is_read_again(self, tmp_path):
+        rig = await self.two_lines(tmp_path)
+        assert [line["retake"] for line in rig.check.lines()] == [False, False]
+        rig.edit(SCRIPT.replace("Welcome back to the channel.", "Welcome back to my channel."))
+        assert [line["retake"] for line in rig.check.lines()] == [True, False]
+        rows = rig.cutlist()[1:]
+        assert rows[0][6] == "RETAKE: SCRIPT CHANGED" and rows[0][3] == "1" and rows[1][6] == "not rated"
+        # The pickup: read as it now stands
+        rig.check.on_manual_jump()
+        rig.now += 2
+        await rig.read(1, "welcome back to my channel")
+        rig.check.on_position(rig.sentences[2].first_raw)
+        await rig.settle()
+        line = rig.check.lines()[0]
+        assert line["retake"] is False and line["best"]["take"] == 2
+        assert rig.cutlist()[1][6] == "not rated"
+
+    async def test_a_line_changed_to_what_was_said_needs_no_retake(self, tmp_path):
+        rig = Rig(tmp_path)
+        await rig.read(1, "hello and welcome back to the channel")
+        await rig.settle()
+        rig.edit(SCRIPT.replace("Welcome back to the channel.", "Hello, and welcome back to the channel."))
+        assert rig.check.lines()[0]["retake"] is False
 
     async def test_an_edit_while_a_line_is_being_read_keeps_the_read(self, tmp_path):
         """Someone tidies a later line while the reader is mid-sentence."""

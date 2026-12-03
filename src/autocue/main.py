@@ -727,7 +727,7 @@ class AutocueApp:
                 if audio_chunk:
                     if self.listener:
                         self.listener.feed(audio_chunk, self.audio.last_chunk_time)
-                    if self.server.online.active:
+                    if self.server.line_check.wants_audio:
                         # Kept for a few minutes, to cut each take's audio from
                         self.server.online.tape.add(
                             audio_chunk, self.audio.last_chunk_time, self.audio.sample_rate)

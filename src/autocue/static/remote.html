@@ -147,7 +147,29 @@
     @media (max-width: 640px) { #hint { display: none; } }
     /* What was actually said, under the line it belongs to */
     #preview .said { font-family: -apple-system, "Segoe UI", sans-serif; font-weight: 400; font-style: normal; }
-    #preview .said.ok { color: var(--green); font-size: .7em; margin-left: .35em; }
+    #view-seg { display: inline-flex; }
+    #view-seg button:first-child { border-radius: 14px 0 0 14px; }
+    #view-seg button:last-child { border-radius: 0 14px 14px 0; border-left: 0; }
+    /* A line as it was said, standing in for its script words */
+    #preview .said-line { color: #BFE3F0; cursor: pointer; }
+    #preview-wrap.editing #preview .said-line { cursor: text; }
+    #preview .word.swapped { display: none; }
+    #preview .said.chip {
+        display: inline-flex; gap: 5px; align-items: center; margin-left: .35em;
+        vertical-align: middle; font-size: 12px; line-height: 1;
+    }
+    .play {
+        width: 22px; height: 22px; flex: none; border-radius: 50%; padding: 0;
+        border: 1px solid var(--border); background: var(--panel2); color: var(--text);
+        font-size: 9px; line-height: 1; cursor: pointer;
+    }
+    .play.on { border-color: var(--accent); color: var(--accent); }
+    #preview .tag {
+        font-family: var(--mono); font-size: 10px; letter-spacing: 1px; text-transform: uppercase;
+        padding: 2px 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--dim);
+    }
+    #preview .tag.ok { border: 0; padding: 0; color: var(--green); font-size: 15px; }
+    #preview .tag.retake { border-color: var(--red); color: var(--red); }
     #preview .said.diff {
         display: block; margin: .3em 0 .8em; padding: 7px 10px; font-size: .68em; line-height: 1.45;
         border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0;
@@ -435,7 +457,10 @@
             <div id="hint">Tap a word to jump · double-click to edit</div>
             <div id="view-bar">
                 <button id="undo-btn" type="button" hidden title="Put the line back as it was">↶ Undo</button>
-                <button id="said-btn" type="button" title="Show what was actually said under each line">Said</button>
+                <span id="view-seg">
+                    <button id="said-btn" type="button" title="Each line as it was actually said, once it has been read">Said</button>
+                    <button id="script-btn" type="button" title="The script as written, with what was said under any line that differs">Script</button>
+                </span>
                 <button id="plain-btn" type="button" title="Edit the script as plain text (Markdown)">Plain text</button>
                 <button id="edit-btn" type="button">✎ Edit text</button>
             </div>
@@ -558,6 +583,8 @@
             <div class="row"><span class="lbl">Note what was said on each take</span>
                 <label class="switch"><input type="checkbox" id="lc-enabled"><span></span></label></div>
             <div class="status-line" id="lc-status"></div>
+            <div class="row"><span class="lbl">Keep the sound of each take, to play back</span>
+                <label class="switch"><input type="checkbox" id="lc-audio"><span></span></label></div>
             <div class="note">Takes log themselves either way: every read of a line is a take of that line, and you say which are good (✓ and ✗ in the Takes tab, G and N on the keyboard, A and B on the controller). With this on, a second recogniser on the Pi writes down roughly what was said on each take, ad-libs included. It needs no internet, and it makes mistakes.</div>
             <div class="row"><span class="lbl">Accurate transcript online (AssemblyAI)</span>
                 <label class="switch"><input type="checkbox" id="on-enabled"><span></span></label></div>
@@ -771,6 +798,10 @@
             }
         }
         shownIndex = index;
+        // A line shown as it was said goes back to its script words while
+        // it is being read again, and to what was said once the reader moves on
+        if (state.prompting && ((wordEls[index] && wordEls[index].classList.contains('swapped')) ||
+                (readingLine && (index < readingLine[0] || index > readingLine[1])))) renderSaid();
         if (following) scrollToReader(snap);
     }
 
@@ -779,8 +810,10 @@
     let following = true;
     let touchUntil = 0;
 
+    let readingLine = null;     // [first, last] word of a line kept as script because it is being read
     function currentEl() {
-        for (let i = shownIndex; i >= 0; i--) if (wordEls[i]) return wordEls[i];
+        // A word hidden behind what was said: the said line stands in for it
+        for (let i = shownIndex; i >= 0; i--) if (wordEls[i]) return wordEls[i]._said || wordEls[i];
         return null;
     }
 
@@ -813,12 +846,15 @@
     // double-click (to edit) does not jump the prompter first.
     let clickTimer = null;
     preview.addEventListener('click', e => {
+        const play = e.target.closest('.play');
+        if (play) { playTake(parseInt(play.dataset.id, 10)); return; }
         if (editing) return;
         const use = e.target.closest('.said-use');
         if (use) { useSaid(parseInt(use.dataset.id, 10)); return; }
-        const el = e.target.closest('.word');
+        // A line shown as it was said: the prompter goes to the start of it
+        const el = e.target.closest('.word') || e.target.closest('.said-line');
         if (!el) return;
-        const i = parseInt(el.dataset.wordIndex, 10);
+        const i = parseInt(el.dataset.wordIndex || el.dataset.first, 10);
         if (isNaN(i)) return;
         clearTimeout(clickTimer);
         clickTimer = setTimeout(() => {
@@ -967,7 +1003,7 @@
     function domToMarkdown(root) {
         const blocks = [];
         blocksOf(root, blocks, 0);
-        return blocks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+        return blocks.join('\n\n').replace(/\n{3,}/g, '\n\n').replace(/(\S) {2,}(?=\S)/g, '$1 ').trim() + '\n';
     }
 
     // Walk children, gathering runs of inline content into paragraphs
@@ -1048,6 +1084,10 @@
         if (node.nodeType === 3) return node.textContent.replace(/ /g, ' ').replace(/([*_`\\])/g, '\\$1');
         if (node.nodeType !== 1) return '';
         if (node.classList.contains('said')) return '';     // a note of ours, not script
+        // A line shown as it was said. Left alone, the script keeps its own
+        // words (hidden beside it); edited, the new wording takes their place
+        if (node.classList.contains('said-line')) return saidLineEdited(node) ? inlineChildren(node, st) : '';
+        if (node._said && (!node._said.isConnected || saidLineEdited(node._said))) return '';
         if (node.tagName === 'BR') return '\n';
         if (BLOCK_TAGS.has(node.tagName)) {
             // A block inside inline content: keep it on its own line
@@ -1199,12 +1239,21 @@
         return [...by.entries()].sort((a, b) => order(a[0]) - order(b[0])).map(([sentence, takes]) => {
             const rated = takes.filter(t => t.rating === 'good');
             const good = takes.filter(takeUsable);
-            const best = rated.length ? rated[rated.length - 1] : (good.length ? good[good.length - 1] : null);
+            // The latest take not ruled out. Marking one good picks it over the
+            // takes there at the time, until the line is read again
+            let best = good.length ? good[good.length - 1] : null;
+            if (rated.length) {
+                const chosen = rated[rated.length - 1];
+                const since = good.filter(t => (t.at || 0) > (chosen.ratedAt || Infinity));
+                best = since.length ? since[since.length - 1] : chosen;
+            }
             const last = takes[takes.length - 1];
             const gone = sentence < 0;
             // The line as the script has it now; each take keeps it as it was read
             const now = gone || lineCheck.stale ? '' : lineWords(last).map(el => el.textContent).join(' ');
-            return { sentence, takes, best, gone, text: now || last.text, firstWord: last.firstWord };
+            // Reworded since it was read: it wants a pickup
+            const retake = !!(best && now && needsRetake(now, best));
+            return { sentence, takes, best, gone, retake, text: now || last.text, firstWord: last.firstWord };
         });
     }
     // The script's words for a take's line, as they are on the page
@@ -1233,6 +1282,7 @@
             : (t.online === 'waiting' ? '<span class="by">Waiting for the online transcript…</span>' : '');
         return `<div class="tk${used ? ' used' : ''}"><div class="tk-info">` +
             `<div class="tk-head">${escapeHtml(head)}${used ? ' · use this one' : ''}</div>${body}</div>` +
+            playButton(t) +
             `<button class="rate good${t.rating === 'good' ? ' on' : ''}" data-id="${t.id}" data-rating="good" type="button" title="Good">✓</button>` +
             `<button class="rate ng${t.rating === 'ng' ? ' on' : ''}" data-id="${t.id}" data-rating="ng" type="button" title="No good">✗</button>` +
             `</div>`;
@@ -1240,16 +1290,17 @@
 
     function lineRow(line, section) {
         const best = line.best;
-        const stateName = best ? takeState(best) : 'PICKUP';
+        const stateName = best && !line.retake ? takeState(best) : 'PICKUP';
         const count = line.takes.length;
         let meta = best
             ? [count > 1 ? `Use take ${best.take} of ${count}` : 'Take 1', best.startTimecode,
                best.rating === 'good' ? 'marked good' : 'not rated'].join(' · ')
             : (count > 1 ? `${count} takes, no good one yet` : 'No good take yet');
         if (line.gone) meta += ' · no longer in the script';
+        if (line.retake) meta += ' · reworded since: retake';
         const key = section + ':' + line.sentence;
         return `<div class="line-v ${stateName}${openLines.has(key) ? ' open' : ''}" data-key="${key}">` +
-            `<span class="badge">${BADGE[stateName] || '?'}</span>` +
+            `<span class="badge">${line.retake ? '↻' : BADGE[stateName] || '?'}</span>` +
             `<div class="info"><div class="text">${escapeHtml(line.text || '')}</div>` +
             `<div class="meta">${escapeHtml(meta)}</div>` +
             `<div class="heard">${line.takes.map(t => takeDetail(t, best && t.id === best.id)).join('')}</div></div>` +
@@ -1260,8 +1311,9 @@
     function renderLines() {
         const list = $('lines-list');
         if (!shown($('tab-takes'))) return;
+        requestAnimationFrame(markPlaying);
         const lines = groupLines();
-        const needs = lines.filter(l => !l.best);
+        const needs = lines.filter(l => !l.best || l.retake);
         const tally = lines.length
             ? `${lines.length} line${lines.length === 1 ? '' : 's'} read · ` +
               `${lines.filter(l => l.best && l.best.rating === 'good').length} marked good` +
@@ -1287,6 +1339,8 @@
     }
 
     $('lines-list').addEventListener('click', e => {
+        const play = e.target.closest('.play');
+        if (play) { playTake(parseInt(play.dataset.id, 10)); return; }
         const rate = e.target.closest('.rate');
         if (rate) {
             send({ type: 'mark_take', rating: rate.dataset.rating, id: parseInt(rate.dataset.id, 10) });
@@ -1304,6 +1358,7 @@
     function renderLineCheck() {
         const lc = lineCheck;
         $('lc-enabled').checked = !!lc.enabled;
+        $('lc-audio').checked = lc.keep_audio !== false;
         $('lc-key-row').hidden = !lc.keySaved;
         $('lc-status').textContent = lc.enabled
             ? (lc.unavailable || (lc.listening ? 'Listening' : 'Starts with the prompter')) : '';
@@ -1326,6 +1381,7 @@
     function fetchLineCheck() { lineCheckRequest('GET', '/line-check', null, true); }
 
     $('lc-enabled').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { enabled: e.target.checked }));
+    $('lc-audio').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { keep_audio: e.target.checked }));
     // ---------------------------------------------------- online transcript
     let online = { enabled: false };
     function renderOnline() {
@@ -1587,12 +1643,48 @@
     if (remembered('autocue-plain') === '1') setPlain(true);
 
     // ================================== what was said, on the script itself
-    // Under each line that has been read: the words actually said, where
-    // they differ from the script, with the new ones marked. "Use these
-    // words" puts them into the script, so a line can be said a new way,
-    // pulled in, tidied by hand and read again. A tick means the line was
-    // said as written.
-    let showSaid = remembered('autocue-said') !== '0';
+    // Said (the default): a line that has been read shows as it was actually
+    // said, once the accurate words are in. Read it again and the new take's
+    // words take its place. Double-click to edit: an edited line goes into
+    // the script and is tagged Retake until it is read again (a pickup).
+    // Script: the script as written, with what was said under any line that
+    // differs, new words marked, for comparison. Rough words (no online
+    // transcript) always show this way, never in place of the script.
+    // ▶ plays the take. A tick means the line was said as written.
+    let view = remembered('autocue-view') === 'script' ? 'script' : 'said';
+    const keysOf = text => (text || '').split(/\s+/).map(sayKey).filter(Boolean).join(' ');
+    // Reworded since this take: not as it read then, nor as it was said
+    function needsRetake(now, take) {
+        const keys = keysOf(now);
+        return keys !== keysOf(take.text) && keys !== keysOf(take.heard);
+    }
+    const saidLineEdited = node => node.textContent.replace(/\u00a0/g, ' ') !== node.dataset.text;
+
+    // ------------------------------------------------- hearing a take
+    const player = new Audio();
+    let playingId = null;
+    function playButton(take) {
+        return take.audio
+            ? `<button class="play" type="button" data-id="${take.id}" title="Hear take ${take.take}">▶</button>` : '';
+    }
+    function markPlaying() {
+        document.querySelectorAll('.play').forEach(b => {
+            const on = playingId !== null && parseInt(b.dataset.id, 10) === playingId;
+            b.classList.toggle('on', on);
+            b.textContent = on ? '■' : '▶';
+        });
+    }
+    function stopPlaying() { playingId = null; player.pause(); markPlaying(); }
+    function playTake(id) {
+        const take = (lineCheck.results || []).find(t => t.id === id);
+        if (playingId === id || !take || !take.audio) { stopPlaying(); return; }
+        playingId = id;
+        // Starts just before the first word (#t=), past any silence before the line
+        player.src = `/line-check/audio/${id}?s=${encodeURIComponent(take.audio)}#t=${take.audioFrom || 0}`;
+        player.play().catch(() => { if (playingId === id) { stopPlaying(); flash("Couldn't play that take", 'ng'); } });
+        markPlaying();
+    }
+    player.addEventListener('ended', stopPlaying);
     let undoText = null, undoTimer = null;
     const sayKey = w => w.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
@@ -1623,54 +1715,90 @@
         return text;
     }
 
+    function clearSaid() {
+        preview.querySelectorAll('.said, .said-line').forEach(n => n.remove());
+        preview.querySelectorAll('.word.unsaid, .word.swapped').forEach(el => {
+            el.classList.remove('unsaid', 'swapped');
+            el._said = null;
+        });
+        readingLine = null;
+    }
+
     function renderSaid() {
-        preview.querySelectorAll('.said').forEach(n => n.remove());
-        preview.querySelectorAll('.word.unsaid').forEach(n => n.classList.remove('unsaid'));
-        $('said-btn').classList.toggle('on', showSaid);
-        if (!showSaid || lineCheck.stale || !wordEls.length) return;
+        if (editing) return;        // the page is the user's while they type
+        clearSaid();
+        $('said-btn').classList.toggle('on', view === 'said');
+        $('script-btn').classList.toggle('on', view === 'script');
+        if (lineCheck.stale || !wordEls.length) return;
         for (const line of groupLines()) {
             if (line.gone) continue;
             const take = line.best || line.takes[line.takes.length - 1];
+            const spans = lineWords(take);
+            if (!spans.length) continue;
+            const chip = document.createElement('span');
+            chip.className = 'said chip';
+            chip.contentEditable = 'false';
+            let tags = playButton(take), note = null;
             // Accurate words on their way: wait for them rather than show a rough guess
             const text = take.online === 'waiting' ? '' : saidText(take);
-            const spans = lineWords(take);
-            if (!text || !spans.length) continue;
-            const said = text.split(/\s+/);
-            const w = spans.map((el, i) => ({ key: sayKey(el.textContent), i })).filter(x => x.key);
-            const h = said.map((word, i) => ({ key: sayKey(word), i })).filter(x => x.key);
-            const [keptW, keptH] = inCommon(w.map(x => x.key), h.map(x => x.key));
-            const note = document.createElement('span');
-            note.contentEditable = 'false';
-            if (keptW.every(Boolean) && keptH.every(Boolean)) {
-                note.className = 'said ok';
-                note.textContent = '✓';
-                note.title = `Said as written (take ${take.take})`;
-            } else {
-                // In the script but not said: a dotted line under the word
-                w.forEach((x, n) => { if (!keptW[n]) spans[x.i].classList.add('unsaid'); });
-                // Said but not in the script: marked, runs of them together
-                const added = new Set(h.filter((x, n) => !keptH[n]).map(x => x.i));
-                let html = '';
-                said.forEach((word, i) => {
-                    const on = added.has(i), was = i > 0 && added.has(i - 1);
-                    html += (was && !on ? '</mark>' : '') + (i ? ' ' : '') + (on && !was ? '<mark>' : '') + escapeHtml(word);
-                });
-                if (added.has(said.length - 1)) html += '</mark>';
-                const which = `take ${take.take}` + (line.takes.length > 1 ? ` of ${line.takes.length}` : '') +
-                    (take.online === 'done' ? '' : ' · rough');
-                note.className = 'said diff';
-                note.innerHTML = `<span class="said-label">Said · ${which}</span>` +
-                    `<span class="said-text">${html}</span>` +
-                    `<button class="said-use" type="button" data-id="${take.id}" title="Put these words into the script in place of this line">Use these words</button>`;
+            const which = `take ${take.take}` + (line.takes.length > 1 ? ` of ${line.takes.length}` : '');
+            if (!line.best) {
+                tags += `<span class="tag retake" title="No good take of this line yet">Redo</span>`;
+            } else if (line.retake) {
+                tags += `<span class="tag retake" title="Reworded since it was read (${which}): read it again">Retake</span>`;
+            } else if (text) {
+                const said = text.split(/\s+/);
+                const w = spans.map((el, i) => ({ key: sayKey(el.textContent), i })).filter(x => x.key);
+                const h = said.map((word, i) => ({ key: sayKey(word), i })).filter(x => x.key);
+                const [keptW, keptH] = inCommon(w.map(x => x.key), h.map(x => x.key));
+                const reading = state.prompting && state.wordIndex >= take.firstWord && state.wordIndex <= take.lastWord;
+                if (keptW.every(Boolean) && keptH.every(Boolean)) {
+                    tags += `<span class="tag ok" title="Said as written (${which})">✓</span>`;
+                } else if (view === 'said' && take.online === 'done' && !reading) {
+                    // As it was said, in place of the script's words (kept, hidden, beside it)
+                    const el = document.createElement('span');
+                    el.className = 'said-line';
+                    el.dataset.text = text;
+                    el.dataset.first = take.firstWord;
+                    el.title = `As it was said (${which}). Double-click to edit; Script shows it as written`;
+                    el.textContent = text;
+                    spans[0].before(el);
+                    spans.forEach(span => { span.classList.add('swapped'); span._said = el; });
+                    tags += `<span class="tag" title="This line shows as it was said (${which})">said</span>`;
+                } else {
+                    if (reading && view === 'said' && take.online === 'done') readingLine = [take.firstWord, take.lastWord];
+                    // In the script but not said: a dotted line under the word
+                    w.forEach((x, n) => { if (!keptW[n]) spans[x.i].classList.add('unsaid'); });
+                    // Said but not in the script: marked, runs of them together
+                    const added = new Set(h.filter((x, n) => !keptH[n]).map(x => x.i));
+                    let html = '';
+                    said.forEach((word, i) => {
+                        const on = added.has(i), was = i > 0 && added.has(i - 1);
+                        html += (was && !on ? '</mark>' : '') + (i ? ' ' : '') + (on && !was ? '<mark>' : '') + escapeHtml(word);
+                    });
+                    if (added.has(said.length - 1)) html += '</mark>';
+                    note = document.createElement('span');
+                    note.contentEditable = 'false';
+                    note.className = 'said diff';
+                    note.innerHTML = `<span class="said-label">Said · ${which}${take.online === 'done' ? '' : ' · rough'}</span>` +
+                        `<span class="said-text">${html}</span>` +
+                        `<button class="said-use" type="button" data-id="${take.id}" title="Put these words into the script in place of this line">Use these words</button>`;
+                }
             }
-            spans[spans.length - 1].after(note);
+            const last = spans[spans.length - 1];
+            if (note) last.after(note);
+            if (tags) { chip.innerHTML = tags; last.after(chip); }
         }
+        markPlaying();
+        if (following) scrollToReader(true);
     }
-    $('said-btn').addEventListener('click', () => {
-        showSaid = !showSaid;
-        remember('autocue-said', showSaid ? '1' : '0');
+    function setView(name) {
+        view = name;
+        remember('autocue-view', view);
         renderSaid();
-    });
+    }
+    $('said-btn').addEventListener('click', () => setView('said'));
+    $('script-btn').addEventListener('click', () => setView('script'));
 
     function sendScript(md) {
         if (!send({ type: 'script', text: md })) return false;
@@ -2124,6 +2252,7 @@
                 state.paused = !!data.paused;
                 if (state.prompting) { state.wordIndex = 0; highlight(0, true); followNow(); }
                 renderState();
+                renderSaid();
                 break;
             case 'paused':
                 state.paused = !!data.paused;

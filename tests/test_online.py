@@ -16,7 +16,7 @@ from aiohttp import web
 
 from autocue import subtitles
 from autocue.judge import Heard
-from autocue.linecheck import LineCheck, key_terms
+from autocue.linecheck import LineCheck, key_terms, prune_audio, public
 from autocue.online import (
     AssemblyAI,
     Online,
@@ -648,3 +648,96 @@ class TestServerRoutes:
         assert response.body.decode().startswith("1\n00:00:00,000 --> ") and record["words"]
         state = body(await server._handle_line_check(FakeRequest()))
         assert "words" not in state["results"][0]       # times stay off the screens
+
+
+class TestTakeAudio:
+    """Each take's sound is kept beside the logs, to play back in the remote."""
+
+    async def test_each_take_keeps_its_sound(self, tmp_path):
+        rig = Rig(tmp_path, FakeClient())
+        rig.say("right")
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        take = rig.check.results[0]
+        path = rig.check.audio_file(take["id"])
+        assert path is not None and path.parent.name.startswith("audio_") and path.name == "take_0001.wav"
+        assert take["audio"] == f"{path.parent.name}/take_0001.wav"
+        with wave.open(str(path)) as sound:
+            assert sound.getframerate() == 16000 and sound.getnchannels() == 1
+            # From the ad-lib to just past the last word: the same clip that went online
+            assert sound.getnframes() / 16000 == pytest.approx(0.3 + 1.5 + 0.375, abs=0.03)
+        # Playback starts just before the first word, here the ad-lib before the in-point
+        shown = public(take)
+        assert shown["audioFrom"] == 0.0 and "words" not in shown
+        assert rig.check.audio_file(99) is None
+
+    async def test_playback_skips_a_long_silence_before_the_line(self, tmp_path):
+        rig = Rig(tmp_path, FakeClient())
+        rig.online.tape.add(pcm(5.0), rig.now + 5.0)
+        rig.now += 5.0
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        assert public(rig.check.results[0])["audioFrom"] == pytest.approx(5.0 - 0.25, abs=0.05)
+
+    async def test_sound_is_kept_without_the_online_transcript(self, tmp_path):
+        client = FakeClient()
+        rig = Rig(tmp_path, client)
+        rig.online.configure({"enabled": False})
+        assert not rig.online.active and rig.check.wants_audio
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        await rig.online.drain()
+        take = rig.check.results[0]
+        assert take["audio"] and take["online"] == "" and client.tries == []
+
+    async def test_it_can_be_switched_off(self, tmp_path):
+        client = FakeClient()
+        rig = Rig(tmp_path, client)
+        rig.check.configure({"enabled": True, "keep_audio": False})
+        assert rig.check.wants_audio                    # the online transcript still needs the tape
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        await rig.online.drain()
+        take = rig.check.results[0]
+        assert take["audio"] == "" and take["online"] == "done"
+        assert not list((tmp_path / "takes").glob("audio_*"))
+        rig.online.configure({"enabled": False})
+        assert not rig.check.wants_audio
+
+    def test_old_sessions_make_room(self, tmp_path):
+        """Whole sessions go, oldest first, and never the one in hand."""
+        for day in ("01", "02", "03"):
+            folder = tmp_path / f"audio_2026-12-{day}_10-00-00"
+            folder.mkdir()
+            (folder / "take_0001.wav").write_bytes(bytes(600_000))
+        (tmp_path / "cutlist_2026-12-01_10-00-00.csv").write_text("kept")
+        current = tmp_path / "audio_2026-12-01_10-00-00"
+        assert prune_audio(tmp_path, 0) == [] and prune_audio(tmp_path, 5) == []
+        gone = prune_audio(tmp_path, 1.3, keep=current)
+        assert [p.name for p in gone] == ["audio_2026-12-02_10-00-00"]
+        assert sorted(p.name for p in tmp_path.glob("audio_*")) == [
+            "audio_2026-12-01_10-00-00", "audio_2026-12-03_10-00-00"]
+        assert (tmp_path / "cutlist_2026-12-01_10-00-00.csv").exists()
+
+    async def test_the_remote_can_fetch_a_takes_sound(self, server, tmp_path):
+        class Asked:
+            def __init__(self, take):
+                self.match_info = {"id": take}
+        paths = {(r.method, r.resource.canonical) for r in server.app.router.routes()}
+        assert ("GET", "/line-check/audio/{id}") in paths
+        check = server.line_check
+        check.set_script(render_script_with_word_indices(SCRIPT)[2], SCRIPT)
+        check.start_session()
+        record = check._record(check.sentences[1], [], check.clock(), check.clock() + 1.0)
+        assert (await server._handle_take_audio(Asked("1"))).status == 404      # none kept yet
+        check._keep_audio(record, pcm(1.0), 16000, 0.2)
+        response = await server._handle_take_audio(Asked("1"))
+        assert isinstance(response, web.FileResponse) and response.headers["Cache-Control"] == "no-cache"
+        for bad in ("2", "nonsense", "../../etc/passwd"):
+            assert (await server._handle_take_audio(Asked(bad))).status == 404
+        # A record can't point outside the takes folder
+        record["audio"] = "../speech-key"
+        (tmp_path / "speech-key").write_text("secret")
+        assert check.audio_file(1) is None
+        state = body(await server._handle_line_check_save(FakeRequest({"keep_audio": False})))
+        assert state["keep_audio"] is False

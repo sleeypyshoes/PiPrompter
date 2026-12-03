@@ -48,6 +48,14 @@ class TestRemotePage:
         # What was said is drawn on the script, and can be pulled into it
         assert 'id="said-btn"' in page and "Use these words" in page and 'id="undo-btn"' in page
 
+    async def test_lines_show_as_said_with_the_script_as_the_other_view(self, server):
+        """Said is the default view, Script the comparison; takes can be heard; edits mean a retake."""
+        page = (await server._handle_remote(None)).text
+        assert 'id="said-btn"' in page and 'id="script-btn"' in page
+        assert "remembered('autocue-view') === 'script' ? 'script' : 'said'" in page
+        assert "said-line" in page and "/line-check/audio/" in page and 'class="play"' in page
+        assert "Retake" in page and 'id="lc-audio"' in page
+
     def test_remote_route_registered(self, server):
         """The /remote route exists alongside / and /edit."""
         paths = {r.resource.canonical for r in server.app.router.routes()}
