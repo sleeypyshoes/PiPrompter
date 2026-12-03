@@ -187,20 +187,32 @@ class TestBattery:
         await w.ups.poll()
         w.service.answers["get battery"] = "79"
         await w.ups.poll()
+        await w.ups.poll()
         assert [m["battery"] for m in w.sent if m["type"] == "ups_state"] == [80, 79]
+
+    async def test_the_level_is_steadied(self):
+        """Readings wobble by several percent (seen: 51, 58, 52, 54): show the middle of three."""
+        w = World(battery="54")
+        shown = []
+        for reading in ("54", "58", "52", "54", "57", "57", "30", "57"):
+            w.service.answers["get battery"] = reading
+            await w.ups.poll()
+            shown.append(w.ups.battery)
+        assert shown == [54, 56, 54, 54, 54, 57, 57, 57]
 
     async def test_warns_once_per_level(self):
         """On battery: one warning at 20%, another at 10%, not one per poll."""
         w = World(battery="25", plugged="false")
         await w.ups.poll()
         assert not w.warnings()
-        for level in ("19", "18", "17"):
-            w.service.answers["get battery"] = level
+        w.service.answers["get battery"] = "19"
+        for _ in range(4):
             await w.ups.poll()
         assert len(w.warnings()) == 1 and "19%" in w.warnings()[0]["message"]
         assert w.ups.state()["low"] is True
         w.service.answers["get battery"] = "9"
-        await w.ups.poll()
+        for _ in range(4):
+            await w.ups.poll()
         assert len(w.warnings()) == 2
 
     async def test_starting_low_warns_once(self):

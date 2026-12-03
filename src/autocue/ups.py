@@ -26,8 +26,10 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import os
+import statistics
 import sys
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
@@ -42,6 +44,7 @@ POLL = 20.0             # seconds between battery checks
 CLOCK_EVERY = 60.0      # seconds between clock checks until it is settled
 CLOCK_SETTLED = 3600.0  # and after that
 FLAT_POLLS = 3          # low readings in a row before shutting down
+STEADY = 3              # battery readings the level is the middle one of
 UNPLUGGED_POLLS = 3     # readings in a row without the charger before it counts as out
 
 DEFAULTS: dict[str, Any] = {
@@ -223,6 +226,7 @@ class Ups:
         self.battery: int | None = None
         self.plugged: bool | None = None
         self.clock_state = ""               # in words, for the settings screen
+        self._levels: deque[float] = deque(maxlen=STEADY)
         self._no_charger = 0
         self._warned: set[int] = set()
         self._flat = 0
@@ -243,12 +247,16 @@ class Ups:
         level = await self.ask("get battery")
         plug = await self.ask("get battery_power_plugged")
         try:
-            battery = max(0, min(100, round(float(level)))) if level is not None else None
+            reading = float(level) if level is not None else None
         except ValueError:
-            battery = None
-        self.available = battery is not None
-        if battery is None:
+            reading = None
+        self.available = reading is not None
+        if reading is None:
             return
+        # The level is worked out from the voltage, which jumps about by
+        # several percent as the load and the charger come and go
+        self._levels.append(reading)
+        battery = max(0, min(100, round(statistics.median(self._levels))))
         self.battery = battery
         if plug in ("true", "false"):
             # The board's charger flag flickers (seen on 2026-12-03 with the
