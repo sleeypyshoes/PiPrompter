@@ -741,6 +741,44 @@
         #takes-panel .take-rate button.on-good { border-color: #2ecc71; color: #2ecc71; }
         #takes-panel .take-rate button.on-ng { border-color: var(--signal-red); color: var(--signal-red); }
         #takes-panel .takes-empty { padding: 14px; color: #666; }
+        #takes-panel .line-btn {
+            display: block;
+            width: 100%;
+            text-align: left;
+            background: none;
+            border: 0;
+            border-bottom: 1px solid #222;
+            color: #DDD;
+            font: inherit;
+            padding: 10px 14px;
+            cursor: pointer;
+        }
+        #takes-panel .line-btn:hover, #takes-panel .line-btn:focus { background: rgba(255, 215, 0, 0.08); }
+        #takes-panel .line-why { color: #777; font-size: 11px; margin-top: 2px; }
+
+        /* A line needs another go (from the line check) */
+        #pickup-banner {
+            position: fixed;
+            top: 96px;
+            left: 50%;
+            transform: translateX(-50%);
+            max-width: 86vw;
+            font-family: "Courier Prime", monospace;
+            text-align: center;
+            padding: 14px 28px;
+            background: rgba(0, 0, 0, 0.92);
+            border: 2px solid var(--signal-red);
+            color: #FFF;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.25s ease;
+            z-index: 20;
+        }
+        #pickup-banner.show { opacity: 1; }
+        /* Sized to the screen: it is read through the glass from a distance */
+        #pickup-banner .pb-head { font-size: clamp(28px, 4vw, 64px); font-weight: 700; letter-spacing: 2px; color: var(--signal-red); }
+        #pickup-banner .pb-why { font-size: clamp(20px, 2.8vw, 44px); margin-top: 6px; }
+        #pickup-banner .pb-line { font-size: clamp(16px, 2vw, 32px); margin-top: 6px; color: #AAA; }
 
         /* Settings over the prompter (opened with the gear button or S) */
         #settings-panel.overlay {
@@ -956,7 +994,7 @@ Ready when you are."></textarea>
             <button class="btn btn-secondary" id="settings-close-btn" onclick="toggleSettingsOverlay()">✕ Close settings (S)</button>
             <div id="overlay-actions">
                 <button class="btn btn-secondary" onclick="togglePause()">⏯ Pause / resume</button>
-                <button class="btn btn-secondary" onclick="toggleSettingsOverlay(); toggleTakesPanel();">☰ Takes list</button>
+                <button class="btn btn-secondary" onclick="toggleSettingsOverlay(); toggleTakesPanel(); takesFromMenu = true;">☰ Lines to read again</button>
                 <button class="btn btn-secondary" onclick="toggleSettingsOverlay(); exitPrompter();">◼ Stop, back to scripts</button>
             </div>
             <div class="settings-section">
@@ -1118,24 +1156,20 @@ Ready when you are."></textarea>
                     <span class="setting-label">Toggle fullscreen</span>
                 </div>
                 <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[T] / [PgDn]</span>
-                    <span class="setting-label">New take from here</span>
-                </div>
-                <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[B] / [PgUp]</span>
-                    <span class="setting-label">Redo sentence as new take (press twice: one more back)</span>
+                    <span class="setting-label">Read the line again (press twice: one more back). Takes log themselves</span>
                 </div>
                 <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[G] / [N]</span>
-                    <span class="setting-label">Mark take good / no good</span>
+                    <span class="setting-label">Mark the line just read good / no good</span>
                 </div>
                 <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[↑] / [↓]</span>
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[↑] / [↓] / [PgDn]</span>
                     <span class="setting-label">Previous / next sentence</span>
                 </div>
                 <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[L]</span>
-                    <span class="setting-label">Show takes list</span>
+                    <span class="setting-label">Lines to read again</span>
                 </div>
                 <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[S]</span>
@@ -1147,11 +1181,11 @@ Ready when you are."></textarea>
                 <div class="settings-title">🎮 Controller</div>
                 <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">A / B</span>
-                    <span class="setting-label">Mark take good / no good</span>
+                    <span class="setting-label">Mark the line just read good / no good</span>
                 </div>
                 <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">X / Y</span>
-                    <span class="setting-label">Redo sentence / new take</span>
+                    <span class="setting-label">Read the line again / lines to read again</span>
                 </div>
                 <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">LB / RB, D-pad ↑↓</span>
@@ -1163,7 +1197,7 @@ Ready when you are."></textarea>
                 </div>
                 <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">Menu / View</span>
-                    <span class="setting-label">Pause / menu (pause, takes list, stop, settings)</span>
+                    <span class="setting-label">Pause / menu (pause, lines to read again, stop, settings)</span>
                 </div>
                 <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">In menus</span>
@@ -1212,9 +1246,10 @@ Ready when you are."></textarea>
         </button>
         <button id="fullscreen-btn" onclick="toggleFullscreen()">⛶ Full</button>
         <div id="timer-display">00:00</div>
-        <div id="take-display" class="idle" onclick="toggleTakesPanel()" title="Takes (L)">Take –</div>
+        <div id="take-display" class="idle" onclick="toggleTakesPanel()" title="Lines to read again (L)">Takes</div>
         <button id="prompter-settings-btn" onclick="toggleSettingsOverlay()" title="Settings (S)">⚙</button>
         <div id="take-flash"></div>
+        <div id="pickup-banner"></div>
         <div id="takes-panel"></div>
         <div id="transcript"></div>
     </div>
@@ -1434,7 +1469,7 @@ Ready when you are."></textarea>
                         document.getElementById('transcription-provider-select').value = currentTranscriptionConfig.provider;
                     }
                     fetchTranscriptionModels();
-                    if (data.takes) handleTakesMessage(data.takes);
+                    fetchLineTakes();
                     if (data.prompting && scriptHtml && !prompterActive()) {
                         activatePrompterMode();
                         if (data.wordIndex) {
@@ -1444,9 +1479,24 @@ Ready when you are."></textarea>
                     }
                     setPaused(!!data.paused);
                     break;
-                case 'takes':
-                    handleTakesMessage(data);
+                case 'line_check_state':
+                    // Sent with an empty list when a session starts
+                    if (Array.isArray(data.results)) lineTakes = data.results;
+                    lineCheckOn = !!data.enabled;
+                    renderTakes();
                     break;
+                case 'line_verdict':
+                    upsertTake(data.line);
+                    renderTakes();
+                    if (data.action === 'show' || data.action === 'back') showPickup(data.line, data.action);
+                    break;
+                case 'line_rated': {
+                    upsertTake(data.line);
+                    renderTakes();
+                    const rating = data.line ? data.line.rating : data.rating;
+                    showFlash(rating === 'good' ? 'Good' : rating === 'ng' ? 'No good' : 'Mark cleared', rating || '');
+                    break;
+                }
 
                 case 'script_updated':
                     document.getElementById('script-input').value = data.script;
@@ -1981,12 +2031,11 @@ Ready when you are."></textarea>
                 case 'F':
                     toggleFullscreen();
                     break;
-                // Takes. PageUp/PageDown are what most presentation clickers send.
-                case 't':
-                case 'T':
+                // PageUp/PageDown are what most presentation clickers send:
+                // back to read the line again, and on to the next sentence
                 case 'PageDown':
                     e.preventDefault();
-                    newTake();
+                    jumpToWordIndex(nextSentenceStart(currentWordIndex));
                     break;
                 case 'b':
                 case 'B':
@@ -2040,13 +2089,16 @@ Ready when you are."></textarea>
             }
         }
 
-        function newTake() {
-            sendWs({ type: 'new_take', wordIndex: newTakeStart(currentWordIndex) });
-        }
-
         // ------------------------------------------------------------ takes
 
-        let takesState = { inSession: false, current: null, takes: [] };
+        // Takes are automatic: every read of a line is logged as a take of
+        // that line, judged if the line check is on. This screen shows a
+        // tally, the lines that still need another go, and a banner when
+        // one has just been flagged.
+        let lineTakes = [];
+        let lineCheckOn = false;
+        let takesFromMenu = false;
+        let pickupTimer = null;
         let lastRedo = { time: 0, target: -1 };
         let takeFlashTimer = null;
 
@@ -2120,19 +2172,8 @@ Ready when you are."></textarea>
             return i;
         }
 
-        // Where a new take begins: here, or the next sentence if the current
-        // word finishes one (the usual case when calling a new take).
-        function newTakeStart(i) {
-            prompterView.build();
-            const el = prompterView.wordEls[i];
-            if (el && endsSentence(el)) {
-                const n = nextWordIndex(i);
-                if (n >= 0) return n;
-            }
-            return i;
-        }
-
-        // Go back to the start of the current sentence and start a new take.
+        // Go back to the start of the current sentence to read it again: the
+        // read that follows is logged as the next take of the line.
         // A second press within 2 seconds goes back one more sentence.
         function redoSentence() {
             const now = Date.now();
@@ -2148,7 +2189,8 @@ Ready when you are."></textarea>
         }
 
         function toggleTakesPanel() {
-            document.getElementById('takes-panel').classList.toggle('open');
+            const open = document.getElementById('takes-panel').classList.toggle('open');
+            if (!open) takesFromMenu = false;
             renderTakes();
         }
 
@@ -2158,51 +2200,90 @@ Ready when you are."></textarea>
             return div.innerHTML;
         }
 
+        function takeUsable(t) {
+            return t.rating ? t.rating === 'good' : t.verdict !== 'PICKUP';
+        }
+
+        function upsertTake(take) {
+            if (!take) return;
+            const i = lineTakes.findIndex(t => t.id === take.id);
+            if (i >= 0) lineTakes[i] = take; else lineTakes.push(take);
+        }
+
+        // One entry per line read, in script order
+        function linesRead() {
+            const by = new Map();
+            for (const t of lineTakes) {
+                if (!by.has(t.sentence)) by.set(t.sentence, []);
+                by.get(t.sentence).push(t);
+            }
+            return [...by.entries()].sort((a, b) => a[0] - b[0]).map(([sentence, takes]) => ({
+                sentence, takes, last: takes[takes.length - 1], usable: takes.some(takeUsable),
+            }));
+        }
+
+        function fetchLineTakes() {
+            fetch('/line-check').then(r => r.json()).then(d => {
+                lineTakes = d.results || [];
+                lineCheckOn = !!d.enabled;
+                renderTakes();
+            }).catch(() => {});
+        }
+
         function renderTakes() {
             const badge = document.getElementById('take-display');
-            const takes = takesState.takes || [];
-            const shown = takesState.current
-                ? takes.find(t => t.number === takesState.current)
-                : takes[takes.length - 1];
+            const lines = linesRead();
+            const needs = lines.filter(l => !l.usable);
             badge.className = '';
-            if (!shown) {
-                badge.textContent = 'Take –';
+            if (!lines.length) {
+                badge.textContent = 'Takes';
                 badge.classList.add('idle');
+            } else if (needs.length) {
+                badge.textContent = '↻ ' + needs.length + ' redo';
+                badge.classList.add('ng');
             } else {
-                badge.textContent = 'Take ' + shown.number +
-                    (shown.rating === 'good' ? ' ✓' : shown.rating === 'ng' ? ' ✗' : '');
-                if (shown.rating) badge.classList.add(shown.rating);
-                if (!takesState.inSession) badge.classList.add('idle');
+                badge.textContent = '✓ ' + lines.length + ' ok';
+                if (lineCheckOn) badge.classList.add('good');
             }
 
             const panel = document.getElementById('takes-panel');
             if (!panel.classList.contains('open')) return;
-            const good = takes.filter(t => t.rating === 'good').length;
-            let html = `<div class="takes-head"><span>Takes (${takes.length})</span>` +
-                       `<span>${good} good</span></div>`;
-            if (!takes.length) {
-                html += '<div class="takes-empty">No takes yet. Takes start when prompting starts.</div>';
+            let html = `<div class="takes-head"><span>Lines to read again (${needs.length})</span>` +
+                       `<span>${lines.length} read</span></div>`;
+            if (!needs.length) {
+                html += '<div class="takes-empty">Nothing to read again. Takes log themselves: ' +
+                        'go back and read a line again and it is take 2 of that line.</div>';
             }
-            // Newest first
-            for (const t of [...takes].reverse()) {
-                html += `<div class="take-row ${t.rating} ${t.active ? 'active' : ''}">` +
-                    `<div class="take-num">${t.number}</div>` +
-                    `<div>${escapeHtml(t.startTc)}<div class="take-note">${escapeHtml(t.duration)}${t.active ? ' · rolling' : ''}</div></div>` +
-                    `<div><div class="take-script">${escapeHtml(t.script)}</div>` +
-                    (t.note ? `<div class="take-note">${escapeHtml(t.note)}</div>` : '') + `</div>` +
-                    `<div class="take-rate">` +
-                    `<button class="${t.rating === 'good' ? 'on-good' : ''}" data-take="${t.number}" data-rating="good" title="Good">✓</button> ` +
-                    `<button class="${t.rating === 'ng' ? 'on-ng' : ''}" data-take="${t.number}" data-rating="ng" title="No good">✗</button>` +
-                    `</div></div>`;
+            for (const l of needs) {
+                const count = l.takes.length + (l.takes.length === 1 ? ' take' : ' takes');
+                const why = l.last.rating === 'ng' ? 'marked no good' : (l.last.reason || '');
+                html += `<button class="line-btn" type="button" data-word="${l.last.firstWord}">` +
+                    `<div>${escapeHtml(l.last.text)}</div>` +
+                    `<div class="line-why">${escapeHtml(count + (why ? ' · ' + why : ''))}</div></button>`;
             }
             panel.innerHTML = html;
         }
 
+        // Choosing a line moves the prompter to it, ready to read again
         document.getElementById('takes-panel').addEventListener('click', (e) => {
-            const btn = e.target.closest('button[data-take]');
+            const btn = e.target.closest('.line-btn');
             if (!btn) return;
-            sendWs({ type: 'mark_take', rating: btn.dataset.rating, number: Number(btn.dataset.take) });
+            jumpToWordIndex(Number(btn.dataset.word));
+            toggleTakesPanel();
         });
+
+        function showPickup(line, action) {
+            const banner = document.getElementById('pickup-banner');
+            const words = (line.text || '').split(' ');
+            const excerpt = words.slice(0, 7).join(' ') + (words.length > 7 ? ' …' : '');
+            banner.innerHTML =
+                `<div class="pb-head">${action === 'back' ? '↻ Again from here' : '↻ Needs another go'}</div>` +
+                `<div class="pb-why">${escapeHtml(line.reason || (line.rating === 'ng' ? 'Marked no good' : ''))}</div>` +
+                (action === 'back' ? '' : `<div class="pb-line">${escapeHtml(excerpt)}</div>`);
+            banner.classList.add('show');
+            clearTimeout(pickupTimer);
+            pickupTimer = setTimeout(() => banner.classList.remove('show'), 6000);
+        }
 
         function showFlash(text, cls = '') {
             const flash = document.getElementById('take-flash');
@@ -2210,33 +2291,6 @@ Ready when you are."></textarea>
             flash.className = 'show' + (cls ? ' ' + cls : '');
             clearTimeout(takeFlashTimer);
             takeFlashTimer = setTimeout(() => { flash.className = cls; }, 1400);
-        }
-
-        function flashTake(event) {
-            const flash = document.getElementById('take-flash');
-            let text = 'Take ' + event.number;
-            let cls = '';
-            if (event.kind === 'redo') {
-                text = 'Redo · Take ' + event.number;
-            } else if (event.kind === 'mark') {
-                text += event.rating === 'good' ? ' · Good' : event.rating === 'ng' ? ' · No good' : ' · Unmarked';
-                cls = event.rating || '';
-            }
-            flash.textContent = text.toUpperCase();
-            flash.className = 'show' + (cls ? ' ' + cls : '');
-            clearTimeout(takeFlashTimer);
-            takeFlashTimer = setTimeout(() => { flash.className = cls; }, 1400);
-        }
-
-        function handleTakesMessage(data) {
-            takesState = {
-                inSession: !!data.inSession,
-                current: data.current,
-                takes: data.takes || [],
-                file: data.file
-            };
-            renderTakes();
-            if (data.event) flashTake(data.event);
         }
 
         // --------------------------------------------------------- controller
@@ -2253,7 +2307,7 @@ Ready when you are."></textarea>
             0: { name: 'A', run: () => sendWs({ type: 'mark_take', rating: 'good' }) },
             1: { name: 'B', run: () => sendWs({ type: 'mark_take', rating: 'ng' }) },
             2: { name: 'X', run: () => redoSentence() },
-            3: { name: 'Y', run: () => newTake() },
+            3: { name: 'Y', run: () => toggleTakesPanel() },
             4: { name: 'LB', run: () => jumpToWordIndex(prevSentenceStart(currentWordIndex)) },
             5: { name: 'RB', run: () => jumpToWordIndex(nextSentenceStart(currentWordIndex)) },
             8: { name: 'View', run: () => openPadMenu() },
@@ -2666,8 +2720,9 @@ Ready when you are."></textarea>
             if (!prompterActive()) return;
             const takes = document.getElementById('takes-panel');
             if (takes.classList.contains('open')) {
+                const fromMenu = takesFromMenu;
                 toggleTakesPanel();
-                toggleSettingsOverlay();   // back to the menu it came from
+                if (fromMenu) toggleSettingsOverlay();   // back to the menu it came from
             } else {
                 padCloseMenus();
             }

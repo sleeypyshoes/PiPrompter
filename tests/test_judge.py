@@ -1,6 +1,7 @@
 """Line judge: sentences, alignment, metrics and verdicts."""
 
 import asyncio
+import csv
 import json
 from types import SimpleNamespace
 
@@ -125,7 +126,33 @@ class TestMeasure:
     def test_skipped_half_is_a_pickup(self):
         m = measure(sentences()[2], heard("today we are looking at the upgrade"))
         d = decide(m)
-        assert m.word_accuracy < 0.7 and d.verdict == PICKUP and not d.grey
+        # Grey, so that with the Director on Claude looks before a pickup is called
+        assert m.word_accuracy < 0.7 and d.verdict == PICKUP and d.grey
+        assert "didn't hear" in decide(measure(sentences()[1], heard("welcome to channel"))).reason
+
+    def test_a_real_read_with_a_dash_and_dropped_endings(self):
+        """From a real take: a clean read the small recogniser half lost."""
+        script = ("Don't worry if you've found these confusing before - by the end of "
+                  "this video, you'll have a solid understanding.")
+        line = split_sentences(render_script_with_word_indices(script)[2])[0]
+        m = measure(line, heard("don't worry if he found these been using before but this "
+                                "video you have a solid understanding"))
+        missed = [x.split("→")[0] for x in m.missed]
+        assert "minus" not in missed            # nobody says the dash
+        assert "youll" not in missed            # "you'll" heard as "you"
+        assert "before" not in missed           # it was there: line it up, don't swap it
+        assert m.words == 19 and m.matched == 13
+
+    def test_a_dash_that_is_said_still_counts(self):
+        line = split_sentences(render_script_with_word_indices("Five - three is two.")[2])[0]
+        assert measure(line, heard("five minus three is two")).word_accuracy == 1.0
+        assert measure(line, heard("five three is two")).word_accuracy == 1.0
+
+    def test_dropped_endings_are_the_same_word(self):
+        for a, b in (("youll", "you"), ("were", "we"), ("topics", "topic"), ("theyve", "they")):
+            assert same_word(a, b) and same_word(b, a)
+        for a, b in (("i", "is"), ("a", "as"), ("can", "cant"), ("he", "her")):
+            assert not same_word(a, b)
 
     def test_nothing_heard(self):
         m = measure(sentences()[1], [])
@@ -359,12 +386,29 @@ class TestLineCheck:
         assert logged[0]["timecode"].count(":") == 3
 
     @pytest.mark.asyncio
-    async def test_off_does_nothing(self, tmp_path):
+    async def test_with_the_check_off_takes_are_still_logged_unjudged(self, tmp_path):
+        """Automatic takes don't depend on the second recogniser."""
         rig = Rig(tmp_path, enabled=False)
         await rig.read(1, "welcome back to the channel")
-        await rig.read(2, "today")
         await rig.settle()
-        assert rig.lines == [] and rig.check.file is None
+        rig.check.on_position(rig.sentences[1].first_raw, is_jump=True)   # read it again
+        rig.now += 3
+        rig.check.on_position(rig.sentences[2].first_raw)
+        rig.now += 1.0
+        await rig.check.tick(None)
+        assert [(x["sentence"], x["take"], x["verdict"]) for x in rig.lines] == [(1, 1, ""), (1, 2, "")]
+        assert all(m["action"] == "log" for m in rig.sent if m["type"] == "line_verdict")
+        assert rig.lines[1]["startTimecode"] < rig.lines[1]["timecode"]
+        rows = list(csv.reader(rig.check.cutlist.open(encoding="utf-8-sig")))
+        assert rows[1][2:4] == ["2", "2"] and rows[1][6] == "LOGGED"
+
+    @pytest.mark.asyncio
+    async def test_nothing_is_logged_outside_a_session(self, tmp_path):
+        rig = Rig(tmp_path)
+        await rig.check.end_session(rig.words)
+        await rig.read(1, "welcome back to the channel")
+        await rig.settle()
+        assert rig.lines == [] and not rig.check.file.exists()
 
     @pytest.mark.asyncio
     async def test_restart_within_a_sentence_is_counted(self, tmp_path):
@@ -379,7 +423,7 @@ class TestLineCheck:
         await rig.settle()
         line = rig.lines[0]
         assert line["metrics"]["restarts"] == 1 and line["metrics"]["wordAccuracy"] == 1.0
-        assert line["grey"] and line["verdict"] == NOTE and line["attempt"] == 1
+        assert line["grey"] and line["verdict"] == NOTE and line["take"] == 1
 
     @pytest.mark.asyncio
     async def test_going_back_reads_the_line_again(self, tmp_path):
@@ -391,8 +435,115 @@ class TestLineCheck:
         rig.say("welcome back to the channel")
         rig.check.on_position(rig.sentences[2].first_raw)
         await rig.settle()
-        assert [(x["sentence"], x["attempt"], x["verdict"]) for x in rig.lines] == [
+        assert [(x["sentence"], x["take"], x["verdict"]) for x in rig.lines] == [
             (1, 1, PICKUP), (1, 2, PASS)]
+        # The cut list says which take of the line to use, and where it is
+        line = rig.check.lines()[0]
+        assert len(line["takes"]) == 2 and line["best"]["take"] == 2
+        rows = list(csv.reader(rig.check.cutlist.open(encoding="utf-8-sig")))
+        assert rows[0][:4] == ["Line", "Script", "Takes", "Use take"]
+        assert rows[1][:4] == ["1", "Welcome back to the channel.", "2", "2"]
+        assert rows[1][4] == line["best"]["startTimecode"] and rows[1][6] == PASS
+
+    @pytest.mark.asyncio
+    async def test_a_read_abandoned_part_way_is_not_a_take(self, tmp_path):
+        """Start line 2, go back for line 1, then read on: line 2 is still take 1."""
+        rig = Rig(tmp_path)
+        await rig.read(1, "welcome to channel")
+        rig.check.on_position(rig.sentences[2].first_raw)
+        await rig.settle()
+        rig.say("today we are")
+        rig.check.on_position(rig.sentences[2].first_raw + 3)
+        rig.check.on_manual_jump()                                   # back for the pickup
+        for _ in range(3):                                           # updates while it settles
+            rig.check.on_position(rig.sentences[1].first_raw)
+        rig.now += 2
+        await rig.read(1, "welcome back to the channel")
+        await rig.read(2, "today we are looking at the new camera from sony "
+                          "and whether it is worth the upgrade")
+        await rig.settle()
+        assert [(x["sentence"], x["take"]) for x in rig.lines] == [(1, 1), (1, 2), (2, 1)]
+
+    @pytest.mark.asyncio
+    async def test_a_line_with_no_usable_take_needs_a_pickup(self, tmp_path):
+        rig = Rig(tmp_path)
+        await rig.read(1, "welcome to channel")
+        rig.check.on_position(rig.sentences[2].first_raw)
+        await rig.settle()
+        assert rig.check.lines()[0]["best"] is None
+        rows = list(csv.reader(rig.check.cutlist.open(encoding="utf-8-sig")))
+        assert rows[1][3] == "" and rows[1][6] == "NEEDS PICKUP"
+
+    @pytest.mark.asyncio
+    async def test_a_rating_by_hand_overrules_the_verdict(self, tmp_path):
+        rig = Rig(tmp_path)
+        await rig.read(1, "welcome to channel")
+        rig.check.on_position(rig.sentences[2].first_raw)
+        await rig.settle()
+        take = await rig.check.rate("good")          # the line just read
+        assert take["id"] == rig.lines[0]["id"] and take["rating"] == "good"
+        assert rig.sent[-1] == {"type": "line_rated", "line": take}
+        assert rig.check.lines()[0]["best"]["id"] == take["id"]
+        rows = list(csv.reader(rig.check.cutlist.open(encoding="utf-8-sig")))
+        assert rows[1][3] == "1" and rows[1][6] == "GOOD (by hand)"
+        assert (await rig.check.rate("ng", take["id"]))["rating"] == "ng"
+        assert rig.check.lines()[0]["best"] is None
+        assert (await rig.check.rate("ng", take["id"]))["rating"] == ""     # again clears it
+        assert await rig.check.rate("good", 999) is None
+        assert await rig.check.rate("brilliant") is None
+
+    @pytest.mark.asyncio
+    async def test_a_rating_given_straight_after_the_line_waits_for_it(self, tmp_path):
+        """A press of 'no good' lands before the take has been logged."""
+        rig = Rig(tmp_path)
+        await rig.read(1, "welcome back to the channel")
+        assert await rig.check.rate("ng") is None
+        await rig.settle()
+        assert rig.lines[0]["verdict"] == PASS and rig.lines[0]["rating"] == "ng"
+        assert rig.sent[-1]["action"] == "show"       # no good by hand: it needs a pickup
+
+    @pytest.mark.asyncio
+    async def test_a_pickup_is_shown_or_only_logged(self, tmp_path):
+        for setting, expected in (("show", "show"), ("log", "log"), ("nonsense", "show")):
+            rig = Rig(tmp_path, on_pickup=setting)
+            await rig.read(1, "welcome to channel")
+            rig.check.on_position(rig.sentences[2].first_raw)
+            await rig.settle()
+            assert rig.lines[0]["verdict"] == PICKUP and rig.sent[-1]["action"] == expected
+
+    @pytest.mark.asyncio
+    async def test_a_pickup_can_take_the_prompter_back_once(self, tmp_path):
+        rig = Rig(tmp_path, on_pickup="back")
+        went = []
+
+        async def go_back(word):
+            went.append(word)
+            rig.check.on_manual_jump()
+            return True
+
+        rig.check.go_back = go_back
+        await rig.read(1, "welcome to channel")
+        rig.check.on_position(rig.sentences[2].first_raw)
+        await rig.settle()
+        assert went == [rig.sentences[1].first_raw] and rig.sent[-1]["action"] == "back"
+        # Fluffed again: it says so, but doesn't trap the reader on the line
+        rig.now += 2
+        await rig.read(1, "welcome to channel")
+        rig.check.on_position(rig.sentences[2].first_raw)
+        await rig.settle()
+        assert [x["take"] for x in rig.lines] == [1, 2] and len(went) == 1
+        assert rig.sent[-1]["action"] == "show"
+
+    @pytest.mark.asyncio
+    async def test_no_pickup_banner_when_already_back_on_the_line(self, tmp_path):
+        """Claude's answer can arrive after the reader has gone back by themselves."""
+        rig = Rig(tmp_path, on_pickup="show")
+        await rig.read(1, "welcome to channel")
+        rig.check.on_position(rig.sentences[2].first_raw)
+        await rig.settle()
+        assert rig.sent[-1]["action"] == "show"
+        rig.check.on_position(rig.sentences[1].first_raw, is_jump=True)
+        assert await rig.check._act_on(rig.lines[0]) == "log"
 
     @pytest.mark.asyncio
     async def test_manual_jump_abandons_the_sentence(self, tmp_path):
@@ -542,8 +693,53 @@ class TestServerRoutes:
         check = server.line_check
         assert len(check.sentences) == 4
         await server._on_start_prompting_message(None, {})
-        assert check.file is not None and check.file.name.startswith("lines_")
+        assert check.in_session and check.cutlist.name.startswith("cutlist_")
+        assert server.sent[-2]["type"] == "line_check_state" and server.sent[-2]["results"] == []
         await server.send_position(check.sentences[1].first_raw, 0, 0, 100.0, False)
         assert check._active == 1
         await server._on_jump_to_message(None, {"wordIndex": check.sentences[3].first_raw})
         assert check._active is None
+
+    @pytest.mark.asyncio
+    async def test_takes_need_no_buttons_and_the_cut_list_downloads(self, server):
+        """With the check off: read a line, go back, read it again, rate it."""
+        server.script_text = SCRIPT
+        await server._render_and_broadcast_script()
+        check = server.line_check
+        now = [500.0]
+        check.clock = lambda: now[0]
+        assert (await server._handle_cutlist(FakeRequest())).status == 404
+        await server._on_start_prompting_message(None, {})
+        assert not server.take_log.in_session           # the old hand-marked log stays shut
+        first = check.sentences[1]
+        for take in (1, 2):
+            await server.send_position(first.first_raw, 0, 0, 100.0, False)
+            now[0] += 2
+            await server.send_position(first.last_raw + 1, 0, 0, 100.0, False)
+            now[0] += 1
+            await check.tick(None)
+            assert check.results[-1]["take"] == take
+            await server._on_redo_message(None, {"wordIndex": first.first_raw})
+            assert server.jump_requested == first.first_raw
+            now[0] += 2                                 # the jump settles
+        await server._on_new_take_message(None, {})     # an old page's button: no harm
+        await server._on_mark_take_message(None, {"rating": "ng"})
+        assert check.results[-1]["rating"] == "ng"
+        await server._on_mark_take_message(None, {"rating": "good", "id": check.results[0]["id"]})
+        assert check.lines()[0]["best"]["take"] == 1
+        response = await server._handle_cutlist(FakeRequest())
+        assert response.status == 200 and "attachment" in response.headers["Content-Disposition"]
+        rows = list(csv.reader(response.body.decode("utf-8-sig").splitlines()))
+        assert rows[1][:4] == ["1", "Welcome back to the channel.", "2", "1"]
+
+    @pytest.mark.asyncio
+    async def test_going_back_for_a_pickup_needs_the_prompter_running(self, server):
+        saved = body(await server._handle_line_check_save(FakeRequest({"on_pickup": "back"})))
+        assert saved["on_pickup"] == "back"
+        assert body(await server._handle_line_check_save(FakeRequest({"on_pickup": "x"})))["on_pickup"] == "back"
+        assert await server._line_go_back(7) is False
+        server.is_prompting = True
+        assert await server._line_go_back(7) is True and server.jump_requested == 7
+        assert {"type": "jump_to", "wordIndex": 7} in server.sent
+        server.is_paused = True
+        assert await server._line_go_back(3) is False

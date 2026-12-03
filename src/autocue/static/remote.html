@@ -307,6 +307,14 @@
     .line-v .heard { display: none; font-size: 12px; color: var(--dim); margin-top: 4px; line-height: 1.4; }
     .line-v.open .heard { display: block; }
     .line-tally { font-family: var(--mono); font-size: 12px; color: var(--dim); }
+    .line-v.LOGGED .badge { background: #555; color: #FFF; }
+    .line-v .goto { flex: none; align-self: center; }
+    .line-v .tk { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px; display: flex; gap: 8px; align-items: flex-start; }
+    .line-v .tk .tk-info { flex: 1; min-width: 0; }
+    .line-v .tk .tk-head { font-family: var(--mono); color: #CCC; }
+    .line-v .tk.used .tk-head { color: var(--green); }
+    .line-v .tk .rate { width: 34px; height: 30px; font-size: 14px; }
+    .cutlist-link { color: var(--accent); font-size: 13px; text-decoration: none; margin-left: 10px; }
 
     /* ------------------------------------------------------------- takes */
     .take {
@@ -361,7 +369,7 @@
         }
         .side-tabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
         #preview { font-size: 24px; padding: 0 8%; }
-        .controls { grid-template-columns: repeat(9, 1fr); }
+        .controls { grid-template-columns: repeat(6, 1fr); }
         .ctl { min-height: 64px; cursor: pointer; }
         .ctl.wide { grid-column: span 1; }
         .ctl:hover:not(:disabled) { border-color: #555; }
@@ -410,15 +418,11 @@
 
             <button class="ctl" id="prev-btn" type="button"><span class="ico">▲</span>Sentence</button>
             <button class="ctl" id="next-btn" type="button"><span class="ico">▼</span>Sentence</button>
-            <button class="ctl" id="redo-btn" type="button"><span class="ico">↺</span>Redo</button>
-            <button class="ctl" id="take-btn" type="button"><span class="ico">＋</span>New take</button>
-
-            <button class="ctl good wide" id="good-btn" type="button"><span class="ico">✓</span>Good</button>
-            <button class="ctl ng wide" id="ng-btn" type="button"><span class="ico">✗</span>No good</button>
+            <button class="ctl wide" id="redo-btn" type="button"><span class="ico">↺</span>Read again</button>
         </div>
         <div class="keys">
-            <b>Space</b> pause · <b>↑</b><b>↓</b> sentence · <b>B</b> redo · <b>T</b> new take ·
-            <b>G</b> good · <b>N</b> no good · <b>R</b> top · <b>F</b> follow
+            <b>Space</b> pause · <b>↑</b><b>↓</b> sentence · <b>B</b> read the line again ·
+            <b>G</b> good · <b>N</b> no good (the line just read) · <b>R</b> top · <b>F</b> follow
         </div>
     </section>
 
@@ -522,6 +526,10 @@
                     <option value="loose">Loose (ad-libs welcome)</option></select></div>
                 <div class="row"><span class="lbl">Numbers must be exact</span>
                     <label class="switch"><input type="checkbox" id="lc-numbers"><span></span></label></div>
+                <div class="row"><span class="lbl">When a line needs another go</span><select id="lc-pickup">
+                    <option value="log">Only log it</option>
+                    <option value="show">Tell me on the prompter</option>
+                    <option value="back">Tell me and go back to the line</option></select></div>
                 <div class="row"><span class="lbl">Ask Claude about borderline lines</span>
                     <label class="switch"><input type="checkbox" id="lc-director"><span></span></label></div>
                 <div id="lc-claude" hidden>
@@ -537,7 +545,7 @@
                 </div>
             </div>
             <div class="status-line" id="lc-status"></div>
-            <div class="note">A second recogniser listens for what was really said, and every sentence gets a verdict under Takes. For now it only watches: nothing changes on the prompter.</div>
+            <div class="note">Takes log themselves either way: every read of a line is a take of that line. With this on, a second recogniser listens for what was really said and each take gets a verdict: ✓ good, ! usable with a note, ↻ needs another go. The Takes tab shows which take of each line to use.</div>
 
             <div class="section-title">Microphone</div>
             <div class="row"><span class="lbl">Input</span><select id="audio-device"></select></div>
@@ -556,7 +564,6 @@
     <!-- =========================================================== TAKES -->
     <section class="tab" id="tab-takes">
         <div class="scroll">
-            <div id="takes-list"></div>
             <div id="lines-list"></div>
         </div>
     </section>
@@ -626,7 +633,7 @@
     function afterShow(name) {
         if (name === 'live') followNow();
         if (name === 'edit') renderReading();
-        if (name === 'takes') { renderTakes(); renderLines(); }
+        if (name === 'takes') renderLines();
         if (name === 'settings') loadWifi();
     }
 
@@ -661,7 +668,7 @@
             pill.textContent = 'Paused';
             pill.classList.add('paused');
         } else if (state.prompting) {
-            pill.textContent = state.takes.current ? `On air · T${state.takes.current}` : 'On air';
+            pill.textContent = 'On air';
             pill.classList.add('live');
         } else {
             pill.textContent = 'Idle';
@@ -676,7 +683,6 @@
             ? '<span class="ico">▶</span>Resume'
             : '<span class="ico">❚❚</span>Pause';
         $('pause-btn').disabled = !state.prompting;
-        ['take-btn', 'good-btn', 'ng-btn'].forEach(id => { $(id).disabled = !state.takes.inSession; });
     }
 
     function scriptName() {
@@ -1114,7 +1120,8 @@
     $('prev-btn').addEventListener('click', () => jumpTo(prevSentenceStart(state.wordIndex)));
     $('next-btn').addEventListener('click', () => jumpTo(nextSentenceStart(state.wordIndex)));
 
-    // Back to the start of the sentence and a new take; a second press
+    // Back to the start of the sentence to read it again (the read that
+    // follows is logged as the next take of that line); a second press
     // within 2 seconds goes back one more sentence (as on the prompter)
     let lastRedo = { time: 0, target: -1 };
     $('redo-btn').addEventListener('click', () => {
@@ -1130,111 +1137,124 @@
         lastRedo = { time: now, target: target };
         send({ type: 'redo', wordIndex: target });
     });
-    $('take-btn').addEventListener('click', () =>
-        send({ type: 'new_take', wordIndex: newTakeStart(state.wordIndex) }));
-    $('good-btn').addEventListener('click', () => send({ type: 'mark_take', rating: 'good' }));
-    $('ng-btn').addEventListener('click', () => send({ type: 'mark_take', rating: 'ng' }));
+    // The old hand-marked takes are gone: the server still sends an (empty)
+    // list, which is ignored
+    function handleTakes(t) {}
 
-    function handleTakes(t) {
-        const prevCurrent = state.takes.current;
-        state.takes = { inSession: !!t.inSession, current: t.current, takes: t.takes || [] };
-        const ev = t.event;
-        if (ev) {
-            if (ev.kind === 'mark') {
-                flash(`Take ${ev.number}: ${ev.rating === 'good' ? 'Good' : 'No good'}`, ev.rating);
-            } else if (ev.kind === 'redo' || (ev.kind === 'new' && prevCurrent !== null)) {
-                flash(`Take ${ev.number}`);
-            }
-        }
-        renderState();
-        renderTakes();
-    }
-
-    // Newest first. Tap a take to jump to where it started; rate any take.
-    function renderTakes() {
-        const list = $('takes-list');
-        if (!shown($('tab-takes'))) return;
-        const takes = [...state.takes.takes].reverse();
-        if (!takes.length) {
-            list.innerHTML = '<div class="note">No takes yet. A take starts when you press Start, and again with Redo or New take.</div>';
-            return;
-        }
-        list.innerHTML = takes.map(t => {
-            const meta = [t.startTc, t.duration, t.active ? 'recording' : ''].filter(Boolean).join(' · ');
-            return `<div class="take${t.active ? ' active' : ''}">` +
-                `<span class="num">${t.number}</span>` +
-                `<div class="info" data-word="${t.firstWord ?? ''}">` +
-                `<div class="meta">${escapeHtml(meta)}</div>` +
-                `<div class="text">${escapeHtml(t.script || '')}</div>` +
-                (t.note ? `<div class="note">${escapeHtml(t.note)}</div>` : '') +
-                `</div>` +
-                `<button class="rate good${t.rating === 'good' ? ' on' : ''}" data-num="${t.number}" data-rating="good" type="button" title="Good">✓</button>` +
-                `<button class="rate ng${t.rating === 'ng' ? ' on' : ''}" data-num="${t.number}" data-rating="ng" type="button" title="No good">✗</button>` +
-                `</div>`;
-        }).join('');
-    }
-
-    $('takes-list').addEventListener('click', e => {
-        const rate = e.target.closest('.rate');
-        if (rate) {
-            send({ type: 'mark_take', rating: rate.dataset.rating, number: parseInt(rate.dataset.num, 10) });
-            return;
-        }
-        const info = e.target.closest('.info');
-        if (info && info.dataset.word !== '') jumpTo(parseInt(info.dataset.word, 10));
-    });
-
-    // The durations of the take being recorded keep moving
-    setInterval(() => { if (state.takes.inSession) renderTakes(); }, 5000);
-
-    // ======================================================== line check
-    // A verdict on every sentence, from the Pi's rules and, for the
-    // borderline ones, from Claude. Shown under the takes, newest first.
+    // =============================================================== takes
+    // Every read of a line is a take of that line: nobody presses anything.
+    // With the line check on, each take has a verdict, and a tap on ✓ or ✗
+    // overrules it. Lines are listed in script order with the take to use.
     let lineCheck = { enabled: false, results: [] };
     const openLines = new Set();
-    const BADGE = { PASS: '✓', NOTE: '!', PICKUP: '↻' };
+    const BADGE = { PASS: '✓', NOTE: '!', PICKUP: '↻', LOGGED: '•' };
 
-    function lineKey(l) { return `${l.time}|${l.sentence}`; }
+    function takeUsable(t) { return t.rating ? t.rating === 'good' : t.verdict !== 'PICKUP'; }
+    function takeState(t) {
+        if (t.rating === 'good') return 'PASS';
+        if (t.rating === 'ng') return 'PICKUP';
+        return t.verdict || 'LOGGED';
+    }
+    function groupLines() {
+        const by = new Map();
+        for (const t of lineCheck.results || []) {
+            if (!by.has(t.sentence)) by.set(t.sentence, []);
+            by.get(t.sentence).push(t);
+        }
+        return [...by.entries()].sort((a, b) => a[0] - b[0]).map(([sentence, takes]) => {
+            const rated = takes.filter(t => t.rating === 'good');
+            const good = takes.filter(takeUsable);
+            const best = rated.length ? rated[rated.length - 1] : (good.length ? good[good.length - 1] : null);
+            const last = takes[takes.length - 1];
+            return { sentence, takes, best, text: last.text, firstWord: last.firstWord };
+        });
+    }
+    function upsertLine(line) {
+        if (!line) return;
+        const list = lineCheck.results || [];
+        const i = list.findIndex(l => l.id === line.id);
+        if (i >= 0) list[i] = line; else list.push(line);
+        lineCheck.results = list.slice(-1000);
+    }
+
+    function takeDetail(t, used) {
+        const m = t.metrics || {};
+        const head = ['Take ' + t.take, t.startTimecode + ' to ' + t.timecode,
+            t.rating === 'good' ? 'good (by hand)' : t.rating === 'ng' ? 'no good (by hand)' : '',
+            t.verdict ? Math.round((m.wordAccuracy || 0) * 100) + '%' : '',
+            t.source === 'claude' ? 'Claude' : ''].filter(Boolean).join(' · ');
+        const body = [
+            t.reason && t.verdict !== 'PASS' ? t.reason : '',
+            t.verdict ? 'Heard: ' + (t.heard || '(nothing)') : '',
+            m.missed && m.missed.length ? 'Missed: ' + m.missed.join(', ') : '',
+            m.extra && m.extra.length ? 'Extra: ' + m.extra.join(' ') : '',
+            [m.wpm ? m.wpm + ' wpm' : '', m.maxPauseMs > 700 ? 'pause ' + (m.maxPauseMs / 1000).toFixed(1) + ' s' : '',
+             m.restarts ? 'restarts ' + m.restarts : ''].filter(Boolean).join(' · '),
+            t.source === 'claude' && t.rulesVerdict !== t.verdict ? 'The rules said ' + t.rulesVerdict + ': ' + t.rulesReason : '',
+        ].filter(Boolean).map(escapeHtml).join('<br>');
+        return `<div class="tk${used ? ' used' : ''}"><div class="tk-info">` +
+            `<div class="tk-head">${escapeHtml(head)}${used ? ' · use this one' : ''}</div>${body}</div>` +
+            `<button class="rate good${t.rating === 'good' ? ' on' : ''}" data-id="${t.id}" data-rating="good" type="button" title="Good">✓</button>` +
+            `<button class="rate ng${t.rating === 'ng' ? ' on' : ''}" data-id="${t.id}" data-rating="ng" type="button" title="No good">✗</button>` +
+            `</div>`;
+    }
+
+    function lineRow(line, section) {
+        const best = line.best;
+        const stateName = best ? takeState(best) : 'PICKUP';
+        const last = line.takes[line.takes.length - 1];
+        const count = line.takes.length;
+        const meta = best
+            ? [count > 1 ? `Use take ${best.take} of ${count}` : 'Take 1', best.startTimecode].join(' · ')
+            : (count > 1 ? `${count} takes, none usable yet` : 'Needs another go');
+        const why = best ? (stateName === 'NOTE' ? best.reason : '') : last.reason;
+        const key = section + ':' + line.sentence;
+        return `<div class="line-v ${stateName}${openLines.has(key) ? ' open' : ''}" data-key="${key}">` +
+            `<span class="badge">${BADGE[stateName] || '?'}</span>` +
+            `<div class="info"><div class="text">${escapeHtml(line.text || '')}</div>` +
+            `<div class="meta">${escapeHtml(meta)}</div>` +
+            (why ? `<div class="why">${escapeHtml(why)}</div>` : '') +
+            `<div class="heard">${line.takes.map(t => takeDetail(t, best && t.id === best.id)).join('')}</div></div>` +
+            `<button class="small-btn goto" data-word="${line.firstWord}" type="button" title="Move the prompter to this line">Go to</button>` +
+            `</div>`;
+    }
 
     function renderLines() {
         const list = $('lines-list');
         if (!shown($('tab-takes'))) return;
-        const lines = [...(lineCheck.results || [])].reverse();
-        if (!lineCheck.enabled && !lines.length) { list.innerHTML = ''; return; }
-        const count = v => lines.filter(l => l.verdict === v).length;
-        let html = `<div class="section-title"><span>Lines</span>` +
-            `<span class="line-tally">${count('PASS')} ✓ · ${count('NOTE')} ! · ${count('PICKUP')} ↻</span></div>`;
+        const lines = groupLines();
+        const needs = lines.filter(l => !l.best);
+        const tally = lines.length
+            ? `${lines.length} line${lines.length === 1 ? '' : 's'} read · ` +
+              (needs.length ? `${needs.length} need${needs.length === 1 ? 's' : ''} another go` : 'all usable')
+            : '';
+        let html = `<div class="section-title"><span>Takes</span><span class="line-tally">${tally}` +
+            (lines.length ? `<a class="cutlist-link" href="/line-check/cutlist.csv" download>Cut list ⬇</a>` : '') +
+            `</span></div>`;
         if (!lines.length) {
-            html += '<div class="note">Each sentence shows here a moment after it is read.</div>';
+            html += '<div class="note">Takes log themselves. Start the prompter and read: each line shows here ' +
+                'once you have read it. Go back and read a line again and that is take 2 of the line.' +
+                (lineCheck.enabled ? '' : ' Switch on the line check in Settings to have each take judged.') + '</div>';
         }
-        html += lines.map(l => {
-            const m = l.metrics || {};
-            const meta = [l.take ? 'Take ' + l.take : '', l.timecode,
-                Math.round((m.wordAccuracy || 0) * 100) + '%',
-                l.source === 'claude' ? 'Claude' : l.source,
-                l.attempt > 1 ? 'attempt ' + l.attempt : ''].filter(Boolean).join(' · ');
-            const key = lineKey(l);
-            const detail = [
-                'Heard: ' + (l.heard || '(nothing)'),
-                m.missed && m.missed.length ? 'Missed: ' + m.missed.join(', ') : '',
-                m.extra && m.extra.length ? 'Extra: ' + m.extra.join(' ') : '',
-                [m.wpm ? m.wpm + ' wpm' : '', m.maxPauseMs > 700 ? 'pause ' + (m.maxPauseMs / 1000).toFixed(1) + ' s' : '',
-                 m.restarts ? 'restarts ' + m.restarts : ''].filter(Boolean).join(' · '),
-                l.source === 'claude' && l.rulesVerdict !== l.verdict ? 'The rules said ' + l.rulesVerdict + ': ' + l.rulesReason : '',
-            ].filter(Boolean).map(escapeHtml).join('<br>');
-            return `<div class="line-v ${l.verdict}${openLines.has(key) ? ' open' : ''}" data-key="${escapeHtml(key)}">` +
-                `<span class="badge">${BADGE[l.verdict] || '?'}</span>` +
-                `<div class="info"><div class="meta">${escapeHtml(meta)}</div>` +
-                `<div class="text">${escapeHtml(l.text || '')}</div>` +
-                `<div class="why">${escapeHtml(l.reason || '')}</div>` +
-                `<div class="heard">${detail}</div></div></div>`;
-        }).join('');
+        if (needs.length) {
+            html += `<div class="section-title"><span>Needs another go</span></div>` +
+                needs.map(l => lineRow(l, 'n')).join('');
+            html += `<div class="section-title"><span>Every line</span></div>`;
+        }
+        html += lines.map(l => lineRow(l, 'a')).join('');
         list.innerHTML = html;
     }
 
     $('lines-list').addEventListener('click', e => {
+        const rate = e.target.closest('.rate');
+        if (rate) {
+            send({ type: 'mark_take', rating: rate.dataset.rating, id: parseInt(rate.dataset.id, 10) });
+            return;
+        }
+        const go = e.target.closest('.goto');
+        if (go) { jumpTo(parseInt(go.dataset.word, 10)); flash('Prompter moved to the line'); return; }
         const row = e.target.closest('.line-v');
-        if (!row) return;
+        if (!row || e.target.closest('a')) return;
         const key = row.dataset.key;
         if (openLines.has(key)) openLines.delete(key); else openLines.add(key);
         row.classList.toggle('open');
@@ -1245,6 +1265,7 @@
         $('lc-enabled').checked = !!lc.enabled;
         $('lc-more').hidden = !lc.enabled;
         $('lc-strictness').value = lc.strictness || 'normal';
+        $('lc-pickup').value = lc.on_pickup || 'show';
         $('lc-numbers').checked = lc.critical_numbers !== false;
         $('lc-director').checked = !!lc.director;
         $('lc-claude').hidden = !lc.director;
@@ -1282,6 +1303,7 @@
 
     $('lc-enabled').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { enabled: e.target.checked }));
     $('lc-strictness').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { strictness: e.target.value }));
+    $('lc-pickup').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { on_pickup: e.target.value }));
     $('lc-numbers').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { critical_numbers: e.target.checked }));
     $('lc-director').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { director: e.target.checked }));
     $('lc-model').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { director_model: e.target.value }));
@@ -1308,9 +1330,8 @@
             case 'ArrowUp': e.preventDefault(); click('prev-btn'); break;
             case 'ArrowDown': e.preventDefault(); click('next-btn'); break;
             case 'b': case 'B': case 'PageUp': e.preventDefault(); click('redo-btn'); break;
-            case 't': case 'T': case 'PageDown': e.preventDefault(); click('take-btn'); break;
-            case 'g': case 'G': click('good-btn'); break;
-            case 'n': case 'N': click('ng-btn'); break;
+            case 'g': case 'G': send({ type: 'mark_take', rating: 'good' }); break;
+            case 'n': case 'N': send({ type: 'mark_take', rating: 'ng' }); break;
             case 'r': case 'R': click('top-btn'); break;
             case 'f': case 'F': followNow(); break;
             default: return;
@@ -1943,11 +1964,22 @@
                 renderLineCheck(); renderLines();
                 break;
             case 'line_verdict':
-                lineCheck.results = [...(lineCheck.results || []), data.line].slice(-200);
+                upsertLine(data.line);
                 lineCheck.directorStatus = data.directorStatus;
                 lineCheck.directorDetail = data.directorDetail;
+                if (data.action === 'show' || data.action === 'back') {
+                    flash((data.action === 'back' ? '↻ Going back: ' : '↻ Needs another go: ') +
+                        (data.line.reason || data.line.text), 'ng');
+                }
                 renderLineCheck(); renderLines();
                 break;
+            case 'line_rated': {
+                const word = data.line ? data.line.rating : data.rating;
+                upsertLine(data.line);
+                flash(word === 'good' ? 'Marked good' : word === 'ng' ? 'Marked no good' : 'Mark cleared', word || '');
+                renderLines();
+                break;
+            }
 
             case 'transcription_models':
                 models = data.models || [];

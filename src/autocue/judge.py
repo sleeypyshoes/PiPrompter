@@ -29,6 +29,9 @@ PASS, NOTE, PICKUP = "PASS", "NOTE", "PICKUP"
 
 FILLERS = frozenset({"um", "uh", "er", "erm", "ah", "hmm", "uhm", "mm", "eh"})
 LEAD_GAP = 0.8    # seconds: words closer than this before a line belong to it
+# Endings the recogniser drops or adds: "you'll"/"you", "we're"/"we", "topics"/"topic"
+CONTRACTIONS = frozenset({"ll", "ve", "re", "s"})
+EDIT = 1000       # alignment: the cost of one edit, against 1 for a matched word
 
 # Sentence ends at one of these, allowing closing quotes or brackets after
 _SENTENCE_END = re.compile(r"[.!?…][\"'”’)\]]*$")
@@ -53,6 +56,7 @@ class Slot:
     alternatives: list[list[str]]   # each a list of normalised words
     critical: bool = False
     text: str = ""
+    optional: bool = False          # only counts if it was said (a dash in prose)
 
 
 @dataclass
@@ -154,7 +158,9 @@ def split_sentences(parsed: ParsedScript, critical_numbers: bool = True) -> list
                 if alts:
                     slots.append(Slot(
                         raw_index=raw, alternatives=alts, text=token,
-                        critical=critical_numbers and any(c.isdigit() for c in token)))
+                        critical=critical_numbers and any(c.isdigit() for c in token),
+                        # "before - by the end": nobody says "minus" there
+                        optional=token.strip() == "-"))
         if slots:
             sentences.append(Sentence(
                 index=len(sentences), first_raw=current[0], last_raw=current[-1],
@@ -192,6 +198,10 @@ def same_word(script: str, heard: str) -> bool:
     """Equal, or close enough to be the recogniser's spelling of the same sound."""
     if script == heard:
         return True
+    # "you'll" heard as "you", "topics" as "topic": the recogniser drops endings
+    short, long = sorted((script, heard), key=len)
+    if len(short) >= 2 and long.startswith(short) and long[len(short):] in CONTRACTIONS:
+        return True
     if min(len(script), len(heard)) <= 2:
         return False
     if script.endswith("nt") != heard.endswith("nt"):
@@ -216,6 +226,8 @@ def choose_words(sentence: Sentence, heard: list[str]) -> list[tuple[str, Slot]]
                 score = hits / len(alt) + hits * 0.001
                 if score > best_score:
                     best, best_score = alt, score
+        if slot.optional and not any(w in pool for w in best):
+            continue
         words.extend((w, slot) for w in best)
     return words
 
@@ -227,34 +239,36 @@ def align(script: list[str], heard: list[str]) -> tuple[list[tuple[int | None, i
     which cost nothing. Returns pairs (script index, heard index), where None
     on one side is a missed script word or an extra heard word, and the cost.
     Given two equally good places, the later one wins: after a restart, the
-    last attempt is the one that counts.
+    last attempt is the one that counts. Of two alignments with the same
+    number of edits, the one that matches more words wins.
     """
     m, n = len(script), len(heard)
+    same = [[same_word(s, h) for h in heard] for s in script]
+    # An edit costs EDIT; each matched word takes 1 off, to break ties
     cost = [[0] * (n + 1) for _ in range(m + 1)]
     for i in range(1, m + 1):
-        cost[i][0] = i
+        cost[i][0] = i * EDIT
         row, above = cost[i], cost[i - 1]
         for j in range(1, n + 1):
             row[j] = min(
-                above[j - 1] + (0 if same_word(script[i - 1], heard[j - 1]) else 1),
-                above[j] + 1,
-                row[j - 1] + 1)
+                above[j - 1] + (-1 if same[i - 1][j - 1] else EDIT),
+                above[j] + EDIT,
+                row[j - 1] + EDIT)
     end = max(range(n + 1), key=lambda j: (-cost[m][j], j))
     pairs: list[tuple[int | None, int | None]] = []
     i, j = m, end
     while i > 0:
-        if j > 0 and cost[i][j] == cost[i - 1][j - 1] + (
-                0 if same_word(script[i - 1], heard[j - 1]) else 1):
+        if j > 0 and cost[i][j] == cost[i - 1][j - 1] + (-1 if same[i - 1][j - 1] else EDIT):
             pairs.append((i - 1, j - 1))
             i, j = i - 1, j - 1
-        elif cost[i][j] == cost[i - 1][j] + 1:
+        elif cost[i][j] == cost[i - 1][j] + EDIT:
             pairs.append((i - 1, None))
             i -= 1
         else:
             pairs.append((None, j - 1))
             j -= 1
     pairs.reverse()
-    return pairs, cost[m][end]
+    return pairs, (cost[m][end] + EDIT - 1) // EDIT
 
 
 # -------------------------------------------------------------------- metrics
@@ -321,10 +335,13 @@ def decide(metrics: Metrics, strictness: str = "normal") -> Decision:
     """The rules' verdict. `grey` marks the calls a second opinion could change."""
     preset = PRESETS.get(strictness, PRESETS["normal"])
     percent = f"{round(metrics.word_accuracy * 100)}% of words heard"
+    # What was missed says more to the presenter than a percentage
+    missed = [m.split("→")[0] for m in metrics.missed]
+    lost = ("didn't hear: " + ", ".join(missed)) if 0 < len(missed) <= 5 else percent
     if metrics.critical_mismatch:
         # A number or tagged word didn't come through. That is always a
         # pickup, but the recogniser mishears numbers, so it is worth checking
-        return Decision(PICKUP, "must-say not heard: " + ", ".join(metrics.critical_missed),
+        return Decision(PICKUP, "didn't hear: " + ", ".join(metrics.critical_missed),
                         grey=True)
     if metrics.word_accuracy >= preset["good"] and metrics.restarts == 0:
         if metrics.extra:
@@ -336,9 +353,12 @@ def decide(metrics: Metrics, strictness: str = "normal") -> Decision:
             return Decision(NOTE, "filler word" + ("s" if metrics.fillers > 1 else ""))
         return Decision(PASS, percent)
     if metrics.word_accuracy < preset["bad"]:
-        return Decision(PICKUP, percent)
+        # Grey because the small recogniser can lose half a clean line on a
+        # real voice: with the Director on, Claude gets to look before a
+        # pickup is called
+        return Decision(PICKUP, lost, grey=True)
     if metrics.restarts and metrics.word_accuracy >= preset["good"]:
         reason = "restarted " + ("once" if metrics.restarts == 1 else f"{metrics.restarts} times")
     else:
-        reason = percent
+        reason = lost
     return Decision(preset["grey"], reason, grey=True)

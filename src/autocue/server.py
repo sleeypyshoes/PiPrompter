@@ -217,13 +217,15 @@ class WebServer:
         self.loaded_script_filename: str | None = None
         self.loaded_script_source: str | None = None
 
-        # Take logging (sessions follow start/stop prompting)
+        # The old hand-marked take log. Nothing starts a session on it any
+        # more (takes are automatic, per line: see line_check); it is kept
+        # for the prompter position it carries.
         self.take_log: TakeLog = TakeLog(out_dir=takes_dir, fps=tc_fps)
 
-        # Line check: a verdict on each sentence as it's read
+        # The line log: every read of a sentence is a take of that line,
+        # with a verdict when the line check is on
         self.line_check: LineCheck = LineCheck(takes_dir, self.broadcast, fps=tc_fps)
-        self.line_check.take_number = lambda: (
-            self.take_log.current.number if self.take_log.current else None)
+        self.line_check.go_back = self._line_go_back
         self.line_check.configure(load_config().get("line_check"))
 
         # Settings to apply now, picked up by the main loop:
@@ -334,6 +336,7 @@ class WebServer:
         self.app.router.add_get('/system', self._handle_system_info)
         self.app.router.add_post('/system/{action}', self._handle_system_action)
         self.app.router.add_get('/line-check', self._handle_line_check)
+        self.app.router.add_get('/line-check/cutlist.csv', self._handle_cutlist)
         self.app.router.add_post('/line-check', self._handle_line_check_save)
         self.app.router.add_post('/line-check/key', self._handle_line_check_key)
         self.app.router.add_delete('/line-check/key', self._handle_line_check_key)
@@ -405,6 +408,28 @@ class WebServer:
     async def _handle_line_check(self, request: web.Request) -> web.Response:
         return web.json_response(self.line_check.state())
 
+    async def _handle_cutlist(self, request: web.Request) -> web.Response:
+        """The cut list of this session (or the last one) as a CSV download."""
+        import csv
+        import io
+        if not self.line_check.results:
+            return web.Response(status=404, text="No lines have been read yet")
+        out = io.StringIO()
+        csv.writer(out).writerows(self.line_check.cutlist_rows())
+        name = self.line_check.cutlist.name if self.line_check.cutlist else "cutlist.csv"
+        return web.Response(
+            body=("\ufeff" + out.getvalue()).encode("utf-8"),
+            content_type="text/csv", charset="utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    async def _line_go_back(self, word_index: int) -> bool:
+        """The line check wants a line read again: go back to its first word."""
+        if not self.is_prompting or self.is_paused:
+            return False
+        print(f"[LINE] Going back to word {word_index} for another go")
+        await self._on_jump_to_message(None, {"wordIndex": word_index})
+        return True
+
     async def _line_check_changed(self) -> web.Response:
         self.apply_requested.add("line_check")
         state = self.line_check.state()
@@ -429,6 +454,8 @@ class WebServer:
             current["strictness"] = data["strictness"]
         if data.get("director_model") in director_keys.MODELS:
             current["director_model"] = data["director_model"]
+        if data.get("on_pickup") in ("log", "show", "back"):
+            current["on_pickup"] = data["on_pickup"]
         config["line_check"] = current
         if not save_config(config):
             return web.json_response({"error": "Couldn't save the settings"}, status=500)
@@ -585,13 +612,10 @@ class WebServer:
         self.reset_requested = True
         self.line_check.on_manual_jump()
         self.take_log.position = 0
-        if self.take_log.in_session:
-            take = self.take_log.new_take(0, "from the top")
-            await self.broadcast_takes({"kind": "new", "number": take.number})
 
     async def _on_jump_to_message(
         self,
-        _ws: web.WebSocketResponse,
+        _ws: web.WebSocketResponse | None,
         data: dict[str, object]
     ) -> None:
         """Handle jump to position message."""
@@ -950,12 +974,11 @@ class WebServer:
         """Handle start prompting message."""
         self.start_prompting_requested = True
         self.is_prompting = True
-        take = self.take_log.start_session(0)
-        print(f"[TAKES] Logging to {self.take_log.file}")
+        self.take_log.position = 0
         self.line_check.start_session()
-        if self.line_check.file:
-            print(f"[LINE] Logging to {self.line_check.file}")
-        await self.broadcast_takes({"kind": "new", "number": take.number})
+        print(f"[LINE] Cut list: {self.line_check.cutlist}")
+        # The screens clear the last session's lines
+        await self.broadcast({"type": "line_check_state", **self.line_check.state()})
         # Include transcript preference
         self.start_transcript_on_script = bool(data.get("saveTranscript", False))
         self.is_paused = False
@@ -971,9 +994,6 @@ class WebServer:
         """Handle stop prompting message."""
         self.stop_prompting_requested = True
         self.is_prompting = False
-        if self.take_log.in_session:
-            self.take_log.end_session()
-            await self.broadcast_takes()
         self.is_paused = False
         await self.broadcast({"type": "prompting_state", "prompting": False, "paused": False})
         logger.info("Stop prompting requested")
@@ -1164,34 +1184,37 @@ class WebServer:
         return None
 
     async def _on_new_take_message(
-        self, _ws: web.WebSocketResponse, data: dict[str, object]
+        self, _ws: web.WebSocketResponse, _data: dict[str, object]
     ) -> None:
-        """Start a new take from the current position (or a given word)."""
-        take = self.take_log.new_take(self._int_or_none(data.get("wordIndex")))
-        await self.broadcast_takes({"kind": "new", "number": take.number})
+        """Takes are automatic now. Kept so an old page's button does no harm."""
 
     async def _on_redo_message(
         self, ws: web.WebSocketResponse, data: dict[str, object]
     ) -> None:
-        """Go back to a word (start of a sentence) and start a new take there."""
+        """
+        Go back to a word (the start of a sentence) to read it again. The
+        read that follows is logged as the next take of that line.
+        """
         word_index = self._int_or_none(data.get("wordIndex"))
         if word_index is None:
             return
-        take = self.take_log.redo(word_index)
         await self._on_jump_to_message(ws, {"wordIndex": word_index})
-        await self.broadcast_takes({"kind": "redo", "number": take.number})
 
     async def _on_mark_take_message(
         self, _ws: web.WebSocketResponse, data: dict[str, object]
     ) -> None:
-        """Rate a take good or no good (the active take unless a number is given)."""
+        """
+        Rate a take good or no good by hand, overruling its verdict: the
+        take with the given id, else the line just read.
+        """
         rating = str(data.get("rating", ""))
         if rating not in ("good", "ng"):
             return
-        take = self.take_log.mark(rating, self._int_or_none(data.get("number")))
-        if take is not None:
-            await self.broadcast_takes(
-                {"kind": "mark", "number": take.number, "rating": take.rating})
+        take_id = self._int_or_none(data.get("id"))
+        record = await self.line_check.rate(rating, take_id)
+        if record is None and take_id is None:
+            # Nothing logged yet for the line just read: the rating waits for it
+            await self.broadcast({"type": "line_rated", "line": None, "rating": rating})
 
     async def _on_get_takes_message(
         self, ws: web.WebSocketResponse, _data: dict[str, object]

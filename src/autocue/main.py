@@ -792,8 +792,8 @@ class AutocueApp:
                         self._last_sent_line_index = position.line_index
                         self._last_sent_word_offset = word_offset
 
-            if self.listener:
-                await self.server.line_check.tick(self.listener.words)
+            # Takes are logged with or without the second recogniser
+            await self.server.line_check.tick(self.listener.words if self.listener else None)
 
             # Small sleep to prevent CPU spinning
             await asyncio.sleep(0.01)
