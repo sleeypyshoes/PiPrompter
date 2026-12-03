@@ -1147,7 +1147,7 @@ class WebServer:
             self.take_log.position = word_index
             self.take_log.note("script edited")
         self._update_take_script()
-        self.line_check.set_script(self.parsed_script, self.script_text)
+        takes_moved = self.line_check.set_script(self.parsed_script, self.script_text)
         await self.broadcast({
             "type": "script_updated",
             "script": self.script_text,
@@ -1156,6 +1156,9 @@ class WebServer:
             "wordIndex": word_index,
             "loadedScript": self._loaded_script_info(),
         })
+        if takes_moved:
+            # The takes followed their lines through the edit
+            await self.broadcast({"type": "line_check_state", **self.line_check.state()})
 
     async def _handle_script_upload(self, request: web.Request) -> web.Response:
         """Handle script upload via POST."""

@@ -40,6 +40,14 @@ class TestRemotePage:
         assert response.content_type == "text/html"
         assert "Autocue Remote" in response.text
 
+    async def test_the_script_is_edited_where_it_is_read(self, server):
+        """No Edit tab: the script view is the editor, with plain text as a choice."""
+        page = (await server._handle_remote(None)).text
+        assert 'data-tab="edit"' not in page and 'id="tab-edit"' not in page
+        assert 'id="plain-btn"' in page and 'id="plain-off"' in page and 'id="script"' in page
+        # What was said is drawn on the script, and can be pulled into it
+        assert 'id="said-btn"' in page and "Use these words" in page and 'id="undo-btn"' in page
+
     def test_remote_route_registered(self, server):
         """The /remote route exists alongside / and /edit."""
         paths = {r.resource.canonical for r in server.app.router.routes()}

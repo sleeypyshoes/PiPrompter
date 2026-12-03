@@ -123,7 +123,7 @@
     }
     #preview-wrap.editing #edit-bar { display: flex; }
     #preview-wrap.editing #hint, #preview-wrap.editing #eye,
-    #preview-wrap.editing #follow-btn, #preview-wrap.editing #edit-btn { display: none; }
+    #preview-wrap.editing #follow-btn, #preview-wrap.editing #view-bar { display: none; }
     #edit-bar button {
         min-width: 40px; height: 36px; padding: 0 10px; border-radius: 6px;
         border: 1px solid var(--border); background: var(--panel2); color: var(--text);
@@ -135,11 +135,36 @@
     #preview-wrap.editing #preview { padding-top: 56px; outline: none; cursor: text; caret-color: var(--accent); }
     #preview-wrap.editing #preview .word.past,
     #preview-wrap.editing #preview .word.current { background: none; color: inherit; }
-    #edit-btn {
-        position: absolute; right: 10px; top: 6px;
-        background: none; border: 1px solid var(--border); color: var(--dim);
+    #view-bar { position: absolute; right: 10px; top: 6px; display: flex; gap: 6px; z-index: 2; }
+    #view-bar button {
+        background: var(--bg); border: 1px solid var(--border); color: var(--dim);
         font-size: 12px; padding: 4px 10px; border-radius: 14px; cursor: pointer;
     }
+    #view-bar button.on, #view-bar #undo-btn { border-color: var(--accent); color: var(--accent); }
+    #plain-wrap { display: none; flex: 1; min-height: 0; flex-direction: column; }
+    #tab-live.plain #preview-wrap { display: none; }
+    #tab-live.plain #plain-wrap { display: flex; }
+    @media (max-width: 640px) { #hint { display: none; } }
+    /* What was actually said, under the line it belongs to */
+    #preview .said { font-family: -apple-system, "Segoe UI", sans-serif; font-weight: 400; font-style: normal; }
+    #preview .said.ok { color: var(--green); font-size: .7em; margin-left: .35em; }
+    #preview .said.diff {
+        display: block; margin: .3em 0 .8em; padding: 7px 10px; font-size: .68em; line-height: 1.45;
+        border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0;
+        background: var(--panel); color: #CCC; cursor: default;
+    }
+    #preview .said-label {
+        display: block; font-family: var(--mono); font-size: .78em; letter-spacing: 1px;
+        text-transform: uppercase; color: var(--dim);
+    }
+    #preview .said mark { background: rgba(255, 215, 0, .2); color: #FFF; border-radius: 3px; padding: 0 2px; }
+    #preview .said-use {
+        display: inline-block; margin: 4px 0 0 6px; padding: 3px 10px; border-radius: 12px;
+        border: 1px solid var(--accent); background: none; color: var(--accent);
+        font-size: .85em; cursor: pointer; vertical-align: baseline;
+    }
+    #preview-wrap.editing .said-use { display: none; }
+    #preview .word.unsaid { text-decoration: underline dotted var(--red); text-underline-offset: 5px; }
     #follow-btn {
         position: absolute; right: 12px; bottom: 12px;
         background: var(--accent); color: #000; border: 0;
@@ -312,7 +337,7 @@
     .line-v .why { font-size: 13px; color: #EEE; }
     .line-v .heard { display: none; font-size: 12px; color: var(--dim); margin-top: 4px; line-height: 1.4; }
     .line-v.open .heard { display: block; }
-    .line-tally { font-family: var(--mono); font-size: 12px; color: var(--dim); }
+    .line-tally { font-family: var(--mono); font-size: 12px; color: var(--dim); flex: 1; text-align: right; line-height: 1.7; }
     .line-v.LOGGED .badge, .line-v.FALSE .badge { background: #555; color: #FFF; }
     .line-v .goto { flex: none; align-self: center; }
     .line-v .tk { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px; display: flex; gap: 8px; align-items: flex-start; }
@@ -321,7 +346,7 @@
     .line-v .tk.used .tk-head { color: var(--green); }
     .line-v .tk .by { color: #777; font-style: italic; }
     .line-v .tk .rate { width: 34px; height: 30px; font-size: 14px; }
-    .cutlist-link { color: var(--accent); font-size: 13px; text-decoration: none; margin-left: 10px; }
+    .cutlist-link { color: var(--accent); font-size: 13px; text-decoration: none; margin-left: 10px; white-space: nowrap; }
 
     /* ------------------------------------------------------------- takes */
     .take {
@@ -359,11 +384,11 @@
             border-right: 1px solid var(--border);
         }
         #tab-live { display: flex; grid-column: 2; grid-row: 1 / span 2; }
-        #tab-edit, #tab-settings, #tab-takes {
+        #tab-settings, #tab-takes {
             grid-column: 3; grid-row: 2;
             border-left: 1px solid var(--border);
         }
-        #tab-edit.side-active, #tab-settings.side-active, #tab-takes.side-active { display: flex; }
+        #tab-settings.side-active, #tab-takes.side-active { display: flex; }
         .side-tabs {
             display: flex; grid-column: 3; grid-row: 1;
             border-left: 1px solid var(--border); border-bottom: 1px solid var(--border);
@@ -408,7 +433,12 @@
             <div id="preview"><p class="empty">No script loaded. Choose one in Scripts.</p></div>
             <div id="eye"></div>
             <div id="hint">Tap a word to jump · double-click to edit</div>
-            <button id="edit-btn" type="button">✎ Edit text</button>
+            <div id="view-bar">
+                <button id="undo-btn" type="button" hidden title="Put the line back as it was">↶ Undo</button>
+                <button id="said-btn" type="button" title="Show what was actually said under each line">Said</button>
+                <button id="plain-btn" type="button" title="Edit the script as plain text (Markdown)">Plain text</button>
+                <button id="edit-btn" type="button">✎ Edit text</button>
+            </div>
             <div id="edit-bar">
                 <button type="button" data-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>
                 <button type="button" data-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
@@ -418,6 +448,20 @@
                 <button type="button" id="edit-done">Done</button>
             </div>
             <button id="follow-btn" type="button">↓ Follow reader</button>
+        </div>
+        <!-- The same script as plain text (Markdown), for those who prefer it -->
+        <div id="plain-wrap">
+            <div id="reading">
+                <span class="label">Reading</span>
+                <span id="reading-text">–</span>
+                <button class="small-btn" id="find-btn" type="button">Find</button>
+                <button class="small-btn" id="plain-off" type="button" title="Back to the script as it is read">Script view</button>
+            </div>
+            <textarea id="script" spellcheck="true" placeholder="Connecting…"></textarea>
+            <div class="edit-foot">
+                <span id="save-status">Changes go live as you type</span>
+                <span id="word-count"></span>
+            </div>
         </div>
         <div class="controls">
             <button class="ctl go wide" id="start-btn" type="button"><span class="ico">▶</span>Start</button>
@@ -436,28 +480,13 @@
 
     <!-- Laptop layout: chooses what the right-hand column shows -->
     <div class="side-tabs" id="side-tabs">
-        <button type="button" data-side="edit" class="active">✎ Edit</button>
+        <button type="button" data-side="takes" class="active">🎬 Takes</button>
         <button type="button" data-side="settings">⚙ Settings</button>
-        <button type="button" data-side="takes">🎬 Takes</button>
     </div>
 
     <!-- ========================================================= SCRIPTS -->
     <section class="tab" id="tab-scripts">
         <div class="scroll" id="scripts-list"></div>
-    </section>
-
-    <!-- ============================================================ EDIT -->
-    <section class="tab" id="tab-edit">
-        <div id="reading">
-            <span class="label">Reading</span>
-            <span id="reading-text">–</span>
-            <button class="small-btn" id="find-btn" type="button">Find</button>
-        </div>
-        <textarea id="script" spellcheck="true" placeholder="Connecting…"></textarea>
-        <div class="edit-foot">
-            <span id="save-status">Changes go live as you type</span>
-            <span id="word-count"></span>
-        </div>
     </section>
 
     <!-- ======================================================== SETTINGS -->
@@ -573,7 +602,6 @@
 <nav>
     <button class="active" data-tab="live" type="button"><span class="ico">◉</span>Live</button>
     <button data-tab="scripts" type="button"><span class="ico">☰</span>Scripts</button>
-    <button data-tab="edit" type="button"><span class="ico">✎</span>Edit</button>
     <button data-tab="takes" type="button"><span class="ico">🎬</span>Takes</button>
     <button data-tab="settings" type="button"><span class="ico">⚙</span>Settings</button>
 </nav>
@@ -627,13 +655,12 @@
     // ================================================================= tabs
     // Phone: the bottom bar shows one tab at a time (.active).
     // Laptop: scripts and live are always shown; the right-hand column
-    // shows edit, settings or takes (.side-active). Both are kept in step
+    // shows takes or settings (.side-active). Both are kept in step
     // so turning a tablet or resizing the window keeps a sensible view.
     const shown = el => el.getClientRects().length > 0;
 
     function afterShow(name) {
         if (name === 'live') followNow();
-        if (name === 'edit') renderReading();
         if (name === 'takes') renderLines();
         if (name === 'settings') loadWifi();
     }
@@ -641,7 +668,7 @@
     function setSide(name) {
         document.querySelectorAll('#side-tabs button').forEach(b =>
             b.classList.toggle('active', b.dataset.side === name));
-        ['edit', 'settings', 'takes'].forEach(t =>
+        ['settings', 'takes'].forEach(t =>
             $('tab-' + t).classList.toggle('side-active', t === name));
         afterShow(name);
     }
@@ -653,13 +680,12 @@
             document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b === btn));
             document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
             $('tab-' + name).classList.add('active');
-            if (['edit', 'settings', 'takes'].includes(name)) setSide(name);
+            if (['settings', 'takes'].includes(name)) setSide(name);
             else afterShow(name);
         });
     });
     document.querySelectorAll('#side-tabs button').forEach(btn =>
         btn.addEventListener('click', () => setSide(btn.dataset.side)));
-    setSide('edit');
 
     // ============================================================== header
     function renderState() {
@@ -721,6 +747,7 @@
         highlight(state.wordIndex, true);
         renderTitle();
         renderReading();
+        renderSaid();
     }
 
     // Mark words before the reader as read and the reader's word as current.
@@ -787,6 +814,8 @@
     let clickTimer = null;
     preview.addEventListener('click', e => {
         if (editing) return;
+        const use = e.target.closest('.said-use');
+        if (use) { useSaid(parseInt(use.dataset.id, 10)); return; }
         const el = e.target.closest('.word');
         if (!el) return;
         const i = parseInt(el.dataset.wordIndex, 10);
@@ -798,7 +827,8 @@
             $('follow-btn').classList.remove('show');
         }, 280);
     });
-    preview.addEventListener('dblclick', () => {
+    preview.addEventListener('dblclick', e => {
+        if (e.target.closest('.said')) return;
         clearTimeout(clickTimer);
         if (!editing) startEditing(true);
     });
@@ -806,7 +836,7 @@
 
     // ======================================================= edit in place
     // The preview becomes editable. On each pause in typing the edited
-    // page is turned back into Markdown and sent, like the Edit tab.
+    // page is turned back into Markdown and sent, as plain text is.
     let editing = false;
     let editTimer = null;
     const recentSent = [];  // our own edits, to tell their echo from other changes
@@ -1017,6 +1047,7 @@
     function inlineMd(node, st) {
         if (node.nodeType === 3) return node.textContent.replace(/ /g, ' ').replace(/([*_`\\])/g, '\\$1');
         if (node.nodeType !== 1) return '';
+        if (node.classList.contains('said')) return '';     // a note of ours, not script
         if (node.tagName === 'BR') return '\n';
         if (BLOCK_TAGS.has(node.tagName)) {
             // A block inside inline content: keep it on its own line
@@ -1163,13 +1194,25 @@
             if (!by.has(t.sentence)) by.set(t.sentence, []);
             by.get(t.sentence).push(t);
         }
-        return [...by.entries()].sort((a, b) => a[0] - b[0]).map(([sentence, takes]) => {
+        // Script order, then the lines that have since been cut from the script
+        const order = k => k < 0 ? 1e9 - k : k;
+        return [...by.entries()].sort((a, b) => order(a[0]) - order(b[0])).map(([sentence, takes]) => {
             const rated = takes.filter(t => t.rating === 'good');
             const good = takes.filter(takeUsable);
             const best = rated.length ? rated[rated.length - 1] : (good.length ? good[good.length - 1] : null);
             const last = takes[takes.length - 1];
-            return { sentence, takes, best, text: last.text, firstWord: last.firstWord };
+            const gone = sentence < 0;
+            // The line as the script has it now; each take keeps it as it was read
+            const now = gone || lineCheck.stale ? '' : lineWords(last).map(el => el.textContent).join(' ');
+            return { sentence, takes, best, gone, text: now || last.text, firstWord: last.firstWord };
         });
+    }
+    // The script's words for a take's line, as they are on the page
+    function lineWords(take) {
+        const spans = [];
+        for (let k = take.firstWord; k <= take.lastWord; k++)
+            if (wordEls[k] && wordEls[k].isConnected) spans.push(wordEls[k]);
+        return spans;
     }
     function upsertLine(line) {
         if (!line) return;
@@ -1199,17 +1242,18 @@
         const best = line.best;
         const stateName = best ? takeState(best) : 'PICKUP';
         const count = line.takes.length;
-        const meta = best
+        let meta = best
             ? [count > 1 ? `Use take ${best.take} of ${count}` : 'Take 1', best.startTimecode,
                best.rating === 'good' ? 'marked good' : 'not rated'].join(' · ')
             : (count > 1 ? `${count} takes, no good one yet` : 'No good take yet');
+        if (line.gone) meta += ' · no longer in the script';
         const key = section + ':' + line.sentence;
         return `<div class="line-v ${stateName}${openLines.has(key) ? ' open' : ''}" data-key="${key}">` +
             `<span class="badge">${BADGE[stateName] || '?'}</span>` +
             `<div class="info"><div class="text">${escapeHtml(line.text || '')}</div>` +
             `<div class="meta">${escapeHtml(meta)}</div>` +
             `<div class="heard">${line.takes.map(t => takeDetail(t, best && t.id === best.id)).join('')}</div></div>` +
-            `<button class="small-btn goto" data-word="${line.firstWord}" type="button" title="Move the prompter to this line">Go to</button>` +
+            (line.gone || lineCheck.stale ? '' : `<button class="small-btn goto" data-word="${line.firstWord}" type="button" title="Move the prompter to this line">Go to</button>`) +
             `</div>`;
     }
 
@@ -1273,7 +1317,7 @@
             const data = await r.json().catch(() => ({}));
             if (!r.ok) { if (!quiet) flash(data.error || 'Could not save', 'ng'); renderLineCheck(); return false; }
             lineCheck = { ...lineCheck, ...data };
-            renderLineCheck(); renderLines();
+            renderLineCheck(); renderLines(); renderSaid();
             return true;
         } catch (e) {
             if (!quiet) flash('Could not reach the Pi', 'ng'); renderLineCheck(); return false;
@@ -1449,7 +1493,7 @@
     }
 
     function renderReading() {
-        if (!shown($('tab-edit'))) return;
+        if (!plain) return;
         const el = $('reading-text');
         const range = sentenceRange(state.wordIndex);
         if (!range) { el.textContent = '–'; return; }
@@ -1524,6 +1568,150 @@
     setInterval(() => {
         if (pendingRemote !== null && Date.now() - lastTyped >= REMOTE_HOLD_MS) applyRemoteText(pendingRemote);
     }, 500);
+
+    // ========================================================== plain text
+    // The script is edited where it is read. Plain text (Markdown) is there
+    // for those who prefer it; the choice is remembered on this device.
+    let plain = false;
+    function remember(name, value) { try { localStorage.setItem(name, value); } catch (e) {} }
+    function remembered(name) { try { return localStorage.getItem(name); } catch (e) { return null; } }
+    function setPlain(on) {
+        if (on) stopEditing();
+        plain = !!on;
+        $('tab-live').classList.toggle('plain', plain);
+        remember('autocue-plain', plain ? '1' : '0');
+        if (plain) renderReading(); else followNow();
+    }
+    $('plain-btn').addEventListener('click', () => setPlain(true));
+    $('plain-off').addEventListener('click', () => setPlain(false));
+    if (remembered('autocue-plain') === '1') setPlain(true);
+
+    // ================================== what was said, on the script itself
+    // Under each line that has been read: the words actually said, where
+    // they differ from the script, with the new ones marked. "Use these
+    // words" puts them into the script, so a line can be said a new way,
+    // pulled in, tidied by hand and read again. A tick means the line was
+    // said as written.
+    let showSaid = remembered('autocue-said') !== '0';
+    let undoText = null, undoTimer = null;
+    const sayKey = w => w.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+    // Which of a's words are also in b, in the same order, and the other way round
+    function inCommon(a, b) {
+        const n = a.length, m = b.length;
+        const t = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+        for (let i = n - 1; i >= 0; i--)
+            for (let j = m - 1; j >= 0; j--)
+                t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+        const inA = new Array(n).fill(false), inB = new Array(m).fill(false);
+        let i = 0, j = 0;
+        while (i < n && j < m) {
+            if (a[i] === b[j]) { inA[i] = inB[j] = true; i++; j++; }
+            else if (t[i + 1][j] >= t[i][j + 1]) i++;
+            else j++;
+        }
+        return [inA, inB];
+    }
+
+    // The Pi's own recogniser gives bare lower-case words: tidy the ends
+    function saidText(take) {
+        let text = (take.heard || '').trim();
+        if (text && take.online !== 'done') {
+            text = text[0].toUpperCase() + text.slice(1);
+            if (!/[.!?…]$/.test(text)) text += '.';
+        }
+        return text;
+    }
+
+    function renderSaid() {
+        preview.querySelectorAll('.said').forEach(n => n.remove());
+        preview.querySelectorAll('.word.unsaid').forEach(n => n.classList.remove('unsaid'));
+        $('said-btn').classList.toggle('on', showSaid);
+        if (!showSaid || lineCheck.stale || !wordEls.length) return;
+        for (const line of groupLines()) {
+            if (line.gone) continue;
+            const take = line.best || line.takes[line.takes.length - 1];
+            // Accurate words on their way: wait for them rather than show a rough guess
+            const text = take.online === 'waiting' ? '' : saidText(take);
+            const spans = lineWords(take);
+            if (!text || !spans.length) continue;
+            const said = text.split(/\s+/);
+            const w = spans.map((el, i) => ({ key: sayKey(el.textContent), i })).filter(x => x.key);
+            const h = said.map((word, i) => ({ key: sayKey(word), i })).filter(x => x.key);
+            const [keptW, keptH] = inCommon(w.map(x => x.key), h.map(x => x.key));
+            const note = document.createElement('span');
+            note.contentEditable = 'false';
+            if (keptW.every(Boolean) && keptH.every(Boolean)) {
+                note.className = 'said ok';
+                note.textContent = '✓';
+                note.title = `Said as written (take ${take.take})`;
+            } else {
+                // In the script but not said: a dotted line under the word
+                w.forEach((x, n) => { if (!keptW[n]) spans[x.i].classList.add('unsaid'); });
+                // Said but not in the script: marked, runs of them together
+                const added = new Set(h.filter((x, n) => !keptH[n]).map(x => x.i));
+                let html = '';
+                said.forEach((word, i) => {
+                    const on = added.has(i), was = i > 0 && added.has(i - 1);
+                    html += (was && !on ? '</mark>' : '') + (i ? ' ' : '') + (on && !was ? '<mark>' : '') + escapeHtml(word);
+                });
+                if (added.has(said.length - 1)) html += '</mark>';
+                const which = `take ${take.take}` + (line.takes.length > 1 ? ` of ${line.takes.length}` : '') +
+                    (take.online === 'done' ? '' : ' · rough');
+                note.className = 'said diff';
+                note.innerHTML = `<span class="said-label">Said · ${which}</span>` +
+                    `<span class="said-text">${html}</span>` +
+                    `<button class="said-use" type="button" data-id="${take.id}" title="Put these words into the script in place of this line">Use these words</button>`;
+            }
+            spans[spans.length - 1].after(note);
+        }
+    }
+    $('said-btn').addEventListener('click', () => {
+        showSaid = !showSaid;
+        remember('autocue-said', showSaid ? '1' : '0');
+        renderSaid();
+    });
+
+    function sendScript(md) {
+        if (!send({ type: 'script', text: md })) return false;
+        lastSentText = md;
+        recentSent.push(md);
+        if (recentSent.length > 5) recentSent.shift();
+        textarea.value = md;
+        updateWordCount();
+        return true;
+    }
+
+    // Replace a line of the script with what was said on a take of it
+    function useSaid(id) {
+        const take = (lineCheck.results || []).find(t => t.id === id);
+        const spans = take ? lineWords(take) : [];
+        if (editing || !spans.length) return;
+        const before = textarea.value;
+        preview.querySelectorAll('.said').forEach(n => n.remove());
+        const range = document.createRange();
+        range.setStartBefore(spans[0]);
+        range.setEndAfter(spans[spans.length - 1]);
+        range.deleteContents();
+        range.insertNode(document.createTextNode(saidText(take)));
+        if (sendScript(frontmatterOf(before) + domToMarkdown(preview))) {
+            offerUndo(before);
+            flash('The line now reads as it was said');
+        } else {
+            setScriptHtml(latestHtml);
+        }
+    }
+
+    function offerUndo(text) {
+        clearTimeout(undoTimer);
+        undoText = text;
+        $('undo-btn').hidden = text === null;
+        if (text !== null) undoTimer = setTimeout(() => offerUndo(null), 30000);
+    }
+    $('undo-btn').addEventListener('click', () => {
+        if (undoText !== null && sendScript(undoText)) flash('Line put back');
+        offerUndo(null);
+    });
 
     // ============================================================ settings
     const sliderUnits = { eyeLine: '%', fontSize: 'px' };
@@ -1905,6 +2093,7 @@
 
             case 'script_updated':
                 if (editing && !recentSent.includes(data.script)) cancelEditing('Script changed elsewhere: editing stopped');
+                if (!recentSent.includes(data.script)) offerUndo(null);
                 if (data.script === lastSentText) setSaveStatus('Live ✓', 'saved');
                 applyRemoteText(data.script || '');
                 if (data.wordIndex !== undefined && data.wordIndex !== null) state.wordIndex = data.wordIndex;
@@ -1998,15 +2187,15 @@
                 break;
             case 'line_check_state':
                 lineCheck = { ...lineCheck, ...data };
-                renderLineCheck(); renderLines();
+                renderLineCheck(); renderLines(); renderSaid();
                 break;
             case 'line_verdict':
                 upsertLine(data.line);
-                renderLines();
+                renderLines(); renderSaid();
                 break;
             case 'line_updated':
                 upsertLine(data.line);
-                renderLines();
+                renderLines(); renderSaid();
                 break;
             case 'online_state':
                 online = data;
@@ -2016,7 +2205,7 @@
                 const word = data.line ? data.line.rating : data.rating;
                 upsertLine(data.line);
                 flash(word === 'good' ? 'Marked good' : word === 'ng' ? 'Marked no good' : 'Mark cleared', word || '');
-                renderLines();
+                renderLines(); renderSaid();
                 break;
             }
 
@@ -2078,6 +2267,7 @@
         if (document.visibilityState === 'visible' && ws && ws.readyState === WebSocket.CLOSED) connect();
     });
 
+    setSide('takes');
     connect();
 </script>
 </body>

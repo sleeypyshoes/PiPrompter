@@ -17,6 +17,12 @@ With the online transcript on as well (see online.py), each take's audio
 goes to a speech-to-text service and its accurate words replace the rough
 ones when they come back, a few seconds later.
 
+Takes follow their line when the script is edited: the old and new scripts
+are compared word by word, and each line's takes move to wherever most of
+its words went. That is what lets reading and rewriting go back and forth
+(say it a new way, pull those words into the script, read it again). Takes
+of a line that was deleted are kept, marked as no longer in the script.
+
 The cut list (one row per line: which take to use and where it is) is
 rewritten after every take, so nothing is lost if the power goes. The words
 of each take are kept with their times, for subtitles (see subtitles.py).
@@ -27,6 +33,7 @@ from __future__ import annotations
 import csv
 import json
 import time
+from difflib import SequenceMatcher
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +43,7 @@ from . import subtitles
 from .director import Director
 from .judge import Heard, Sentence, measure, sentence_at, split_sentences
 from .online import Online
+from .script_diff import _key as word_key
 from .script_parser import ParsedScript
 from .takes import timecode
 
@@ -51,6 +59,7 @@ RESTART_NEAR = 4    # the tracker finds its place this many words into the rerea
 WORD_TIME = 0.35    # seconds a word takes, for working back to when a reread began
 CLIP_TAIL = 0.25    # seconds of audio after a take's last word sent with it,
                     # when no pause can be found to cut in
+SAME_SCRIPT = 0.4   # less of the script than this in common: it is another script
 CUT_FROM, CUT_TO = 0.15, 0.9    # seconds before and after a take's end to look for that pause
 RATINGS = ("good", "ng")
 KEPT = 1000         # takes kept in memory and sent to the screens
@@ -126,6 +135,8 @@ class LineCheck:
         self.in_session = False
         self.online: Online | None = None       # set by the server
         self.terms: list[str] = []              # names in the script, for the online transcript
+        self._words: list[str] = []             # the script's words, to follow edits with
+        self.stale = False                      # the takes are of a script no longer loaded
         self._next_id = 1
         self.listening = False        # main.py: the second recogniser is running
         self.unavailable = ""         # why it can't run, if it can't
@@ -166,22 +177,111 @@ class LineCheck:
             "keySaved": key_saved(self.director.key_file),
             "results": [public(r) for r in self.results[-KEPT:]],
             "inSession": self.in_session,
+            "stale": self.stale,
             "file": str(self.file) if self.file else None,
             "cutlist": str(self.cutlist) if self.cutlist else None,
         }
 
     # ----------------------------------------------------------------- script
 
-    def set_script(self, parsed: ParsedScript | None, text: str = "") -> None:
+    def set_script(self, parsed: ParsedScript | None, text: str = "") -> bool:
+        """
+        A script was loaded or edited. Returns True if the takes already
+        logged were affected (the screens then need the list again).
+        """
+        old_words, old_sentences = self._words, self.sentences
         self.sentences = split_sentences(parsed, False) if parsed else []
+        self._words = [t.text for t in parsed.raw_tokens] if parsed else []
         self.terms = key_terms(self.sentences)
-        self._clear_progress()
+        if old_words == self._words:
+            return False
+        matcher = SequenceMatcher(None, [word_key(w) for w in old_words],
+                                  [word_key(w) for w in self._words], autojunk=False)
+        if self.stale or not old_words or not self._words or matcher.ratio() < SAME_SCRIPT:
+            # Another script. Reading starts afresh, and the takes stay as
+            # they were read
+            heard_to, sent_to = self._cursor, self._clip_from
+            self._clear_progress()
+            self._cursor, self._clip_from = heard_to, sent_to
+            self.stale = bool(self.results)
+            return self.stale
+        self._follow_edit(matcher.get_opcodes(), old_sentences)
+        if not self.results:
+            return False
+        self._save()
+        return True
+
+    def _follow_edit(self, changes: list[tuple[str, int, int, int, int]],
+                     old_sentences: list[Sentence]) -> None:
+        """
+        The script was edited. Each line, with its takes and any read of it
+        still in hand, goes to where most of its words are now.
+        """
+        home: list[int | None] = [None] * len(self._words)
+        for sentence in self.sentences:
+            for i in range(sentence.first_raw, min(sentence.last_raw, len(home) - 1) + 1):
+                home[i] = sentence.index
+
+        def new_home(first: int, last: int) -> int | None:
+            votes: dict[int, float] = {}
+            for tag, i1, i2, j1, j2 in changes:
+                if tag in ("delete", "insert"):
+                    continue
+                for i in range(max(i1, first), min(i2, last + 1)):
+                    # A word that survived counts fully; one that was
+                    # rewritten counts a little, for where it sat
+                    j = j1 + (i - i1) if tag == "equal" else j1 + min(i - i1, j2 - j1 - 1)
+                    found = home[j] if 0 <= j < len(home) else None
+                    if found is not None:
+                        votes[found] = votes.get(found, 0.0) + (1.0 if tag == "equal" else 0.25)
+            return max(votes, key=lambda k: votes[k]) if votes else None
+
+        moved = {s.index: new_home(s.first_raw, s.last_raw) for s in old_sentences}
+
+        # The read in hand
+        def kept(items: Any) -> list[tuple[int, Any]]:
+            return [(moved[i], v) for i, v in items if moved.get(i) is not None]
+
+        if self._last_here is not None:
+            self._last_here = (len(self.sentences) if self._last_here >= len(old_sentences)
+                               else moved.get(self._last_here))
+        self._active = moved.get(self._active) if self._active is not None else None
+        entered: dict[int, float] = {}
+        for index, began in kept(self._entered.items()):
+            entered[index] = min(began, entered.get(index, began))
+        self._entered = entered
+        self._restarts = dict(kept(self._restarts.items()))
+        self._pending = kept(self._pending)
+        self._false = {(moved[i], t): began for (i, t), began in self._false.items()
+                       if moved.get(i) is not None}
+        self._unseen = {moved[i] for i in self._unseen if moved.get(i) is not None}
+        self._last_raw = None
+
+        # The takes already logged
+        by_line: dict[int, list[dict[str, Any]]] = {}
+        for record in self.results:
+            if not record.get("retired"):
+                by_line.setdefault(record["sentence"], []).append(record)
+        for index, takes in by_line.items():
+            new = moved.get(index)
+            for record in takes:
+                if new is None:
+                    # The line was deleted. Kept, under a number of its own
+                    record.update(retired=True, sentence=-min(t["id"] for t in takes))
+                else:
+                    record.update(sentence=new, firstWord=self.sentences[new].first_raw,
+                                  lastWord=self.sentences[new].last_raw)
+        # Two lines joined into one share its takes: number them afresh
+        counts: dict[int, int] = {}
+        for record in self.results:
+            counts[record["sentence"]] = record["take"] = counts.get(record["sentence"], 0) + 1
 
     # --------------------------------------------------------------- sessions
 
     def start_session(self) -> None:
         """Prompting started. The files are made when the first take is logged."""
         self.results = []
+        self.stale = False
         self._next_id = 1
         self._clear_progress()
         self._cursor = self.clock()
@@ -393,6 +493,7 @@ class LineCheck:
                       for h in said],
             "online": "",       # "waiting", "done" or "failed"
             "falseStart": false_start,
+            "retired": False,   # True once its line has been deleted from the script
             "restarts": restarts,
             "rating": "" if false_start else self._ratings.pop(sentence.index, ""),
         }
@@ -455,15 +556,23 @@ class LineCheck:
     # ------------------------------------------------------------------ files
 
     def lines(self, results: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-        """One entry per line read, in script order: its takes and the one to use."""
+        """
+        One entry per line read, in script order: its takes and the one to
+        use. Lines since deleted from the script come last (`retired`).
+        """
+        current = (results is None or results is self.results) and not self.stale
         by_line: dict[int, list[dict[str, Any]]] = {}
         for record in self.results if results is None else results:
             by_line.setdefault(record["sentence"], []).append(record)
         out = []
-        for index in sorted(by_line):
+        for index in sorted(k for k in by_line if k >= 0) + sorted((k for k in by_line if k < 0),
+                                                                   reverse=True):
             takes = by_line[index]
-            out.append({"sentence": index, "text": takes[-1]["text"], "takes": takes,
-                        "best": best_take(takes)})
+            # The line as the script has it now; the takes keep it as it was read
+            text = (self.sentences[index].text if current and 0 <= index < len(self.sentences)
+                    else takes[-1]["text"])
+            out.append({"sentence": index, "text": text, "takes": takes,
+                        "best": best_take(takes), "retired": index < 0})
         return out
 
     def cutlist_rows(self, results: list[dict[str, Any]] | None = None) -> list[list[Any]]:
@@ -473,17 +582,20 @@ class LineCheck:
             best = line["best"]
             if best is None:
                 rows.append([number, line["text"], len(line["takes"]), "", "", "",
-                             "NO GOOD TAKE", "", self.fps])
+                             "REMOVED FROM SCRIPT" if line["retired"] else "NO GOOD TAKE",
+                             "", self.fps])
                 continue
+            rating = "GOOD" if best["rating"] == "good" else "not rated"
             rows.append([number, line["text"], len(line["takes"]), best["take"],
                          best["startTimecode"], best["timecode"],
-                         "GOOD" if best["rating"] == "good" else "not rated",
+                         "REMOVED FROM SCRIPT" if line["retired"] else rating,
                          best["heard"], self.fps])
         return rows
 
     def subtitles(self) -> str:
         """SRT for the takes in the cut list, cut back to back in script order."""
-        return subtitles.srt([line["best"] for line in self.lines() if line["best"]])
+        return subtitles.srt([line["best"] for line in self.lines()
+                              if line["best"] and not line["retired"]])
 
     def _save(self, results: list[dict[str, Any]] | None = None, file: Path | None = None,
               cutlist: Path | None = None) -> None:

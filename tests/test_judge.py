@@ -347,6 +347,12 @@ class Rig:
         self.say(text)
         self.check.on_position(sentence.last_raw + 1)   # the next word to read
 
+    def edit(self, script: str) -> bool:
+        """The script is changed while takes are already logged."""
+        moved = self.check.set_script(render_script_with_word_indices(script)[2], script)
+        self.sentences = self.check.sentences
+        return moved
+
     async def settle(self) -> None:
         self.now += 1.0
         await self.check.tick(self.words if self.check.enabled else None)
@@ -644,6 +650,113 @@ def server(tmp_path, monkeypatch):
 
 def body(response) -> dict:
     return json.loads(response.body)
+
+
+class TestTakesFollowEdits:
+    """Reading and rewriting go back and forth: takes stay with their line."""
+
+    async def two_lines(self, tmp_path) -> Rig:
+        rig = Rig(tmp_path)
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        await rig.read(2, LINE_2)
+        await rig.settle()
+        return rig
+
+    async def test_a_line_added_above_moves_the_takes_down(self, tmp_path):
+        rig = await self.two_lines(tmp_path)
+        assert rig.edit(SCRIPT.replace("Welcome back", "Hello there. Welcome back")) is True
+        first, second = rig.check.results
+        assert rig.sentences[first["sentence"]].text.startswith("Welcome back")
+        assert rig.sentences[second["sentence"]].text.startswith("Today we are")
+        assert second["firstWord"] == rig.sentences[second["sentence"]].first_raw
+        assert second["lastWord"] == rig.sentences[second["sentence"]].last_raw
+        assert [row[1][:7] for row in rig.cutlist()[1:]] == ["Welcome", "Today w"]
+
+    async def test_a_rewritten_line_keeps_its_takes(self, tmp_path):
+        """The line shows as the script has it now; the take keeps what was read."""
+        rig = await self.two_lines(tmp_path)
+        rig.edit(SCRIPT.replace("Today we are looking at the new camera from Sony, and whether it is "
+                                "worth the upgrade.", "Sony has a new camera. So is it any good?"))
+        second = rig.check.results[1]
+        assert second["sentence"] == 2 and not second["retired"]
+        assert second["text"].startswith("Today we are looking")
+        line = rig.check.lines()[1]
+        assert line["text"] == "Sony has a new camera." and line["takes"] == [second]
+        assert second["heard"] == LINE_2
+        # Read the new wording: that is take 2 of the same line
+        await rig.read(2, "sony has a new camera")
+        await rig.settle()
+        assert [(r["sentence"], r["take"]) for r in rig.check.results] == [(1, 1), (2, 1), (2, 2)]
+
+    async def test_an_edit_while_a_line_is_being_read_keeps_the_read(self, tmp_path):
+        """Someone tidies a later line while the reader is mid-sentence."""
+        rig = Rig(tmp_path)
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        rig.check.on_position(rig.sentences[2].first_raw)
+        rig.say("today we are looking at the new camera")
+        rig.check.on_position(rig.sentences[2].first_raw + 8)
+        rig.edit(SCRIPT.replace("Welcome back", "Hello there. Welcome back").replace("a bargain", "a steal"))
+        rig.say("from sony and whether it is worth the upgrade")
+        rig.check.on_position(rig.sentences[3].last_raw + 1)
+        await rig.settle()
+        assert [(r["sentence"], r["take"]) for r in rig.check.results] == [(2, 1), (3, 1)]
+        # One take of the line, with all of its words and none of the line before
+        assert rig.check.results[1]["heard"] == LINE_2
+
+    async def test_an_edit_elsewhere_changes_nothing(self, tmp_path):
+        rig = await self.two_lines(tmp_path)
+        before = json.dumps(rig.check.results)
+        rig.edit(SCRIPT.replace("a bargain", "a real bargain"))
+        assert json.dumps(rig.check.results) == before
+
+    async def test_takes_of_a_deleted_line_are_kept_apart(self, tmp_path):
+        rig = await self.two_lines(tmp_path)
+        rig.edit(SCRIPT.replace("Welcome back to the channel. ", ""))
+        first, second = rig.check.results
+        assert first["retired"] is True and first["sentence"] < 0
+        assert second["sentence"] == 1 and second["retired"] is False
+        rows = rig.cutlist()[1:]
+        assert [row[6] for row in rows] == ["not rated", "REMOVED FROM SCRIPT"]
+        assert rows[1][1] == "Welcome back to the channel."
+        assert "welcome" not in rig.check.subtitles().lower()
+        # A later edit leaves it where it is
+        rig.edit(SCRIPT.replace("Welcome back to the channel. ", "").replace("bargain", "steal"))
+        assert rig.check.results[0]["sentence"] == first["sentence"]
+
+    async def test_two_lines_joined_share_their_takes(self, tmp_path):
+        rig = await self.two_lines(tmp_path)
+        rig.edit(SCRIPT.replace("channel. Today", "channel, and today"))
+        assert [(r["sentence"], r["take"]) for r in rig.check.results] == [(1, 1), (1, 2)]
+
+    async def test_another_script_leaves_the_takes_as_they_were_read(self, tmp_path):
+        rig = await self.two_lines(tmp_path)
+        before = json.dumps(rig.check.results)
+        saved = rig.cutlist()
+        assert rig.edit("# Baking\n\nFirst weigh the flour. Then add the yeast and the salt.\n") is True
+        assert rig.check.stale and rig.check.state()["stale"] is True
+        assert json.dumps(rig.check.results) == before and rig.cutlist() == saved
+        assert rig.check.lines()[0]["text"] == "Welcome back to the channel."
+        rig.check.start_session()
+        assert rig.check.stale is False
+
+    @pytest.mark.asyncio
+    async def test_the_screens_hear_when_takes_move(self, server):
+        await server._handle_line_check_save(FakeRequest({"enabled": True}))
+        server.script_text = SCRIPT
+        await server._render_and_broadcast_script()
+        check = server.line_check
+        await server._on_start_prompting_message(None, {})
+        check.on_position(check.sentences[1].first_raw)
+        check.on_position(check.sentences[1].last_raw + 1)
+        await check.tick(None, flush=True)
+        server.sent.clear()
+        server.script_text = SCRIPT.replace("Welcome back", "Hello there. Welcome back")
+        await server._render_and_broadcast_script()
+        kinds = [m["type"] for m in server.sent]
+        assert kinds.index("script_updated") < kinds.index("line_check_state")
+        assert server.sent[-1]["results"][0]["sentence"] == 2
 
 
 class TestServerRoutes:
