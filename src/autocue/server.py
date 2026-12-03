@@ -225,6 +225,8 @@ class WebServer:
         self.start_prompting_requested: bool = False
         self.stop_prompting_requested: bool = False
         self.is_prompting: bool = False
+        # Display frozen (shared by every screen and the phone remote)
+        self.is_paused: bool = False
 
         # Merge initial settings with defaults
         self.settings = DEFAULT_CONFIG["display"].copy()
@@ -294,6 +296,7 @@ class WebServer:
         """Set up HTTP routes."""
         self.app.router.add_get('/', self._handle_index)
         self.app.router.add_get('/edit', self._handle_editor)
+        self.app.router.add_get('/remote', self._handle_remote)
         self.app.router.add_get('/ws', self._handle_websocket)
         self.app.router.add_post('/script', self._handle_script_upload)
         self.app.router.add_post('/settings', self._handle_settings)
@@ -305,6 +308,11 @@ class WebServer:
     async def _handle_index(self, request: web.Request) -> web.Response:
         """Serve the main HTML page."""
         html = self._get_html()
+        return web.Response(text=html, content_type='text/html')
+
+    async def _handle_remote(self, request: web.Request) -> web.Response:
+        """Serve the phone remote (controls, scripts, editing, settings)."""
+        html = (Path(__file__).parent / "static" / "remote.html").read_text(encoding="utf-8")
         return web.Response(text=html, content_type='text/html')
 
     async def _handle_editor(self, request: web.Request) -> web.Response:
@@ -341,6 +349,11 @@ class WebServer:
                 "tracking": config.get("tracking", DEFAULT_CONFIG["tracking"]),
                 "transcriptionConfig": config.get("transcription", DEFAULT_CONFIG["transcription"]),
                 "takes": self.take_log.state(),
+                # So a screen or phone joining mid-take shows the right thing
+                "prompting": self.is_prompting,
+                "paused": self.is_paused,
+                "wordIndex": self.take_log.position,
+                "loadedScript": self._loaded_script_info(),
             })
 
             async for msg in ws:
@@ -380,6 +393,7 @@ class WebServer:
             "download_model": self._on_download_model,
             "start_prompting": self._on_start_prompting_message,
             "stop_prompting": self._on_stop_prompting_message,
+            "pause": self._on_pause_message,
             "update_tracking_settings": self._on_update_tracking_settings_message,
             "new_take": self._on_new_take_message,
             "redo": self._on_redo_message,
@@ -424,6 +438,7 @@ class WebServer:
         """Handle reset message."""
         await self.broadcast({"type": "reset"})
         self.reset_requested = True
+        self.take_log.position = 0
         if self.take_log.in_session:
             take = self.take_log.new_take(0, "from the top")
             await self.broadcast_takes({"kind": "new", "number": take.number})
@@ -442,6 +457,8 @@ class WebServer:
             "wordIndex": word_index
         })
         self.jump_requested = word_index
+        # So a live edit straight after a jump keeps the reader here
+        self.take_log.position = word_index
 
     async def _on_save_config_message(
         self,
@@ -778,6 +795,9 @@ class WebServer:
         await self.broadcast_takes({"kind": "new", "number": take.number})
         # Include transcript preference
         self.start_transcript_on_script = bool(data.get("saveTranscript", False))
+        self.is_paused = False
+        # Every screen follows, so the phone can start the prompter display
+        await self.broadcast({"type": "prompting_state", "prompting": True, "paused": False})
         logger.info("Start prompting requested")
 
     async def _on_stop_prompting_message(
@@ -791,7 +811,26 @@ class WebServer:
         if self.take_log.in_session:
             self.take_log.end_session()
             await self.broadcast_takes()
+        self.is_paused = False
+        await self.broadcast({"type": "prompting_state", "prompting": False, "paused": False})
         logger.info("Stop prompting requested")
+
+    async def _on_pause_message(
+        self,
+        _ws: web.WebSocketResponse,
+        data: dict[str, object]
+    ) -> None:
+        """Freeze or unfreeze the display on every screen (toggles if not given)."""
+        paused = data.get("paused")
+        self.is_paused = (not self.is_paused) if paused is None else bool(paused)
+        await self.broadcast({"type": "paused", "paused": self.is_paused})
+
+    def _loaded_script_info(self) -> dict[str, str] | None:
+        """Which script file is on screen (None for a pasted or edited script)."""
+        if not self.loaded_script_filename:
+            return None
+        return {"filename": self.loaded_script_filename,
+                "source": self.loaded_script_source or "samples"}
 
     async def _on_update_tracking_settings_message(
         self,
@@ -862,6 +901,7 @@ class WebServer:
             "scriptHtml": self.script_html,
             "totalWords": self.total_words,
             "wordIndex": word_index,
+            "loadedScript": self._loaded_script_info(),
         })
 
     async def _handle_script_upload(self, request: web.Request) -> web.Response:

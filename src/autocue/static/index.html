@@ -1377,6 +1377,14 @@ Ready when you are."></textarea>
                     }
                     fetchTranscriptionModels();
                     if (data.takes) handleTakesMessage(data.takes);
+                    if (data.prompting && scriptHtml && !prompterActive()) {
+                        activatePrompterMode();
+                        if (data.wordIndex) {
+                            currentWordIndex = data.wordIndex;
+                            requestAnimationFrame(() => renderScriptByWordIndex(data.wordIndex, true));
+                        }
+                    }
+                    setPaused(!!data.paused);
                     break;
                 case 'takes':
                     handleTakesMessage(data);
@@ -1406,6 +1414,21 @@ Ready when you are."></textarea>
                 case 'settings_updated':
                     settings = data.settings;
                     applySettings(settings);
+                    break;
+
+                // Started or stopped from another screen, e.g. the phone remote
+                case 'prompting_state':
+                    if (data.prompting && !prompterActive() && !waitingForScript && scriptHtml) {
+                        activatePrompterMode();
+                    } else if (!data.prompting && prompterActive()) {
+                        leavePrompterView();
+                    }
+                    if (!data.prompting) waitingForScript = false;
+                    setPaused(!!data.paused);
+                    break;
+
+                case 'paused':
+                    setPaused(!!data.paused);
                     break;
 
                 case 'position':
@@ -1706,7 +1729,15 @@ Ready when you are."></textarea>
             if (ws && ws.readyState === WebSocket.OPEN) {
                 ws.send(JSON.stringify({ type: 'stop_prompting' }));
             }
+            leavePrompterView();
+        }
 
+        // Back to the editor view (prompting already stopped on the server)
+        function leavePrompterView() {
+            if (document.getElementById('settings-panel').classList.contains('overlay')) {
+                toggleSettingsOverlay();
+            }
+            waitingForScript = false;
             // Stop the timer
             stopTimer();
 
@@ -1921,7 +1952,15 @@ Ready when you are."></textarea>
         });
 
         function togglePause() {
-            isPaused = !isPaused;
+            // Shared through the server so every screen and the phone agree;
+            // applied here straight away too, in case the connection is down
+            sendWs({ type: 'pause', paused: !isPaused });
+            setPaused(!isPaused);
+        }
+
+        function setPaused(paused) {
+            if (paused === isPaused) return;
+            isPaused = paused;
             document.getElementById('status-text').textContent = isPaused ? 'Paused' : 'On Air';
             if (isPaused) {
                 pauseTimer();

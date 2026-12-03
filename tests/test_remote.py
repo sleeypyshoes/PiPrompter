@@ -1,0 +1,131 @@
+"""
+Tests for the phone remote: the /remote page, and the server telling every
+screen when prompting starts, stops or pauses so the prompter display
+follows a phone.
+"""
+
+import pytest
+
+from autocue.server import WebServer
+
+
+@pytest.fixture
+def server(tmp_path):
+    folder = tmp_path / "scripts"
+    folder.mkdir()
+    (folder / "show.md").write_text("Hello there everyone.", encoding="utf-8")
+    srv = WebServer(
+        samples_dir=str(tmp_path / "samples"),
+        scripts_folder=str(folder),
+        takes_dir=str(tmp_path / "takes"),
+    )
+    sent: list[dict] = []
+
+    async def capture(message):
+        sent.append(message)
+
+    srv.broadcast = capture  # type: ignore[method-assign]
+    srv.sent = sent  # type: ignore[attr-defined]
+    return srv
+
+
+def _of_type(server, kind):
+    return [m for m in server.sent if m["type"] == kind]
+
+
+class TestRemotePage:
+    async def test_remote_page_served(self, server):
+        """/remote returns the phone page."""
+        response = await server._handle_remote(None)
+        assert response.content_type == "text/html"
+        assert "Autocue Remote" in response.text
+
+    def test_remote_route_registered(self, server):
+        """The /remote route exists alongside / and /edit."""
+        paths = {r.resource.canonical for r in server.app.router.routes()}
+        assert {"/", "/edit", "/remote"} <= paths
+
+
+class TestPromptingState:
+    async def test_start_tells_every_screen(self, server):
+        """Starting prompting broadcasts prompting_state so displays switch over."""
+        await server._on_start_prompting_message(None, {})
+        assert _of_type(server, "prompting_state") == [
+            {"type": "prompting_state", "prompting": True, "paused": False}]
+        assert server.is_prompting
+
+    async def test_stop_tells_every_screen(self, server):
+        """Stopping broadcasts prompting_state false."""
+        await server._on_start_prompting_message(None, {})
+        server.sent.clear()
+        await server._on_stop_prompting_message(None, {})
+        assert _of_type(server, "prompting_state") == [
+            {"type": "prompting_state", "prompting": False, "paused": False}]
+        assert not server.is_prompting
+
+    async def test_start_clears_pause(self, server):
+        """A new start is never paused, even if the last one was."""
+        server.is_paused = True
+        await server._on_start_prompting_message(None, {})
+        assert server.is_paused is False
+
+
+class TestPause:
+    async def test_pause_explicit(self, server):
+        """pause with a value sets it and tells every screen."""
+        await server._on_pause_message(None, {"paused": True})
+        assert server.is_paused is True
+        assert server.sent[-1] == {"type": "paused", "paused": True}
+        await server._on_pause_message(None, {"paused": False})
+        assert server.sent[-1] == {"type": "paused", "paused": False}
+
+    async def test_pause_toggles_without_value(self, server):
+        """pause with no value flips the current state."""
+        await server._on_pause_message(None, {})
+        assert server.is_paused is True
+        await server._on_pause_message(None, {})
+        assert server.is_paused is False
+
+    async def test_pause_dispatched(self, server):
+        """The pause message type is wired into the WebSocket dispatcher."""
+        await server._handle_ws_message(None, {"type": "pause", "paused": True})
+        assert server.is_paused is True
+
+
+class TestLoadedScriptInfo:
+    def test_none_when_nothing_loaded(self, server):
+        """A pasted or edited script reports no file."""
+        assert server._loaded_script_info() is None
+
+    async def test_script_update_names_the_file(self, server):
+        """script_updated carries which file is on screen, for the phone's title."""
+        await server._on_load_sample_message(None, {"filename": "show.md", "source": "extras"})
+        update = _of_type(server, "script_updated")[-1]
+        assert update["loadedScript"] == {"filename": "show.md", "source": "extras"}
+
+    async def test_edit_clears_the_file(self, server):
+        """After a live edit the script is no longer the file."""
+        await server._on_load_sample_message(None, {"filename": "show.md", "source": "extras"})
+        await server._on_script_message(None, {"text": "Changed words."})
+        assert _of_type(server, "script_updated")[-1]["loadedScript"] is None
+
+
+class TestPositionAfterJump:
+    async def test_edit_after_jump_keeps_place(self, server):
+        """A live edit right after a jump keeps the reader on the jumped-to word."""
+        (server.scripts_folder / "show.md").write_text(
+            "One two three. Four five six. Seven eight nine.", encoding="utf-8")
+        await server._on_load_sample_message(None, {"filename": "show.md", "source": "extras"})
+        await server._on_start_prompting_message(None, {})
+        await server._on_jump_to_message(None, {"wordIndex": 6})  # "Seven"
+        await server._on_script_message(
+            None, {"text": "New start. One two three. Four five six. Seven eight nine."})
+        update = [m for m in server.sent if m["type"] == "script_updated"][-1]
+        tokens = [t.text for t in server.parsed_script.raw_tokens]
+        assert tokens[update["wordIndex"]] == "Seven"
+
+    async def test_reset_returns_position_to_top(self, server):
+        """From the top sets the remembered position back to the start."""
+        await server._on_jump_to_message(None, {"wordIndex": 5})
+        await server._on_reset_message(None, {})
+        assert server.take_log.position == 0

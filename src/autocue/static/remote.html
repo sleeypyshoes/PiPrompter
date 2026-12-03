@@ -1,0 +1,1109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0A0A0A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Autocue Remote</title>
+<style>
+    :root {
+        --bg: #0A0A0A;
+        --panel: #141414;
+        --panel2: #1C1C1C;
+        --border: #2A2A2A;
+        --text: #EEE;
+        --dim: #888;
+        --accent: #FFD700;
+        --green: #2ecc71;
+        --red: #E63946;
+        --mono: "Courier Prime", "Courier New", monospace;
+        --tabbar: 58px;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+    body {
+        display: flex;
+        flex-direction: column;
+        font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+        padding-top: env(safe-area-inset-top);
+        overflow: hidden;
+    }
+    button { font: inherit; color: inherit; }
+
+    /* ------------------------------------------------------------ header */
+    header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--border);
+        font-family: var(--mono);
+        font-size: 13px;
+        letter-spacing: 1px;
+        text-transform: uppercase;
+        flex: none;
+    }
+    header .title { color: var(--accent); font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--red); flex: none; }
+    .dot.ok { background: var(--green); }
+    .pill { border: 1px solid var(--border); padding: 3px 8px; color: var(--dim); white-space: nowrap; }
+    .pill.live { color: var(--bg); background: var(--red); border-color: var(--red); }
+    .pill.paused { color: var(--accent); border-color: var(--accent); }
+
+    /* -------------------------------------------------------------- tabs */
+    main { flex: 1; min-height: 0; position: relative; }
+    .tab { position: absolute; inset: 0; display: none; flex-direction: column; min-height: 0; }
+    .tab.active { display: flex; }
+    nav {
+        flex: none;
+        display: flex;
+        border-top: 1px solid var(--border);
+        background: var(--panel);
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+    nav button {
+        flex: 1;
+        height: var(--tabbar);
+        background: none;
+        border: 0;
+        color: var(--dim);
+        font-size: 11px;
+        letter-spacing: 1px;
+        text-transform: uppercase;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+    }
+    nav button .ico { font-size: 20px; line-height: 1; }
+    nav button.active { color: var(--accent); }
+
+    /* -------------------------------------------------------------- live */
+    #preview-wrap { flex: 1; min-height: 0; position: relative; }
+    #preview {
+        position: absolute;
+        inset: 0;
+        overflow-y: auto;
+        padding: 0 18px;
+        font-family: Georgia, serif;
+        font-size: 19px;
+        line-height: 1.55;
+        color: #DDD;
+        -webkit-overflow-scrolling: touch;
+    }
+    /* Room above and below so the first and last words can reach the
+       eye-line. Sized to the preview (padding in vh could overflow it). */
+    #preview::before { content: ""; display: block; height: 35%; }
+    #preview::after { content: ""; display: block; height: 60%; }
+    #preview h1, #preview h2, #preview h3 { font-size: 1.1em; color: var(--accent); margin: 1.2em 0 .4em; }
+    #preview p, #preview li { margin: 0 0 .8em; }
+    #preview .word { border-radius: 3px; padding: 0 1px; }
+    #preview .word.past { color: #666; }
+    #preview .word.current { background: var(--accent); color: #000; }
+    #preview .empty { color: var(--dim); text-align: center; font-family: -apple-system, sans-serif; }
+    #eye {
+        position: absolute; left: 0; right: 0; top: 35%;
+        border-top: 1px dashed rgba(255, 215, 0, .25);
+        pointer-events: none;
+    }
+    #follow-btn {
+        position: absolute; right: 12px; bottom: 12px;
+        background: var(--accent); color: #000; border: 0;
+        padding: 9px 14px; border-radius: 20px; font-weight: 700;
+        display: none; box-shadow: 0 2px 10px rgba(0,0,0,.6);
+    }
+    #follow-btn.show { display: block; }
+    #hint {
+        position: absolute; left: 12px; top: 8px;
+        font-family: var(--mono); font-size: 11px; color: var(--dim);
+        letter-spacing: 1px; text-transform: uppercase; pointer-events: none;
+    }
+    .controls {
+        flex: none;
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 6px;
+        padding: 8px;
+        border-top: 1px solid var(--border);
+        background: var(--panel);
+    }
+    .ctl {
+        min-height: 54px;
+        border: 1px solid var(--border);
+        background: var(--panel2);
+        border-radius: 8px;
+        font-size: 13px;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+        user-select: none;
+    }
+    .ctl .ico { font-size: 20px; line-height: 1; }
+    .ctl:active { background: #2A2A2A; }
+    .ctl.wide { grid-column: span 2; }
+    .ctl.go { background: #123d22; border-color: var(--green); color: #b9f5cf; font-weight: 700; }
+    .ctl.stop { background: #4a1418; border-color: var(--red); color: #ffd3d6; font-weight: 700; }
+    .ctl.on { border-color: var(--accent); color: var(--accent); }
+    .ctl.good { color: var(--green); }
+    .ctl.ng { color: var(--red); }
+    .ctl:disabled { opacity: .35; }
+    #flash {
+        position: fixed; left: 50%; top: 70px; transform: translateX(-50%);
+        background: #222; border: 1px solid var(--border); color: var(--text);
+        padding: 8px 14px; border-radius: 20px; font-size: 14px;
+        opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 10;
+        white-space: nowrap;
+    }
+    #flash.show { opacity: 1; }
+    #flash.good { border-color: var(--green); color: var(--green); }
+    #flash.ng { border-color: var(--red); color: var(--red); }
+
+    /* ----------------------------------------------------------- scripts */
+    .scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+    .section-title {
+        font-family: var(--mono); font-size: 11px; color: var(--dim);
+        letter-spacing: 1px; text-transform: uppercase;
+        padding: 16px 16px 6px;
+        display: flex; justify-content: space-between; align-items: center;
+    }
+    .list-item {
+        display: flex; align-items: center; gap: 10px; width: 100%;
+        text-align: left; background: none; border: 0; border-bottom: 1px solid var(--border);
+        padding: 15px 16px; font-size: 16px;
+    }
+    .list-item:active { background: var(--panel2); }
+    .list-item .name { flex: 1; }
+    .list-item .tag { font-size: 12px; color: var(--dim); font-family: var(--mono); }
+    .list-item.loaded .name { color: var(--accent); }
+    .list-item.confirm { background: #3a3000; }
+    .small-btn {
+        background: none; border: 1px solid var(--border); color: var(--text);
+        font-family: var(--mono); font-size: 11px; letter-spacing: 1px;
+        padding: 6px 10px; border-radius: 4px; text-transform: uppercase;
+    }
+    .note { color: var(--dim); font-size: 13px; padding: 10px 16px 20px; line-height: 1.45; }
+
+    /* -------------------------------------------------------------- edit */
+    #reading {
+        flex: none;
+        padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--border);
+        font-size: 15px; line-height: 1.4; display: flex; gap: 10px; align-items: flex-start;
+    }
+    #reading .label { font-family: var(--mono); font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: 1px; padding-top: 3px; }
+    #reading-text { flex: 1; color: #CCC; max-height: 4.2em; overflow: hidden; }
+    #reading-text b { color: var(--accent); }
+    textarea {
+        flex: 1; width: 100%; min-height: 0; resize: none; border: 0; outline: none;
+        padding: 14px 16px; background: var(--bg); color: var(--text);
+        font-family: var(--mono); font-size: 16px; /* 16px stops iOS zooming */
+        line-height: 1.6;
+    }
+    .edit-foot {
+        flex: none; padding: 7px 14px; border-top: 1px solid var(--border);
+        font-family: var(--mono); font-size: 12px; color: var(--dim);
+        display: flex; justify-content: space-between; gap: 10px;
+    }
+    #save-status.saved { color: var(--green); }
+    #save-status.pending { color: var(--accent); }
+    #save-status.error { color: var(--red); }
+
+    /* ---------------------------------------------------------- settings */
+    .row {
+        display: flex; align-items: center; gap: 12px;
+        padding: 12px 16px; border-bottom: 1px solid var(--border); min-height: 54px;
+    }
+    .row label, .row .lbl { flex: 1; font-size: 15px; }
+    .row .val { font-family: var(--mono); font-size: 13px; color: var(--accent); min-width: 42px; text-align: right; }
+    .row.slider { flex-wrap: wrap; }
+    .row.slider input[type=range] { width: 100%; flex-basis: 100%; }
+    input[type=range] { accent-color: var(--accent); height: 28px; }
+    select {
+        background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+        border-radius: 6px; padding: 9px 8px; font-size: 15px; max-width: 60%;
+    }
+    input[type=color] { width: 48px; height: 32px; border: 1px solid var(--border); background: none; padding: 0; border-radius: 4px; }
+    .switch { position: relative; width: 50px; height: 30px; flex: none; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .switch span {
+        position: absolute; inset: 0; background: #333; border-radius: 30px; transition: .2s;
+    }
+    .switch span::before {
+        content: ""; position: absolute; width: 24px; height: 24px; left: 3px; top: 3px;
+        background: #ccc; border-radius: 50%; transition: .2s;
+    }
+    .switch input:checked + span { background: var(--accent); }
+    .switch input:checked + span::before { transform: translateX(20px); background: #000; }
+    .status-line { font-size: 13px; color: var(--dim); padding: 6px 16px 12px; min-height: 1em; }
+    .big-btn {
+        display: block; margin: 18px 16px 30px; width: calc(100% - 32px);
+        padding: 14px; border-radius: 8px; border: 1px solid var(--accent);
+        background: none; color: var(--accent); font-size: 15px; font-weight: 700;
+    }
+</style>
+</head>
+<body>
+
+<header>
+    <span class="dot" id="conn-dot" title="Connection"></span>
+    <span class="title" id="script-title">Autocue</span>
+    <span class="pill" id="state-pill">Idle</span>
+</header>
+
+<main>
+    <!-- ============================================================ LIVE -->
+    <section class="tab active" id="tab-live">
+        <div id="preview-wrap">
+            <div id="preview"><p class="empty">No script loaded. Choose one in Scripts.</p></div>
+            <div id="eye"></div>
+            <div id="hint">Tap a word to jump</div>
+            <button id="follow-btn" type="button">↓ Follow reader</button>
+        </div>
+        <div class="controls">
+            <button class="ctl go wide" id="start-btn" type="button"><span class="ico">▶</span>Start</button>
+            <button class="ctl" id="pause-btn" type="button"><span class="ico">❚❚</span>Pause</button>
+            <button class="ctl" id="top-btn" type="button"><span class="ico">⤒</span>Top</button>
+
+            <button class="ctl" id="prev-btn" type="button"><span class="ico">▲</span>Sentence</button>
+            <button class="ctl" id="next-btn" type="button"><span class="ico">▼</span>Sentence</button>
+            <button class="ctl" id="redo-btn" type="button"><span class="ico">↺</span>Redo</button>
+            <button class="ctl" id="take-btn" type="button"><span class="ico">＋</span>New take</button>
+
+            <button class="ctl good wide" id="good-btn" type="button"><span class="ico">✓</span>Good</button>
+            <button class="ctl ng wide" id="ng-btn" type="button"><span class="ico">✗</span>No good</button>
+        </div>
+    </section>
+
+    <!-- ========================================================= SCRIPTS -->
+    <section class="tab" id="tab-scripts">
+        <div class="scroll" id="scripts-list"></div>
+    </section>
+
+    <!-- ============================================================ EDIT -->
+    <section class="tab" id="tab-edit">
+        <div id="reading">
+            <span class="label">Reading</span>
+            <span id="reading-text">–</span>
+            <button class="small-btn" id="find-btn" type="button">Find</button>
+        </div>
+        <textarea id="script" spellcheck="true" placeholder="Connecting…"></textarea>
+        <div class="edit-foot">
+            <span id="save-status">Changes go live as you type</span>
+            <span id="word-count"></span>
+        </div>
+    </section>
+
+    <!-- ======================================================== SETTINGS -->
+    <section class="tab" id="tab-settings">
+        <div class="scroll">
+            <div class="section-title">Text</div>
+            <div class="row slider"><span class="lbl">Font size</span><span class="val" id="v-fontSize"></span>
+                <input type="range" data-setting="fontSize" min="24" max="120" step="2"></div>
+            <div class="row slider"><span class="lbl">Line spacing</span><span class="val" id="v-lineHeight"></span>
+                <input type="range" data-setting="lineHeight" min="1" max="3" step="0.1"></div>
+            <div class="row"><span class="lbl">Font</span>
+                <select data-setting="fontFamily">
+                    <option value='"Merriweather", Georgia, serif'>Merriweather</option>
+                    <option value='"Crimson Pro", Georgia, serif'>Crimson Pro</option>
+                    <option value='"Playfair Display", Georgia, serif'>Playfair Display</option>
+                    <option value='Georgia, serif'>Georgia</option>
+                    <option value='system-ui, sans-serif'>System</option>
+                </select></div>
+
+            <div class="section-title">Layout</div>
+            <div class="row slider"><span class="lbl">Eye-line</span><span class="val" id="v-eyeLine"></span>
+                <input type="range" data-setting="eyeLine" min="10" max="80" step="1"></div>
+            <div class="row"><span class="lbl">Show eye-line marker</span>
+                <label class="switch"><input type="checkbox" data-setting="showEyeLine"><span></span></label></div>
+            <div class="row slider"><span class="lbl">Lines above</span><span class="val" id="v-pastLines"></span>
+                <input type="range" data-setting="pastLines" min="0" max="5" step="1"></div>
+            <div class="row slider"><span class="lbl">Lines below</span><span class="val" id="v-futureLines"></span>
+                <input type="range" data-setting="futureLines" min="3" max="20" step="1"></div>
+
+            <div class="section-title">Glass</div>
+            <div class="row"><span class="lbl">Mirror left/right</span>
+                <label class="switch"><input type="checkbox" data-setting="mirrorHorizontal"><span></span></label></div>
+            <div class="row"><span class="lbl">Flip upside down</span>
+                <label class="switch"><input type="checkbox" data-setting="mirrorVertical"><span></span></label></div>
+
+            <div class="section-title">Colours</div>
+            <div class="row"><span class="lbl">Text</span><input type="color" data-setting="textColor"></div>
+            <div class="row"><span class="lbl">Current word</span><input type="color" data-setting="highlightColor"></div>
+            <div class="row"><span class="lbl">Words already read</span><input type="color" data-setting="dimColor"></div>
+            <div class="row"><span class="lbl">Background</span><input type="color" data-setting="backgroundColor"></div>
+
+            <div class="section-title">Voice tracking</div>
+            <div class="row"><span class="lbl">Script words only</span>
+                <label class="switch"><input type="checkbox" id="restrict-vocab"><span></span></label></div>
+            <div class="row"><span class="lbl">Skip headings</span>
+                <label class="switch"><input type="checkbox" id="skip-headers"><span></span></label></div>
+
+            <div class="section-title">Microphone</div>
+            <div class="row"><span class="lbl">Input</span><select id="audio-device"></select></div>
+            <div class="row"><span class="lbl">Channel</span><select id="audio-channel"></select></div>
+            <div class="status-line" id="audio-status"></div>
+
+            <div class="section-title">Speech model</div>
+            <div class="row"><span class="lbl">Model</span><select id="model-select"></select></div>
+            <div class="status-line" id="model-status"></div>
+
+            <button class="big-btn" id="save-config-btn" type="button">Save as default</button>
+            <div class="note">Changes show on the prompter straight away. "Save as default" keeps them after a restart.</div>
+        </div>
+    </section>
+</main>
+
+<nav>
+    <button class="active" data-tab="live" type="button"><span class="ico">◉</span>Live</button>
+    <button data-tab="scripts" type="button"><span class="ico">☰</span>Scripts</button>
+    <button data-tab="edit" type="button"><span class="ico">✎</span>Edit</button>
+    <button data-tab="settings" type="button"><span class="ico">⚙</span>Settings</button>
+</nav>
+
+<div id="flash"></div>
+
+<script>
+    // ================================================================ state
+    let ws = null;
+    let state = {
+        prompting: false,
+        paused: false,
+        wordIndex: 0,
+        settings: {},
+        samples: { samples: [], extras: [] },
+        loadedScript: null,
+        takes: { inSession: false, current: null, takes: [] },
+        audioDevice: null,
+        audioChannel: null,
+        transcriptionConfig: null,
+    };
+    let wordEls = [];          // preview word elements by word index
+    let shownIndex = -1;       // word currently highlighted in the preview
+
+    const $ = id => document.getElementById(id);
+
+    function send(message) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify(message));
+            return true;
+        }
+        flash('Not connected', 'ng');
+        return false;
+    }
+
+    let flashTimer = null;
+    function flash(text, kind) {
+        const el = $('flash');
+        el.textContent = text;
+        el.className = 'show' + (kind ? ' ' + kind : '');
+        clearTimeout(flashTimer);
+        flashTimer = setTimeout(() => { el.className = ''; }, 1600);
+    }
+
+    function escapeHtml(t) {
+        const d = document.createElement('div');
+        d.textContent = t == null ? '' : String(t);
+        return d.innerHTML;
+    }
+
+    // ================================================================= tabs
+    document.querySelectorAll('nav button').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b === btn));
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            $('tab-' + btn.dataset.tab).classList.add('active');
+            if (btn.dataset.tab === 'live') followNow();
+            if (btn.dataset.tab === 'edit') renderReading();
+        });
+    });
+
+    // ============================================================== header
+    function renderState() {
+        const pill = $('state-pill');
+        pill.className = 'pill';
+        if (state.prompting && state.paused) {
+            pill.textContent = 'Paused';
+            pill.classList.add('paused');
+        } else if (state.prompting) {
+            pill.textContent = state.takes.current ? `On air · T${state.takes.current}` : 'On air';
+            pill.classList.add('live');
+        } else {
+            pill.textContent = 'Idle';
+        }
+        const start = $('start-btn');
+        start.className = 'ctl wide ' + (state.prompting ? 'stop' : 'go');
+        start.innerHTML = state.prompting
+            ? '<span class="ico">■</span>Stop'
+            : '<span class="ico">▶</span>Start';
+        $('pause-btn').classList.toggle('on', state.paused);
+        $('pause-btn').innerHTML = state.paused
+            ? '<span class="ico">▶</span>Resume'
+            : '<span class="ico">❚❚</span>Pause';
+        $('pause-btn').disabled = !state.prompting;
+        ['take-btn', 'good-btn', 'ng-btn'].forEach(id => { $(id).disabled = !state.takes.inSession; });
+    }
+
+    function scriptName() {
+        const ls = state.loadedScript;
+        if (!ls) return null;
+        const all = [...(state.samples.extras || []), ...(state.samples.samples || [])];
+        const found = all.find(s => s.filename === ls.filename && s.source === ls.source);
+        return found ? found.name : ls.filename;
+    }
+
+    function renderTitle() {
+        $('script-title').textContent = scriptName() || (wordEls.length ? 'Edited script' : 'Autocue');
+    }
+
+    // ============================================================= preview
+    function setScriptHtml(html) {
+        const preview = $('preview');
+        if (!html) {
+            preview.innerHTML = '<p class="empty">No script loaded. Choose one in Scripts.</p>';
+            wordEls = [];
+        } else {
+            preview.innerHTML = html;
+            wordEls = [];
+            preview.querySelectorAll('.word').forEach(el => {
+                const i = parseInt(el.dataset.wordIndex, 10);
+                if (!isNaN(i)) wordEls[i] = el;
+            });
+        }
+        shownIndex = -1;
+        highlight(state.wordIndex, true);
+        renderTitle();
+        renderReading();
+    }
+
+    // Mark words before the reader as read and the reader's word as current.
+    // Only the words between the old and new position change.
+    function highlight(index, snap) {
+        if (!wordEls.length) return;
+        index = Math.max(0, Math.min(index || 0, wordEls.length - 1));
+        if (shownIndex < 0) {
+            wordEls.forEach((el, i) => {
+                if (!el) return;
+                el.classList.toggle('past', i < index);
+                el.classList.toggle('current', i === index);
+            });
+        } else if (index !== shownIndex) {
+            const lo = Math.min(index, shownIndex), hi = Math.max(index, shownIndex);
+            for (let i = lo; i <= hi; i++) {
+                const el = wordEls[i];
+                if (!el) continue;
+                el.classList.toggle('past', i < index);
+                el.classList.toggle('current', i === index);
+            }
+        }
+        shownIndex = index;
+        if (following) scrollToReader(snap);
+    }
+
+    // Keep the reader's word on the dashed line, unless the user is
+    // scrolling around the script; then wait until they ask to follow again.
+    let following = true;
+    let touchUntil = 0;
+
+    function currentEl() {
+        for (let i = shownIndex; i >= 0; i--) if (wordEls[i]) return wordEls[i];
+        return null;
+    }
+
+    function scrollToReader(snap) {
+        const el = currentEl();
+        const preview = $('preview');
+        if (!el || !$('tab-live').classList.contains('active')) return;
+        const target = el.offsetTop - preview.clientHeight * 0.35;
+        preview.scrollTo({ top: Math.max(0, target), behavior: snap ? 'auto' : 'smooth' });
+    }
+
+    function followNow() {
+        following = true;
+        $('follow-btn').classList.remove('show');
+        requestAnimationFrame(() => scrollToReader(true));
+    }
+
+    const preview = $('preview');
+    ['touchstart', 'wheel', 'mousedown'].forEach(ev =>
+        preview.addEventListener(ev, () => { touchUntil = Date.now() + 800; }, { passive: true }));
+    preview.addEventListener('scroll', () => {
+        if (Date.now() < touchUntil && following) {
+            following = false;
+            $('follow-btn').classList.add('show');
+        }
+    }, { passive: true });
+    $('follow-btn').addEventListener('click', followNow);
+
+    // Tap a word: the prompter jumps there
+    preview.addEventListener('click', e => {
+        const el = e.target.closest('.word');
+        if (!el) return;
+        const i = parseInt(el.dataset.wordIndex, 10);
+        if (isNaN(i)) return;
+        jumpTo(i);
+        following = true;
+        $('follow-btn').classList.remove('show');
+    });
+
+    function jumpTo(index) {
+        if (index === null || index === undefined || index < 0) return;
+        if (send({ type: 'jump_to', wordIndex: index })) {
+            state.wordIndex = index;
+            highlight(index);
+        }
+    }
+
+    // ============================================== sentences (as on the prompter)
+    function blockOf(el) {
+        return el ? el.closest('p, li, h1, h2, h3, h4, h5, h6, blockquote') : null;
+    }
+    function endsSentence(el) {
+        return /[.!?…]["'”’)\]]*$/.test((el.textContent || '').trim());
+    }
+    function prevWordIndex(i) {
+        for (let j = i - 1; j >= 0; j--) if (wordEls[j]) return j;
+        return -1;
+    }
+    function nextWordIndex(i) {
+        for (let j = i + 1; j < wordEls.length; j++) if (wordEls[j]) return j;
+        return -1;
+    }
+    function isSentenceStart(i) {
+        const el = wordEls[i];
+        const p = prevWordIndex(i);
+        if (!el || p < 0) return true;
+        const prev = wordEls[p];
+        return endsSentence(prev) || blockOf(prev) !== blockOf(el);
+    }
+    function sentenceStart(i) {
+        if (!wordEls.length) return 0;
+        let j = Math.min(Math.max(0, i), wordEls.length - 1);
+        if (!wordEls[j]) j = prevWordIndex(j) >= 0 ? prevWordIndex(j) : nextWordIndex(j);
+        while (j > 0 && !isSentenceStart(j)) j = prevWordIndex(j);
+        return Math.max(0, j);
+    }
+    function prevSentenceStart(i) {
+        const s = sentenceStart(i);
+        if (i - s <= 1) {
+            const p = prevWordIndex(s);
+            return p >= 0 ? sentenceStart(p) : 0;
+        }
+        return s;
+    }
+    function nextSentenceStart(i) {
+        for (let j = nextWordIndex(i); j >= 0; j = nextWordIndex(j)) {
+            if (isSentenceStart(j)) return j;
+        }
+        return i;
+    }
+    function newTakeStart(i) {
+        const el = wordEls[i];
+        if (el && endsSentence(el)) {
+            const n = nextWordIndex(i);
+            if (n >= 0) return n;
+        }
+        return i;
+    }
+
+    // ============================================================ controls
+    $('start-btn').addEventListener('click', () => {
+        if (state.prompting) {
+            send({ type: 'stop_prompting' });
+        } else {
+            if (!wordEls.length) {
+                flash('Choose a script first', 'ng');
+                return;
+            }
+            send({ type: 'start_prompting', saveTranscript: false });
+        }
+    });
+    $('pause-btn').addEventListener('click', () => send({ type: 'pause', paused: !state.paused }));
+    $('top-btn').addEventListener('click', () => {
+        if (send({ type: 'reset' })) {
+            state.wordIndex = 0;
+            highlight(0);
+            followNow();
+        }
+    });
+    $('prev-btn').addEventListener('click', () => jumpTo(prevSentenceStart(state.wordIndex)));
+    $('next-btn').addEventListener('click', () => jumpTo(nextSentenceStart(state.wordIndex)));
+
+    // Back to the start of the sentence and a new take; a second press
+    // within 2 seconds goes back one more sentence (as on the prompter)
+    let lastRedo = { time: 0, target: -1 };
+    $('redo-btn').addEventListener('click', () => {
+        if (!wordEls.length) return;
+        const now = Date.now();
+        let target;
+        if (now - lastRedo.time < 2000 && lastRedo.target >= 0) {
+            const p = prevWordIndex(lastRedo.target);
+            target = p >= 0 ? sentenceStart(p) : 0;
+        } else {
+            target = sentenceStart(state.wordIndex);
+        }
+        lastRedo = { time: now, target: target };
+        send({ type: 'redo', wordIndex: target });
+    });
+    $('take-btn').addEventListener('click', () =>
+        send({ type: 'new_take', wordIndex: newTakeStart(state.wordIndex) }));
+    $('good-btn').addEventListener('click', () => send({ type: 'mark_take', rating: 'good' }));
+    $('ng-btn').addEventListener('click', () => send({ type: 'mark_take', rating: 'ng' }));
+
+    function handleTakes(t) {
+        const prevCurrent = state.takes.current;
+        state.takes = { inSession: !!t.inSession, current: t.current, takes: t.takes || [] };
+        const ev = t.event;
+        if (ev) {
+            if (ev.kind === 'mark') {
+                flash(`Take ${ev.number}: ${ev.rating === 'good' ? 'Good' : 'No good'}`, ev.rating);
+            } else if (ev.kind === 'redo' || (ev.kind === 'new' && prevCurrent !== null)) {
+                flash(`Take ${ev.number}`);
+            }
+        }
+        renderState();
+    }
+
+    // ============================================================= scripts
+    let confirmKey = null;
+    let confirmTimer = null;
+
+    function renderScripts() {
+        const list = $('scripts-list');
+        const groups = [
+            ['Your scripts', state.samples.extras || []],
+            ['Samples', state.samples.samples || []],
+        ];
+        let html = '';
+        groups.forEach(([title, items], gi) => {
+            html += `<div class="section-title"><span>${title}</span>` +
+                (gi === 0 ? '<button class="small-btn" id="refresh-btn" type="button">Refresh</button>' : '') +
+                '</div>';
+            if (!items.length) {
+                html += gi === 0
+                    ? '<div class="note">No scripts yet. Add Google Docs to the "Autocue Scripts" folder in your Drive and they will appear here.</div>'
+                    : '<div class="note">None</div>';
+            }
+            items.forEach(s => {
+                const key = s.source + '/' + s.filename;
+                const ls = state.loadedScript;
+                const loaded = ls && ls.filename === s.filename && ls.source === s.source;
+                const cls = 'list-item' + (loaded ? ' loaded' : '') + (confirmKey === key ? ' confirm' : '');
+                const tag = confirmKey === key ? 'Tap again to load' : (loaded ? 'On prompter' : '');
+                html += `<button class="${cls}" type="button" data-key="${escapeHtml(key)}"` +
+                    ` data-filename="${escapeHtml(s.filename)}" data-source="${escapeHtml(s.source)}">` +
+                    `<span class="name">${escapeHtml(s.name)}</span><span class="tag">${tag}</span></button>`;
+            });
+        });
+        list.innerHTML = html;
+        const refresh = $('refresh-btn');
+        if (refresh) refresh.addEventListener('click', () => {
+            send({ type: 'refresh_scripts' });
+            flash('Refreshing…');
+        });
+    }
+
+    $('scripts-list').addEventListener('click', e => {
+        const item = e.target.closest('.list-item');
+        if (!item) return;
+        const key = item.dataset.key;
+        // While prompting, ask for a second tap so a stray touch can't
+        // swap the script under the presenter
+        if (state.prompting && confirmKey !== key) {
+            confirmKey = key;
+            clearTimeout(confirmTimer);
+            confirmTimer = setTimeout(() => { confirmKey = null; renderScripts(); }, 3000);
+            renderScripts();
+            return;
+        }
+        confirmKey = null;
+        if (send({ type: 'load_sample', filename: item.dataset.filename, source: item.dataset.source })) {
+            state.loadedScript = { filename: item.dataset.filename, source: item.dataset.source };
+            renderScripts();
+            flash('Loaded');
+        }
+    });
+
+    // ================================================================ edit
+    const SAVE_DELAY_MS = 700;
+    const REMOTE_HOLD_MS = 1500;
+    const textarea = $('script');
+    let saveTimer = null, lastTyped = 0, lastSentText = null, pendingRemote = null;
+
+    function setSaveStatus(text, cls) {
+        const el = $('save-status');
+        el.textContent = text;
+        el.className = cls || '';
+    }
+    function updateWordCount() {
+        const n = (textarea.value.match(/\S+/g) || []).length;
+        const mins = n / 150;
+        $('word-count').textContent = `${n} words · ~${mins < 1 ? '<1' : Math.round(mins)} min`;
+    }
+
+    function sentenceRange(i) {
+        const idx = [];
+        wordEls.forEach((el, k) => { if (el) idx.push(k); });
+        if (!idx.length) return null;
+        let pos = idx.findIndex(k => k >= i);
+        if (pos < 0) pos = idx.length - 1;
+        let start = pos;
+        while (start > 0) {
+            const prev = wordEls[idx[start - 1]];
+            if (endsSentence(prev) || blockOf(prev) !== blockOf(wordEls[idx[start]])) break;
+            start--;
+        }
+        let end = pos;
+        while (end < idx.length - 1) {
+            const cur = wordEls[idx[end]];
+            if (endsSentence(cur) || blockOf(cur) !== blockOf(wordEls[idx[end + 1]])) break;
+            end++;
+        }
+        return { words: idx.slice(start, end + 1), current: idx[pos] };
+    }
+
+    function renderReading() {
+        if (!$('tab-edit').classList.contains('active')) return;
+        const el = $('reading-text');
+        const range = sentenceRange(state.wordIndex);
+        if (!range) { el.textContent = '–'; return; }
+        el.innerHTML = range.words.map(k => {
+            const text = escapeHtml(wordEls[k].textContent);
+            return k === range.current ? `<b>${text}</b>` : text;
+        }).join(' ');
+    }
+
+    // Select the presenter's sentence in the text
+    $('find-btn').addEventListener('click', () => {
+        const range = sentenceRange(state.wordIndex);
+        if (!range) return;
+        const words = range.words.map(k => wordEls[k].textContent.trim()).filter(Boolean);
+        const esc = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        for (let take = Math.min(words.length, 8); take >= 2; take--) {
+            const pattern = new RegExp(words.slice(0, take).map(esc).join('[\\s*_`#>\\-]+'), 'i');
+            const m = pattern.exec(textarea.value);
+            if (m) {
+                textarea.focus();
+                textarea.setSelectionRange(m.index, m.index + m[0].length);
+                const before = textarea.value.slice(0, m.index).split('\n').length;
+                const lineHeight = parseFloat(getComputedStyle(textarea).lineHeight) || 24;
+                textarea.scrollTop = Math.max(0, (before - 3) * lineHeight);
+                return;
+            }
+        }
+        setSaveStatus('Could not find that sentence', 'error');
+    });
+
+    function scheduleSave() {
+        clearTimeout(saveTimer);
+        setSaveStatus('Editing…', 'pending');
+        saveTimer = setTimeout(saveScript, SAVE_DELAY_MS);
+    }
+    function saveScript() {
+        saveTimer = null;
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+            setSaveStatus('Offline: will send when reconnected', 'error');
+            return;
+        }
+        if (textarea.value === lastSentText) {
+            setSaveStatus('Live ✓', 'saved');
+            return;
+        }
+        lastSentText = textarea.value;
+        ws.send(JSON.stringify({ type: 'script', text: textarea.value }));
+        setSaveStatus('Sending…', 'pending');
+    }
+    textarea.addEventListener('input', () => {
+        lastTyped = Date.now();
+        updateWordCount();
+        scheduleSave();
+    });
+
+    // A change from elsewhere (Drive, another editor, a script load) is
+    // applied unless the user is mid-edit; then once they pause.
+    function applyRemoteText(text) {
+        if (text === textarea.value) { pendingRemote = null; lastSentText = text; return; }
+        if (Date.now() - lastTyped < REMOTE_HOLD_MS || (saveTimer && textarea.value !== lastSentText)) {
+            pendingRemote = text;
+            return;
+        }
+        const a = textarea.selectionStart, b = textarea.selectionEnd, scroll = textarea.scrollTop;
+        textarea.value = text;
+        textarea.setSelectionRange(Math.min(a, text.length), Math.min(b, text.length));
+        textarea.scrollTop = scroll;
+        lastSentText = text;
+        pendingRemote = null;
+        updateWordCount();
+    }
+    setInterval(() => {
+        if (pendingRemote !== null && Date.now() - lastTyped >= REMOTE_HOLD_MS) applyRemoteText(pendingRemote);
+    }, 500);
+
+    // ============================================================ settings
+    const sliderUnits = { eyeLine: '%', fontSize: 'px' };
+    let settingsTimer = null, pendingSettings = {};
+
+    function sendSettingSoon(key, value) {
+        pendingSettings[key] = value;
+        clearTimeout(settingsTimer);
+        settingsTimer = setTimeout(() => {
+            send({ type: 'settings', settings: pendingSettings });
+            pendingSettings = {};
+        }, 120);
+    }
+
+    function showSliderValue(input) {
+        const out = $('v-' + input.dataset.setting);
+        if (out) out.textContent = input.value + (sliderUnits[input.dataset.setting] || '');
+    }
+
+    function applySettingsToForm(s) {
+        document.querySelectorAll('[data-setting]').forEach(input => {
+            const key = input.dataset.setting;
+            if (!(key in s) || document.activeElement === input) return;
+            if (input.type === 'checkbox') input.checked = !!s[key];
+            else input.value = s[key];
+            if (input.type === 'range') showSliderValue(input);
+        });
+    }
+
+    document.querySelectorAll('[data-setting]').forEach(input => {
+        const key = input.dataset.setting;
+        const handler = () => {
+            let value;
+            if (input.type === 'checkbox') value = input.checked;
+            else if (input.type === 'range') value = input.step && input.step.includes('.') ? parseFloat(input.value) : parseInt(input.value, 10);
+            else value = input.value;
+            if (input.type === 'range') showSliderValue(input);
+            state.settings[key] = value;
+            sendSettingSoon(key, value);
+        };
+        input.addEventListener(input.type === 'range' || input.type === 'color' ? 'input' : 'change', handler);
+    });
+
+    $('restrict-vocab').addEventListener('change', e =>
+        send({ type: 'update_tracking_settings', restrictVocabulary: e.target.checked }));
+    $('skip-headers').addEventListener('change', e =>
+        send({ type: 'update_tracking_settings', skipHeaders: e.target.checked }));
+    $('save-config-btn').addEventListener('click', () => {
+        if (send({ type: 'save_config' })) $('save-config-btn').textContent = 'Saving…';
+    });
+
+    // Microphone
+    let audioDevices = [];
+    async function fetchAudioDevices() {
+        try {
+            const r = await fetch('/audio-devices');
+            const data = await r.json();
+            audioDevices = data.devices || [];
+        } catch (e) {
+            audioDevices = [];
+            $('audio-status').textContent = 'Could not list inputs';
+        }
+        renderAudio();
+    }
+    function renderAudio() {
+        const dev = $('audio-device');
+        dev.innerHTML = '<option value="">Default</option>' + audioDevices.map(d =>
+            `<option value="${d.index}">${escapeHtml(d.name)}</option>`).join('');
+        dev.value = state.audioDevice === null || state.audioDevice === undefined ? '' : String(state.audioDevice);
+        const chosen = audioDevices.find(d => String(d.index) === dev.value);
+        const n = chosen ? chosen.channels : 2;
+        let ch = '<option value="">Mix all</option>';
+        for (let i = 1; i <= n; i++) ch += `<option value="${i}">Channel ${i}</option>`;
+        $('audio-channel').innerHTML = ch;
+        $('audio-channel').value = state.audioChannel ? String(state.audioChannel) : '';
+    }
+    function sendAudio() {
+        const d = $('audio-device').value, c = $('audio-channel').value;
+        send({ type: 'set_audio_device', deviceIndex: d === '' ? null : parseInt(d, 10), channel: c === '' ? null : parseInt(c, 10) });
+        $('audio-status').textContent = 'Switching…';
+    }
+    $('audio-device').addEventListener('change', () => { $('audio-channel').value = ''; sendAudio(); });
+    $('audio-channel').addEventListener('change', sendAudio);
+
+    // Speech model
+    let models = [];
+    function renderModels() {
+        const sel = $('model-select');
+        sel.innerHTML = models.map(m =>
+            `<option value="${escapeHtml(m.provider + '|' + m.id)}">${escapeHtml(m.name)} (${m.sizeMb} MB)</option>`).join('');
+        const tc = state.transcriptionConfig;
+        if (tc) sel.value = tc.provider + '|' + tc.model_id;
+    }
+    $('model-select').addEventListener('change', e => {
+        const [provider, modelId] = e.target.value.split('|');
+        send({ type: 'check_model_downloaded', provider, modelId });
+        $('model-status').textContent = 'Checking…';
+    });
+
+    // ========================================================== connection
+    function handleMessage(data) {
+        switch (data.type) {
+            case 'init':
+                state.settings = data.settings || {};
+                state.samples = data.samples || { samples: [], extras: [] };
+                state.prompting = !!data.prompting;
+                state.paused = !!data.paused;
+                state.wordIndex = data.wordIndex || 0;
+                state.loadedScript = data.loadedScript || null;
+                state.audioDevice = data.audioDevice ?? null;
+                state.audioChannel = data.audioChannel ?? null;
+                state.transcriptionConfig = data.transcriptionConfig || null;
+                if (data.tracking) {
+                    $('restrict-vocab').checked = data.tracking.restrict_vocabulary !== false;
+                    $('skip-headers').checked = !!data.tracking.skip_headers;
+                }
+                if (data.takes) handleTakes(data.takes);
+                textarea.placeholder = 'Type or paste your script (Markdown works).';
+                if (lastSentText === null) {
+                    textarea.value = data.script || '';
+                    lastSentText = textarea.value;
+                    updateWordCount();
+                } else if (textarea.value !== lastSentText) {
+                    saveScript();  // typed while offline
+                }
+                applySettingsToForm(state.settings);
+                setScriptHtml(data.scriptHtml);
+                renderScripts();
+                renderState();
+                fetchAudioDevices();
+                send({ type: 'get_transcription_models' });
+                break;
+
+            case 'script_updated':
+                if (data.script === lastSentText) setSaveStatus('Live ✓', 'saved');
+                applyRemoteText(data.script || '');
+                if (data.wordIndex !== undefined && data.wordIndex !== null) state.wordIndex = data.wordIndex;
+                state.loadedScript = data.loadedScript || null;
+                setScriptHtml(data.scriptHtml);
+                renderScripts();
+                break;
+
+            case 'position':
+                if (state.paused) break;
+                state.wordIndex = data.wordIndex;
+                highlight(data.wordIndex);
+                renderReading();
+                break;
+            case 'jump_to':
+                state.wordIndex = data.wordIndex;
+                highlight(data.wordIndex);
+                renderReading();
+                break;
+            case 'reset':
+                state.wordIndex = 0;
+                highlight(0);
+                renderReading();
+                break;
+
+            case 'prompting_state':
+                state.prompting = !!data.prompting;
+                state.paused = !!data.paused;
+                if (state.prompting) { state.wordIndex = 0; highlight(0, true); followNow(); }
+                renderState();
+                break;
+            case 'paused':
+                state.paused = !!data.paused;
+                renderState();
+                break;
+
+            case 'takes':
+                handleTakes(data);
+                break;
+
+            case 'settings_updated':
+                state.settings = data.settings || {};
+                applySettingsToForm(state.settings);
+                break;
+
+            case 'scripts_refreshed':
+                state.samples = data.samples || { samples: [], extras: [] };
+                renderScripts();
+                renderTitle();
+                break;
+
+            case 'tracking_settings_updated':
+                if (data.tracking) {
+                    $('restrict-vocab').checked = data.tracking.restrict_vocabulary !== false;
+                    $('skip-headers').checked = !!data.tracking.skip_headers;
+                }
+                break;
+
+            case 'config_saved':
+                $('save-config-btn').textContent = data.success ? 'Saved ✓' : 'Save failed';
+                setTimeout(() => { $('save-config-btn').textContent = 'Save as default'; }, 2500);
+                break;
+
+            case 'audio_device_updated':
+                if (data.success) {
+                    state.audioDevice = data.deviceIndex ?? null;
+                    if ('channel' in data) state.audioChannel = data.channel;
+                    renderAudio();
+                    $('audio-status').textContent = data.message || 'Input changed';
+                } else {
+                    $('audio-status').textContent = data.error || 'Could not change input';
+                }
+                break;
+            case 'audio_status':
+                if (data.message) $('audio-status').textContent = data.message;
+                break;
+
+            case 'transcription_models':
+                models = data.models || [];
+                renderModels();
+                break;
+            case 'model_download_status':
+                if (data.downloaded) {
+                    send({ type: 'set_transcription_config', provider: data.provider, modelId: data.modelId });
+                } else {
+                    $('model-status').textContent = 'Downloading…';
+                    send({ type: 'download_model', provider: data.provider, modelId: data.modelId });
+                }
+                break;
+            case 'model_download_progress':
+                $('model-status').textContent = `Downloading… ${data.percent != null ? Math.round(data.percent) + '%' : ''}`;
+                break;
+            case 'model_download_complete':
+                if (data.success) {
+                    send({ type: 'set_transcription_config', provider: data.provider, modelId: data.modelId });
+                } else {
+                    $('model-status').textContent = data.error || 'Download failed';
+                }
+                break;
+            case 'transcription_config_updated':
+                if (data.success && data.config) state.transcriptionConfig = data.config;
+                $('model-status').textContent = data.success ? (data.message || 'Model saved') : (data.error || 'Could not change model');
+                break;
+            case 'model_loading_status':
+                if (data.status === 'loading') flash('Loading speech model…');
+                else if (data.status === 'error') flash('Speech model failed to load', 'ng');
+                break;
+        }
+    }
+
+    let retryTimer = null;
+    function connect() {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+        const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+        const sock = new WebSocket(`${proto}://${location.host}/ws`);
+        ws = sock;
+        sock.onopen = () => $('conn-dot').classList.add('ok');
+        sock.onclose = () => {
+            if (ws !== sock) return;  // an older socket
+            $('conn-dot').classList.remove('ok');
+            if (!retryTimer) retryTimer = setTimeout(connect, 1500);
+        };
+        sock.onmessage = event => { if (ws === sock) handleMessage(JSON.parse(event.data)); };
+    }
+
+    // Phones drop the connection when the screen locks: reconnect straight
+    // away on return instead of waiting for the retry
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && ws && ws.readyState === WebSocket.CLOSED) connect();
+    });
+
+    connect();
+</script>
+</body>
+</html>
