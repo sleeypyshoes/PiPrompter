@@ -53,6 +53,16 @@ class TranscriptionConfig(TypedDict):
     model_path: str | None  # Optional custom path
 
 
+class DriveSyncConfig(TypedDict):
+    """Mirror a Google Drive folder into scripts_folder with rclone."""
+    # rclone remote and folder, e.g. "gdrive:Autocue Scripts". None = off.
+    remote: str | None
+    # Seconds between syncs
+    interval: float
+    # rclone binary (name on PATH or full path)
+    rclone: str
+
+
 class Config(TypedDict):
     """Type definition for the complete configuration."""
     # Transcription settings (new)
@@ -72,6 +82,8 @@ class Config(TypedDict):
     tc_fps: int
     # Scripts folder (optional)
     scripts_folder: str | None
+    # Google Drive sync into scripts_folder (optional)
+    drive_sync: DriveSyncConfig
     # UI settings
     display: DisplaySettings
     tracking: TrackingSettings
@@ -101,6 +113,13 @@ DEFAULT_CONFIG: Config = {
 
     # Scripts folder (optional - set to a folder path to show extra scripts in UI)
     "scripts_folder": None,
+
+    # Google Drive sync (needs rclone and scripts_folder)
+    "drive_sync": {
+        "remote": None,
+        "interval": 5.0,
+        "rclone": "rclone",
+    },
 
     # UI display settings
     "display": {

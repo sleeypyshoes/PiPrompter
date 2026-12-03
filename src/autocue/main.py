@@ -24,6 +24,7 @@ from .config import (
     DEFAULT_CONFIG,
     Config,
     DisplaySettings,
+    DriveSyncConfig,
     TrackingSettings,
     TranscriptionConfig,
     get_config_path,
@@ -33,6 +34,7 @@ from .config import (
     save_config,
 )
 from .providers import get_all_available_models
+from .drive_sync import DriveSync
 from .server import WebServer
 from .threaded_tracker import ThreadedTracker
 from .transcribe import Transcriber, download_model
@@ -87,7 +89,8 @@ class AutocueApp:
         display_settings: DisplaySettings | None = None,
         tracking_settings: TrackingSettings | None = None,
         save_transcript: bool = False,
-        scripts_folder: str | None = None
+        scripts_folder: str | None = None,
+        drive_sync: DriveSyncConfig | None = None,
     ) -> None:
         # type: ignore[assignment]
         self.transcription_config: TranscriptionConfig = (
@@ -110,6 +113,8 @@ class AutocueApp:
         )
         self.save_transcript: bool = save_transcript
         self.scripts_folder: str | None = scripts_folder
+        self.drive_sync_config: DriveSyncConfig | None = drive_sync
+        self.drive_sync: DriveSync | None = None
 
         self.audio: AudioCapture | None = None
         self.transcriber: Transcriber | None = None
@@ -368,6 +373,7 @@ class AutocueApp:
             tc_fps=self.tc_fps,
         )
         await self.server.start()
+        self._start_drive_sync()
 
         # Don't start audio or load transcriber yet - wait for user to click Start
         self.running = True
@@ -643,10 +649,32 @@ class AutocueApp:
             # Small sleep to prevent CPU spinning
             await asyncio.sleep(0.01)
 
+    def _start_drive_sync(self) -> None:
+        """Mirror the configured Google Drive folder into scripts_folder."""
+        assert self.server is not None
+        cfg = self.drive_sync_config
+        if not cfg or not cfg.get("remote"):
+            return
+        if not self.scripts_folder:
+            print("Drive sync off: set scripts_folder in .autocue.yaml")
+            return
+        self.drive_sync = DriveSync(
+            remote=str(cfg["remote"]),
+            dest=Path(self.scripts_folder),
+            on_change=self.server.on_scripts_changed,
+            interval=float(cfg.get("interval", 5.0)),
+            rclone=str(cfg.get("rclone", "rclone")),
+        )
+        self.drive_sync.start()
+        print(f"Drive sync: {cfg['remote']} -> {self.scripts_folder}")
+
     async def stop(self) -> None:
         """Stop the autocue application."""
         print("\nStopping Autocue...")
         self.running = False
+
+        if self.drive_sync:
+            await self.drive_sync.stop()
 
         if self.tracker:
             self.tracker.shutdown()
@@ -890,7 +918,8 @@ def main() -> None:
         display_settings=get_display_settings(config),
         tracking_settings=get_tracking_settings(config),
         save_transcript=args.save_transcript,
-        scripts_folder=config.get("scripts_folder")
+        scripts_folder=config.get("scripts_folder"),
+        drive_sync=config.get("drive_sync"),
     )
 
     # Handle shutdown gracefully

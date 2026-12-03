@@ -528,6 +528,28 @@ class WebServer:
             "samples": scripts
         })
 
+    async def on_scripts_changed(self, changed: set[str], listing_changed: bool) -> None:
+        """
+        React to scripts changing on disk (e.g. edited in Google Drive).
+
+        If the script on screen is one of them it is reloaded straight away;
+        while prompting the reader keeps their place, as with the live
+        editor. If scripts were added or removed every client's list is
+        refreshed.
+        """
+        if (self.loaded_script_source == "extras"
+                and self.loaded_script_filename in changed):
+            content = self._load_sample_script(self.loaded_script_filename, "extras")
+            if content is not None and content != self.script_text:
+                self.script_text = content
+                logger.info("Script %s changed on disk: reloaded", self.loaded_script_filename)
+                await self._render_and_broadcast_script()
+        if listing_changed:
+            await self.broadcast({
+                "type": "scripts_refreshed",
+                "samples": self._get_sample_scripts(),
+            })
+
     async def _on_toggle_transcript_message(
         self,
         _ws: web.WebSocketResponse,
