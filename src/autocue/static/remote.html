@@ -51,6 +51,12 @@
     .pill { border: 1px solid var(--border); padding: 3px 8px; color: var(--dim); white-space: nowrap; }
     .pill.live { color: var(--bg); background: var(--red); border-color: var(--red); }
     .pill.paused { color: var(--accent); border-color: var(--accent); }
+    #ups-pill { display: none; }
+    #ups-pill.on { display: inline-block; }
+    #ups-pill.low { color: var(--bg); background: var(--red); border-color: var(--red); }
+    .ups-line { padding: 0 16px 12px; font-size: 13px; color: var(--dim); line-height: 1.5; }
+    .ups-line:empty { display: none; }
+    .ups-line .low { color: var(--red); }
 
     /* -------------------------------------------------------------- tabs */
     main { flex: 1; min-height: 0; position: relative; }
@@ -390,6 +396,7 @@
 <header>
     <span class="dot" id="conn-dot" title="Connection"></span>
     <span class="title" id="script-title">Autocue</span>
+    <span class="pill" id="ups-pill" title="Battery under the Pi"></span>
     <span class="pill" id="state-pill">Idle</span>
 </header>
 
@@ -471,6 +478,7 @@
                 <button class="small-btn" data-power="reboot" type="button">Reboot Pi</button>
                 <button class="small-btn" data-power="shutdown" type="button">Shut down Pi</button>
             </div>
+            <div class="ups-line" id="ups-line"></div>
 
             <div class="section-title">Text</div>
             <div class="row slider"><span class="lbl">Font size</span><span class="val" id="v-fontSize"></span>
@@ -609,12 +617,12 @@
     }
 
     let flashTimer = null;
-    function flash(text, kind) {
+    function flash(text, kind, ms) {
         const el = $('flash');
         el.textContent = text;
         el.className = 'show' + (kind ? ' ' + kind : '');
         clearTimeout(flashTimer);
-        flashTimer = setTimeout(() => { el.className = ''; }, 1600);
+        flashTimer = setTimeout(() => { el.className = ''; }, ms || 1600);
     }
 
     function escapeHtml(t) {
@@ -1838,6 +1846,25 @@
         if (!d.available) document.querySelectorAll('[data-power]').forEach(b => { b.disabled = true; b.title = 'Only on the Pi'; });
     }).catch(() => {});
 
+    // ================================================================= ups
+    // The battery under the Pi (a PiSugar UPS). Nothing shows without one.
+    function renderUps(u) {
+        const pill = $('ups-pill'), line = $('ups-line');
+        if (!u || !u.available || u.battery == null) {
+            pill.className = 'pill';
+            line.textContent = '';
+            return;
+        }
+        const charging = u.plugged !== false;
+        pill.textContent = (charging ? '⚡ ' : '') + u.battery + '%';
+        pill.className = 'pill on' + (u.low ? ' low' : '');
+        pill.title = charging ? 'Battery under the Pi: charger in' : 'Battery under the Pi: running on battery';
+        line.innerHTML = '<span' + (u.low ? ' class="low"' : '') + '>Battery ' + u.battery + '%, '
+            + (charging ? 'charger in' : 'running on battery') + '.</span>'
+            + (u.clock ? ' ' + escapeHtml(u.clock) + '.' : '');
+    }
+    function fetchUps() { fetch('/ups').then(r => r.json()).then(renderUps).catch(() => {}); }
+
     // ========================================================== connection
     function handleMessage(data) {
         switch (data.type) {
@@ -1959,6 +1986,12 @@
             case 'system_action':
                 flash(data.message, data.failed ? 'ng' : '');
                 break;
+            case 'ups_state':
+                renderUps(data);
+                break;
+            case 'ups_warning':
+                flash(data.message, 'ng', 8000);
+                break;
             case 'line_check_state':
                 lineCheck = { ...lineCheck, ...data };
                 renderLineCheck(); renderLines();
@@ -2024,7 +2057,7 @@
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const sock = new WebSocket(`${proto}://${location.host}/ws`);
         ws = sock;
-        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); };
+        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchUps(); };
         sock.onclose = () => {
             if (ws !== sock) return;  // an older socket
             $('conn-dot').classList.remove('ok');

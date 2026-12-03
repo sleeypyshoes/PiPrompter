@@ -31,6 +31,7 @@ from .takes import TakeLog
 from . import director as director_keys
 from .linecheck import LineCheck
 from .power import Power
+from .ups import Board, Ups
 from .remote_access import PinGate, make_gate
 from .wifi import WiFi, WiFiError
 
@@ -258,6 +259,12 @@ class WebServer:
         # Restart autocue / reboot / shut down (only on the Pi)
         self.power: Power = Power(self.broadcast)
 
+        # PiSugar UPS: battery level, low-battery shutdown, and its clock
+        # for when there is no internet time (only on the Pi)
+        self.ups: Ups = Ups(self.broadcast, shutdown=lambda: self.power.request("shutdown"),
+                            settings=load_config().get("ups"))
+        self.ups_task: asyncio.Task[None] | None = None
+
         # PIN-protected entrance for the internet (Tailscale Funnel)
         self.gate: PinGate | None = make_gate(
             remote_access, Path.home() / ".autocue-session-key")
@@ -335,6 +342,7 @@ class WebServer:
         self.app.router.add_post('/wifi/hotspot', self._handle_wifi_hotspot)
         self.app.router.add_get('/system', self._handle_system_info)
         self.app.router.add_post('/system/{action}', self._handle_system_action)
+        self.app.router.add_get('/ups', self._handle_ups)
         self.app.router.add_get('/line-check', self._handle_line_check)
         self.app.router.add_get('/line-check/cutlist.csv', self._handle_cutlist)
         self.app.router.add_post('/line-check', self._handle_line_check_save)
@@ -397,6 +405,9 @@ class WebServer:
 
     async def _handle_system_info(self, request: web.Request) -> web.Response:
         return web.json_response({"available": self.power.available})
+
+    async def _handle_ups(self, request: web.Request) -> web.Response:
+        return web.json_response(self.ups.state())
 
     async def _handle_system_action(self, request: web.Request) -> web.Response:
         try:
@@ -1318,6 +1329,9 @@ class WebServer:
             await public.start()
             print(f"PIN entrance on http://127.0.0.1:{self.gate.port} (for Tailscale Funnel)")
 
+        if self.ups_task is None and (self.power.available or Board.present()):
+            self.ups_task = asyncio.create_task(self.ups.run())
+
         # Give event loop a moment to start accepting connections
         print("[SERVER] Yielding to event loop...")
         await asyncio.sleep(0.1)
@@ -1330,6 +1344,10 @@ class WebServer:
             with contextlib.suppress(Exception):
                 await ws.close()
         self.websockets.clear()
+
+        if self.ups_task:
+            self.ups_task.cancel()
+            self.ups_task = None
 
         if self.runner:
             await self.runner.cleanup()

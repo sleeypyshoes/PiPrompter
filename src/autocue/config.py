@@ -90,6 +90,8 @@ class Config(TypedDict):
     remote_access: dict[str, Any]
     # Line check: scores each sentence as it's read (see linecheck.py)
     line_check: dict[str, Any]
+    # PiSugar UPS: battery warnings and shutdown (see ups.py)
+    ups: dict[str, Any]
     # UI settings
     display: DisplaySettings
     tracking: TrackingSettings
@@ -144,6 +146,13 @@ DEFAULT_CONFIG: Config = {
         "critical_numbers": True,     # numbers and prices must be exact
         "director": False,
         "director_model": "claude-haiku-5-5",
+    },
+
+    # PiSugar UPS under the Pi (see ups.py). On battery: warn the screens at
+    # these levels, and shut down cleanly at shutdown_at (0 = never).
+    "ups": {
+        "warn_at": [20, 10],
+        "shutdown_at": 5,
     },
 
     # UI display settings

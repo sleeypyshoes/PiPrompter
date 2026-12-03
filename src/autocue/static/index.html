@@ -1602,6 +1602,11 @@ Ready when you are."></textarea>
                     notice(data.message, 10000);
                     break;
 
+                case 'ups_warning':
+                    // The battery under the Pi is running low
+                    notice(data.message, 10000);
+                    break;
+
                 case 'tracking_settings_updated':
                     if (data.tracking) {
                         document.getElementById('setting-restrictVocabulary').checked =
