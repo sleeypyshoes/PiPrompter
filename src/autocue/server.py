@@ -29,6 +29,8 @@ from .providers import download_model_with_progress, get_all_available_models, i
 from .script_diff import remap_index
 from .script_parser import ParsedScript, RawToken, parse_script, strip_frontmatter
 from .takes import TakeLog
+from .remote_access import PinGate, make_gate
+from .wifi import WiFi, WiFiError
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +182,7 @@ class WebServer:
         scripts_folder: str | None = None,
         takes_dir: str = "takes",
         tc_fps: int = 25,
+        remote_access: dict[str, Any] | None = None,
     ) -> None:
         self.host: str = host
         self.port: int = port
@@ -234,6 +237,15 @@ class WebServer:
         self.settings = DEFAULT_CONFIG["display"].copy()
         if initial_settings:
             self.settings.update(initial_settings)
+
+        # Wi-Fi settings (NetworkManager; only does anything on the Pi)
+        self.wifi: WiFi = WiFi()
+
+        # PIN-protected entrance for the internet (Tailscale Funnel)
+        self.gate: PinGate | None = make_gate(
+            remote_access, Path.home() / ".autocue-session-key")
+        if self.gate:
+            self.app.middlewares.append(self.gate.middleware)
 
         self._setup_routes()
 
@@ -299,6 +311,11 @@ class WebServer:
         self.app.router.add_get('/', self._handle_index)
         self.app.router.add_get('/edit', self._handle_editor)
         self.app.router.add_get('/remote', self._handle_remote)
+        self.app.router.add_get('/wifi', self._handle_wifi_status)
+        self.app.router.add_post('/wifi/scan', self._handle_wifi_scan)
+        self.app.router.add_post('/wifi/connect', self._handle_wifi_connect)
+        self.app.router.add_post('/wifi/forget', self._handle_wifi_forget)
+        self.app.router.add_post('/wifi/hotspot', self._handle_wifi_hotspot)
         self.app.router.add_get('/ws', self._handle_websocket)
         self.app.router.add_post('/script', self._handle_script_upload)
         self.app.router.add_post('/settings', self._handle_settings)
@@ -311,6 +328,46 @@ class WebServer:
         """Serve the main HTML page."""
         html = self._get_html()
         return web.Response(text=html, content_type='text/html')
+
+    # ------------------------------------------------------------------- wifi
+
+    async def _handle_wifi_status(self, request: web.Request) -> web.Response:
+        return web.json_response(await self.wifi.status())
+
+    async def _handle_wifi_scan(self, request: web.Request) -> web.Response:
+        return web.json_response({"networks": await self.wifi.scan()})
+
+    async def _wifi_body(self, request: web.Request) -> dict[str, Any]:
+        try:
+            data = await request.json()
+        except ValueError:
+            data = {}
+        return data if isinstance(data, dict) else {}
+
+    async def _handle_wifi_connect(self, request: web.Request) -> web.Response:
+        data = await self._wifi_body(request)
+        try:
+            self.wifi.connect(str(data.get("ssid", "")), str(data.get("password", "")),
+                              bool(data.get("hidden", False)))
+        except WiFiError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response({"started": True})
+
+    async def _handle_wifi_forget(self, request: web.Request) -> web.Response:
+        data = await self._wifi_body(request)
+        try:
+            await self.wifi.forget(str(data.get("name", "")))
+        except WiFiError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response(await self.wifi.status())
+
+    async def _handle_wifi_hotspot(self, request: web.Request) -> web.Response:
+        data = await self._wifi_body(request)
+        try:
+            await self.wifi.hotspot(bool(data.get("on", False)))
+        except WiFiError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response({"ok": True})
 
     async def _handle_remote(self, request: web.Request) -> web.Response:
         """Serve the phone remote (controls, scripts, editing, settings)."""
@@ -1132,6 +1189,11 @@ class WebServer:
         print(
             f"[SERVER] Total server start time: {time.time() - start_time:.3f}s")
         print(f"Web server running at http://{self.host}:{self.port}")
+        if self.gate:
+            # Local only: Tailscale Funnel carries it to the internet
+            public = web.TCPSite(self.runner, "127.0.0.1", self.gate.port)
+            await public.start()
+            print(f"PIN entrance on http://127.0.0.1:{self.gate.port} (for Tailscale Funnel)")
 
         # Give event loop a moment to start accepting connections
         print("[SERVER] Yielding to event loop...")

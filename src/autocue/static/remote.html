@@ -109,6 +109,31 @@
         border-top: 1px dashed rgba(255, 215, 0, .25);
         pointer-events: none;
     }
+    /* Editing the script in place (double-click the preview) */
+    #edit-bar {
+        position: absolute; left: 0; right: 0; top: 0; z-index: 3;
+        display: none; gap: 6px; align-items: center;
+        padding: 8px 10px; background: var(--panel); border-bottom: 1px solid var(--accent);
+    }
+    #preview-wrap.editing #edit-bar { display: flex; }
+    #preview-wrap.editing #hint, #preview-wrap.editing #eye,
+    #preview-wrap.editing #follow-btn, #preview-wrap.editing #edit-btn { display: none; }
+    #edit-bar button {
+        min-width: 40px; height: 36px; padding: 0 10px; border-radius: 6px;
+        border: 1px solid var(--border); background: var(--panel2); color: var(--text);
+        font-size: 15px; cursor: pointer;
+    }
+    #edit-bar button.on { border-color: var(--accent); color: var(--accent); }
+    #edit-bar .grow { flex: 1; font-size: 12px; color: var(--dim); font-family: var(--mono); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #edit-bar #edit-done { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 700; }
+    #preview-wrap.editing #preview { padding-top: 56px; outline: none; cursor: text; caret-color: var(--accent); }
+    #preview-wrap.editing #preview .word.past,
+    #preview-wrap.editing #preview .word.current { background: none; color: inherit; }
+    #edit-btn {
+        position: absolute; right: 10px; top: 6px;
+        background: none; border: 1px solid var(--border); color: var(--dim);
+        font-size: 12px; padding: 4px 10px; border-radius: 14px; cursor: pointer;
+    }
     #follow-btn {
         position: absolute; right: 12px; bottom: 12px;
         background: var(--accent); color: #000; border: 0;
@@ -241,6 +266,26 @@
         background: none; color: var(--accent); font-size: 15px; font-weight: 700;
     }
 
+    /* -------------------------------------------------------------- wifi */
+    .wifi-status { padding: 4px 16px 10px; font-size: 15px; line-height: 1.5; }
+    .wifi-status .sub { color: var(--dim); font-size: 13px; }
+    .wifi-status .ok { color: var(--green); }
+    .wifi-status .bad { color: var(--red); }
+    .wifi-result { padding: 0 16px; font-size: 13px; }
+    .wifi-result:not(:empty) { padding-bottom: 10px; }
+    .wifi-result.ok { color: var(--green); }
+    .wifi-result.bad { color: var(--red); }
+    .wifi-form { padding: 10px 16px 14px; border-bottom: 1px solid var(--border); background: var(--panel); }
+    .wifi-form input[type=text], .wifi-form input[type=password] {
+        width: 100%; margin: 6px 0; padding: 10px; font-size: 16px;
+        background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+    }
+    .wifi-form .btns { display: flex; gap: 8px; margin-top: 6px; align-items: center; }
+    .wifi-form .go-btn { background: var(--accent); color: #000; border: 0; border-radius: 6px; padding: 10px 16px; font-weight: 700; cursor: pointer; }
+    .wifi-form .warn { font-size: 12px; color: var(--dim); margin-top: 8px; line-height: 1.4; }
+    .wifi-form label { font-size: 13px; color: var(--dim); display: flex; gap: 6px; align-items: center; }
+    .bars { font-family: var(--mono); font-size: 12px; color: var(--dim); }
+
     /* ------------------------------------------------------------- takes */
     .take {
         display: flex; gap: 10px; align-items: center;
@@ -324,7 +369,16 @@
         <div id="preview-wrap">
             <div id="preview"><p class="empty">No script loaded. Choose one in Scripts.</p></div>
             <div id="eye"></div>
-            <div id="hint">Tap a word to jump</div>
+            <div id="hint">Tap a word to jump · double-click to edit</div>
+            <button id="edit-btn" type="button">✎ Edit text</button>
+            <div id="edit-bar">
+                <button type="button" data-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+                <button type="button" data-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+                <button type="button" data-cmd="heading" title="Heading">H</button>
+                <button type="button" data-cmd="list" title="Bullet list">•≡</button>
+                <span class="grow" id="edit-status">Editing: changes go live as you type</span>
+                <button type="button" id="edit-done">Done</button>
+            </div>
             <button id="follow-btn" type="button">↓ Follow reader</button>
         </div>
         <div class="controls">
@@ -375,6 +429,16 @@
     <!-- ======================================================== SETTINGS -->
     <section class="tab" id="tab-settings">
         <div class="scroll">
+            <div class="section-title"><span>Wi-Fi</span>
+                <button class="small-btn" id="wifi-scan-btn" type="button">Scan</button></div>
+            <div class="wifi-status" id="wifi-status">Checking…</div>
+            <div id="wifi-result" class="wifi-result"></div>
+            <div id="wifi-networks"></div>
+            <button class="list-item" id="wifi-other" type="button"><span class="name">Other network…</span><span class="tag">type a name</span></button>
+            <div id="wifi-saved"></div>
+            <div class="row"><span class="lbl" id="wifi-hotspot-label">Pi's own hotspot</span>
+                <button class="small-btn" id="wifi-hotspot-btn" type="button">Turn on</button></div>
+
             <div class="section-title">Text</div>
             <div class="row slider"><span class="lbl">Font size</span><span class="val" id="v-fontSize"></span>
                 <input type="range" data-setting="fontSize" min="24" max="120" step="2"></div>
@@ -502,6 +566,7 @@
         if (name === 'live') followNow();
         if (name === 'edit') renderReading();
         if (name === 'takes') renderTakes();
+        if (name === 'settings') loadWifi();
     }
 
     function setSide(name) {
@@ -515,6 +580,7 @@
     document.querySelectorAll('nav button').forEach(btn => {
         btn.addEventListener('click', () => {
             const name = btn.dataset.tab;
+            if (name !== 'live' && typeof stopEditing === 'function') stopEditing();
             document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b === btn));
             document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
             $('tab-' + name).classList.add('active');
@@ -565,7 +631,12 @@
     }
 
     // ============================================================= preview
+    let latestHtml = '';
     function setScriptHtml(html) {
+        latestHtml = html || '';
+        // While editing in place, keep the user's text and caret; the new
+        // version is shown when they press Done
+        if (editing) { renderTitle(); return; }
         const preview = $('preview');
         if (!html) {
             preview.innerHTML = '<p class="empty">No script loaded. Choose one in Scripts.</p>';
@@ -621,7 +692,7 @@
     function scrollToReader(snap) {
         const el = currentEl();
         const preview = $('preview');
-        if (!el || !shown($('tab-live'))) return;
+        if (!el || editing || !shown($('tab-live'))) return;
         const target = el.offsetTop - preview.clientHeight * 0.35;
         preview.scrollTo({ top: Math.max(0, target), behavior: snap ? 'auto' : 'smooth' });
     }
@@ -643,16 +714,261 @@
     }, { passive: true });
     $('follow-btn').addEventListener('click', followNow);
 
-    // Tap a word: the prompter jumps there
+    // Tap a word: the prompter jumps there. Waits a moment so that a
+    // double-click (to edit) does not jump the prompter first.
+    let clickTimer = null;
     preview.addEventListener('click', e => {
+        if (editing) return;
         const el = e.target.closest('.word');
         if (!el) return;
         const i = parseInt(el.dataset.wordIndex, 10);
         if (isNaN(i)) return;
-        jumpTo(i);
-        following = true;
-        $('follow-btn').classList.remove('show');
+        clearTimeout(clickTimer);
+        clickTimer = setTimeout(() => {
+            jumpTo(i);
+            following = true;
+            $('follow-btn').classList.remove('show');
+        }, 280);
     });
+    preview.addEventListener('dblclick', () => {
+        clearTimeout(clickTimer);
+        if (!editing) startEditing(true);
+    });
+    $('edit-btn').addEventListener('click', () => startEditing(false));
+
+    // ======================================================= edit in place
+    // The preview becomes editable. On each pause in typing the edited
+    // page is turned back into Markdown and sent, like the Edit tab.
+    let editing = false;
+    let editTimer = null;
+    const recentSent = [];  // our own edits, to tell their echo from other changes
+
+    // The script was changed somewhere else (another script loaded, Drive,
+    // another editor): stop editing rather than overwrite it
+    function cancelEditing(reason) {
+        if (!editing) return;
+        clearTimeout(editTimer);
+        editing = false;
+        preview.contentEditable = 'false';
+        $('preview-wrap').classList.remove('editing');
+        flash(reason, 'ng');
+    }
+
+    function startEditing(keepSelection) {
+        if (!wordEls.length) { flash('Choose a script first', 'ng'); return; }
+        editing = true;
+        following = false;
+        $('preview-wrap').classList.add('editing');
+        preview.contentEditable = 'true';
+        preview.spellcheck = true;
+        if (!keepSelection) {
+            // Put the caret at the reader's word
+            const el = currentEl();
+            if (el) {
+                const r = document.createRange();
+                r.setStart(el, 0);
+                r.collapse(true);
+                const sel = getSelection();
+                sel.removeAllRanges();
+                sel.addRange(r);
+            }
+        }
+        preview.focus({ preventScroll: true });
+        $('edit-status').textContent = 'Editing: changes go live as you type';
+    }
+
+    function stopEditing() {
+        if (!editing) return;
+        clearTimeout(editTimer);
+        sendEdit();
+        editing = false;
+        preview.contentEditable = 'false';
+        $('preview-wrap').classList.remove('editing');
+        getSelection().removeAllRanges();
+        setScriptHtml(latestHtml);
+        followNow();
+    }
+
+    function sendEdit() {
+        if (!editing) return;
+        const md = frontmatterOf(textarea.value) + domToMarkdown(preview);
+        if (md === lastSentText) return;
+        if (send({ type: 'script', text: md })) {
+            lastSentText = md;
+            recentSent.push(md);
+            if (recentSent.length > 5) recentSent.shift();
+            textarea.value = md;
+            updateWordCount();
+            $('edit-status').textContent = 'Live ✓';
+        }
+    }
+
+    preview.addEventListener('input', () => {
+        if (!editing) return;
+        $('edit-status').textContent = 'Editing…';
+        clearTimeout(editTimer);
+        editTimer = setTimeout(sendEdit, 600);
+    });
+
+    // Paste as plain text, so formatting from other apps doesn't come along
+    preview.addEventListener('paste', e => {
+        if (!editing) return;
+        e.preventDefault();
+        const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+        document.execCommand('insertText', false, text);
+    });
+
+    preview.addEventListener('keydown', e => {
+        if (!editing) return;
+        if (e.key === 'Escape') { e.preventDefault(); stopEditing(); }
+    });
+
+    // Toolbar: mousedown keeps the selection in the text
+    document.querySelectorAll('#edit-bar [data-cmd]').forEach(btn => {
+        btn.addEventListener('mousedown', e => e.preventDefault());
+        btn.addEventListener('click', () => {
+            const cmd = btn.dataset.cmd;
+            if (cmd === 'bold' || cmd === 'italic') {
+                document.execCommand(cmd);
+            } else if (cmd === 'heading') {
+                const node = getSelection().anchorNode;
+                const block = node && (node.nodeType === 1 ? node : node.parentElement).closest('h1, h2, h3, h4, h5, h6');
+                document.execCommand('formatBlock', false, block ? 'p' : 'h2');
+            } else if (cmd === 'list') {
+                document.execCommand('insertUnorderedList');
+            }
+            preview.dispatchEvent(new Event('input'));
+            updateEditBar();
+        });
+    });
+    $('edit-done').addEventListener('mousedown', e => e.preventDefault());
+    $('edit-done').addEventListener('click', stopEditing);
+
+    function updateEditBar() {
+        if (!editing) return;
+        const on = (cmd, v) => document.querySelector(`#edit-bar [data-cmd="${cmd}"]`).classList.toggle('on', v);
+        on('bold', document.queryCommandState('bold'));
+        on('italic', document.queryCommandState('italic'));
+        const node = getSelection().anchorNode;
+        const el = node && (node.nodeType === 1 ? node : node.parentElement);
+        on('heading', !!(el && el.closest('#preview h1, #preview h2, #preview h3, #preview h4, #preview h5, #preview h6')));
+        on('list', !!(el && el.closest('#preview li')));
+    }
+    document.addEventListener('selectionchange', updateEditBar);
+
+    // YAML frontmatter is not shown in the preview: keep it when saving
+    function frontmatterOf(text) {
+        const m = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(text || '');
+        return m ? m[0] + '\n' : '';
+    }
+
+    // ------------------------------------------------- page to Markdown
+    const BLOCK_TAGS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+                                'UL', 'OL', 'LI', 'BLOCKQUOTE', 'HR', 'PRE', 'TABLE']);
+
+    function domToMarkdown(root) {
+        const blocks = [];
+        blocksOf(root, blocks, 0);
+        return blocks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+    }
+
+    // Walk children, gathering runs of inline content into paragraphs
+    function blocksOf(parent, out, depth) {
+        let run = [];
+        const flush = () => {
+            const text = run.map(n => inlineMd(n, {})).join('').replace(/^\n+|\n+$/g, '');
+            if (text.trim()) out.push(text.trim());
+            run = [];
+        };
+        for (const node of parent.childNodes) {
+            if (node.nodeType === 1 && BLOCK_TAGS.has(node.tagName)) {
+                flush();
+                blockMd(node, out, depth);
+            } else {
+                run.push(node);
+            }
+        }
+        flush();
+    }
+
+    function blockMd(node, out, depth) {
+        const tag = node.tagName;
+        if (/^H[1-6]$/.test(tag)) {
+            // Headings are bold already: drop bold marks inside them
+            const text = inlineChildren(node, { b: true }).replace(/\s*\n\s*/g, ' ').trim();
+            if (text) out.push('#'.repeat(+tag[1]) + ' ' + text);
+        } else if (tag === 'UL' || tag === 'OL') {
+            const lines = listMd(node, depth);
+            if (lines) out.push(lines);
+        } else if (tag === 'BLOCKQUOTE') {
+            const inner = [];
+            blocksOf(node, inner, depth);
+            if (inner.length) out.push(inner.join('\n\n').split('\n').map(l => '> ' + l).join('\n'));
+        } else if (tag === 'HR') {
+            out.push('---');
+        } else {
+            // P, DIV (the browser adds DIVs on Enter), PRE, TABLE, stray LI
+            blocksOf(node, out, depth);
+        }
+    }
+
+    function listMd(list, depth) {
+        const lines = [];
+        const ordered = list.tagName === 'OL';
+        for (const li of list.children) {
+            if (li.tagName !== 'LI') continue;
+            const nested = [];
+            let text = '';
+            for (const c of li.childNodes) {
+                if (c.nodeType === 1 && (c.tagName === 'UL' || c.tagName === 'OL')) nested.push(c);
+                else text += inlineMd(c, {});
+            }
+            text = text.replace(/\s*\n\s*/g, ' ').trim();
+            if (text) lines.push('    '.repeat(depth) + (ordered ? '1. ' : '- ') + text);
+            nested.forEach(n => { const s = listMd(n, depth + 1); if (s) lines.push(s); });
+        }
+        return lines.join('\n');
+    }
+
+    function isBold(el) {
+        if (el.tagName === 'B' || el.tagName === 'STRONG') return true;
+        const w = el.style && el.style.fontWeight;
+        return w === 'bold' || parseInt(w, 10) >= 600;
+    }
+    function isItalic(el) {
+        return el.tagName === 'I' || el.tagName === 'EM' || (el.style && el.style.fontStyle === 'italic');
+    }
+
+    function inlineChildren(node, st) {
+        let s = '';
+        for (const c of node.childNodes) s += inlineMd(c, st);
+        return s;
+    }
+
+    // Inline content with bold/italic marks, added only where the style starts
+    function inlineMd(node, st) {
+        if (node.nodeType === 3) return node.textContent.replace(/ /g, ' ').replace(/([*_`\\])/g, '\\$1');
+        if (node.nodeType !== 1) return '';
+        if (node.tagName === 'BR') return '\n';
+        if (BLOCK_TAGS.has(node.tagName)) {
+            // A block inside inline content: keep it on its own line
+            const inner = [];
+            blockMd(node, inner, 0);
+            return '\n' + inner.join('\n') + '\n';
+        }
+        const b = !st.b && isBold(node);
+        const i = !st.i && isItalic(node);
+        const next = { b: st.b || b, i: st.i || i };
+        let inner = '';
+        for (const c of node.childNodes) inner += inlineMd(c, next);
+        const mark = (b ? '**' : '') + (i ? '*' : '');
+        if (!mark || !inner.trim()) return inner;
+        // Markers must hug the words: move surrounding spaces outside
+        const lead = inner.match(/^\s*/)[0];
+        const trail = inner.match(/\s*$/)[0];
+        const core = inner.slice(lead.length, inner.length - trail.length);
+        return lead + mark + core + mark.split('').reverse().join('') + trail;
+    }
 
     function jumpTo(index) {
         if (index === null || index === undefined || index < 0) return;
@@ -814,7 +1130,7 @@
     // The same keys as the prompter screen. Ignored while typing.
     document.addEventListener('keydown', e => {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
-        if (e.target.closest && e.target.closest('input, textarea, select')) return;
+        if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
         const click = id => { const b = $(id); if (!b.disabled) b.click(); };
         switch (e.key) {
             case ' ': e.preventDefault(); if (state.prompting) click('pause-btn'); break;
@@ -1103,6 +1419,191 @@
         $('model-status').textContent = 'Checking…';
     });
 
+    // ================================================================ wifi
+    // The Pi has one Wi-Fi radio: joining a network ends the hotspot (or
+    // the current network), so this page may lose the Pi part-way.
+    let wifi = null;
+    let wifiOpen = null;     // ssid whose join form is open ('' = other network)
+    let forgetConfirm = null;
+
+    async function wifiCall(path, body) {
+        const opts = body === undefined ? {} :
+            { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+        const r = await fetch(path, opts);
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+        return data;
+    }
+
+    async function loadWifi() {
+        try {
+            wifi = await wifiCall('/wifi');
+        } catch (e) {
+            $('wifi-status').textContent = 'Could not read Wi-Fi settings';
+            return;
+        }
+        renderWifi();
+    }
+
+    function renderWifi() {
+        const w = wifi || {};
+        const st = $('wifi-status');
+        if (!w.available) {
+            st.innerHTML = `<span class="sub">${escapeHtml(w.message || 'Wi-Fi settings only work on the Pi')}</span>`;
+            ['wifi-scan-btn', 'wifi-other', 'wifi-hotspot-btn'].forEach(id => { $(id).disabled = true; });
+            return;
+        }
+        if (w.busy) {
+            st.innerHTML = 'Joining a network… <span class="sub">this page may disconnect</span>';
+        } else if (w.hotspot) {
+            st.innerHTML = `Hotspot on: <b>${escapeHtml(w.hotspotSsid || 'Autocue')}</b><br>` +
+                `<span class="sub">No internet. Pick a network below to join one.</span>`;
+        } else if (w.connection) {
+            st.innerHTML = `Connected to <b>${escapeHtml(w.ssid || w.connection)}</b> · ` +
+                (w.internet ? '<span class="ok">internet ✓</span>' : '<span class="bad">no internet</span>') +
+                `<br><span class="sub">Pi address ${escapeHtml(w.address || '?')} · http://autocue.local:8000/remote</span>`;
+        } else {
+            st.innerHTML = '<span class="bad">Not connected</span>';
+        }
+        const res = $('wifi-result');
+        const lr = w.lastResult;
+        // Show the last join attempt for 10 minutes
+        if (lr && Date.now() / 1000 - lr.time < 600) {
+            res.textContent = lr.message;
+            res.className = 'wifi-result ' + (lr.ok ? 'ok' : 'bad');
+        } else {
+            res.textContent = '';
+        }
+        const saved = w.saved || [];
+        $('wifi-saved').innerHTML = saved.length
+            ? '<div class="section-title"><span>Saved networks</span></div>' + saved.map(name =>
+                `<div class="row"><span class="lbl">${escapeHtml(name)}</span>` +
+                `<button class="small-btn" data-forget="${escapeHtml(name)}" type="button">` +
+                `${forgetConfirm === name ? 'Tap again to forget' : 'Forget'}</button></div>`).join('')
+            : '';
+        $('wifi-hotspot-label').textContent = w.hotspot
+            ? `Hotspot "${w.hotspotSsid || 'Autocue'}" is on`
+            : `Pi's own hotspot "${w.hotspotSsid || 'Autocue'}"`;
+        $('wifi-hotspot-btn').textContent = w.hotspot ? 'Back to automatic' : 'Turn on';
+    }
+
+    function joinForm(ssid, secure, other) {
+        return `<div class="wifi-form">` +
+            (other ? `<input type="text" id="wifi-ssid" placeholder="Network name" autocomplete="off" autocapitalize="none">` : '') +
+            (secure || other ? `<input type="password" id="wifi-pass" placeholder="Password${other ? ' (blank if none)' : ''}" autocomplete="off">` : '') +
+            (other ? `<label><input type="checkbox" id="wifi-hidden"> Hidden network</label>` : '') +
+            `<div class="btns"><button class="go-btn" id="wifi-join" type="button">Join</button>` +
+            `<button class="small-btn" id="wifi-cancel" type="button">Cancel</button></div>` +
+            `<div class="warn">The Pi will leave its current network to join. If this page stops ` +
+            `responding, connect your phone to the same Wi-Fi and open ` +
+            `<b>http://autocue.local:8000/remote</b>. If the Pi can't join, it goes back to ` +
+            `its hotspot so you can try again.</div></div>`;
+    }
+
+    let networks = [];
+    function renderNetworks() {
+        const saved = new Set((wifi && wifi.saved) || []);
+        $('wifi-networks').innerHTML = networks.map(n => {
+            const bars = n.signal >= 75 ? '▂▄▆█' : n.signal >= 50 ? '▂▄▆' : n.signal >= 25 ? '▂▄' : '▂';
+            const tag = n.inUse ? 'connected' : (saved.has(n.ssid) ? 'saved' : (n.secure ? '🔒' : 'open'));
+            return `<button class="list-item" type="button" data-ssid="${escapeHtml(n.ssid)}" data-secure="${n.secure ? 1 : 0}">` +
+                `<span class="name">${escapeHtml(n.ssid)}</span><span class="bars">${bars}</span>` +
+                `<span class="tag">${tag}</span></button>` +
+                (wifiOpen === n.ssid ? joinForm(n.ssid, n.secure && !saved.has(n.ssid), false) : '');
+        }).join('') + (wifiOpen === '' ? joinForm('', true, true) : '');
+        // The "other" form sits after the scan list
+        if (wifiOpen !== null) {
+            const join = $('wifi-join');
+            if (join) join.addEventListener('click', joinNetwork);
+            const cancel = $('wifi-cancel');
+            if (cancel) cancel.addEventListener('click', () => { wifiOpen = null; renderNetworks(); });
+            const first = $('wifi-ssid') || $('wifi-pass');
+            if (first) first.focus();
+        }
+    }
+
+    $('wifi-scan-btn').addEventListener('click', async () => {
+        $('wifi-scan-btn').textContent = 'Scanning…';
+        try {
+            networks = (await wifiCall('/wifi/scan', {})).networks || [];
+            if (!networks.length) flash(wifi && wifi.hotspot
+                ? 'Can\'t scan while the hotspot is on: use "Other network"' : 'No networks found');
+        } catch (e) {
+            flash(e.message, 'ng');
+        }
+        $('wifi-scan-btn').textContent = 'Scan';
+        renderNetworks();
+    });
+
+    $('wifi-networks').addEventListener('click', e => {
+        const item = e.target.closest('.list-item');
+        if (!item) return;
+        wifiOpen = wifiOpen === item.dataset.ssid ? null : item.dataset.ssid;
+        renderNetworks();
+    });
+    $('wifi-other').addEventListener('click', () => {
+        wifiOpen = wifiOpen === '' ? null : '';
+        renderNetworks();
+    });
+
+    async function joinNetwork() {
+        const ssid = wifiOpen === '' ? ($('wifi-ssid')?.value || '').trim() : wifiOpen;
+        const password = $('wifi-pass')?.value || '';
+        const hidden = !!$('wifi-hidden')?.checked;
+        if (!ssid) { flash('Type the network name', 'ng'); return; }
+        try {
+            await wifiCall('/wifi/connect', { ssid, password, hidden });
+        } catch (e) {
+            flash(e.message, 'ng');
+            return;
+        }
+        wifiOpen = null;
+        networks = [];
+        renderNetworks();
+        $('wifi-status').innerHTML = `Joining <b>${escapeHtml(ssid)}</b>… <span class="sub">` +
+            `if this page stops responding, connect your phone to ${escapeHtml(ssid)} and open ` +
+            `http://autocue.local:8000/remote</span>`;
+        // Check back once the Pi has had time to switch (if we still can)
+        setTimeout(loadWifi, 40000);
+    }
+
+    $('wifi-saved').addEventListener('click', async e => {
+        const btn = e.target.closest('[data-forget]');
+        if (!btn) return;
+        const name = btn.dataset.forget;
+        if (forgetConfirm !== name) {
+            forgetConfirm = name;
+            renderWifi();
+            setTimeout(() => { if (forgetConfirm === name) { forgetConfirm = null; renderWifi(); } }, 3000);
+            return;
+        }
+        forgetConfirm = null;
+        try {
+            wifi = await wifiCall('/wifi/forget', { name });
+            flash(`Forgot ${name}`);
+        } catch (err) {
+            flash(err.message, 'ng');
+        }
+        renderWifi();
+    });
+
+    $('wifi-hotspot-btn').addEventListener('click', async () => {
+        const on = !(wifi && wifi.hotspot);
+        try {
+            await wifiCall('/wifi/hotspot', { on });
+        } catch (e) {
+            flash(e.message, 'ng');
+            return;
+        }
+        $('wifi-status').innerHTML = on
+            ? `Starting the hotspot… <span class="sub">join Wi-Fi "${escapeHtml((wifi && wifi.hotspotSsid) || 'Autocue')}", then open http://10.42.0.1:8000/remote</span>`
+            : 'Going back to automatic… <span class="sub">the Pi rejoins a saved network if one is in range</span>';
+        setTimeout(loadWifi, 30000);
+    });
+
+    // Keep the status fresh while Settings is on screen
+    setInterval(() => { if (shown($('tab-settings'))) loadWifi(); }, 15000);
+
     // ========================================================== connection
     function handleMessage(data) {
         switch (data.type) {
@@ -1138,6 +1639,7 @@
                 break;
 
             case 'script_updated':
+                if (editing && !recentSent.includes(data.script)) cancelEditing('Script changed elsewhere: editing stopped');
                 if (data.script === lastSentText) setSaveStatus('Live ✓', 'saved');
                 applyRemoteText(data.script || '');
                 if (data.wordIndex !== undefined && data.wordIndex !== null) state.wordIndex = data.wordIndex;

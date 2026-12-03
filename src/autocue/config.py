@@ -84,6 +84,8 @@ class Config(TypedDict):
     scripts_folder: str | None
     # Google Drive sync into scripts_folder (optional)
     drive_sync: DriveSyncConfig
+    # PIN-protected entrance for Tailscale Funnel (optional)
+    remote_access: dict[str, Any]
     # UI settings
     display: DisplaySettings
     tracking: TrackingSettings
@@ -119,6 +121,13 @@ DEFAULT_CONFIG: Config = {
         "folder": None,
         "interval": 5.0,
         "full_interval": 60.0,
+    },
+
+    # PIN-protected second port for use over the internet through
+    # Tailscale Funnel. port None = off.
+    "remote_access": {
+        "port": None,
+        "pin": None,
     },
 
     # UI display settings

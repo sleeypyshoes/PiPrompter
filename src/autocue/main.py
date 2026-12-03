@@ -91,7 +91,9 @@ class AutocueApp:
         save_transcript: bool = False,
         scripts_folder: str | None = None,
         drive_sync: DriveSyncConfig | None = None,
+        remote_access: dict | None = None,
     ) -> None:
+        self.remote_access = remote_access
         # type: ignore[assignment]
         self.transcription_config: TranscriptionConfig = (
             transcription_config or DEFAULT_CONFIG["transcription"]
@@ -371,6 +373,7 @@ class AutocueApp:
             scripts_folder=self.scripts_folder,
             takes_dir=self.takes_dir,
             tc_fps=self.tc_fps,
+            remote_access=self.remote_access,
         )
         await self.server.start()
         self._start_drive_sync()
@@ -929,6 +932,7 @@ def main() -> None:
         save_transcript=args.save_transcript,
         scripts_folder=config.get("scripts_folder"),
         drive_sync=config.get("drive_sync"),
+        remote_access=config.get("remote_access"),
     )
 
     # Handle shutdown gracefully
