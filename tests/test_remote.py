@@ -54,6 +54,10 @@ class TestRemotePage:
         assert 'id="said-btn"' in page and 'id="script-btn"' in page
         assert "remembered('autocue-view') === 'script' ? 'script' : 'said'" in page
         assert "said-line" in page and "/line-check/audio/" in page and 'class="play"' in page
+        # The playback bar: the whole read end to end, or a line at a time
+        for part in ('id="player"', 'id="pl-play"', 'id="pl-wave"', 'id="pl-mode"', 'id="pl-goto"',
+                     "/line-check/timeline"):
+            assert part in page
         assert "Retake" in page and 'id="lc-audio"' in page
 
     def test_remote_route_registered(self, server):

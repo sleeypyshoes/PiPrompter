@@ -148,6 +148,25 @@
     /* What was actually said, under the line it belongs to */
     #preview .said { font-family: -apple-system, "Segoe UI", sans-serif; font-weight: 400; font-style: normal; }
     #view-seg { display: inline-flex; }
+    #player {
+        flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+        border-top: 1px solid var(--border); background: var(--panel);
+    }
+    #player[hidden] { display: none; }
+    #player button {
+        flex: none; height: 34px; min-width: 38px; padding: 0 10px; border-radius: 6px;
+        border: 1px solid var(--border); background: var(--panel2); color: var(--text);
+        font-size: 13px; cursor: pointer; white-space: nowrap;
+    }
+    #player #pl-play { background: var(--accent); border-color: var(--accent); color: #000; font-weight: 700; }
+    #player button.on { border-color: var(--accent); color: var(--accent); }
+    #pl-time { flex: none; font-family: var(--mono); font-size: 12px; color: var(--dim); }
+    #pl-wave { flex: 1; min-width: 0; height: 44px; cursor: pointer; touch-action: none; }
+    @media (max-width: 640px) { #pl-time, #pl-goto { display: none; } }
+    /* The line and the word being played */
+    #preview .playing { color: #FFF; }
+    #preview .said-line.playing, #preview .word.playing { background: rgba(191, 227, 240, .09); }
+    #preview .spoken, #preview .word.playing.spoken { background: #BFE3F0; color: #000; border-radius: 3px; }
     #view-seg button:first-child { border-radius: 14px 0 0 14px; }
     #view-seg button:last-child { border-radius: 0 14px 14px 0; border-left: 0; }
     /* A line as it was said, standing in for its script words */
@@ -459,7 +478,7 @@
                 <button id="undo-btn" type="button" hidden title="Put the line back as it was">↶ Undo</button>
                 <span id="view-seg">
                     <button id="said-btn" type="button" title="Each line as it was actually said, once it has been read">Said</button>
-                    <button id="script-btn" type="button" title="The script as written, with what was said under any line that differs">Script</button>
+                    <button id="script-btn" type="button" title="The script as written, for reference">Script</button>
                 </span>
                 <button id="plain-btn" type="button" title="Edit the script as plain text (Markdown)">Plain text</button>
                 <button id="edit-btn" type="button">✎ Edit text</button>
@@ -487,6 +506,15 @@
                 <span id="save-status">Changes go live as you type</span>
                 <span id="word-count"></span>
             </div>
+        </div>
+        <!-- Playing the read back: the take to use of each line, end to end -->
+        <div id="player" hidden>
+            <button id="pl-top" type="button" title="Back to the first line">⏮</button>
+            <button id="pl-play" type="button" title="Play on from here, through the lines that follow (Space)">▶</button>
+            <span id="pl-time">0:00 / 0:00</span>
+            <canvas id="pl-wave" title="The takes to use, end to end. Click or drag to move through them"></canvas>
+            <button id="pl-mode" type="button"></button>
+            <button id="pl-goto" type="button" title="Move the prompter to this line, to read it again">Prompter here</button>
         </div>
         <div class="controls">
             <button class="ctl go wide" id="start-btn" type="button"><span class="ico">▶</span>Start</button>
@@ -851,9 +879,13 @@
         if (editing) return;
         const use = e.target.closest('.said-use');
         if (use) { useSaid(parseInt(use.dataset.id, 10)); return; }
-        // A line shown as it was said: the prompter goes to the start of it
         const el = e.target.closest('.word') || e.target.closest('.said-line');
         if (!el) return;
+        clearTimeout(clickTimer);
+        // A line that has been read: hear it (not while the prompter is running,
+        // when a tap moves the prompter as ever)
+        const piece = canPlay() && el._take != null ? tl.segments.findIndex(x => x.id === el._take) : -1;
+        if (piece >= 0) { clickTimer = setTimeout(() => playLine(piece), 280); return; }
         const i = parseInt(el.dataset.wordIndex || el.dataset.first, 10);
         if (isNaN(i)) return;
         clearTimeout(clickTimer);
@@ -890,6 +922,7 @@
 
     function startEditing(keepSelection) {
         if (!wordEls.length) { flash('Choose a script first', 'ng'); return; }
+        quiet();
         editing = true;
         following = false;
         $('preview-wrap').classList.add('editing');
@@ -1372,7 +1405,7 @@
             const data = await r.json().catch(() => ({}));
             if (!r.ok) { if (!quiet) flash(data.error || 'Could not save', 'ng'); renderLineCheck(); return false; }
             lineCheck = { ...lineCheck, ...data };
-            renderLineCheck(); renderLines(); renderSaid();
+            renderLineCheck(); renderLines(); renderSaid(); scheduleTimeline();
             return true;
         } catch (e) {
             if (!quiet) flash('Could not reach the Pi', 'ng'); renderLineCheck(); return false;
@@ -1438,7 +1471,7 @@
         if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
         const click = id => { const b = $(id); if (!b.disabled) b.click(); };
         switch (e.key) {
-            case ' ': e.preventDefault(); if (state.prompting) click('pause-btn'); break;
+            case ' ': e.preventDefault(); if (state.prompting) click('pause-btn'); else if (tl.segments.length) click('pl-play'); break;
             case 'ArrowUp': e.preventDefault(); click('prev-btn'); break;
             case 'ArrowDown': e.preventDefault(); click('next-btn'); break;
             case 'b': case 'B': case 'PageUp': e.preventDefault(); click('redo-btn'); break;
@@ -1647,10 +1680,10 @@
     // said, once the accurate words are in. Read it again and the new take's
     // words take its place. Double-click to edit: an edited line goes into
     // the script and is tagged Retake until it is read again (a pickup).
-    // Script: the script as written, with what was said under any line that
-    // differs, new words marked, for comparison. Rough words (no online
-    // transcript) always show this way, never in place of the script.
-    // ▶ plays the take. A tick means the line was said as written.
+    // Rough words (no online transcript) never stand in for the script:
+    // they show under the line, new words marked. A tick means the line
+    // was said as written. Click a line to hear it (see the playback bar).
+    // Script: the script as written and nothing else, for reference.
     let view = remembered('autocue-view') === 'script' ? 'script' : 'said';
     const keysOf = text => (text || '').split(/\s+/).map(sayKey).filter(Boolean).join(' ');
     // Reworded since this take: not as it read then, nor as it was said
@@ -1678,6 +1711,7 @@
     function playTake(id) {
         const take = (lineCheck.results || []).find(t => t.id === id);
         if (playingId === id || !take || !take.audio) { stopPlaying(); return; }
+        deck.pause();
         playingId = id;
         // Starts just before the first word (#t=), past any silence before the line
         player.src = `/line-check/audio/${id}?s=${encodeURIComponent(take.audio)}#t=${take.audioFrom || 0}`;
@@ -1717,35 +1751,48 @@
 
     function clearSaid() {
         preview.querySelectorAll('.said, .said-line').forEach(n => n.remove());
-        preview.querySelectorAll('.word.unsaid, .word.swapped').forEach(el => {
-            el.classList.remove('unsaid', 'swapped');
-            el._said = null;
-        });
+        preview.querySelectorAll('.word.unsaid, .word.swapped, .word.playing, .word.spoken').forEach(el =>
+            el.classList.remove('unsaid', 'swapped', 'playing', 'spoken'));
+        shownLines.forEach(line => line.spans.forEach(el => { el._said = null; el._take = null; }));
+        shownLines.clear();
         readingLine = null;
+        lit = null;
     }
+
+    // take id -> where its line is on the page: the script's own word
+    // spans, what stands for the line now (els), and the element for each
+    // word said (words), where that is known, for following playback
+    const shownLines = new Map();
 
     function renderSaid() {
         if (editing) return;        // the page is the user's while they type
         clearSaid();
         $('said-btn').classList.toggle('on', view === 'said');
         $('script-btn').classList.toggle('on', view === 'script');
-        if (lineCheck.stale || !wordEls.length) return;
+        $('hint').textContent = view === 'said'
+            ? 'Click a line to hear it · double-click to edit'
+            : 'Tap a word to move the prompter · double-click to edit';
+        if (lineCheck.stale || !wordEls.length) { markHead(); return; }
         for (const line of groupLines()) {
             if (line.gone) continue;
             const take = line.best || line.takes[line.takes.length - 1];
             const spans = lineWords(take);
             if (!spans.length) continue;
+            const place = { spans, els: spans, words: null };
+            shownLines.set(take.id, place);
+            spans.forEach(el => { el._take = take.id; });
+            if (view === 'script') continue;        // the script as written, nothing added
             const chip = document.createElement('span');
             chip.className = 'said chip';
             chip.contentEditable = 'false';
-            let tags = playButton(take), note = null;
+            let tags = '', note = null;
             // Accurate words on their way: wait for them rather than show a rough guess
             const text = take.online === 'waiting' ? '' : saidText(take);
             const which = `take ${take.take}` + (line.takes.length > 1 ? ` of ${line.takes.length}` : '');
             if (!line.best) {
-                tags += `<span class="tag retake" title="No good take of this line yet">Redo</span>`;
+                tags = `<span class="tag retake" title="No good take of this line yet">Redo</span>`;
             } else if (line.retake) {
-                tags += `<span class="tag retake" title="Reworded since it was read (${which}): read it again">Retake</span>`;
+                tags = `<span class="tag retake" title="Reworded since it was read (${which}): read it again">Retake</span>`;
             } else if (text) {
                 const said = text.split(/\s+/);
                 const w = spans.map((el, i) => ({ key: sayKey(el.textContent), i })).filter(x => x.key);
@@ -1753,20 +1800,24 @@
                 const [keptW, keptH] = inCommon(w.map(x => x.key), h.map(x => x.key));
                 const reading = state.prompting && state.wordIndex >= take.firstWord && state.wordIndex <= take.lastWord;
                 if (keptW.every(Boolean) && keptH.every(Boolean)) {
-                    tags += `<span class="tag ok" title="Said as written (${which})">✓</span>`;
-                } else if (view === 'said' && take.online === 'done' && !reading) {
+                    tags = `<span class="tag ok" title="Said as written (${which})">✓</span>`;
+                    place.words = new Array(said.length).fill(null);
+                    h.forEach((x, n) => { place.words[x.i] = spans[w[n].i]; });
+                } else if (take.online === 'done' && !reading) {
                     // As it was said, in place of the script's words (kept, hidden, beside it)
                     const el = document.createElement('span');
                     el.className = 'said-line';
-                    el.dataset.text = text;
+                    el.dataset.text = said.join(' ');
                     el.dataset.first = take.firstWord;
-                    el.title = `As it was said (${which}). Double-click to edit; Script shows it as written`;
-                    el.textContent = text;
+                    el.title = `As it was said (${which}). Click to hear it, double-click to edit`;
+                    el.innerHTML = said.map(word => `<span class="sw">${escapeHtml(word)}</span>`).join(' ');
+                    el._take = take.id;
                     spans[0].before(el);
                     spans.forEach(span => { span.classList.add('swapped'); span._said = el; });
-                    tags += `<span class="tag" title="This line shows as it was said (${which})">said</span>`;
+                    place.els = [el];
+                    place.words = [...el.children];
                 } else {
-                    if (reading && view === 'said' && take.online === 'done') readingLine = [take.firstWord, take.lastWord];
+                    if (reading && take.online === 'done') readingLine = [take.firstWord, take.lastWord];
                     // In the script but not said: a dotted line under the word
                     w.forEach((x, n) => { if (!keptW[n]) spans[x.i].classList.add('unsaid'); });
                     // Said but not in the script: marked, runs of them together
@@ -1790,13 +1841,242 @@
             if (tags) { chip.innerHTML = tags; last.after(chip); }
         }
         markPlaying();
+        markHead();
         if (following) scrollToReader(true);
     }
+
+    // ================================================ playing the read back
+    // The bar under the script plays the take to use of each line, in
+    // script order, end to end (the timeline, from the Pi). Click a line
+    // to hear that line; ▶ (or Space) plays on from the playhead through
+    // the lines that follow; "One line / Carry on" says which of the two a
+    // click on a line does. The playhead moves across the waveform and the
+    // line and word being said light up in the script.
+    let tl = { rate: 25, segments: [] }, tlStart = [], tlTotal = 0, tlTimer = null;
+    let head = { seg: 0, off: 0 };      // the playhead: which piece, and seconds into it
+    let headUsed = false;               // nothing lights up until the bar has been used
+    let loadedPiece = null;             // the take the deck holds
+    let stopAfter = false;              // stop at the end of this line
+    let carryOn = remembered('autocue-carry') === '1';
+    let lit = null, waveCols = null, dragging = false;
+    const deck = new Audio();
+    const going = () => !deck.paused && !deck.ended;
+    const canPlay = () => view === 'said' && (!state.prompting || state.paused);
+    const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+
+    function scheduleTimeline() {
+        clearTimeout(tlTimer);
+        tlTimer = setTimeout(fetchTimeline, 250);
+    }
+    async function fetchTimeline() {
+        let data;
+        try {
+            const r = await fetch('/line-check/timeline');
+            if (!r.ok) return;
+            data = await r.json();
+        } catch (e) { return; }
+        const was = tl.segments[head.seg];
+        tl = data;
+        tlStart = [];
+        tlTotal = 0;
+        for (const piece of tl.segments) { tlStart.push(tlTotal); tlTotal += piece.length; }
+        // Keep the playhead on the take it was on
+        const again = was ? tl.segments.findIndex(x => x.id === was.id && x.audio === was.audio) : -1;
+        if (again >= 0) {
+            head.seg = again;
+        } else {
+            deck.pause();
+            head = { seg: 0, off: 0 };
+            loadedPiece = null;
+            headUsed = false;
+        }
+        $('player').hidden = !tl.segments.length;
+        waveCols = null;
+        drawWave();
+        markHead();
+    }
+
+    function pieceAt(t) {
+        let i = 0;
+        while (i < tl.segments.length - 1 && t >= tlStart[i + 1]) i++;
+        return i;
+    }
+
+    // Move the playhead to a piece (and a moment in it), playing or not
+    function cue(i, off, play) {
+        const piece = tl.segments[i];
+        if (!piece) return;
+        stopPlaying();
+        headUsed = true;
+        head = { seg: i, off: Math.max(0, Math.min(off || 0, piece.length - 0.05)) };
+        const at = piece.from + head.off;
+        if (loadedPiece === piece.audio && deck.readyState >= 1) {
+            deck.currentTime = at;
+        } else {
+            loadedPiece = piece.audio;
+            deck.src = `/line-check/audio/${piece.id}?s=${encodeURIComponent(piece.audio)}#t=${at.toFixed(2)}`;
+        }
+        if (play) deck.play().catch(() => { flash("Couldn't play that take", 'ng'); });
+        else if (going()) deck.pause();
+        drawWave();
+        markHead(true);
+    }
+    function playLine(i) {
+        stopAfter = !carryOn;
+        cue(i, 0, true);
+    }
+    function quiet() {
+        if (going()) deck.pause();
+        stopPlaying();
+    }
+
+    deck.addEventListener('ended', () => {
+        const next = head.seg + 1;
+        if (stopAfter || next >= tl.segments.length) {
+            // Parked at the start of the next line (or back at the top), ready to carry on
+            stopAfter = false;
+            cue(next < tl.segments.length ? next : 0, 0, false);
+        } else {
+            cue(next, 0, true);
+        }
+    });
+    function frame() {
+        const piece = tl.segments[head.seg];
+        if (piece && loadedPiece === piece.audio && deck.readyState >= 1 && !deck.seeking)
+            head.off = Math.max(0, Math.min(deck.currentTime - piece.from, piece.length));
+        drawWave();
+        markHead();
+        if (going()) requestAnimationFrame(frame);
+    }
+    deck.addEventListener('play', () => { $('pl-play').textContent = '❚❚'; requestAnimationFrame(frame); });
+    deck.addEventListener('pause', () => { $('pl-play').textContent = '▶'; drawWave(); markHead(); });
+
+    // Light up the line being played, and the word where its place is known
+    function markHead(scroll) {
+        const piece = tl.segments[head.seg];
+        const line = piece && headUsed ? shownLines.get(piece.id) : null;
+        let word = null;
+        if (line && line.words && line.words.length === piece.words.length) {
+            for (let k = 0; k < piece.words.length && piece.words[k][0] <= head.off + 0.03; k++) word = line.words[k] || word;
+        }
+        if (!lit || lit.line !== line || lit.word !== word) {
+            if (lit && lit.line) lit.line.els.forEach(el => el.classList.remove('playing'));
+            if (lit && lit.word) lit.word.classList.remove('spoken');
+            if (line) line.els.forEach(el => el.classList.add('playing'));
+            if (word) word.classList.add('spoken');
+            lit = { line, word };
+        }
+        if (scroll && line && !editing && shown($('preview-wrap'))) {
+            const el = line.els[0], top = el.offsetTop - preview.scrollTop;
+            if (top < 60 || top > preview.clientHeight - 120) {
+                following = false;
+                preview.scrollTo({ top: Math.max(0, el.offsetTop - preview.clientHeight * 0.35), behavior: 'smooth' });
+            }
+        }
+        $('pl-time').textContent = `${clock((tlStart[head.seg] || 0) + head.off)} / ${clock(tlTotal)}`;
+    }
+
+    // The waveform of the whole timeline, the part played in the accent
+    // colour, a mark between lines, and the playhead with its arrowhead
+    const ACCENT = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#FFD700';
+    function drawWave() {
+        const c = $('pl-wave');
+        if (!c.clientWidth || !tlTotal) return;
+        const dpr = window.devicePixelRatio || 1;
+        const W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
+        if (c.width !== W || c.height !== H) { c.width = W; c.height = H; waveCols = null; }
+        const n = Math.max(1, Math.floor(c.clientWidth / 3));       // a bar every 3 px
+        if (!waveCols || waveCols.length !== n) {
+            waveCols = new Float32Array(n);
+            let top = 1;
+            for (let x = 0; x < n; x++) {
+                const t0 = x / n * tlTotal, t1 = (x + 1) / n * tlTotal;
+                let loudest = 0;
+                for (let i = pieceAt(t0); i < tl.segments.length && tlStart[i] < t1; i++) {
+                    const p = tl.segments[i].peaks;
+                    const a = Math.max(0, Math.floor((t0 - tlStart[i]) * tl.rate));
+                    const b = Math.min(p.length, Math.max(a + 1, Math.ceil((t1 - tlStart[i]) * tl.rate)));
+                    for (let k = a; k < b; k++) if (p[k] > loudest) loudest = p[k];
+                }
+                waveCols[x] = loudest;
+                if (loudest > top) top = loudest;
+            }
+            for (let x = 0; x < n; x++) waveCols[x] /= top;
+        }
+        const g = c.getContext('2d');
+        g.clearRect(0, 0, W, H);
+        const pos = ((tlStart[head.seg] || 0) + head.off) / tlTotal;
+        const bar = W / n, room = H - 10 * dpr;
+        for (let x = 0; x < n; x++) {
+            const h = Math.max(dpr, waveCols[x] * room);
+            g.fillStyle = (x + 0.5) / n <= pos ? ACCENT : '#5A5A5A';
+            g.fillRect(x * bar, 9 * dpr + (room - h) / 2, Math.max(1, bar - dpr), h);
+        }
+        g.fillStyle = 'rgba(255, 255, 255, .22)';
+        for (let i = 1; i < tlStart.length; i++) g.fillRect(Math.round(tlStart[i] / tlTotal * W), 8 * dpr, dpr, H);
+        const px = pos * W;
+        g.fillStyle = '#FFF';
+        g.fillRect(px - dpr / 2, 0, dpr, H);
+        g.beginPath();
+        g.moveTo(px - 5 * dpr, 0); g.lineTo(px + 5 * dpr, 0); g.lineTo(px, 8 * dpr);
+        g.closePath();
+        g.fill();
+    }
+    window.addEventListener('resize', drawWave);
+
+    function seekTo(e) {
+        if (!tlTotal) return;
+        const box = $('pl-wave').getBoundingClientRect();
+        const t = Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)) * tlTotal;
+        const i = pieceAt(t);
+        cue(i, t - tlStart[i], going());
+    }
+    $('pl-wave').addEventListener('pointerdown', e => {
+        dragging = true;
+        stopAfter = false;
+        e.target.setPointerCapture(e.pointerId);
+        seekTo(e);
+    });
+    $('pl-wave').addEventListener('pointermove', e => { if (dragging) seekTo(e); });
+    ['pointerup', 'pointercancel'].forEach(name => $('pl-wave').addEventListener(name, () => { dragging = false; }));
+
+    $('pl-play').addEventListener('click', () => {
+        if (going()) { deck.pause(); return; }
+        if (state.prompting && !state.paused) { flash('Pause the prompter to play back', 'ng'); return; }
+        stopAfter = false;
+        cue(head.seg, head.off, true);
+    });
+    $('pl-top').addEventListener('click', () => cue(0, 0, going()));
+    $('pl-goto').addEventListener('click', () => {
+        const piece = tl.segments[head.seg];
+        const take = piece && (lineCheck.results || []).find(t => t.id === piece.id);
+        if (!take) return;
+        quiet();
+        jumpTo(take.firstWord);
+        flash('Prompter moved to the line');
+    });
+    function renderMode() {
+        const b = $('pl-mode');
+        b.textContent = carryOn ? 'Carry on' : 'One line';
+        b.classList.toggle('on', carryOn);
+        b.title = carryOn
+            ? 'Clicking a line plays from that line onwards. Press for one line at a time'
+            : 'Clicking a line plays just that line. Press to have it carry on through the lines after it';
+    }
+    $('pl-mode').addEventListener('click', () => {
+        carryOn = !carryOn;
+        remember('autocue-carry', carryOn ? '1' : '0');
+        if (going()) stopAfter = !carryOn;
+        renderMode();
+    });
+    renderMode();
+
     function setView(name) {
         view = name;
         remember('autocue-view', view);
         renderSaid();
     }
+    scheduleTimeline();
     $('said-btn').addEventListener('click', () => setView('said'));
     $('script-btn').addEventListener('click', () => setView('script'));
 
@@ -2252,10 +2532,12 @@
                 state.paused = !!data.paused;
                 if (state.prompting) { state.wordIndex = 0; highlight(0, true); followNow(); }
                 renderState();
+                if (!canPlay()) quiet();
                 renderSaid();
                 break;
             case 'paused':
                 state.paused = !!data.paused;
+                if (!canPlay()) quiet();
                 renderState();
                 break;
 
@@ -2316,15 +2598,15 @@
                 break;
             case 'line_check_state':
                 lineCheck = { ...lineCheck, ...data };
-                renderLineCheck(); renderLines(); renderSaid();
+                renderLineCheck(); renderLines(); renderSaid(); scheduleTimeline();
                 break;
             case 'line_verdict':
                 upsertLine(data.line);
-                renderLines(); renderSaid();
+                renderLines(); renderSaid(); scheduleTimeline();
                 break;
             case 'line_updated':
                 upsertLine(data.line);
-                renderLines(); renderSaid();
+                renderLines(); renderSaid(); scheduleTimeline();
                 break;
             case 'online_state':
                 online = data;
@@ -2334,7 +2616,7 @@
                 const word = data.line ? data.line.rating : data.rating;
                 upsertLine(data.line);
                 flash(word === 'good' ? 'Marked good' : word === 'ng' ? 'Marked no good' : 'Mark cleared', word || '');
-                renderLines(); renderSaid();
+                renderLines(); renderSaid(); scheduleTimeline();
                 break;
             }
 

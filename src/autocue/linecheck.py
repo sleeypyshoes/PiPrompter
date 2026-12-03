@@ -73,6 +73,7 @@ DEFAULTS: dict[str, Any] = {
 }
 MIN_AUDIO = 0.3     # seconds: a clip shorter than this isn't worth keeping
 PLAY_LEAD = 0.25    # seconds before the first word that playback starts
+PEAK_RATE = 25      # loudness readings a second, for the waveform in the remote
 
 
 def usable(take: dict[str, Any]) -> bool:
@@ -142,6 +143,18 @@ def needs_retake(now: str, take: dict[str, Any] | None) -> bool:
     return keys != said_keys(take["text"]) and keys != said_keys(take.get("heard", ""))
 
 
+def peaks(pcm: bytes, sample_rate: int) -> list[int]:
+    """How loud a clip is, PEAK_RATE times a second, 0 to 255: its waveform."""
+    import numpy as np
+    frame = max(1, sample_rate // PEAK_RATE)
+    count = len(pcm) // 2 // frame
+    if not count:
+        return []
+    samples = np.frombuffer(pcm, dtype="<i2", count=count * frame).astype(np.int32)
+    loudest = np.abs(samples).reshape(count, frame).max(axis=1)
+    return [int(v) for v in np.minimum(255, loudest * 255 // 32767)]
+
+
 def prune_audio(out_dir: Path, limit_mb: float, keep: Path | None = None) -> list[Path]:
     """
     Keep the takes' sound within its share of the disk: whole sessions are
@@ -191,6 +204,7 @@ class LineCheck:
         self.file: Path | None = None           # every take, in detail (JSON lines)
         self.cutlist: Path | None = None        # one row per line, for the edit (CSV)
         self.audio_dir: Path | None = None      # the sound of each take (WAV)
+        self._peaks: dict[int, list[int]] = {}  # each kept take's waveform, by take id
         self.in_session = False
         self.online: Online | None = None       # set by the server
         self.terms: list[str] = []              # names in the script, for the online transcript
@@ -359,6 +373,7 @@ class LineCheck:
     def start_session(self) -> None:
         """Prompting started. The files are made when the first take is logged."""
         self.results = []
+        self._peaks = {}
         self.stale = False
         self._next_id = 1
         self._clear_progress()
@@ -564,6 +579,8 @@ class LineCheck:
             return
         record["audio"] = f"{self.audio_dir.name}/{path.name}"
         record["audioLead"] = round(lead, 3)    # seconds from the start of the sound to the in-point
+        record["audioLength"] = round(len(pcm) / 2 / sample_rate, 3)
+        self._peaks[record["id"]] = peaks(pcm, sample_rate)
 
     def _wall(self, at: float) -> float:
         """Time of day for a moment on the monotonic clock."""
@@ -701,6 +718,30 @@ class LineCheck:
                          "REMOVED FROM SCRIPT" if line["retired"] else rating,
                          best["heard"], self.fps])
         return rows
+
+    def timeline(self) -> dict[str, Any]:
+        """
+        The read as it stands, for playing back in the remote: the take to
+        use of each line, in script order, end to end. Each piece starts
+        just before its first word and runs to the cut after the line, with
+        its waveform and when each word is said (seconds into the piece).
+        """
+        pieces = []
+        for line in self.lines():
+            take = line["best"]
+            if take is None or line["retired"] or not take.get("audio"):
+                continue
+            start = public(take)["audioFrom"]
+            lead = take.get("audioLead", 0.0)
+            pieces.append({
+                "id": take["id"], "sentence": take["sentence"], "take": take["take"],
+                "audio": take["audio"], "from": start,
+                "length": round(max(0.0, take.get("audioLength", 0.0) - start), 2),
+                "peaks": self._peaks.get(take["id"], [])[int(start * PEAK_RATE):],
+                "words": [[round(lead + w[1] / 1000 - start, 2), round(lead + w[2] / 1000 - start, 2)]
+                          for w in take["words"]],
+            })
+        return {"rate": PEAK_RATE, "segments": pieces}
 
     def subtitles(self) -> str:
         """SRT for the takes in the cut list, cut back to back in script order."""

@@ -704,6 +704,48 @@ class TestTakeAudio:
         rig.online.configure({"enabled": False})
         assert not rig.check.wants_audio
 
+    async def test_the_takes_to_use_play_end_to_end(self, tmp_path):
+        """The timeline: each line's take in script order, with its waveform and word times."""
+        said = ("Welcome back to the channel.",
+                [("Welcome", 100, 400), ("back", 400, 700), ("to", 700, 800),
+                 ("the", 800, 900), ("channel.", 900, 1500)])
+        client = FakeClient(("Today.", []), said, said)     # one answer for each take sent
+        rig = Rig(tmp_path, client)
+        assert rig.check.timeline() == {"rate": 25, "segments": []}
+        await rig.read(2, "today we are looking at the new camera")
+        await rig.settle()
+        rig.check.on_manual_jump()
+        rig.now += 2
+        rig.online.tape.add(pcm(2.0), rig.now)
+        for _ in range(2):                              # line 1 twice: the second is the one to use
+            await rig.read(1, LINE_1)
+            await rig.settle()
+            rig.check.on_manual_jump()
+            rig.now += 2
+            rig.online.tape.add(pcm(2.0, value=900), rig.now)
+        await rig.online.drain()
+        timeline = rig.check.timeline()
+        first, second = timeline["segments"]
+        assert (first["sentence"], first["take"], second["sentence"]) == (1, 2, 2)     # script order
+        take = rig.check.results[2]
+        assert first["id"] == take["id"] and first["audio"] == take["audio"]
+        assert first["from"] == public(take)["audioFrom"]
+        assert first["length"] == pytest.approx(take["audioLength"] - first["from"], abs=0.01)
+        # A reading for every 1/25 s of the piece, and the words as times into it
+        assert len(first["peaks"]) == pytest.approx(first["length"] * 25, abs=2)
+        assert max(first["peaks"]) <= 255 and len(first["words"]) == 5
+        assert first["from"] == 0.0 and first["words"][0] == pytest.approx([0.1, 0.4], abs=0.02)
+        assert first["words"][-1][1] <= first["length"]
+        # A take ruled out leaves the timeline for the one before
+        await rig.check.rate("ng", take["id"])
+        assert rig.check.timeline()["segments"][0]["take"] == 1
+
+    async def test_the_timeline_route(self, server):
+        paths = {(r.method, r.resource.canonical) for r in server.app.router.routes()}
+        assert ("GET", "/line-check/timeline") in paths
+        response = await server._handle_timeline(FakeRequest())
+        assert body(response) == {"rate": 25, "segments": []}
+
     def test_old_sessions_make_room(self, tmp_path):
         """Whole sessions go, oldest first, and never the one in hand."""
         for day in ("01", "02", "03"):

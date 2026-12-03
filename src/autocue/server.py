@@ -353,6 +353,7 @@ class WebServer:
         self.app.router.add_get('/line-check/cutlist.csv', self._handle_cutlist)
         self.app.router.add_get('/line-check/subtitles.srt', self._handle_subtitles)
         self.app.router.add_get('/line-check/audio/{id}', self._handle_take_audio)
+        self.app.router.add_get('/line-check/timeline', self._handle_timeline)
         self.app.router.add_get('/online', self._handle_online)
         self.app.router.add_post('/online', self._handle_online_save)
         self.app.router.add_post('/online/key', self._handle_online_key)
@@ -457,6 +458,10 @@ class WebServer:
         return web.Response(
             body=text.encode("utf-8"), content_type="application/x-subrip", charset="utf-8",
             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    async def _handle_timeline(self, request: web.Request) -> web.Response:
+        """The takes to use, in script order, for the remote's playback bar."""
+        return web.json_response(self.line_check.timeline(), headers={"Cache-Control": "no-store"})
 
     async def _handle_take_audio(self, request: web.Request) -> web.StreamResponse:
         """The sound of one take of this session, to play in the remote."""
