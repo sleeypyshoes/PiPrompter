@@ -248,6 +248,16 @@ class TestDirector:
         assert messages.requests[0]["thinking"] == {"type": "disabled"}
         assert messages.requests[1]["thinking"] == {"type": "between_tools"}
 
+    @pytest.mark.asyncio
+    async def test_stray_markup_is_trimmed_from_the_reason(self, tmp_path):
+        """Seen from the real API: reasons ending in "}" or "](#)"."""
+        for raw, clean in (("Usable.}", "Usable."), ("Price was right.](#)", "Price was right."),
+                           ("Said it twice (clean restart)", "Said it twice (clean restart)")):
+            d, _ = make_director(tmp_path, answer={
+                "verdict": "NOTE", "meaning_preserved": True, "reason": raw})
+            answer = await d.judge("A.", "a", {}, "normal", "NOTE")
+            assert answer is not None and answer["reason"] == clean
+
     def test_warm_up_does_nothing_without_a_key_or_when_off(self, tmp_path):
         """No key or switched off: the package isn't loaded."""
         import threading

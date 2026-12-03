@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sys
 import threading
 from pathlib import Path
@@ -256,7 +257,12 @@ class Director:
         self._problem, self.detail = "", ""
         return {"verdict": answer["verdict"],
                 "meaning_preserved": bool(answer.get("meaning_preserved", True)),
-                "reason": str(answer.get("reason", ""))[:160]}
+                "reason": _tidy(str(answer.get("reason", "")))}
+
+
+def _tidy(reason: str) -> str:
+    """The models sometimes end the reason with stray markup such as "}" or "](#)"."""
+    return re.sub("(?:[]][(]#[)]|[]}])+$", "", reason.strip()).strip()[:160]
 
 
 def _import_anthropic() -> None:
