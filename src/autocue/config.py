@@ -88,6 +88,8 @@ class Config(TypedDict):
     drive_sync: DriveSyncConfig
     # PIN-protected entrance for Tailscale Funnel (optional)
     remote_access: dict[str, Any]
+    # Line check: scores each sentence as it's read (see linecheck.py)
+    line_check: dict[str, Any]
     # UI settings
     display: DisplaySettings
     tracking: TrackingSettings
@@ -130,6 +132,18 @@ DEFAULT_CONFIG: Config = {
     "remote_access": {
         "port": None,
         "pin": None,
+    },
+
+    # Line check: a second recogniser hears what was really said, and each
+    # sentence gets a verdict (PASS, NOTE or PICKUP) in the take log.
+    # director = ask Claude about borderline lines (needs an API key, which
+    # is kept in ~/.autocue-director-key, never in this file).
+    "line_check": {
+        "enabled": False,
+        "strictness": "normal",       # strict, normal or loose
+        "critical_numbers": True,     # numbers and prices must be exact
+        "director": False,
+        "director_model": "claude-haiku-5-5",
     },
 
     # UI display settings

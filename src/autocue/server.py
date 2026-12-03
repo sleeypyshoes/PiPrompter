@@ -28,6 +28,8 @@ from .providers import download_model_with_progress, get_all_available_models, i
 from .script_diff import remap_index
 from .script_parser import ParsedScript, RawToken, parse_script, strip_frontmatter
 from .takes import TakeLog
+from . import director as director_keys
+from .linecheck import LineCheck
 from .power import Power
 from .remote_access import PinGate, make_gate
 from .wifi import WiFi, WiFiError
@@ -218,8 +220,14 @@ class WebServer:
         # Take logging (sessions follow start/stop prompting)
         self.take_log: TakeLog = TakeLog(out_dir=takes_dir, fps=tc_fps)
 
+        # Line check: a verdict on each sentence as it's read
+        self.line_check: LineCheck = LineCheck(takes_dir, self.broadcast, fps=tc_fps)
+        self.line_check.take_number = lambda: (
+            self.take_log.current.number if self.take_log.current else None)
+        self.line_check.configure(load_config().get("line_check"))
+
         # Settings to apply now, picked up by the main loop:
-        # "audio", "transcription", "tracking"
+        # "audio", "transcription", "tracking", "line_check"
         self.apply_requested: set[str] = set()
         # Where the reader should be after a live script edit (raw token index)
         self.script_position_hint: int | None = None
@@ -325,6 +333,10 @@ class WebServer:
         self.app.router.add_post('/wifi/hotspot', self._handle_wifi_hotspot)
         self.app.router.add_get('/system', self._handle_system_info)
         self.app.router.add_post('/system/{action}', self._handle_system_action)
+        self.app.router.add_get('/line-check', self._handle_line_check)
+        self.app.router.add_post('/line-check', self._handle_line_check_save)
+        self.app.router.add_post('/line-check/key', self._handle_line_check_key)
+        self.app.router.add_delete('/line-check/key', self._handle_line_check_key)
         self.app.router.add_get('/ws', self._handle_websocket)
         self.app.router.add_post('/script', self._handle_script_upload)
         self.app.router.add_post('/settings', self._handle_settings)
@@ -389,6 +401,57 @@ class WebServer:
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
         return web.json_response({"ok": True, "message": message})
+
+    async def _handle_line_check(self, request: web.Request) -> web.Response:
+        return web.json_response(self.line_check.state())
+
+    async def _line_check_changed(self) -> web.Response:
+        self.apply_requested.add("line_check")
+        state = self.line_check.state()
+        await self.broadcast({"type": "line_check_state",
+                              **{k: v for k, v in state.items() if k != "results"}})
+        return web.json_response(state)
+
+    async def _handle_line_check_save(self, request: web.Request) -> web.Response:
+        """Change the line check settings (applied straight away)."""
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return web.json_response({"error": "Bad request"}, status=400)
+        config = load_config()
+        current = dict(config.get("line_check") or {})
+        for key in ("enabled", "critical_numbers", "director"):
+            if key in data:
+                current[key] = bool(data[key])
+        if data.get("strictness") in ("strict", "normal", "loose"):
+            current["strictness"] = data["strictness"]
+        if data.get("director_model") in director_keys.MODELS:
+            current["director_model"] = data["director_model"]
+        config["line_check"] = current
+        if not save_config(config):
+            return web.json_response({"error": "Couldn't save the settings"}, status=500)
+        self.line_check.configure(current)
+        if self.parsed_script is not None:
+            self.line_check.set_script(self.parsed_script, self.script_text)
+        return await self._line_check_changed()
+
+    async def _handle_line_check_key(self, request: web.Request) -> web.Response:
+        """Save or remove the Claude API key. It is never sent back."""
+        try:
+            if request.method == "DELETE":
+                director_keys.delete_key(self.line_check.director.key_file)
+            else:
+                data = await request.json()
+                director_keys.save_key(str(data.get("key", "")) if isinstance(data, dict) else "",
+                                       self.line_check.director.key_file)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        except OSError as e:
+            return web.json_response({"error": f"Couldn't store the key: {e}"}, status=500)
+        self.line_check.director.key_changed()
+        return await self._line_check_changed()
 
     async def _handle_remote(self, request: web.Request) -> web.Response:
         """Serve the phone remote (controls, scripts, editing, settings)."""
@@ -520,6 +583,7 @@ class WebServer:
         """Handle reset message."""
         await self.broadcast({"type": "reset"})
         self.reset_requested = True
+        self.line_check.on_manual_jump()
         self.take_log.position = 0
         if self.take_log.in_session:
             take = self.take_log.new_take(0, "from the top")
@@ -539,6 +603,7 @@ class WebServer:
             "wordIndex": word_index
         })
         self.jump_requested = word_index
+        self.line_check.on_manual_jump()
         # So a live edit straight after a jump keeps the reader here
         self.take_log.position = word_index
 
@@ -887,6 +952,9 @@ class WebServer:
         self.is_prompting = True
         take = self.take_log.start_session(0)
         print(f"[TAKES] Logging to {self.take_log.file}")
+        self.line_check.start_session()
+        if self.line_check.file:
+            print(f"[LINE] Logging to {self.line_check.file}")
         await self.broadcast_takes({"kind": "new", "number": take.number})
         # Include transcript preference
         self.start_transcript_on_script = bool(data.get("saveTranscript", False))
@@ -990,6 +1058,7 @@ class WebServer:
             self.take_log.position = word_index
             self.take_log.note("script edited")
         self._update_take_script()
+        self.line_check.set_script(self.parsed_script, self.script_text)
         await self.broadcast({
             "type": "script_updated",
             "script": self.script_text,
@@ -1180,6 +1249,7 @@ class WebServer:
     ) -> None:
         """Send position update to all clients."""
         self.take_log.on_position(word_index)
+        self.line_check.on_position(word_index, is_backtrack)
         if is_backtrack:
             logger.warning(
                 "[SERVER BROADCAST] Sending isBacktrack=True to %d client(s), "

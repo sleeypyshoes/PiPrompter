@@ -290,6 +290,24 @@
     .wifi-form label { font-size: 13px; color: var(--dim); display: flex; gap: 6px; align-items: center; }
     .bars { font-family: var(--mono); font-size: 12px; color: var(--dim); }
 
+    /* -------------------------------------------------------- line check */
+    .beta { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #000;
+            background: var(--accent); border-radius: 4px; padding: 2px 6px; }
+    .line-v { display: flex; gap: 10px; align-items: flex-start; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+    .line-v .badge { flex: none; width: 26px; height: 26px; border-radius: 13px; font-weight: 700;
+                     display: flex; align-items: center; justify-content: center; font-size: 14px; color: #000; }
+    .line-v.PASS .badge { background: #3CB371; }
+    .line-v.NOTE .badge { background: var(--accent); }
+    .line-v.PICKUP .badge { background: #E5484D; color: #FFF; }
+    .line-v .info { flex: 1; min-width: 0; cursor: pointer; }
+    .line-v .meta { font-family: var(--mono); font-size: 12px; color: var(--dim); }
+    .line-v .text { font-size: 14px; color: #CCC; }
+    .line-v:not(.open) .text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .line-v .why { font-size: 13px; color: #EEE; }
+    .line-v .heard { display: none; font-size: 12px; color: var(--dim); margin-top: 4px; line-height: 1.4; }
+    .line-v.open .heard { display: block; }
+    .line-tally { font-family: var(--mono); font-size: 12px; color: var(--dim); }
+
     /* ------------------------------------------------------------- takes */
     .take {
         display: flex; gap: 10px; align-items: center;
@@ -494,6 +512,33 @@
             <div class="row"><span class="lbl">Skip headings</span>
                 <label class="switch"><input type="checkbox" id="skip-headers"><span></span></label></div>
 
+            <div class="section-title"><span>Line check</span><span class="beta">beta</span></div>
+            <div class="row"><span class="lbl">Check each line as it's read</span>
+                <label class="switch"><input type="checkbox" id="lc-enabled"><span></span></label></div>
+            <div id="lc-more" hidden>
+                <div class="row"><span class="lbl">Strictness</span><select id="lc-strictness">
+                    <option value="strict">Strict (sponsor and legal copy)</option>
+                    <option value="normal">Normal</option>
+                    <option value="loose">Loose (ad-libs welcome)</option></select></div>
+                <div class="row"><span class="lbl">Numbers must be exact</span>
+                    <label class="switch"><input type="checkbox" id="lc-numbers"><span></span></label></div>
+                <div class="row"><span class="lbl">Ask Claude about borderline lines</span>
+                    <label class="switch"><input type="checkbox" id="lc-director"><span></span></label></div>
+                <div id="lc-claude" hidden>
+                    <div class="row"><span class="lbl">Claude model</span><select id="lc-model">
+                        <option value="claude-haiku-5-5">Haiku 5.5 (fast, cheapest)</option>
+                        <option value="claude-sonnet-5-5">Sonnet 5.5 (stricter judge)</option></select></div>
+                    <div class="wifi-form">
+                        <input type="password" id="lc-key" placeholder="Claude API key (sk-ant-…)" autocomplete="off" autocapitalize="none" spellcheck="false">
+                        <div class="btns"><button class="go-btn" id="lc-key-save" type="button">Save key</button>
+                            <button class="small-btn" id="lc-key-remove" type="button" hidden>Remove key</button></div>
+                        <div class="warn">The key is stored on the Pi and never shown again. It needs the internet: without it, the Pi's own rules decide.</div>
+                    </div>
+                </div>
+            </div>
+            <div class="status-line" id="lc-status"></div>
+            <div class="note">A second recogniser listens for what was really said, and every sentence gets a verdict under Takes. For now it only watches: nothing changes on the prompter.</div>
+
             <div class="section-title">Microphone</div>
             <div class="row"><span class="lbl">Input</span><select id="audio-device"></select></div>
             <div class="row"><span class="lbl">Channel</span><select id="audio-channel"></select></div>
@@ -510,7 +555,10 @@
 
     <!-- =========================================================== TAKES -->
     <section class="tab" id="tab-takes">
-        <div class="scroll" id="takes-list"></div>
+        <div class="scroll">
+            <div id="takes-list"></div>
+            <div id="lines-list"></div>
+        </div>
     </section>
 </main>
 
@@ -578,7 +626,7 @@
     function afterShow(name) {
         if (name === 'live') followNow();
         if (name === 'edit') renderReading();
-        if (name === 'takes') renderTakes();
+        if (name === 'takes') { renderTakes(); renderLines(); }
         if (name === 'settings') loadWifi();
     }
 
@@ -1138,6 +1186,116 @@
 
     // The durations of the take being recorded keep moving
     setInterval(() => { if (state.takes.inSession) renderTakes(); }, 5000);
+
+    // ======================================================== line check
+    // A verdict on every sentence, from the Pi's rules and, for the
+    // borderline ones, from Claude. Shown under the takes, newest first.
+    let lineCheck = { enabled: false, results: [] };
+    const openLines = new Set();
+    const BADGE = { PASS: '✓', NOTE: '!', PICKUP: '↻' };
+
+    function lineKey(l) { return `${l.time}|${l.sentence}`; }
+
+    function renderLines() {
+        const list = $('lines-list');
+        if (!shown($('tab-takes'))) return;
+        const lines = [...(lineCheck.results || [])].reverse();
+        if (!lineCheck.enabled && !lines.length) { list.innerHTML = ''; return; }
+        const count = v => lines.filter(l => l.verdict === v).length;
+        let html = `<div class="section-title"><span>Lines</span>` +
+            `<span class="line-tally">${count('PASS')} ✓ · ${count('NOTE')} ! · ${count('PICKUP')} ↻</span></div>`;
+        if (!lines.length) {
+            html += '<div class="note">Each sentence shows here a moment after it is read.</div>';
+        }
+        html += lines.map(l => {
+            const m = l.metrics || {};
+            const meta = [l.take ? 'Take ' + l.take : '', l.timecode,
+                Math.round((m.wordAccuracy || 0) * 100) + '%',
+                l.source === 'claude' ? 'Claude' : l.source,
+                l.attempt > 1 ? 'attempt ' + l.attempt : ''].filter(Boolean).join(' · ');
+            const key = lineKey(l);
+            const detail = [
+                'Heard: ' + (l.heard || '(nothing)'),
+                m.missed && m.missed.length ? 'Missed: ' + m.missed.join(', ') : '',
+                m.extra && m.extra.length ? 'Extra: ' + m.extra.join(' ') : '',
+                [m.wpm ? m.wpm + ' wpm' : '', m.maxPauseMs > 700 ? 'pause ' + (m.maxPauseMs / 1000).toFixed(1) + ' s' : '',
+                 m.restarts ? 'restarts ' + m.restarts : ''].filter(Boolean).join(' · '),
+                l.source === 'claude' && l.rulesVerdict !== l.verdict ? 'The rules said ' + l.rulesVerdict + ': ' + l.rulesReason : '',
+            ].filter(Boolean).map(escapeHtml).join('<br>');
+            return `<div class="line-v ${l.verdict}${openLines.has(key) ? ' open' : ''}" data-key="${escapeHtml(key)}">` +
+                `<span class="badge">${BADGE[l.verdict] || '?'}</span>` +
+                `<div class="info"><div class="meta">${escapeHtml(meta)}</div>` +
+                `<div class="text">${escapeHtml(l.text || '')}</div>` +
+                `<div class="why">${escapeHtml(l.reason || '')}</div>` +
+                `<div class="heard">${detail}</div></div></div>`;
+        }).join('');
+        list.innerHTML = html;
+    }
+
+    $('lines-list').addEventListener('click', e => {
+        const row = e.target.closest('.line-v');
+        if (!row) return;
+        const key = row.dataset.key;
+        if (openLines.has(key)) openLines.delete(key); else openLines.add(key);
+        row.classList.toggle('open');
+    });
+
+    function renderLineCheck() {
+        const lc = lineCheck;
+        $('lc-enabled').checked = !!lc.enabled;
+        $('lc-more').hidden = !lc.enabled;
+        $('lc-strictness').value = lc.strictness || 'normal';
+        $('lc-numbers').checked = lc.critical_numbers !== false;
+        $('lc-director').checked = !!lc.director;
+        $('lc-claude').hidden = !lc.director;
+        $('lc-model').value = lc.director_model || 'claude-haiku-5-5';
+        $('lc-key').placeholder = lc.keySaved ? 'Key saved. Paste a new one to replace it' : 'Claude API key (sk-ant-…)';
+        $('lc-key-remove').hidden = !lc.keySaved;
+        let status = '';
+        if (lc.enabled) {
+            const claude = {
+                'off': '', 'no key': 'Claude: add an API key',
+                'ready': 'Claude: ready', 'offline': "Claude: can't be reached, the Pi's rules are deciding",
+                'error': 'Claude: ' + (lc.directorDetail || 'error') + ". The Pi's rules are deciding",
+            }[lc.directorStatus] || '';
+            status = [lc.unavailable || (lc.listening ? 'Listening' : 'Starts with the prompter'), claude]
+                .filter(Boolean).join(' · ');
+        }
+        $('lc-status').textContent = status;
+    }
+
+    async function lineCheckRequest(method, path, body, quiet) {
+        try {
+            const r = await fetch(path, {
+                method, headers: { 'Content-Type': 'application/json' },
+                body: body ? JSON.stringify(body) : undefined });
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok) { if (!quiet) flash(data.error || 'Could not save', 'ng'); renderLineCheck(); return false; }
+            lineCheck = { ...lineCheck, ...data };
+            renderLineCheck(); renderLines();
+            return true;
+        } catch (e) {
+            if (!quiet) flash('Could not reach the Pi', 'ng'); renderLineCheck(); return false;
+        }
+    }
+    function fetchLineCheck() { lineCheckRequest('GET', '/line-check', null, true); }
+
+    $('lc-enabled').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { enabled: e.target.checked }));
+    $('lc-strictness').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { strictness: e.target.value }));
+    $('lc-numbers').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { critical_numbers: e.target.checked }));
+    $('lc-director').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { director: e.target.checked }));
+    $('lc-model').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { director_model: e.target.value }));
+    $('lc-key-save').addEventListener('click', async () => {
+        const key = $('lc-key').value.trim();
+        if (!key) { flash('Paste the key first', 'ng'); return; }
+        if (await lineCheckRequest('POST', '/line-check/key', { key })) {
+            $('lc-key').value = '';
+            flash('Key saved');
+        }
+    });
+    $('lc-key-remove').addEventListener('click', async () => {
+        if (await lineCheckRequest('DELETE', '/line-check/key')) flash('Key removed');
+    });
 
     // ============================================== keyboard (laptop)
     // The same keys as the prompter screen. Ignored while typing.
@@ -1780,6 +1938,16 @@
             case 'system_action':
                 flash(data.message, data.failed ? 'ng' : '');
                 break;
+            case 'line_check_state':
+                lineCheck = { ...lineCheck, ...data };
+                renderLineCheck(); renderLines();
+                break;
+            case 'line_verdict':
+                lineCheck.results = [...(lineCheck.results || []), data.line].slice(-200);
+                lineCheck.directorStatus = data.directorStatus;
+                lineCheck.directorDetail = data.directorDetail;
+                renderLineCheck(); renderLines();
+                break;
 
             case 'transcription_models':
                 models = data.models || [];
@@ -1810,8 +1978,11 @@
             case 'model_loading_status':
                 if (data.status === 'loading') flash('Loading speech model…');
                 else if (data.status === 'error') flash('Speech model failed to load', 'ng');
+                else setTimeout(fetchLineCheck, 300);   // is the line check listening?
                 break;
         }
+        // A new session starts a fresh list of lines
+        if (data.type === 'prompting_state') setTimeout(fetchLineCheck, 300);
     }
 
     let retryTimer = null;
@@ -1821,7 +1992,7 @@
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const sock = new WebSocket(`${proto}://${location.host}/ws`);
         ws = sock;
-        sock.onopen = () => $('conn-dot').classList.add('ok');
+        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); };
         sock.onclose = () => {
             if (ws !== sock) return;  // an older socket
             $('conn-dot').classList.remove('ok');

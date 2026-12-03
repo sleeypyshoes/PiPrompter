@@ -446,6 +446,44 @@ def expand_ordinal(token: str) -> list[list[str]]:
     return [ordinal_words]
 
 
+# Whole and part units as spoken (singular, plural)
+_MONEY_UNITS: dict[str, tuple[tuple[str, str], tuple[str, str]]] = {
+    '£': (('pound', 'pounds'), ('penny', 'pence')),
+    '$': (('dollar', 'dollars'), ('cent', 'cents')),
+    '€': (('euro', 'euros'), ('cent', 'cents')),
+}
+
+
+def _expand_price(symbol: str, num_str: str) -> list[list[str]]:
+    """
+    The everyday ways of reading an amount with pence or cents:
+    "£4.99" -> four ninety nine, four pounds ninety nine,
+    four pounds and ninety nine pence, four pounds ninety nine pence.
+    Empty for anything that isn't a two-decimal amount.
+    """
+    match = re.fullmatch(r'(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})', num_str)
+    units = _MONEY_UNITS.get(symbol)
+    if not match or not units:
+        return []
+    whole = int(match.group(1).replace(',', ''))
+    part = int(match.group(2))
+    (unit_one, unit_many), (part_one, part_many) = units
+    unit = unit_one if whole == 1 else unit_many
+    part_unit = part_one if part == 1 else part_many
+    part_words = _num2words_to_list(part)
+    if whole == 0:
+        return [part_words + [part_unit]] if part else []
+    whole_words = _num2words_to_list(whole)
+    if part == 0:
+        return [whole_words + [unit]]
+    return [
+        whole_words + (['oh'] if part < 10 else []) + part_words,
+        whole_words + [unit] + part_words,
+        whole_words + [unit, 'and'] + part_words + [part_unit],
+        whole_words + [unit] + part_words + [part_unit],
+    ]
+
+
 def expand_currency(token: str) -> list[list[str]]:
     """Expand a currency amount to spoken form.
 
@@ -473,7 +511,8 @@ def expand_currency(token: str) -> list[list[str]]:
     # Expand the number part
     num_expansions: list[list[str]] = _expand_number_part(num_str)
 
-    alternatives: list[list[str]] = []
+    # Prices are read as money first: "four ninety nine", "four pounds ninety nine"
+    alternatives: list[list[str]] = _expand_price(symbol, num_str)
     for num_exp in num_expansions:
         for currency_words in currency_words_list:
             alt: list[str] = num_exp + currency_words

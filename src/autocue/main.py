@@ -43,6 +43,7 @@ from .config import (
 from .providers import get_all_available_models
 from .drive_sync import DriveSync, PublicFolderClient
 from .server import WebServer
+from .listener import Listener
 from .threaded_tracker import ThreadedTracker
 from .transcribe import Transcriber, download_model
 
@@ -135,6 +136,8 @@ class AutocueApp:
 
         self.audio: AudioCapture | None = None
         self.transcriber: Transcriber | None = None
+        # Second, open-vocabulary recogniser for the line check
+        self.listener: Listener | None = None
         self.tracker: ThreadedTracker | None = None
         self.server: WebServer | None = None
         self.transcript_file: Path | None = None
@@ -230,6 +233,30 @@ class AutocueApp:
             # Notify clients that model is ready
             await self.server.send_model_loading_status("ready", provider, model_id)
             print(f"Transcription model loaded: {provider} / {model_id}")
+        self._sync_listener()
+
+    def _sync_listener(self, restart: bool = False) -> None:
+        """
+        Run the line check's recogniser while prompting with the line check
+        on, and stop it otherwise. It shares the loaded Vosk model.
+        """
+        check = getattr(self.server, "line_check", None)
+        if check is None:
+            return
+        wanted = check.enabled and self.transcriber is not None
+        if self.listener and (restart or not wanted):
+            self.listener.stop()
+            self.listener = None
+        check.unavailable = ""
+        if wanted and self.listener is None and self.transcriber is not None:
+            model = getattr(getattr(self.transcriber, "_provider", None), "model", None)
+            if self.transcription_config.get("provider") == "vosk" and model is not None:
+                self.listener = Listener.for_vosk(model, self.transcriber.sample_rate)
+                print("[LINE] Line check listening")
+            else:
+                check.unavailable = "The line check needs a Vosk speech model"
+                print(f"[LINE] {check.unavailable}")
+        check.listening = self.listener is not None
 
     async def _start_audio(self, quiet: bool = False) -> bool:
         """Open the selected audio input and tell the UI how it went.
@@ -397,6 +424,7 @@ class AutocueApp:
             return
         self.transcriber = new_transcriber
         self._apply_vocabulary()
+        self._sync_listener(restart=True)   # it was using the old model
         await self.server.send_model_loading_status("ready", provider, model_id)
         print(f"Transcription model loaded: {provider} / {model_id}")
 
@@ -463,6 +491,7 @@ class AutocueApp:
         if self.transcriber:
             self.transcriber = None
             print("Transcriber unloaded")
+        self._sync_listener()
 
     async def start(self) -> None:
         """Start the autocue application."""
@@ -548,6 +577,8 @@ class AutocueApp:
                     if self.tracker and current_script:
                         self._build_tracker(current_script, self._current_raw_position())
                     self._apply_vocabulary()
+                if "line_check" in requested:
+                    self._sync_listener()
 
             await self._check_audio_hotplug()
 
@@ -565,6 +596,7 @@ class AutocueApp:
                     # Model changed in settings - reload transcriber
                     if self.transcriber:
                         self.transcriber = None
+                        self._sync_listener()
                         print("Transcription model changed, reloading...")
                     self.transcription_config = new_config
                     current_transcription_config = dict(new_config)  # type: ignore[assignment]
@@ -607,6 +639,8 @@ class AutocueApp:
             # Check for stop prompting request
             if self.server.stop_prompting_requested:
                 self.server.stop_prompting_requested = False
+                await self.server.line_check.end_session(
+                    self.listener.words if self.listener else None)
                 await self._cleanup_audio_and_transcriber()
                 # Stop transcript if running
                 if self.save_transcript:
@@ -691,6 +725,8 @@ class AutocueApp:
                     None, self.audio.get_chunk, 0.05
                 )
                 if audio_chunk:
+                    if self.listener:
+                        self.listener.feed(audio_chunk, self.audio.last_chunk_time)
                     # Run blocking Vosk transcription in thread pool
                     result = await loop.run_in_executor(
                         None, self.transcriber.process_audio, audio_chunk
@@ -756,6 +792,9 @@ class AutocueApp:
                         self._last_sent_line_index = position.line_index
                         self._last_sent_word_offset = word_offset
 
+            if self.listener:
+                await self.server.line_check.tick(self.listener.words)
+
             # Small sleep to prevent CPU spinning
             await asyncio.sleep(0.01)
 
@@ -797,6 +836,9 @@ class AutocueApp:
 
         if self.tracker:
             self.tracker.shutdown()
+
+        if self.listener:
+            self.listener.stop()
 
         if self.audio:
             self.audio.stop()
