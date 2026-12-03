@@ -28,6 +28,7 @@ from .providers import download_model_with_progress, get_all_available_models, i
 from .script_diff import remap_index
 from .script_parser import ParsedScript, RawToken, parse_script, strip_frontmatter
 from .takes import TakeLog
+from .power import Power
 from .remote_access import PinGate, make_gate
 from .wifi import WiFi, WiFiError
 
@@ -244,6 +245,9 @@ class WebServer:
         # Wi-Fi settings (NetworkManager; only does anything on the Pi)
         self.wifi: WiFi = WiFi()
 
+        # Restart autocue / reboot / shut down (only on the Pi)
+        self.power: Power = Power(self.broadcast)
+
         # PIN-protected entrance for the internet (Tailscale Funnel)
         self.gate: PinGate | None = make_gate(
             remote_access, Path.home() / ".autocue-session-key")
@@ -319,6 +323,8 @@ class WebServer:
         self.app.router.add_post('/wifi/connect', self._handle_wifi_connect)
         self.app.router.add_post('/wifi/forget', self._handle_wifi_forget)
         self.app.router.add_post('/wifi/hotspot', self._handle_wifi_hotspot)
+        self.app.router.add_get('/system', self._handle_system_info)
+        self.app.router.add_post('/system/{action}', self._handle_system_action)
         self.app.router.add_get('/ws', self._handle_websocket)
         self.app.router.add_post('/script', self._handle_script_upload)
         self.app.router.add_post('/settings', self._handle_settings)
@@ -371,6 +377,18 @@ class WebServer:
         except WiFiError as e:
             return web.json_response({"error": str(e)}, status=400)
         return web.json_response({"ok": True})
+
+    # ----------------------------------------------------------------- system
+
+    async def _handle_system_info(self, request: web.Request) -> web.Response:
+        return web.json_response({"available": self.power.available})
+
+    async def _handle_system_action(self, request: web.Request) -> web.Response:
+        try:
+            message = self.power.request(request.match_info["action"])
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response({"ok": True, "message": message})
 
     async def _handle_remote(self, request: web.Request) -> web.Response:
         """Serve the phone remote (controls, scripts, editing, settings)."""

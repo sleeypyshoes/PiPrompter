@@ -753,6 +753,9 @@
         }
         #settings-close-btn { display: none; }
         #overlay-actions { display: none; }
+        .power-buttons { display: grid; gap: 8px; }
+        .power-buttons .btn.armed { border-color: var(--signal-red); color: var(--signal-red); }
+        .power-buttons .btn:disabled { opacity: 0.4; cursor: default; }
         #settings-panel.overlay #overlay-actions { display: grid; gap: 8px; margin-bottom: 20px; }
 
         /* Controller menus: the highlighted control, and one being changed */
@@ -1180,6 +1183,15 @@ Ready when you are."></textarea>
                 <button class="btn btn-secondary" id="save-config-btn" onclick="saveConfig()" style="width: 100%;">💾 Save as Default</button>
                 <div id="save-status" style="font-family: 'Courier Prime', monospace; font-size: 11px; color: #666; margin-top: 12px; text-align: center;"></div>
             </div>
+
+            <div class="settings-section">
+                <div class="settings-title">⏻ System</div>
+                <div class="power-buttons">
+                    <button class="btn btn-secondary" data-power="restart" type="button">Restart autocue</button>
+                    <button class="btn btn-secondary" data-power="reboot" type="button">Reboot Pi</button>
+                    <button class="btn btn-secondary" data-power="shutdown" type="button">Shut down Pi</button>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -1534,6 +1546,10 @@ Ready when you are."></textarea>
                 case 'audio_devices_changed':
                     // A mic was plugged in or out
                     fetchAudioDevices();
+                    break;
+
+                case 'system_action':
+                    notice(data.message, 10000);
                     break;
 
                 case 'tracking_settings_updated':
@@ -2356,6 +2372,42 @@ Ready when you are."></textarea>
             startGamepadPolling();
         }
 
+
+        // ============================================================== system
+        // Restart autocue, reboot or shut down the Pi. Press twice to confirm.
+        const POWER_LABELS = { restart: 'Restart autocue', reboot: 'Reboot Pi', shutdown: 'Shut down Pi' };
+        let powerArmed = null, powerTimer = null;
+        function powerLabels() {
+            document.querySelectorAll('[data-power]').forEach(b => {
+                const a = b.dataset.power;
+                b.textContent = powerArmed === a ? 'Press again to confirm' : POWER_LABELS[a];
+                b.classList.toggle('armed', powerArmed === a);
+            });
+        }
+        async function powerPress(action) {
+            if (powerArmed !== action) {
+                powerArmed = action;
+                powerLabels();
+                clearTimeout(powerTimer);
+                powerTimer = setTimeout(() => { powerArmed = null; powerLabels(); }, 4000);
+                return;
+            }
+            powerArmed = null;
+            powerLabels();
+            try {
+                const r = await fetch('/system/' + action, { method: 'POST' });
+                const data = await r.json().catch(() => ({}));
+                if (!r.ok) notice(data.error || 'Could not ' + action);
+            } catch (e) {
+                notice('Could not reach the Pi');
+            }
+        }
+        document.querySelectorAll('[data-power]').forEach(b =>
+            b.addEventListener('click', () => powerPress(b.dataset.power)));
+        fetch('/system').then(r => r.json()).then(d => {
+            if (!d.available) document.querySelectorAll('[data-power]').forEach(b => { b.disabled = true; b.title = 'Only on the Pi'; });
+        }).catch(() => {});
+
         // ---------------------------------------------------- controller menus
         //
         // Away from the prompter (the script screen), and in the menus over
@@ -2683,12 +2735,12 @@ Ready when you are."></textarea>
         }
 
         let noticeTimer = null;
-        function notice(text) {
+        function notice(text, ms = 2200) {
             const el = document.getElementById('notice');
             el.textContent = text;
             el.classList.add('show');
             clearTimeout(noticeTimer);
-            noticeTimer = setTimeout(() => el.classList.remove('show'), 2200);
+            noticeTimer = setTimeout(() => el.classList.remove('show'), ms);
         }
 
         // Populate sample scripts dropdown

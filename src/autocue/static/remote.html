@@ -202,6 +202,10 @@
     .list-item .tag { font-size: 12px; color: var(--dim); font-family: var(--mono); }
     .list-item.loaded .name { color: var(--accent); }
     .list-item.confirm { background: #3a3000; }
+    .power-row { display: flex; gap: 8px; padding: 4px 16px 12px; flex-wrap: wrap; }
+    .power-row .small-btn { flex: 1; min-width: 100px; padding: 10px 8px; }
+    .small-btn.armed { border-color: var(--red); color: var(--red); }
+    .small-btn:disabled { opacity: 0.4; }
     .small-btn {
         background: none; border: 1px solid var(--border); color: var(--text);
         font-family: var(--mono); font-size: 11px; letter-spacing: 1px;
@@ -438,6 +442,13 @@
             <div id="wifi-saved"></div>
             <div class="row"><span class="lbl" id="wifi-hotspot-label">Pi's own hotspot</span>
                 <button class="small-btn" id="wifi-hotspot-btn" type="button">Turn on</button></div>
+
+            <div class="section-title">System</div>
+            <div class="power-row">
+                <button class="small-btn" data-power="restart" type="button">Restart autocue</button>
+                <button class="small-btn" data-power="reboot" type="button">Reboot Pi</button>
+                <button class="small-btn" data-power="shutdown" type="button">Shut down Pi</button>
+            </div>
 
             <div class="section-title">Text</div>
             <div class="row slider"><span class="lbl">Font size</span><span class="val" id="v-fontSize"></span>
@@ -1612,6 +1623,42 @@
     // Keep the status fresh while Settings is on screen
     setInterval(() => { if (shown($('tab-settings'))) loadWifi(); }, 15000);
 
+
+    // ============================================================== system
+    // Restart autocue, reboot or shut down the Pi. Press twice to confirm.
+    const POWER_LABELS = { restart: 'Restart autocue', reboot: 'Reboot Pi', shutdown: 'Shut down Pi' };
+    let powerArmed = null, powerTimer = null;
+    function powerLabels() {
+        document.querySelectorAll('[data-power]').forEach(b => {
+            const a = b.dataset.power;
+            b.textContent = powerArmed === a ? 'Press again to confirm' : POWER_LABELS[a];
+            b.classList.toggle('armed', powerArmed === a);
+        });
+    }
+    async function powerPress(action) {
+        if (powerArmed !== action) {
+            powerArmed = action;
+            powerLabels();
+            clearTimeout(powerTimer);
+            powerTimer = setTimeout(() => { powerArmed = null; powerLabels(); }, 4000);
+            return;
+        }
+        powerArmed = null;
+        powerLabels();
+        try {
+            const r = await fetch('/system/' + action, { method: 'POST' });
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok) flash(data.error || 'Could not ' + action, 'ng');
+        } catch (e) {
+            flash('Could not reach the Pi', 'ng');
+        }
+    }
+    document.querySelectorAll('[data-power]').forEach(b =>
+        b.addEventListener('click', () => powerPress(b.dataset.power)));
+    fetch('/system').then(r => r.json()).then(d => {
+        if (!d.available) document.querySelectorAll('[data-power]').forEach(b => { b.disabled = true; b.title = 'Only on the Pi'; });
+    }).catch(() => {});
+
     // ========================================================== connection
     function handleMessage(data) {
         switch (data.type) {
@@ -1729,6 +1776,9 @@
             case 'audio_devices_changed':
                 // A mic was plugged in or out
                 fetchAudioDevices();
+                break;
+            case 'system_action':
+                flash(data.message, data.failed ? 'ng' : '');
                 break;
 
             case 'transcription_models':
