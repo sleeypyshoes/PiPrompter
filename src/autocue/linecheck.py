@@ -171,6 +171,22 @@ def said_keys(text: str) -> list[str]:
     return [k for k in (re.sub(r"[\W_]+", "", w.lower()) for w in text.split()) if k]
 
 
+def last_go(line: str, words: list[str]) -> int:
+    """
+    Where, in the accurate words of a take, the last go at the line begins:
+    the last place its opening words are said, when they are said more than
+    once. 0 when the line was begun only once (words before it are then an
+    ad-lib on the way in, and stay).
+    """
+    opening = said_keys(line)[:RESTART_MIN]
+    keys = [re.sub(r"[\W_]+", "", w.lower()) for w in words]
+    if len(opening) < 2:
+        return 0
+    found = [i for i in range(len(keys) - len(opening) + 1)
+             if all(same_word(opening[k], keys[i + k]) for k in range(len(opening)))]
+    return found[-1] if len(found) > 1 else 0
+
+
 def needs_retake(now: str, take: dict[str, Any] | None) -> bool:
     """
     Has the line been reworded since this take of it? Not if it still reads
@@ -704,10 +720,27 @@ class LineCheck:
             record["heard"] = text
             record["words"] = [[w, shift + start, shift + end] for w, start, end in words]
             record["online"] = "done"
+            # The Pi's own recogniser can miss that a line was begun again.
+            # The accurate words show it: keep the last go
+            cut = last_go(record["text"], [w[0] for w in record["words"]])
+            if cut:
+                self._keep_last_go(record, cut)
         results, file, cutlist = session
         self._save(results, file, cutlist)
         if results is self.results:     # else a new session has begun: the files are right
             await self.notify({"type": "line_updated", "line": public(record)})
+
+    def _keep_last_go(self, record: dict[str, Any], cut: int) -> None:
+        """Earlier goes at the line are in this take: start it at the last one."""
+        ms = record["words"][cut][1]        # the last go began this long after the in-point
+        record["cutGoes"] = " ".join(w[0] for w in record["words"][:cut])
+        record["words"] = [[w, start - ms, end - ms] for w, start, end in record["words"][cut:]]
+        record["heard"] = " ".join(w[0] for w in record["words"])
+        record["duration"] = round(max(0.0, record["duration"] - ms / 1000), 3)
+        if "at" in record:
+            record["startTimecode"] = timecode(record["at"] - record["duration"], self.fps)
+        if record.get("audio"):
+            record["audioLead"] = round(record.get("audioLead", 0.0) + ms / 1000, 3)
 
     # ----------------------------------------------------------------- rating
 

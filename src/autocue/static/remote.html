@@ -1308,6 +1308,7 @@
         const head = ['Take ' + t.take, t.startTimecode + ' to ' + t.timecode,
             t.rating === 'good' ? 'good' : t.rating === 'ng' ? 'no good' : (t.falseStart ? 'false start' : ''),
             t.restarts ? 'went back mid-line' + (t.restarts > 1 ? ' ×' + t.restarts : '') : '',
+            t.cutGoes ? 'earlier goes cut off the start' : '',
             ].filter(Boolean).join(' · ');
         const by = t.online === 'done' ? '' : t.online === 'waiting' ? ' (rough: the accurate words are on their way)'
             : t.online === 'failed' ? ' (rough: the online transcript failed)' : (t.heard ? ' (rough)' : '');

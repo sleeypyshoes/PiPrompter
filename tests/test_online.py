@@ -16,7 +16,7 @@ from aiohttp import web
 
 from autocue import subtitles
 from autocue.judge import Heard
-from autocue.linecheck import LineCheck, key_terms, prune_audio, public
+from autocue.linecheck import LineCheck, key_terms, last_go, prune_audio, public
 from autocue.online import (
     AssemblyAI,
     Online,
@@ -533,6 +533,39 @@ class TestTakesOnline:
         assert len(client.tries) == 1
         assert (client.tries[0][0] - 44) / 32000 == pytest.approx(0.4 + 1.5 + 0.375, abs=0.15)
         assert take["audioLength"] == pytest.approx((client.tries[0][0] - 44) / 32000, abs=0.01)
+
+    def test_the_last_go_is_found_in_the_accurate_words(self):
+        """From a real read (2026-12-03): three goes at one line came back as one take."""
+        line = ("We're tracking developing stories on artificial intelligence breakthroughs, "
+                "a major environmental milestone in our region.")
+        said = ("We're tracking developing stories on AI. We're tracking developing stories on AI "
+                "breaks. We're tracking developing stories on artificial intelligence breakthroughs "
+                "and a major environment- and a major environmental milestone in our area.").split()
+        assert last_go(line, said) == 13 and said[13:16] == ["We're", "tracking", "developing"]
+        assert last_go(line, said[13:]) == 0                    # begun once: nothing to cut
+        assert last_go("Welcome back to the channel.", "Right. Welcome back to the channel.".split()) == 0
+        assert last_go("Hello.", "Hello. Hello.".split()) == 0  # too short to tell
+
+    async def test_earlier_goes_the_pi_missed_are_cut_off_the_take(self, tmp_path):
+        """The accurate words show the line was begun twice: the take starts at the second go."""
+        client = FakeClient(("Welcome back to. Welcome back to the channel.",
+                             [("Welcome", 0, 100), ("back", 100, 200), ("to.", 200, 300),
+                              ("Welcome", 600, 800), ("back", 800, 1000), ("to", 1000, 1100),
+                              ("the", 1100, 1200), ("channel.", 1200, 1500)]))
+        rig = Rig(tmp_path, client)
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        take = rig.check.results[0]
+        before = (take["startTimecode"], take["duration"], public(take)["audioFrom"])
+        await rig.online.drain()
+        assert take["heard"] == "Welcome back to the channel." and take["cutGoes"] == "Welcome back to."
+        assert take["words"][0] == ["Welcome", 0, 200] and take["words"][-1] == ["channel.", 600, 900]
+        assert take["duration"] == pytest.approx(before[1] - 0.6)
+        assert take["startTimecode"] > before[0]                # the in-point moved to the last go
+        assert public(take)["audioFrom"] == pytest.approx(0.6 - 0.25, abs=0.01)
+        assert rig.check.timeline()["segments"][0]["from"] == public(take)["audioFrom"]
+        shown = [m for m in rig.sent if m["type"] == "line_updated"][0]["line"]
+        assert shown["heard"] == "Welcome back to the channel."
 
     async def test_it_works_without_the_pis_own_recogniser(self, tmp_path):
         """Online on, 'note what was said' off: the audio still goes."""
