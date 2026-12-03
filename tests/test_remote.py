@@ -129,3 +129,17 @@ class TestPositionAfterJump:
         await server._on_jump_to_message(None, {"wordIndex": 5})
         await server._on_reset_message(None, {})
         assert server.take_log.position == 0
+
+
+class TestControllerMenus:
+    def test_mirror_menus_setting_off_by_default(self):
+        """Menus are only mirrored for the glass when asked."""
+        from autocue.config import DEFAULT_CONFIG
+        assert DEFAULT_CONFIG["display"]["mirrorMenus"] is False
+
+    async def test_prompter_page_has_controller_menus(self, server):
+        """The prompter page carries the controller menu code and no blocking alert,
+        which a controller could not dismiss."""
+        html = server._get_html()
+        assert "function openPadMenu" in html and 'id="pad-hints"' in html
+        assert "alert(" not in html

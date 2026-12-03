@@ -31,6 +31,8 @@ class DisplaySettings(TypedDict):
     # Prompter glass settings
     mirrorHorizontal: bool
     mirrorVertical: bool
+    # Mirror the menus too, to use them through the glass with a controller
+    mirrorMenus: bool
     eyeLine: int  # Reading line position, percent of screen height from top
     showEyeLine: bool
 
@@ -145,6 +147,7 @@ DEFAULT_CONFIG: Config = {
         "skipHeaders": False,
         "mirrorHorizontal": False,
         "mirrorVertical": False,
+        "mirrorMenus": False,
         "eyeLine": 35,
         "showEyeLine": True,
     },

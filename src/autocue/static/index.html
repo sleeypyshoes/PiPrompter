@@ -752,6 +752,34 @@
             box-shadow: -10px 0 40px rgba(0, 0, 0, 0.8);
         }
         #settings-close-btn { display: none; }
+        #overlay-actions { display: none; }
+        #settings-panel.overlay #overlay-actions { display: grid; gap: 8px; margin-bottom: 20px; }
+
+        /* Controller menus: the highlighted control, and one being changed */
+        .pad-focus {
+            outline: 3px solid var(--highlight-color) !important;
+            outline-offset: 3px;
+            box-shadow: 0 0 0 7px rgba(0, 0, 0, 0.7), 0 0 18px 6px rgba(255, 215, 0, 0.35) !important;
+        }
+        .pad-editing { outline-style: dashed !important; animation: pad-pulse 0.9s ease-in-out infinite alternate; }
+        @keyframes pad-pulse { to { outline-offset: 6px; } }
+        #pad-hints, #notice {
+            position: fixed; left: 0; right: 0; margin: 0 auto; width: fit-content; z-index: 300;
+            font-family: 'Courier Prime', monospace; pointer-events: none;
+            background: rgba(0, 0, 0, 0.85); border: 1px solid rgba(255, 215, 0, 0.4); border-radius: 8px;
+        }
+        #pad-hints { bottom: 16px; padding: 10px 18px; font-size: 18px; color: #EEE; display: none; }
+        #pad-hints.show { display: block; }
+        #pad-hints b { color: var(--highlight-color); }
+        #notice { top: 40%; padding: 18px 28px; font-size: 24px; color: #FFF; opacity: 0; transition: opacity 0.2s; }
+        #notice.show { opacity: 1; }
+        /* Menus read correctly through the glass when "Mirror menus too" is on */
+        body.menus-mirror-h #editor-container, body.menus-mirror-h #settings-panel.overlay,
+        body.menus-mirror-h #pad-hints, body.menus-mirror-h #notice { transform: scaleX(-1); }
+        body.menus-mirror-v #editor-container, body.menus-mirror-v #settings-panel.overlay,
+        body.menus-mirror-v #pad-hints, body.menus-mirror-v #notice { transform: scaleY(-1); }
+        body.menus-mirror-h.menus-mirror-v #editor-container, body.menus-mirror-h.menus-mirror-v #settings-panel.overlay,
+        body.menus-mirror-h.menus-mirror-v #pad-hints, body.menus-mirror-h.menus-mirror-v #notice { transform: scale(-1, -1); }
         #settings-panel.overlay #settings-close-btn { display: block; width: 100%; margin-bottom: 20px; }
 
         #prompter-settings-btn {
@@ -923,6 +951,11 @@ Ready when you are."></textarea>
 
         <div id="settings-panel">
             <button class="btn btn-secondary" id="settings-close-btn" onclick="toggleSettingsOverlay()">✕ Close settings (S)</button>
+            <div id="overlay-actions">
+                <button class="btn btn-secondary" onclick="togglePause()">⏯ Pause / resume</button>
+                <button class="btn btn-secondary" onclick="toggleSettingsOverlay(); toggleTakesPanel();">☰ Takes list</button>
+                <button class="btn btn-secondary" onclick="toggleSettingsOverlay(); exitPrompter();">◼ Stop, back to scripts</button>
+            </div>
             <div class="settings-section">
                 <div class="settings-title">⚡ Typography</div>
                 <div class="setting-row">
@@ -966,6 +999,10 @@ Ready when you are."></textarea>
                 <div class="setting-row">
                     <span class="setting-label">Mirror Vertical</span>
                     <input type="checkbox" id="setting-mirrorVertical" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--highlight-color);">
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label">Mirror menus too (controller use through the glass)</span>
+                    <input type="checkbox" id="setting-mirrorMenus" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--highlight-color);">
                 </div>
                 <div class="setting-row">
                     <span class="setting-label">Eye-line (% from top)</span>
@@ -1123,7 +1160,11 @@ Ready when you are."></textarea>
                 </div>
                 <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">Menu / View</span>
-                    <span class="setting-label">Pause / takes list</span>
+                    <span class="setting-label">Pause / menu (pause, takes list, stop, settings)</span>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">In menus</span>
+                    <span class="setting-label">D-pad or stick moves, A selects, B back, LB / RB jump section, right stick scrolls. On a list, number or colour: A, then ◀ ▶, then A to keep or B to cancel. On the script screen, Menu starts.</span>
                 </div>
             </div>
 
@@ -1165,6 +1206,10 @@ Ready when you are."></textarea>
         <div id="takes-panel"></div>
         <div id="transcript"></div>
     </div>
+
+    <!-- Controller hints and notices -->
+    <div id="pad-hints"></div>
+    <div id="notice"></div>
 
     <!-- Loading Overlay -->
     <div id="loading-overlay">
@@ -1633,6 +1678,8 @@ Ready when you are."></textarea>
             const prompter = document.getElementById('prompter-container');
             prompter.classList.toggle('mirror-h', !!s.mirrorHorizontal);
             prompter.classList.toggle('mirror-v', !!s.mirrorVertical);
+            document.body.classList.toggle('menus-mirror-h', !!(s.mirrorMenus && s.mirrorHorizontal));
+            document.body.classList.toggle('menus-mirror-v', !!(s.mirrorMenus && s.mirrorVertical));
             const eyeLine = clampEyeLine(s.eyeLine);
             prompterScroller.eyeLine = eyeLine;
             root.style.setProperty('--eye-line', eyeLine + '%');
@@ -1658,6 +1705,7 @@ Ready when you are."></textarea>
                 skipHeaders: document.getElementById('setting-skipHeaders').checked,
                 mirrorHorizontal: document.getElementById('setting-mirrorHorizontal').checked,
                 mirrorVertical: document.getElementById('setting-mirrorVertical').checked,
+                mirrorMenus: document.getElementById('setting-mirrorMenus').checked,
                 eyeLine: clampEyeLine(document.getElementById('setting-eyeLine').value),
                 showEyeLine: document.getElementById('setting-showEyeLine').checked,
                 highlightColor: document.getElementById('setting-highlightColor').value,
@@ -1682,7 +1730,7 @@ Ready when you are."></textarea>
         function startPrompter() {
             const script = document.getElementById('script-input').value.trim();
             if (!script) {
-                alert('Please enter a script first');
+                notice('Choose or paste a script first');
                 return;
             }
 
@@ -2185,7 +2233,7 @@ Ready when you are."></textarea>
             3: { name: 'Y', run: () => newTake() },
             4: { name: 'LB', run: () => jumpToWordIndex(prevSentenceStart(currentWordIndex)) },
             5: { name: 'RB', run: () => jumpToWordIndex(nextSentenceStart(currentWordIndex)) },
-            8: { name: 'View', run: () => toggleTakesPanel() },
+            8: { name: 'View', run: () => openPadMenu() },
             9: { name: 'Menu', run: () => togglePause() },
             12: { name: 'Up', run: () => jumpToWordIndex(prevSentenceStart(currentWordIndex)) },
             13: { name: 'Down', run: () => jumpToWordIndex(nextSentenceStart(currentWordIndex)) },
@@ -2216,13 +2264,22 @@ Ready when you are."></textarea>
             const dt = gamepadState.lastTs ? Math.min(0.1, (ts - gamepadState.lastTs) / 1000) : 0;
             gamepadState.lastTs = ts;
             let triggerValue = 0;
+            let dir = null;          // direction held on the D-pad or left stick
+            let scrollY = 0;         // right stick, for scrolling long menus
+            const scope = menuScope();
+            padScopeChanged(scope, ts);
 
             for (const pad of pads) {
                 pad.buttons.forEach((button, i) => {
                     const key = pad.index + ':' + i;
                     const down = button.pressed;
-                    if (down && !gamepadState.pressed[key] && prompterActive() && GAMEPAD_BUTTONS[i]) {
-                        GAMEPAD_BUTTONS[i].run();
+                    if (down && !gamepadState.pressed[key]) {
+                        padNav.lastUse = ts;
+                        if (scope) {
+                            padMenuButton(i);
+                        } else if (prompterActive() && GAMEPAD_BUTTONS[i]) {
+                            GAMEPAD_BUTTONS[i].run();
+                        }
                     }
                     gamepadState.pressed[key] = down;
                 });
@@ -2230,8 +2287,17 @@ Ready when you are."></textarea>
                 const lt = pad.buttons[6] ? pad.buttons[6].value : 0;
                 const v = rt - lt;
                 if (Math.abs(v) > Math.abs(triggerValue)) triggerValue = v;
+                dir = dir || padDirection(pad);
+                const ry = pad.axes[3] || 0;
+                if (Math.abs(ry) > Math.abs(scrollY)) scrollY = ry;
             }
 
+            if (scope) {
+                padHeldDirection(dir, ts);
+                padScroll(scope, scrollY, dt);
+                triggerValue = 0;
+            }
+            padRenderHints(scope, ts);
             handleTriggerScroll(triggerValue, dt, ts);
             requestAnimationFrame(pollGamepads);
         }
@@ -2281,6 +2347,341 @@ Ready when you are."></textarea>
         // A controller connected before the page loaded is picked up on its first button press
         if (navigator.getGamepads && Array.from(navigator.getGamepads()).some(Boolean)) {
             startGamepadPolling();
+        }
+
+        // ---------------------------------------------------- controller menus
+        //
+        // Away from the prompter (the script screen), and in the menus over
+        // it (View opens settings with Pause / Takes / Stop at the top), the
+        // controller works like a games console: D-pad or left stick moves
+        // the highlight, A selects, B goes back, Menu starts the broadcast
+        // or closes the menu. Lists, numbers and colours are changed by
+        // pressing A, then D-pad left/right (or up/down), then A to keep or
+        // B to put it back. The right stick scrolls long menus.
+
+        const NAV_REPEAT_DELAY = 380;   // ms before a held direction repeats
+        const NAV_REPEAT_MS = 110;
+        const STICK_DEADZONE = 0.55;
+        const PAD_HINT_MS = 60000;      // hints stay up this long after the controller is used
+        const PAD_FOCUSABLE = 'button, select, input, textarea, a[href]:not([target="_blank"])';
+        const PAD_COLOURS = ['#FFFFFF', '#FFF8E7', '#FFD700', '#FF8C42', '#FF4D4D', '#2ECC71',
+            '#00BFFF', '#B388FF', '#888888', '#6B4423', '#333333', '#1A1A1A', '#0D0D0D', '#000000'];
+
+        const padNav = {
+            el: null,          // highlighted control
+            key: null,         // to find it again if its list is redrawn
+            editing: null,     // control whose value is being changed
+            editStart: null,
+            dir: null, dirSince: 0, lastRepeat: 0,
+            scope: null,
+            lastUse: -Infinity,
+            hints: '',
+        };
+
+        function padShown(el) {
+            return el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+        }
+
+        // Which part of the screen the controller is working in, if any
+        function menuScope() {
+            const loading = document.getElementById('loading-overlay');
+            if (loading && padShown(loading)) return null;
+            if (prompterActive()) {
+                const takes = document.getElementById('takes-panel');
+                if (takes.classList.contains('open')) return takes;
+                const panel = document.getElementById('settings-panel');
+                if (panel.classList.contains('overlay')) return panel;
+                return null;
+            }
+            return document.getElementById('editor-container');
+        }
+
+        function padItems(scope) {
+            return Array.from(scope.querySelectorAll(PAD_FOCUSABLE))
+                .filter(el => !el.disabled && el.type !== 'hidden' && padShown(el));
+        }
+
+        function padDefault(scope, items) {
+            if (scope.id === 'editor-container') {
+                return scope.querySelector('.btn-primary') || items[0];
+            }
+            return scope.querySelector('#overlay-actions button') || items[0];
+        }
+
+        function padKeyOf(el) {
+            if (el.id) return '#' + el.id;
+            if (el.dataset.take) return `[data-take="${el.dataset.take}"][data-rating="${el.dataset.rating}"]`;
+            return null;
+        }
+
+        function padFocus(el) {
+            if (padNav.el && padNav.el !== el) padNav.el.classList.remove('pad-focus');
+            padNav.el = el;
+            padNav.key = el ? padKeyOf(el) : null;
+            if (!el) return;
+            el.classList.add('pad-focus');
+            el.focus({ preventScroll: true });
+            el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+
+        // A new screen or menu: highlight its main control straight away
+        function padScopeChanged(scope, ts) {
+            if (scope === padNav.scope) {
+                // Its list was redrawn (takes): find the same control again
+                if (padNav.el && !document.contains(padNav.el) && scope && padNav.key) {
+                    padFocus(scope.querySelector(padNav.key));
+                }
+                return;
+            }
+            if (padNav.editing) padEndEdit(false);
+            padNav.scope = scope;
+            if (padNav.el) padNav.el.classList.remove('pad-focus');
+            padNav.el = null;
+            if (scope && ts - padNav.lastUse < PAD_HINT_MS) {
+                const items = padItems(scope);
+                if (items.length) padFocus(padDefault(scope, items));
+            }
+        }
+
+        // Directions as the presenter sees them: through mirrored glass,
+        // screen left is their right
+        function padFlip(scope) {
+            if (scope && scope.id === 'takes-panel') {
+                const p = document.getElementById('prompter-container').classList;
+                return { h: p.contains('mirror-h'), v: p.contains('mirror-v') };
+            }
+            const b = document.body.classList;
+            return { h: b.contains('menus-mirror-h'), v: b.contains('menus-mirror-v') };
+        }
+
+        function padDirection(pad) {
+            const b = i => pad.buttons[i] && pad.buttons[i].pressed;
+            if (b(12)) return 'up';
+            if (b(13)) return 'down';
+            if (b(14)) return 'left';
+            if (b(15)) return 'right';
+            const x = pad.axes[0] || 0, y = pad.axes[1] || 0;
+            if (Math.max(Math.abs(x), Math.abs(y)) < STICK_DEADZONE) return null;
+            return Math.abs(x) > Math.abs(y) ? (x > 0 ? 'right' : 'left') : (y > 0 ? 'down' : 'up');
+        }
+
+        function padHeldDirection(dir, ts) {
+            if (dir !== padNav.dir) {
+                padNav.dir = dir;
+                padNav.dirSince = ts;
+                padNav.lastRepeat = ts;
+                if (dir) { padNav.lastUse = ts; padStep(dir); }
+            } else if (dir && ts - padNav.dirSince > NAV_REPEAT_DELAY && ts - padNav.lastRepeat > NAV_REPEAT_MS) {
+                padNav.lastRepeat = ts;
+                padNav.lastUse = ts;
+                padStep(dir);
+            }
+        }
+
+        function padStep(dir) {
+            const scope = menuScope();
+            if (!scope) return;
+            const flip = padFlip(scope);
+            if (flip.h && (dir === 'left' || dir === 'right')) dir = dir === 'left' ? 'right' : 'left';
+            if (flip.v && (dir === 'up' || dir === 'down')) dir = dir === 'up' ? 'down' : 'up';
+            if (padNav.editing) {
+                padAdjust(dir === 'right' || dir === (padNav.editing.tagName === 'SELECT' ? 'down' : 'up') ? 1 : -1);
+                return;
+            }
+            padMove(scope, dir);
+        }
+
+        // Move the highlight to the nearest control in that direction
+        function padMove(scope, dir) {
+            const items = padItems(scope);
+            if (!items.length) return;
+            const cur = padNav.el;
+            if (!cur || !items.includes(cur)) { padFocus(padDefault(scope, items)); return; }
+            const a = cur.getBoundingClientRect();
+            const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+            let best = null, bestScore = Infinity;
+            for (const el of items) {
+                if (el === cur) continue;
+                const r = el.getBoundingClientRect();
+                const bx = r.left + r.width / 2, by = r.top + r.height / 2;
+                // Gaps between the boxes, not their centres: a full-width
+                // list right below a small box is still "right below"
+                const gapX = Math.max(0, r.left - a.right, a.left - r.right);
+                const gapY = Math.max(0, r.top - a.bottom, a.top - r.bottom);
+                let along, across;
+                if (dir === 'down') { if (by <= ay + 2) continue; along = r.top - a.bottom; across = gapX; }
+                else if (dir === 'up') { if (by >= ay - 2) continue; along = a.top - r.bottom; across = gapX; }
+                else {
+                    // Left and right stay on the same row
+                    if (gapY > 12) continue;
+                    if (dir === 'right') { if (bx <= ax + 2) continue; along = r.left - a.right; }
+                    else { if (bx >= ax - 2) continue; along = a.left - r.right; }
+                    across = gapY;
+                }
+                const centre = Math.abs(dir === 'up' || dir === 'down' ? bx - ax : by - ay);
+                const score = Math.max(0, along) + across * 2 + centre * 0.05;
+                if (score < bestScore) { bestScore = score; best = el; }
+            }
+            if (best) padFocus(best);
+        }
+
+        function padFire(el) {
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+
+        function padMenuButton(i) {
+            if (i === 0) padActivate();                 // A
+            else if (i === 1) padBack();                // B
+            else if (i === 9) {                         // Menu
+                if (padNav.editing) padEndEdit(true);
+                if (prompterActive()) padCloseMenus();
+                else startPrompter();
+            } else if (i === 8) {                       // View
+                if (prompterActive()) padCloseMenus();
+            } else if (i === 4 || i === 5) {            // LB / RB: previous / next section
+                padJumpSection(i === 5 ? 1 : -1);
+            }
+        }
+
+        function padActivate() {
+            const el = padNav.el;
+            const scope = menuScope();
+            if (padNav.editing) { padEndEdit(true); return; }
+            if (!el || !scope || !scope.contains(el)) { if (scope) padMove(scope, 'down'); return; }
+            const type = (el.type || '').toLowerCase();
+            if (el.tagName === 'SELECT' || (el.tagName === 'INPUT' && ['number', 'range', 'color'].includes(type))) {
+                padNav.editing = el;
+                padNav.editStart = el.value;
+                el.classList.add('pad-editing');
+                return;
+            }
+            if (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && type !== 'checkbox' && type !== 'radio')) {
+                notice('Type here with a keyboard, or edit from the phone remote');
+                return;
+            }
+            el.click();   // buttons, checkboxes, links
+        }
+
+        function padAdjust(step) {
+            const el = padNav.editing;
+            if (el.tagName === 'SELECT') {
+                let i = el.selectedIndex;
+                do { i += step; } while (i >= 0 && i < el.options.length && el.options[i].disabled);
+                if (i >= 0 && i < el.options.length) el.selectedIndex = i;
+                return;   // applied when A confirms (choosing a script loads it)
+            }
+            if (el.type === 'color') {
+                const cur = PAD_COLOURS.indexOf(el.value.toUpperCase());
+                const i = cur < 0 ? 0 : (cur + step + PAD_COLOURS.length) % PAD_COLOURS.length;
+                el.value = PAD_COLOURS[i].toLowerCase();
+                padFire(el);
+                return;
+            }
+            const st = parseFloat(el.step) || 1;
+            const min = el.min !== '' ? parseFloat(el.min) : -Infinity;
+            const max = el.max !== '' ? parseFloat(el.max) : Infinity;
+            let v = (parseFloat(el.value) || 0) + step * st;
+            v = Math.min(max, Math.max(min, Math.round(v / st) * st));
+            el.value = String(+v.toFixed(4));
+            padFire(el);   // numbers and colours show live
+        }
+
+        function padEndEdit(keep) {
+            const el = padNav.editing;
+            if (!el) return;
+            padNav.editing = null;
+            el.classList.remove('pad-editing');
+            const changed = el.value !== padNav.editStart;
+            if (el.tagName === 'SELECT') {
+                if (!keep) el.value = padNav.editStart;
+                else if (changed) padFire(el);
+            } else if (!keep && changed) {
+                el.value = padNav.editStart;
+                padFire(el);
+            }
+        }
+
+        function padBack() {
+            if (padNav.editing) { padEndEdit(false); return; }
+            if (!prompterActive()) return;
+            const takes = document.getElementById('takes-panel');
+            if (takes.classList.contains('open')) {
+                toggleTakesPanel();
+                toggleSettingsOverlay();   // back to the menu it came from
+            } else {
+                padCloseMenus();
+            }
+        }
+
+        function openPadMenu() {
+            const panel = document.getElementById('settings-panel');
+            if (!panel.classList.contains('overlay')) toggleSettingsOverlay();
+        }
+
+        function padCloseMenus() {
+            const takes = document.getElementById('takes-panel');
+            if (takes.classList.contains('open')) toggleTakesPanel();
+            const panel = document.getElementById('settings-panel');
+            if (panel.classList.contains('overlay')) toggleSettingsOverlay();
+        }
+
+        // LB/RB: jump between settings sections
+        function padJumpSection(step) {
+            const scope = menuScope();
+            if (!scope || padNav.editing) return;
+            const items = padItems(scope);
+            const sections = Array.from(scope.querySelectorAll('.settings-section'))
+                .map(s => items.find(el => s.contains(el))).filter(Boolean);
+            if (!sections.length) return;
+            const cur = padNav.el;
+            const at = sections.findIndex(first =>
+                cur && first.closest('.settings-section').contains(cur));
+            let next = at < 0 ? (step > 0 ? 0 : sections.length - 1) : at + step;
+            next = Math.max(0, Math.min(sections.length - 1, next));
+            padFocus(sections[next]);
+        }
+
+        // Right stick scrolls whatever the highlight is in
+        function padScroll(scope, value, dt) {
+            if (Math.abs(value) < 0.2) return;
+            let box = padNav.el ? padNav.el.parentElement : scope;
+            while (box && box !== document.body) {
+                const oy = getComputedStyle(box).overflowY;
+                if ((oy === 'auto' || oy === 'scroll') && box.scrollHeight > box.clientHeight) break;
+                box = box.parentElement;
+            }
+            if (!box || box === document.body) box = scope;
+            const flip = padFlip(scope).v ? -1 : 1;
+            box.scrollTop += flip * value * 1200 * dt;
+        }
+
+        function padRenderHints(scope, ts) {
+            const bar = document.getElementById('pad-hints');
+            let html = '';
+            if (scope && ts - padNav.lastUse < PAD_HINT_MS) {
+                if (padNav.editing) {
+                    html = '<b>◀ ▶</b> change · <b>A</b> keep · <b>B</b> cancel';
+                } else if (scope.id === 'editor-container') {
+                    html = '<b>✥</b> move · <b>A</b> select · <b>LB RB</b> section · <b>≡</b> start broadcast';
+                } else {
+                    html = '<b>✥</b> move · <b>A</b> select · <b>B</b> back · <b>≡</b> resume';
+                }
+            }
+            if (html !== padNav.hints) {
+                padNav.hints = html;
+                bar.innerHTML = html;
+                bar.classList.toggle('show', !!html);
+            }
+        }
+
+        let noticeTimer = null;
+        function notice(text) {
+            const el = document.getElementById('notice');
+            el.textContent = text;
+            el.classList.add('show');
+            clearTimeout(noticeTimer);
+            noticeTimer = setTimeout(() => el.classList.remove('show'), 2200);
         }
 
         // Populate sample scripts dropdown
