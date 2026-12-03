@@ -17,6 +17,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +28,13 @@ KEY_FILE = Path.home() / ".autocue-director-key"
 MODELS = ("claude-haiku-5-5", "claude-sonnet-5-5")
 DEFAULT_MODEL = MODELS[0]
 TIMEOUT = 4.0   # seconds: after this the rules' verdict stands
+
+# How each model is told to answer straight away, without thinking first: the
+# presenter is waiting. Sonnet 5.5 refuses "disabled" and names this instead.
+NO_THINKING = {"type": "disabled"}
+NO_THINKING_BY_MODEL: dict[str, dict[str, str]] = {
+    "claude-sonnet-5-5": {"type": "between_tools"},
+}
 
 INSTRUCTIONS = """\
 You are the script supervisor on a video shoot. A presenter reads a script \
@@ -54,6 +63,12 @@ rewording that keeps the meaning, a clean restart.
 - PICKUP: the line should be read again: the meaning changed, a part was \
 skipped, a must-say word (a number, price, date or name marked as such) was \
 wrong, or the read fell apart.
+
+Must-say words get the same sound-alike test as everything else. "for pounds \
+ninety nine" is "four pounds ninety nine" misheard, so the price was right. \
+"five ninety nine" for "four ninety nine" does not sound alike, so it was \
+wrong. Only a must-say word that was plainly said differently, or left out, \
+makes a PICKUP.
 
 Strictness changes where the line falls. "strict" is for legal and sponsor \
 copy: any rewording is a PICKUP. "normal": harmless rewording is a NOTE. \
@@ -159,6 +174,16 @@ class Director:
         """The whole script, sent as cached context with every question."""
         self._script = text
 
+    def warm_up(self) -> None:
+        """
+        Load the anthropic package ahead of the first question, off the main
+        thread: on a Pi the import takes seconds, and the first borderline
+        line shouldn't wait for it.
+        """
+        if (self.enabled and not isinstance(self._client, _Injected)
+                and "anthropic" not in sys.modules and key_saved(self.key_file)):
+            threading.Thread(target=_import_anthropic, daemon=True).start()
+
     def _get_client(self) -> Any:
         if isinstance(self._client, _Injected):
             return self._client.client
@@ -183,7 +208,10 @@ class Director:
         if not self.enabled:
             return None
         try:
-            client = self._get_client()
+            if isinstance(self._client, _Injected) or "anthropic" in sys.modules:
+                client = self._get_client()
+            else:   # a slow import mustn't hold up the prompter
+                client = await asyncio.to_thread(self._get_client)
         except ImportError:
             self._problem, self.detail = "error", "the anthropic package isn't installed"
             return None
@@ -202,7 +230,7 @@ class Director:
             response = await asyncio.wait_for(client.messages.create(
                 model=self.model,
                 max_tokens=400,
-                thinking={"type": "disabled"},   # speed: the presenter is waiting
+                thinking=NO_THINKING_BY_MODEL.get(self.model, NO_THINKING),
                 output_config={"effort": "low",
                                "format": {"type": "json_schema", "schema": SCHEMA}},
                 system=[
@@ -229,6 +257,13 @@ class Director:
         return {"verdict": answer["verdict"],
                 "meaning_preserved": bool(answer.get("meaning_preserved", True)),
                 "reason": str(answer.get("reason", ""))[:160]}
+
+
+def _import_anthropic() -> None:
+    try:
+        import anthropic  # noqa: F401
+    except ImportError:
+        pass   # judge() reports it when a question is asked
 
 
 class _Injected:

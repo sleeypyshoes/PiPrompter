@@ -237,6 +237,28 @@ class TestDirector:
         assert d.status == "ready"
 
     @pytest.mark.asyncio
+    async def test_each_model_is_told_not_to_think_in_the_way_it_accepts(self, tmp_path):
+        """Sonnet 5.5 answers 400 to the setting Haiku 5.5 takes."""
+        d, messages = make_director(tmp_path, answer={
+            "verdict": "PASS", "meaning_preserved": True, "reason": ""})
+        await d.judge("A.", "a", {}, "normal", "NOTE")
+        d.configure(True, "claude-sonnet-5-5")
+        await d.judge("A.", "a", {}, "normal", "NOTE")
+        assert [r["model"] for r in messages.requests] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+        assert messages.requests[0]["thinking"] == {"type": "disabled"}
+        assert messages.requests[1]["thinking"] == {"type": "between_tools"}
+
+    def test_warm_up_does_nothing_without_a_key_or_when_off(self, tmp_path):
+        """No key or switched off: the package isn't loaded."""
+        import threading
+        before = threading.active_count()
+        d = Director(key_file=tmp_path / "key")
+        d.warm_up()
+        d.configure(True)
+        d.warm_up()
+        assert threading.active_count() == before
+
+    @pytest.mark.asyncio
     async def test_slow_or_failing_falls_back(self, tmp_path):
         d, _ = make_director(tmp_path, answer={}, delay=2)
         assert await d.judge("A.", "a", {}, "normal", "NOTE") is None

@@ -95,6 +95,7 @@ class LineCheck:
         self.settings = merged
         self.director.configure(bool(merged["enabled"] and merged["director"]),
                                 merged["director_model"])
+        self.director.warm_up()
 
     def state(self) -> dict[str, Any]:
         """For the settings screen. Never includes the key."""
