@@ -240,6 +240,74 @@
         padding: 14px; border-radius: 8px; border: 1px solid var(--accent);
         background: none; color: var(--accent); font-size: 15px; font-weight: 700;
     }
+
+    /* ------------------------------------------------------------- takes */
+    .take {
+        display: flex; gap: 10px; align-items: center;
+        padding: 12px 16px; border-bottom: 1px solid var(--border);
+    }
+    .take.active { background: #1f1a00; }
+    .take .num { font-family: var(--mono); font-size: 18px; font-weight: 700; min-width: 34px; }
+    .take .info { flex: 1; min-width: 0; cursor: pointer; }
+    .take .meta { font-family: var(--mono); font-size: 12px; color: var(--dim); }
+    .take .text { font-size: 14px; color: #CCC; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .take .note { padding: 0; font-size: 12px; }
+    .rate { width: 40px; height: 36px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel2); font-size: 16px; }
+    .rate.good.on { background: var(--green); color: #000; border-color: var(--green); }
+    .rate.ng.on { background: var(--red); color: #000; border-color: var(--red); }
+    .rate.good { color: var(--green); }
+    .rate.ng { color: var(--red); }
+
+    /* Side panel switcher and key help: laptop layout only */
+    .side-tabs, .keys { display: none; }
+
+    /* ======================================================= laptop layout
+       Scripts | live preview and controls | edit, settings or takes,
+       all on screen at once. */
+    @media (min-width: 1000px) {
+        nav { display: none; }
+        main {
+            display: grid;
+            grid-template-columns: minmax(220px, 280px) 1fr minmax(360px, 460px);
+            grid-template-rows: auto 1fr;
+        }
+        .tab { position: static; display: none; min-height: 0; }
+        #tab-scripts {
+            display: flex; grid-column: 1; grid-row: 1 / span 2;
+            border-right: 1px solid var(--border);
+        }
+        #tab-live { display: flex; grid-column: 2; grid-row: 1 / span 2; }
+        #tab-edit, #tab-settings, #tab-takes {
+            grid-column: 3; grid-row: 2;
+            border-left: 1px solid var(--border);
+        }
+        #tab-edit.side-active, #tab-settings.side-active, #tab-takes.side-active { display: flex; }
+        .side-tabs {
+            display: flex; grid-column: 3; grid-row: 1;
+            border-left: 1px solid var(--border); border-bottom: 1px solid var(--border);
+            background: var(--panel);
+        }
+        .side-tabs button {
+            flex: 1; background: none; border: 0; color: var(--dim);
+            padding: 12px 0; font-size: 12px; letter-spacing: 1px; text-transform: uppercase;
+            border-bottom: 2px solid transparent; cursor: pointer;
+        }
+        .side-tabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
+        #preview { font-size: 24px; padding: 0 8%; }
+        .controls { grid-template-columns: repeat(9, 1fr); }
+        .ctl { min-height: 64px; cursor: pointer; }
+        .ctl.wide { grid-column: span 1; }
+        .ctl:hover:not(:disabled) { border-color: #555; }
+        .list-item, .small-btn, .rate, .take .info { cursor: pointer; }
+        .list-item:hover { background: var(--panel2); }
+        .keys {
+            display: block; flex: none; padding: 6px 12px;
+            font-family: var(--mono); font-size: 11px; color: var(--dim);
+            border-top: 1px solid var(--border); background: var(--panel);
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .keys b { color: #BBB; font-weight: 400; border: 1px solid #333; padding: 0 4px; border-radius: 3px; }
+    }
 </style>
 </head>
 <body>
@@ -272,7 +340,18 @@
             <button class="ctl good wide" id="good-btn" type="button"><span class="ico">✓</span>Good</button>
             <button class="ctl ng wide" id="ng-btn" type="button"><span class="ico">✗</span>No good</button>
         </div>
+        <div class="keys">
+            <b>Space</b> pause · <b>↑</b><b>↓</b> sentence · <b>B</b> redo · <b>T</b> new take ·
+            <b>G</b> good · <b>N</b> no good · <b>R</b> top · <b>F</b> follow
+        </div>
     </section>
+
+    <!-- Laptop layout: chooses what the right-hand column shows -->
+    <div class="side-tabs" id="side-tabs">
+        <button type="button" data-side="edit" class="active">✎ Edit</button>
+        <button type="button" data-side="settings">⚙ Settings</button>
+        <button type="button" data-side="takes">🎬 Takes</button>
+    </div>
 
     <!-- ========================================================= SCRIPTS -->
     <section class="tab" id="tab-scripts">
@@ -351,12 +430,18 @@
             <div class="note">Changes show on the prompter straight away. "Save as default" keeps them after a restart.</div>
         </div>
     </section>
+
+    <!-- =========================================================== TAKES -->
+    <section class="tab" id="tab-takes">
+        <div class="scroll" id="takes-list"></div>
+    </section>
 </main>
 
 <nav>
     <button class="active" data-tab="live" type="button"><span class="ico">◉</span>Live</button>
     <button data-tab="scripts" type="button"><span class="ico">☰</span>Scripts</button>
     <button data-tab="edit" type="button"><span class="ico">✎</span>Edit</button>
+    <button data-tab="takes" type="button"><span class="ico">🎬</span>Takes</button>
     <button data-tab="settings" type="button"><span class="ico">⚙</span>Settings</button>
 </nav>
 
@@ -407,15 +492,39 @@
     }
 
     // ================================================================= tabs
+    // Phone: the bottom bar shows one tab at a time (.active).
+    // Laptop: scripts and live are always shown; the right-hand column
+    // shows edit, settings or takes (.side-active). Both are kept in step
+    // so turning a tablet or resizing the window keeps a sensible view.
+    const shown = el => el.getClientRects().length > 0;
+
+    function afterShow(name) {
+        if (name === 'live') followNow();
+        if (name === 'edit') renderReading();
+        if (name === 'takes') renderTakes();
+    }
+
+    function setSide(name) {
+        document.querySelectorAll('#side-tabs button').forEach(b =>
+            b.classList.toggle('active', b.dataset.side === name));
+        ['edit', 'settings', 'takes'].forEach(t =>
+            $('tab-' + t).classList.toggle('side-active', t === name));
+        afterShow(name);
+    }
+
     document.querySelectorAll('nav button').forEach(btn => {
         btn.addEventListener('click', () => {
+            const name = btn.dataset.tab;
             document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b === btn));
             document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-            $('tab-' + btn.dataset.tab).classList.add('active');
-            if (btn.dataset.tab === 'live') followNow();
-            if (btn.dataset.tab === 'edit') renderReading();
+            $('tab-' + name).classList.add('active');
+            if (['edit', 'settings', 'takes'].includes(name)) setSide(name);
+            else afterShow(name);
         });
     });
+    document.querySelectorAll('#side-tabs button').forEach(btn =>
+        btn.addEventListener('click', () => setSide(btn.dataset.side)));
+    setSide('edit');
 
     // ============================================================== header
     function renderState() {
@@ -512,7 +621,7 @@
     function scrollToReader(snap) {
         const el = currentEl();
         const preview = $('preview');
-        if (!el || !$('tab-live').classList.contains('active')) return;
+        if (!el || !shown($('tab-live'))) return;
         const target = el.offsetTop - preview.clientHeight * 0.35;
         preview.scrollTo({ top: Math.max(0, target), behavior: snap ? 'auto' : 'smooth' });
     }
@@ -661,7 +770,65 @@
             }
         }
         renderState();
+        renderTakes();
     }
+
+    // Newest first. Tap a take to jump to where it started; rate any take.
+    function renderTakes() {
+        const list = $('takes-list');
+        if (!shown($('tab-takes'))) return;
+        const takes = [...state.takes.takes].reverse();
+        if (!takes.length) {
+            list.innerHTML = '<div class="note">No takes yet. A take starts when you press Start, and again with Redo or New take.</div>';
+            return;
+        }
+        list.innerHTML = takes.map(t => {
+            const meta = [t.startTc, t.duration, t.active ? 'recording' : ''].filter(Boolean).join(' · ');
+            return `<div class="take${t.active ? ' active' : ''}">` +
+                `<span class="num">${t.number}</span>` +
+                `<div class="info" data-word="${t.firstWord ?? ''}">` +
+                `<div class="meta">${escapeHtml(meta)}</div>` +
+                `<div class="text">${escapeHtml(t.script || '')}</div>` +
+                (t.note ? `<div class="note">${escapeHtml(t.note)}</div>` : '') +
+                `</div>` +
+                `<button class="rate good${t.rating === 'good' ? ' on' : ''}" data-num="${t.number}" data-rating="good" type="button" title="Good">✓</button>` +
+                `<button class="rate ng${t.rating === 'ng' ? ' on' : ''}" data-num="${t.number}" data-rating="ng" type="button" title="No good">✗</button>` +
+                `</div>`;
+        }).join('');
+    }
+
+    $('takes-list').addEventListener('click', e => {
+        const rate = e.target.closest('.rate');
+        if (rate) {
+            send({ type: 'mark_take', rating: rate.dataset.rating, number: parseInt(rate.dataset.num, 10) });
+            return;
+        }
+        const info = e.target.closest('.info');
+        if (info && info.dataset.word !== '') jumpTo(parseInt(info.dataset.word, 10));
+    });
+
+    // The durations of the take being recorded keep moving
+    setInterval(() => { if (state.takes.inSession) renderTakes(); }, 5000);
+
+    // ============================================== keyboard (laptop)
+    // The same keys as the prompter screen. Ignored while typing.
+    document.addEventListener('keydown', e => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.target.closest && e.target.closest('input, textarea, select')) return;
+        const click = id => { const b = $(id); if (!b.disabled) b.click(); };
+        switch (e.key) {
+            case ' ': e.preventDefault(); if (state.prompting) click('pause-btn'); break;
+            case 'ArrowUp': e.preventDefault(); click('prev-btn'); break;
+            case 'ArrowDown': e.preventDefault(); click('next-btn'); break;
+            case 'b': case 'B': case 'PageUp': e.preventDefault(); click('redo-btn'); break;
+            case 't': case 'T': case 'PageDown': e.preventDefault(); click('take-btn'); break;
+            case 'g': case 'G': click('good-btn'); break;
+            case 'n': case 'N': click('ng-btn'); break;
+            case 'r': case 'R': click('top-btn'); break;
+            case 'f': case 'F': followNow(); break;
+            default: return;
+        }
+    });
 
     // ============================================================= scripts
     let confirmKey = null;
@@ -762,7 +929,7 @@
     }
 
     function renderReading() {
-        if (!$('tab-edit').classList.contains('active')) return;
+        if (!shown($('tab-edit'))) return;
         const el = $('reading-text');
         const range = sentenceRange(state.wordIndex);
         if (!range) { el.textContent = '–'; return; }
