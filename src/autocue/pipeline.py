@@ -1,0 +1,255 @@
+"""
+What happens to a recording after it is shot, on the prompter itself:
+its footage is brought in (ingest), the edit is made (conform), and the
+lot is sent somewhere (deliver). One job per recording, three stages,
+each done by a worker that is plugged in here: this module only keeps
+the queue, saves it, and says when a worker may run.
+
+One stage runs at a time, and none while the prompter is running: the
+voice tracking comes first. Jobs are kept in jobs.json, so a restart
+picks up where it was.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import time
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+STAGES = ("ingest", "conform", "deliver")
+STATES = ("waiting", "running", "done", "failed", "skipped")
+OVER = ("done", "skipped")          # a stage that the next one need not wait for
+
+# A worker does one stage of one job. It is given the job and the queue
+# (for progress and for waiting while the prompter runs), and returns a
+# few words on what it did. Raising Skip says there was nothing to do.
+Worker = Callable[[dict[str, Any], "Pipeline"], Awaitable[str | None]]
+
+
+class Skip(Exception):
+    """Raised by a worker: nothing for this stage to do (the reason is the message)."""
+
+
+def fresh() -> dict[str, Any]:
+    return {"state": "waiting", "asked": False, "progress": None, "message": ""}
+
+
+def low_priority() -> None:
+    """For a worker's own process (as its preexec_fn): out of the prompter's way, on the processor and the disk."""
+    with contextlib.suppress(OSError, AttributeError):
+        os.nice(15)
+    with contextlib.suppress(OSError, AttributeError, ValueError):
+        # ionice: the idle class (3), by the syscall itself (no such call in the os module)
+        import ctypes
+        ctypes.CDLL(None, use_errno=True).syscall(
+            {"aarch64": 30, "x86_64": 251, "armv7l": 314}[os.uname().machine], 1, 0, 3 << 13)
+
+
+class Pipeline:
+    """
+    Args:
+        folder: where jobs.json is kept (with the recordings)
+        changed: called (and awaited) with the state whenever it changes
+        busy: True while the prompter is running: nothing heavy then
+    """
+
+    def __init__(self, folder: Path | str, changed: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+                 busy: Callable[[], bool] | None = None, clock: Callable[[], float] = time.time) -> None:
+        self.file = Path(folder) / "jobs.json"
+        self.changed = changed
+        self.busy = busy or (lambda: False)
+        self.clock = clock
+        self.workers: dict[str, Worker] = {}
+        self.jobs: dict[str, dict[str, Any]] = {}
+        self.poll = 0.5                 # seconds between looks at whether the prompter has stopped
+        self._task: asyncio.Future[None] | None = None
+        self._wake = asyncio.Event()
+        self._told = 0.0
+        self._load()
+
+    # ------------------------------------------------------------ the jobs
+
+    def _load(self) -> None:
+        try:
+            kept = json.loads(self.file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        for stamp, job in (kept.get("jobs") or {}).items() if isinstance(kept, dict) else ():
+            if not isinstance(job, dict):
+                continue
+            stages = {}
+            for name in STAGES:
+                stage = {**fresh(), **{k: v for k, v in (job.get("stages", {}).get(name) or {}).items() if k in fresh()}}
+                if stage["state"] not in STATES:
+                    stage = fresh()
+                if stage["state"] == "running":
+                    # It was cut off by a restart: it goes again, and carries on from what it had done
+                    stage.update(state="waiting", asked=True, message="Carrying on after a restart")
+                stages[name] = stage
+            self.jobs[str(stamp)] = {"stamp": str(stamp), "name": str(job.get("name") or "Untitled"),
+                                     "stages": stages, "link": str(job.get("link") or ""),
+                                     "facts": job.get("facts") if isinstance(job.get("facts"), dict) else {}}
+
+    def save(self) -> None:
+        try:
+            self.file.parent.mkdir(parents=True, exist_ok=True)
+            partial = self.file.with_suffix(".json.part")
+            partial.write_text(json.dumps({"jobs": self.jobs}, indent=1), encoding="utf-8")
+            partial.replace(self.file)
+        except OSError as e:
+            logger.error("Couldn't save the jobs: %s", e)
+
+    def sync(self, recordings: list[dict[str, Any]]) -> bool:
+        """A job for every recording there is, and none for one that has gone. True if anything changed."""
+        stamps = {str(r["stamp"]): str(r.get("name") or "Untitled") for r in recordings}
+        before = json.dumps(self.jobs, sort_keys=True)
+        for stamp, name in stamps.items():
+            job = self.jobs.setdefault(stamp, {"stamp": stamp, "name": name, "link": "", "facts": {},
+                                               "stages": {s: fresh() for s in STAGES}})
+            job["name"] = name
+        for stamp in [s for s in self.jobs if s not in stamps]:
+            if not any(st["state"] == "running" for st in self.jobs[stamp]["stages"].values()):
+                del self.jobs[stamp]
+        if json.dumps(self.jobs, sort_keys=True) == before:
+            return False
+        self.save()
+        return True
+
+    def state(self) -> dict[str, Any]:
+        """For the screens."""
+        return {"jobs": sorted(self.jobs.values(), key=lambda j: j["stamp"], reverse=True),
+                "stages": list(STAGES), "available": [s for s in STAGES if s in self.workers],
+                "paused": self.busy() and any(self._next(False))}
+
+    def unfinished(self) -> set[str]:
+        """Recordings with work asked for and not yet done: nothing of theirs is to be cleared away."""
+        return {stamp for stamp, job in self.jobs.items()
+                if any(st["state"] == "running" or (st["asked"] and st["state"] in ("waiting", "failed"))
+                       for st in job["stages"].values())}
+
+    # ------------------------------------------------------- asking for work
+
+    def ask(self, stamp: str, stage: str) -> str:
+        """
+        Queue a stage (again, if it failed or was done before). The stages
+        before it that have not been done are queued too. Returns "" or
+        why not.
+        """
+        job = self.jobs.get(stamp)
+        if job is None or stage not in STAGES:
+            return "No such recording"
+        if stage not in self.workers:
+            return "Nothing is set up to do that yet"
+        if job["stages"][stage]["state"] == "running":
+            return "Already at it"
+        for name in STAGES[:STAGES.index(stage)]:
+            earlier = job["stages"][name]
+            if earlier["state"] not in OVER and earlier["state"] != "running":
+                if name in self.workers:
+                    earlier.update(state="waiting", asked=True, progress=None, message="")
+                else:
+                    earlier.update(state="skipped", asked=False, progress=None, message="Not set up")
+        job["stages"][stage].update(state="waiting", asked=True, progress=None, message="")
+        self.save()
+        self._wake.set()
+        return ""
+
+    def register(self, stage: str, worker: Worker) -> None:
+        assert stage in STAGES, stage
+        self.workers[stage] = worker
+        self._wake.set()
+
+    # ---------------------------------------------------------- for workers
+
+    def report(self, job: dict[str, Any], stage: str, progress: float | None = None, message: str | None = None) -> None:
+        """From a worker: how far along it is (0 to 1) and a few words. Told to the screens a few times a second at most."""
+        entry = job["stages"][stage]
+        if progress is not None:
+            entry["progress"] = round(min(1.0, max(0.0, progress)), 3)
+        if message is not None:
+            entry["message"] = message
+        now = time.monotonic()
+        if now - self._told >= 0.3:
+            self._told = now
+            self._tell()
+
+    async def clear(self) -> None:
+        """For a worker, between pieces of work: returns once the prompter is not running."""
+        told = False
+        while self.busy():
+            if not told:
+                told = True
+                self._tell()
+            await asyncio.sleep(self.poll)
+        if told:
+            self._tell()
+
+    # ------------------------------------------------------------ the runner
+
+    def _tell(self) -> None:
+        if self.changed is not None:
+            asyncio.ensure_future(self.changed(self.state()))
+
+    def _next(self, runnable: bool = True) -> tuple[dict[str, Any], str] | tuple[()]:
+        """The next stage to run: the oldest recording's first, and a stage only once those before it are over."""
+        for stamp in sorted(self.jobs):
+            job = self.jobs[stamp]
+            for name in STAGES:
+                stage = job["stages"][name]
+                if stage["state"] == "waiting" and stage["asked"] and (name in self.workers or not runnable):
+                    return job, name
+                if stage["state"] not in OVER:
+                    break
+        return ()
+
+    def start(self) -> None:
+        if self._task is None:
+            self._task = asyncio.ensure_future(self._run())
+
+    async def stop(self) -> None:
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        self.save()
+
+    async def _run(self) -> None:
+        while True:
+            found = self._next()
+            if not found:
+                self._wake.clear()
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(self._wake.wait(), 5.0)
+                continue
+            job, name = found
+            await self.clear()
+            stage = job["stages"][name]
+            if stage["state"] != "waiting" or name not in self.workers or job["stamp"] not in self.jobs:
+                continue                    # it changed while the prompter ran
+            stage.update(state="running", progress=None, message="")
+            self.save()
+            self._tell()
+            try:
+                said = await self.workers[name](job, self)
+                stage.update(state="done", progress=1.0, message=said or "")
+            except Skip as e:
+                stage.update(state="skipped", progress=None, message=str(e))
+            except asyncio.CancelledError:
+                stage.update(state="waiting", asked=True)       # stopped with the prompter: it goes again
+                self.save()
+                raise
+            except Exception as e:                              # a worker's failure is the job's, not the queue's
+                logger.exception("The %s stage failed for %s", name, job["stamp"])
+                stage.update(state="failed", message=str(e) or type(e).__name__)
+            stage["asked"] = stage["state"] == "failed"
+            self.save()
+            self._tell()

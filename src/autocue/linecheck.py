@@ -37,7 +37,7 @@ import re
 import shutil
 import time
 from difflib import SequenceMatcher
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -324,11 +324,15 @@ def peaks(pcm: bytes, sample_rate: int) -> list[int]:
     return [int(v) for v in np.minimum(255, loudest * 255 // 32767)]
 
 
-def prune_audio(out_dir: Path, limit_mb: float, keep: Path | None = None) -> list[Path]:
+def prune_audio(out_dir: Path, limit_mb: float, keep: Path | None = None,
+                held: Iterable[str] = ()) -> list[Path]:
     """
     Keep the takes' sound within its share of the disk: whole sessions are
-    removed, oldest first, never the one in hand. Returns what went.
+    removed, oldest first, never the one in hand, and never one whose
+    stamp is held (work on it, such as its delivery, is not finished).
+    Returns what went.
     """
+    held = {f"audio_{stamp}" for stamp in held}
     if limit_mb <= 0:
         return []
     try:
@@ -340,7 +344,7 @@ def prune_audio(out_dir: Path, limit_mb: float, keep: Path | None = None) -> lis
     for folder in folders:
         if total <= limit_mb * 1_000_000:
             break
-        if folder == keep:
+        if folder == keep or folder.name in held:
             continue
         shutil.rmtree(folder, ignore_errors=True)
         total -= sizes[folder]
@@ -379,6 +383,7 @@ class LineCheck:
         self.tidy_wait = 2.0                    # seconds after accurate words arrive before tidying by itself
         # What the recorder did, for syncing the cameras' clips with the takes
         self.events: list[dict[str, Any]] = []      # {"t": wall-clock seconds, "camera": name, "event": ...}
+        self.held: Callable[[], Iterable[str]] = tuple       # recordings whose sound must not be cleared away yet
         self.clips_dir = self.out_dir / "clips"     # what the Pi itself records from a camera on USB
         # The mic, whole, from Start to Stop (audio.MasterTape): the takes are places in these
         self.master: Any = None
@@ -616,7 +621,7 @@ class LineCheck:
         self.file = self.out_dir / f"lines_{stamp}.jsonl"
         self.cutlist = self.out_dir / f"cutlist_{stamp}.csv"
         self.audio_dir = self.out_dir / f"audio_{stamp}"
-        for folder in prune_audio(self.out_dir, float(self.settings["audio_mb"]), self.audio_dir):
+        for folder in prune_audio(self.out_dir, float(self.settings["audio_mb"]), self.audio_dir, self.held()):
             print(f"[TAKE] Made room: removed the sound of an old session ({folder.name})")
         self.in_session = True
 

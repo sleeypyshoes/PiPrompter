@@ -22,6 +22,8 @@ import markdown
 from aiohttp import web
 
 from . import debug_log
+from . import storage
+from .pipeline import Pipeline
 from .audio import device_name, find_input, input_devices, rescan_devices
 from .config import DEFAULT_CONFIG, DisplaySettings, load_config, save_config, update_config_display
 from .providers import download_model_with_progress, get_all_available_models, is_model_downloaded
@@ -199,6 +201,8 @@ class WebServer:
         samples_dir: str | None = None,
         scripts_folder: str | None = None,
         takes_dir: str = "takes",
+        media_dir: str | None = None,
+        media_problem: str = "",
         tc_fps: int = 25,
         remote_access: dict[str, Any] | None = None,
     ) -> None:
@@ -247,11 +251,19 @@ class WebServer:
         # The old hand-marked take log. Nothing starts a session on it any
         # more (takes are automatic, per line: see line_check); it is kept
         # for the prompter position it carries.
-        self.take_log: TakeLog = TakeLog(out_dir=takes_dir, fps=tc_fps)
+        # Recordings, their sound and footage go in the media folder: the takes
+        # folder unless a drive was chosen (and is there). Saved scripts stay put.
+        self.takes_dir = takes_dir
+        self.media_dir: str = media_dir or takes_dir
+        self.media_problem = media_problem
+        self.take_log: TakeLog = TakeLog(out_dir=self.media_dir, fps=tc_fps)
 
         # The line log: every read of a sentence is a take of that line,
         # with a verdict when the line check is on
-        self.line_check: LineCheck = LineCheck(takes_dir, self.broadcast, fps=tc_fps)
+        self.line_check: LineCheck = LineCheck(self.media_dir, self.broadcast, fps=tc_fps)
+        # What is done with a recording afterwards (footage in, the edit made, sent on): a queue of jobs
+        self.pipeline: Pipeline = Pipeline(self.media_dir, self._jobs_changed, lambda: bool(self.is_prompting))
+        self.line_check.held = self.pipeline.unfinished
         self.line_check.configure(load_config().get("line_check"))
 
         # Optional: an accurate transcript of each take from a speech service
@@ -406,6 +418,10 @@ class WebServer:
         self.app.router.add_get('/line-check/timeline', self._handle_timeline)
         self.app.router.add_get('/line-check/edit.zip', self._handle_edit_zip)
         self.app.router.add_get('/recordings', self._handle_recordings)
+        self.app.router.add_get('/jobs', self._handle_jobs)
+        self.app.router.add_post('/jobs', self._handle_jobs_ask)
+        self.app.router.add_get('/media', self._handle_media)
+        self.app.router.add_post('/media', self._handle_media_save)
         self.app.router.add_get('/scripts/download', self._handle_script_download)
         self.app.router.add_get('/recorder', self._handle_recorder)
         self.app.router.add_get('/clips/{name}', self._handle_clip)
@@ -564,6 +580,72 @@ class WebServer:
         """Every recording kept on the prompter, the latest first."""
         return web.json_response({"recordings": self.line_check.recordings()},
                                  headers={"Cache-Control": "no-store"})
+
+    # ------------------------------------------- jobs, and where things are kept
+
+    def _jobs_state(self) -> dict[str, Any]:
+        self.pipeline.sync(self.line_check.recordings())
+        return self.pipeline.state()
+
+    async def _jobs_changed(self, _state: dict[str, Any] | None = None) -> None:
+        await self.broadcast({"type": "jobs", **self._jobs_state()})
+
+    async def _handle_jobs(self, request: web.Request) -> web.Response:
+        """What has been done with each recording since it was shot."""
+        return web.json_response(self._jobs_state(), headers={"Cache-Control": "no-store"})
+
+    async def _handle_jobs_ask(self, request: web.Request) -> web.Response:
+        """Queue a stage of a recording's job: {stamp, stage}."""
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return web.json_response({"error": "Bad request"}, status=400)
+        self.pipeline.sync(self.line_check.recordings())
+        problem = self.pipeline.ask(str(data.get("stamp") or ""), str(data.get("stage") or ""))
+        if problem:
+            return web.json_response({"error": problem}, status=409)
+        await self._jobs_changed()
+        return web.json_response(self.pipeline.state())
+
+    def _media_state(self) -> dict[str, Any]:
+        wanted = str((load_config().get("media") or {}).get("folder") or "")
+        active = str(Path(self.media_dir).resolve())
+        free, total = storage.space(active)
+        return {"folder": active, "wanted": wanted, "problem": self.media_problem,
+                "onCard": Path(self.media_dir) == Path(self.takes_dir),
+                # Chosen but not in use yet: it takes a restart
+                "pending": (str(Path(wanted).resolve()) if wanted else str(Path(self.takes_dir).resolve())) != active
+                           and not self.media_problem,
+                "free": free, "total": total, "low": 0 < total and free < storage.LOW,
+                "drives": storage.drives()}
+
+    async def _handle_media(self, request: web.Request) -> web.Response:
+        return web.json_response(self._media_state(), headers={"Cache-Control": "no-store"})
+
+    async def _handle_media_save(self, request: web.Request) -> web.Response:
+        """Choose where recordings are kept from the next restart: {path} is a plugged-in drive, or "" for the card."""
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return web.json_response({"error": "Bad request"}, status=400)
+        path = str(data.get("path") or "")
+        folder = None
+        if path:
+            drive = next((d for d in storage.drives() if d["path"] == path), None)
+            if drive is None:
+                return web.json_response({"error": "That drive is not plugged in"}, status=404)
+            if not drive["writable"]:
+                return web.json_response({"error": "The prompter can't write to that drive"}, status=409)
+            folder = str(Path(path) / storage.FOLDER)
+        config = load_config()
+        config["media"] = {**(config.get("media") or {}), "folder": folder}
+        if not save_config(config):
+            return web.json_response({"error": "Couldn't save the settings"}, status=500)
+        return web.json_response(self._media_state())
 
     async def _handle_script_download(self, request: web.Request) -> web.Response:
         """A script as a Markdown file: the one named, else the one on screen."""
@@ -790,8 +872,13 @@ class WebServer:
 
     async def _on_delete_recording_message(self, _ws: web.WebSocketResponse | None,
                                            data: dict[str, object]) -> None:
+        if str(data.get("stamp")) in self.pipeline.unfinished():
+            await self.broadcast({"type": "recorder_warning",
+                                  "message": "That recording still has work queued: wait for it, then delete"})
+            return
         if self.line_check.delete_recording(data.get("stamp")):
             await self.broadcast({"type": "line_check_state", **self.line_check.state()})
+            await self._jobs_changed()
 
     async def _on_new_recording_message(self, _ws: web.WebSocketResponse | None,
                                         _data: dict[str, object]) -> None:
@@ -2103,6 +2190,7 @@ class WebServer:
         start_time = time.time()
         print(f"[SERVER] Starting web server setup at {start_time}")
 
+        self.pipeline.start()
         self.runner = web.AppRunner(self.app)
         setup_start = time.time()
         await self.runner.setup()
@@ -2143,6 +2231,7 @@ class WebServer:
             with contextlib.suppress(Exception):
                 await ws.close()
         self.websockets.clear()
+        await self.pipeline.stop()
 
         if self.ups_task:
             self.ups_task.cancel()

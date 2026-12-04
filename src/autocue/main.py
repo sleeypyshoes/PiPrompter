@@ -97,6 +97,8 @@ class AutocueApp:
         audio_device_name: str | None = None,
         chunk_ms: int = 100,
         takes_dir: str = "takes",
+        media_dir: str | None = None,
+        media_problem: str = "",
         tc_fps: int = 25,
         display_settings: DisplaySettings | None = None,
         tracking_settings: TrackingSettings | None = None,
@@ -122,6 +124,7 @@ class AutocueApp:
         self._next_audio_check = 0.0
         self._next_mic_retry = 0.0
         self.takes_dir: str = takes_dir
+        self.media_dir, self.media_problem = media_dir, media_problem
         self.tc_fps: int = tc_fps
         self.chunk_ms: int = chunk_ms
         # type: ignore[assignment]
@@ -540,6 +543,8 @@ class AutocueApp:
             initial_settings=self.display_settings,
             scripts_folder=self.scripts_folder,
             takes_dir=self.takes_dir,
+            media_dir=self.media_dir,
+            media_problem=self.media_problem,
             tc_fps=self.tc_fps,
             remote_access=self.remote_access,
         )
@@ -1118,6 +1123,14 @@ def main() -> None:
     if args.model and not args.model_id:
         final_transcription_config["model_id"] = f"vosk-en-us-{args.model}"
 
+    # Where recordings go: a chosen drive if it is there, the takes folder otherwise
+    from . import storage
+    media_dir, media_problem = storage.choose((config.get("media") or {}).get("folder"), args.takes_dir)
+    if media_problem:
+        print(f"[MEDIA] {media_problem}")
+    elif media_dir != args.takes_dir:
+        print(f"[MEDIA] Recordings are kept in {media_dir}")
+
     # Create and run the app
     app: AutocueApp = AutocueApp(
         transcription_config=final_transcription_config,
@@ -1129,6 +1142,8 @@ def main() -> None:
                            if args.device == config.get("audio_device") else None),
         chunk_ms=args.chunk_ms,
         takes_dir=args.takes_dir,
+        media_dir=media_dir,
+        media_problem=media_problem,
         tc_fps=args.tc_fps,
         display_settings=get_display_settings(config),
         tracking_settings=get_tracking_settings(config),

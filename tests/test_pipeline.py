@@ -1,0 +1,249 @@
+"""The job queue for what is done with a recording afterwards, and where recordings are kept."""
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+from autocue import storage
+from autocue.linecheck import prune_audio
+from autocue.pipeline import Pipeline, Skip
+
+RECS = [{"stamp": "2026-12-04_10-00-00", "name": "First"}, {"stamp": "2026-12-04_11-00-00", "name": "Second"}]
+A, B = RECS[0]["stamp"], RECS[1]["stamp"]
+
+
+async def settle(check, seconds=2.0):
+    end = asyncio.get_event_loop().time() + seconds
+    while not check():
+        assert asyncio.get_event_loop().time() < end, "it never happened"
+        await asyncio.sleep(0.01)
+
+
+@pytest.fixture
+async def queue(tmp_path):
+    q = Pipeline(tmp_path)
+    q.poll = 0.01
+    q.sync(RECS)
+    q.start()
+    yield q
+    await q.stop()
+
+
+class TestJobs:
+    def test_a_job_for_each_recording_and_none_for_one_that_has_gone(self, tmp_path):
+        q = Pipeline(tmp_path)
+        assert q.sync(RECS) is True and q.sync(RECS) is False
+        state = q.state()
+        assert [j["stamp"] for j in state["jobs"]] == [B, A] and state["available"] == []
+        assert all(s == {"state": "waiting", "asked": False, "progress": None, "message": ""}
+                   for j in state["jobs"] for s in j["stages"].values())
+        q.sync(RECS[1:])
+        assert list(q.jobs) == [B] and list(json.loads((tmp_path / "jobs.json").read_text())["jobs"]) == [B]
+
+    def test_nothing_can_be_asked_of_a_stage_nobody_does(self, tmp_path):
+        q = Pipeline(tmp_path)
+        q.sync(RECS)
+        assert q.ask(A, "ingest") == "Nothing is set up to do that yet"
+        assert q.ask("nope", "ingest") == "No such recording" and q.unfinished() == set()
+
+    async def test_a_stage_runs_and_says_how_it_went(self, queue):
+        seen = []
+
+        async def ingest(job, q):
+            q.report(job, "ingest", 0.5, "Copying 1 of 2")
+            seen.append((job["stamp"], job["stages"]["ingest"]["state"], job["stages"]["ingest"]["progress"]))
+            return "2 clips from the card"
+        queue.register("ingest", ingest)
+        assert queue.ask(A, "ingest") == "" and queue.unfinished() == {A}
+        await settle(lambda: queue.jobs[A]["stages"]["ingest"]["state"] == "done")
+        assert seen == [(A, "running", 0.5)]
+        assert queue.jobs[A]["stages"]["ingest"] == {"state": "done", "asked": False, "progress": 1.0,
+                                                     "message": "2 clips from the card"}
+        assert queue.unfinished() == set() and queue.jobs[B]["stages"]["ingest"]["state"] == "waiting"
+
+    async def test_the_stages_before_are_done_first_and_one_at_a_time(self, queue):
+        order, at_once = [], [0, 0]
+
+        def worker(name):
+            async def work(job, q):
+                at_once[0] += 1
+                at_once[1] = max(at_once)
+                await asyncio.sleep(0.02)
+                order.append((job["stamp"], name))
+                at_once[0] -= 1
+            return work
+        queue.register("ingest", worker("ingest"))
+        queue.register("deliver", worker("deliver"))        # nobody makes the edit: that stage is passed over
+        queue.ask(B, "deliver")
+        queue.ask(A, "deliver")
+        await settle(lambda: all(queue.jobs[s]["stages"]["deliver"]["state"] == "done" for s in (A, B)))
+        assert order == [(A, "ingest"), (A, "deliver"), (B, "ingest"), (B, "deliver")] and at_once[1] == 1
+        assert queue.jobs[A]["stages"]["conform"] == {"state": "skipped", "asked": False, "progress": None,
+                                                      "message": "Not set up"}
+
+    async def test_a_failure_is_kept_and_can_be_tried_again(self, queue):
+        tries = []
+
+        async def deliver(job, q):
+            tries.append(1)
+            if len(tries) == 1:
+                raise RuntimeError("No internet")
+            raise Skip("Nothing to send")
+        queue.register("deliver", deliver)
+        queue.ask(A, "deliver")
+        await settle(lambda: queue.jobs[A]["stages"]["deliver"]["state"] == "failed")
+        assert queue.jobs[A]["stages"]["deliver"]["message"] == "No internet" and queue.unfinished() == {A}
+        await asyncio.sleep(0.05)
+        assert len(tries) == 1                              # not tried again by itself
+        queue.ask(A, "deliver")
+        await settle(lambda: queue.jobs[A]["stages"]["deliver"]["state"] == "skipped")
+        assert queue.jobs[A]["stages"]["deliver"]["message"] == "Nothing to send" and queue.unfinished() == set()
+
+    async def test_nothing_runs_while_the_prompter_does(self, tmp_path):
+        prompting, told, ran = [True], [], []
+
+        async def changed(state):
+            told.append(state["paused"])
+
+        async def ingest(job, q):
+            ran.append("began")
+            prompting[0] = True                 # Start is pressed in the middle of it
+            await q.clear()
+            ran.append("carried on")
+        q = Pipeline(tmp_path, changed, lambda: prompting[0])
+        q.poll = 0.01
+        q.sync(RECS)
+        q.register("ingest", ingest)
+        q.start()
+        q.ask(A, "ingest")
+        await asyncio.sleep(0.08)
+        assert ran == [] and q.state()["paused"] is True and True in told
+        prompting[0] = False
+        await settle(lambda: ran == ["began"])
+        await asyncio.sleep(0.05)
+        assert ran == ["began"] and q.jobs[A]["stages"]["ingest"]["state"] == "running"
+        prompting[0] = False
+        await settle(lambda: q.jobs[A]["stages"]["ingest"]["state"] == "done")
+        assert ran == ["began", "carried on"]
+        await q.stop()
+
+    async def test_a_restart_carries_on_with_what_was_running(self, tmp_path):
+        began = asyncio.Event()
+
+        async def deliver(job, q):
+            began.set()
+            await asyncio.sleep(60)
+        q = Pipeline(tmp_path)
+        q.sync(RECS)
+        q.register("deliver", deliver)
+        q.start()
+        q.ask(A, "deliver")
+        await asyncio.wait_for(began.wait(), 2)
+        # The power goes: what is on the disk says it was running
+        assert json.loads((tmp_path / "jobs.json").read_text())["jobs"][A]["stages"]["deliver"]["state"] == "running"
+        kept = (tmp_path / "jobs.json").read_text()
+        await q.stop()
+        (tmp_path / "jobs.json").write_text(kept)
+        again = Pipeline(tmp_path)
+        stage = again.jobs[A]["stages"]["deliver"]
+        assert stage["state"] == "waiting" and stage["asked"] is True and again.unfinished() == {A}
+        done = []
+
+        async def finish(job, q):
+            done.append(job["stamp"])
+        again.register("deliver", finish)
+        again.start()
+        await settle(lambda: done == [A])
+        await again.stop()
+
+
+class TestStorage:
+    MOUNTS = ("/dev/mmcblk0p2 / ext4 rw,noatime 0 0\n"
+              "/dev/sda1 /media/autocue/T7\\040Shield exfat rw,nosuid,nodev 0 0\n"
+              "/dev/sdb1 /media/autocue/CARD exfat ro,nosuid 0 0\n"
+              "tmpfs /run/user/1000 tmpfs rw 0 0\n")
+
+    def test_the_drives_plugged_in_that_can_be_written_to(self):
+        found = storage.drives(self.MOUNTS)
+        assert [d["path"] for d in found] == ["/media/autocue/T7 Shield"] and found[0]["name"] == "T7 Shield"
+
+    def test_the_folder_asked_for_is_used_if_it_is_there(self, tmp_path):
+        drive = tmp_path / "drive"
+        drive.mkdir()
+        assert storage.choose(None, "takes") == ("takes", "")
+        assert storage.choose(str(drive / "Autocue"), "takes") == (str(drive / "Autocue"), "")
+        assert (drive / "Autocue").is_dir() and not list((drive / "Autocue").iterdir())
+
+    def test_a_drive_that_is_not_plugged_in_falls_back_to_the_card(self, tmp_path):
+        folder, why = storage.choose(str(tmp_path / "gone" / "Autocue"), "takes")
+        assert folder == "takes" and "not plugged in" in why and not (tmp_path / "gone").exists()
+
+    def test_sound_with_work_still_to_do_is_not_cleared_away(self, tmp_path):
+        for stamp in ("1", "2", "3"):
+            (tmp_path / f"audio_{stamp}").mkdir()
+            (tmp_path / f"audio_{stamp}" / "take.wav").write_bytes(bytes(1_000_000))
+        gone = prune_audio(tmp_path, 1.5, tmp_path / "audio_3", held={"1"})
+        assert [p.name for p in gone] == ["audio_2"] and (tmp_path / "audio_1").is_dir()
+
+
+class TestInTheServer:
+    @pytest.fixture
+    def server(self, tmp_path, monkeypatch):
+        import autocue.server as srv
+        self.saved = {}
+        monkeypatch.setattr(srv, "load_config", lambda: dict(self.saved))
+        monkeypatch.setattr(srv, "save_config", lambda c: self.saved.update(c) or True)
+        server = srv.WebServer(takes_dir=str(tmp_path / "takes"), media_dir=str(tmp_path / "ssd"))
+        server.sent = []
+
+        async def capture(message):
+            server.sent.append(message)
+        server.broadcast = capture
+        return server
+
+    class Asked:
+        def __init__(self, body):
+            self.body = body
+
+        async def json(self):
+            return self.body
+
+    async def test_recordings_go_to_the_media_folder_and_scripts_stay(self, server, tmp_path):
+        assert server.line_check.out_dir == tmp_path / "ssd" and server.saved_dir == tmp_path / "takes" / "scripts"
+        assert server.pipeline.file == tmp_path / "ssd" / "jobs.json"
+        state = json.loads((await server._handle_media(None)).body)
+        assert state["folder"] == str((tmp_path / "ssd").resolve()) and state["onCard"] is False
+
+    async def test_a_drive_is_chosen_for_the_next_restart(self, server, tmp_path, monkeypatch):
+        drive = {"path": str(tmp_path / "T7"), "name": "T7", "free": 9e11, "total": 1e12, "writable": True}
+        monkeypatch.setattr(storage, "drives", lambda: [drive])
+        r = await server._handle_media_save(self.Asked({"path": "/media/elsewhere"}))
+        assert r.status == 404 and "media" not in self.saved
+        r = await server._handle_media_save(self.Asked({"path": drive["path"]}))
+        assert self.saved["media"]["folder"] == str(tmp_path / "T7" / "Autocue")
+        assert json.loads(r.body)["pending"] is True and server.line_check.out_dir == tmp_path / "ssd"
+        await server._handle_media_save(self.Asked({"path": ""}))
+        assert self.saved["media"]["folder"] is None
+
+    async def test_jobs_follow_the_recordings_and_are_asked_for_over_the_web(self, server, monkeypatch):
+        monkeypatch.setattr(server.line_check, "recordings", lambda: RECS)
+        state = json.loads((await server._handle_jobs(None)).body)
+        assert [j["name"] for j in state["jobs"]] == ["Second", "First"]
+        r = await server._handle_jobs_ask(self.Asked({"stamp": A, "stage": "ingest"}))
+        assert r.status == 409 and "set up" in json.loads(r.body)["error"]
+
+        async def ingest(job, q):
+            await asyncio.sleep(60)
+        server.pipeline.register("ingest", ingest)
+        r = await server._handle_jobs_ask(self.Asked({"stamp": A, "stage": "ingest"}))
+        assert r.status == 200 and server.sent[-1]["type"] == "jobs" and server.line_check.held() == {A}
+        # A recording with work queued is not deleted from under it
+        await server._on_delete_recording_message(None, {"stamp": A})
+        assert server.sent[-1]["type"] == "recorder_warning"
+
+    def test_the_remote_shows_them(self):
+        page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
+        for needle in ('id="job-bar"', "case 'jobs':", 'id="media-drive"', "fetch('/media'", "Send to editor"):
+            assert needle in page

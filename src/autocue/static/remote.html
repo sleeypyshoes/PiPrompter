@@ -327,6 +327,13 @@
     .rec-row .rec-info { flex: 1; min-width: 0; }
     .rec-row .rec-name { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .rec-row.current .rec-name { color: var(--accent); }
+    .job-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 5px; font-size: 12px; }
+    .job-chip { padding: 2px 8px; border: 1px solid var(--border); border-radius: 10px; color: var(--dim); }
+    .job-chip.running { color: var(--accent); border-color: var(--accent); }
+    .job-chip.done { color: var(--fg, inherit); }
+    .job-chip.failed { color: #e66; border-color: #e66; }
+    #job-bar { padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--panel); }
+    #job-bar[hidden] { display: none; }
     .rec-row .rec-meta { font-size: 12px; color: var(--dim); font-family: var(--mono); margin-top: 2px; }
     .list-item .name { flex: 1; }
     .list-item .tag { font-size: 12px; color: var(--dim); font-family: var(--mono); }
@@ -534,6 +541,7 @@
             <button class="small-btn" id="done-play" type="button">▶ Play it back</button>
             <button class="small-btn" id="done-close" type="button" title="Not now">✕</button>
         </div>
+        <div id="job-bar" hidden></div>
         <div id="lines-list"></div>
         <div id="preview-wrap">
             <div id="preview"><p class="empty">No script loaded. Choose one in Scripts.</p></div>
@@ -627,6 +635,12 @@
             <div id="wifi-saved"></div>
             <div class="row"><span class="lbl" id="wifi-hotspot-label">Pi's own hotspot</span>
                 <button class="small-btn" id="wifi-hotspot-btn" type="button">Turn on</button></div>
+
+            <div class="section-title">Storage</div>
+            <div class="status-line" id="media-status"></div>
+            <div class="row"><span class="lbl">Keep recordings on</span>
+                <select id="media-drive"></select></div>
+            <div class="note">Recordings, their sound and footage are kept here. A USB SSD in one of the Pi's blue ports is the better home for footage: plug it in and it appears in this list. A change takes effect when autocue restarts (below), and recordings already made stay where they are. Saved scripts always stay on the Pi.</div>
 
             <div class="section-title">System</div>
             <div class="power-row">
@@ -731,7 +745,7 @@
             <div id="cam-found"></div>
             <div class="status-line" id="cam-status"></div>
             <div class="note">Sony cameras, up to three. On the camera: MENU, Network, Bluetooth, then Bluetooth Function On and Bluetooth Rmt Ctrl On. To add one, open Pairing on the camera so it shows its pairing screen, press Find cameras here, then Pair. Start rolls every camera and Stop cuts them: one clip per camera per session. REC shows only once every camera has itself reported that it is recording. The sound of each take is kept while this is on, since the clips are synced by it.</div>
-            <div class="note">USB: plug the camera into one of the Pi's blue USB ports and choose USB Streaming on it. The Pi then records the camera's picture itself (1080p, 25 frames a second), a clip each time the prompter runs, stamped by the Pi's clock so it lines up with the takes. The sound is the prompter mic's takes. The clips appear as Video above the script, and Autocue Edit on the PC fetches them with the session. It is webcam quality: for the best picture, choose Both and the camera records to its own card as well.</div>
+            <div class="note">USB: plug the camera into one of the Pi's blue USB ports and choose USB Streaming on it. The Pi then records the camera's picture itself (1080p, 25 frames a second), a clip each time the prompter runs, stamped by the Pi's clock so it lines up with the takes. The sound is the prompter mic's takes. The clips appear as Video above the script, and Autocue Edit on the PC fetches them with the session. It is webcam quality: for the best picture, choose Both and the camera records to its own card as well. Sony's help guide says a camera switches its Bluetooth off while it streams over USB, so with a single camera Both may only give the USB clip: it is meant for one camera on Bluetooth and another on USB.</div>
 
             <div class="section-title">Microphone</div>
             <div class="row"><span class="lbl">Input</span><select id="audio-device"></select></div>
@@ -2357,7 +2371,103 @@
             recordings = (await r.json()).recordings || [];
         } catch (e) { return; }
         renderRecordings();
+        fetchJobs();
     }
+    // What has been done with each recording since: footage brought in,
+    // the edit made, the lot sent on (the Pi's job queue)
+    let jobs = { jobs: [], available: [], paused: false };
+    const JOB_NAMES = { ingest: 'Footage', conform: 'Edit', deliver: 'Sent' };
+    const JOB_ASKS = { ingest: 'Ingest now', conform: 'Make edit', deliver: 'Send to editor' };
+    const JOB_IDLE = { ingest: 'not in yet', conform: 'not made', deliver: 'not sent' };
+    async function fetchJobs() {
+        try {
+            const r = await fetch('/jobs');
+            if (!r.ok) return;
+            jobs = await r.json();
+        } catch (e) { return; }
+        renderRecordings(); renderJobBar();
+    }
+    function jobChips(stamp) {
+        const job = (jobs.jobs || []).find(j => j.stamp === stamp);
+        if (!job) return '';
+        let html = '';
+        (jobs.stages || []).forEach(name => {
+            const s = job.stages[name];
+            const pct = s.progress == null ? '' : Math.round(s.progress * 100) + '% ';
+            const text = s.state === 'running' ? pct + (s.message || 'working')
+                : s.state === 'failed' ? 'failed: ' + (s.message || 'no reason given')
+                : s.state === 'done' ? (s.message || 'done')
+                : s.state === 'skipped' ? (s.message || 'skipped')
+                : s.asked ? (jobs.paused ? 'waiting for the prompter to stop' : 'queued') : JOB_IDLE[name];
+            html += `<span class="job-chip ${s.state}">${JOB_NAMES[name]}: ${escapeHtml(text)}</span>`;
+        });
+        (jobs.available || []).forEach(name => {
+            const s = job.stages[name];
+            if (s.state === 'running' || (s.state === 'waiting' && s.asked)) return;
+            html += `<button class="small-btn" type="button" data-job="${name}" data-stamp="${stamp}">${s.state === 'failed' ? 'Retry' : JOB_ASKS[name]}</button>`;
+        });
+        if (job.link) html += `<a class="small-btn" href="${escapeHtml(job.link)}" target="_blank" rel="noopener">Open folder</a>`;
+        return `<div class="job-chips">${html}</div>`;
+    }
+    async function askJob(e) {
+        const b = e.target.closest('button[data-job]');
+        if (!b) return false;
+        try {
+            const r = await fetch('/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ stamp: b.dataset.stamp, stage: b.dataset.job }) });
+            const d = await r.json();
+            if (!r.ok) flash(d.error || 'That did not work', 'ng'); else { jobs = d; renderRecordings(); renderJobBar(); }
+        } catch (err) { flash('The prompter did not answer', 'ng'); }
+        return true;
+    }
+    // Above the script: the open recording's job, once there is anything to say about it
+    function renderJobBar() {
+        const open = recordings.find(r => r.current);
+        const job = open && (jobs.jobs || []).find(j => j.stamp === open.stamp);
+        const live = job && ((jobs.available || []).length || Object.values(job.stages).some(s => s.asked || s.state !== 'waiting'));
+        $('job-bar').hidden = !live;
+        if (live) $('job-bar').innerHTML = jobChips(open.stamp);
+    }
+    $('job-bar').addEventListener('click', askJob);
+
+    // -------------------------------------------------------------- storage
+    let media = null;
+    const gb = n => (n / 1e9).toFixed(n < 1e10 ? 1 : 0) + ' GB';
+    async function fetchMedia() {
+        try {
+            const r = await fetch('/media');
+            if (!r.ok) return;
+            media = await r.json();
+        } catch (e) { return; }
+        renderMedia();
+    }
+    function renderMedia() {
+        if (!media) return;
+        const drives = media.drives || [];
+        const chosen = media.wanted ? (drives.find(d => media.wanted.startsWith(d.path + '/')) || { path: media.wanted, name: media.wanted, missing: true }) : null;
+        let options = `<option value="">The Pi's own card</option>`;
+        drives.forEach(d => { options += `<option value="${escapeHtml(d.path)}"${d.writable ? '' : ' disabled'}>${escapeHtml(d.name)} (${gb(d.free)} free)</option>`; });
+        if (chosen && chosen.missing) options += `<option value="${escapeHtml(chosen.path)}">${escapeHtml(chosen.path)} (not plugged in)</option>`;
+        $('media-drive').innerHTML = options;
+        $('media-drive').value = chosen ? chosen.path : '';
+        $('media-status').textContent = media.problem ? media.problem
+            : `${media.onCard ? "On the Pi's own card" : 'In ' + media.folder}: ${gb(media.free)} free of ${gb(media.total)}` +
+              (media.low ? '. Running low: clear old recordings or use a drive' : '') +
+              (media.pending ? '. Restart autocue to move to the place chosen' : '');
+        $('media-status').classList.toggle('ng', !!(media.problem || media.low));
+    }
+    $('media-drive').addEventListener('change', async e => {
+        const value = e.target.value;
+        if (media && media.wanted && value === media.wanted) return;
+        try {
+            const r = await fetch('/media', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: value }) });
+            const d = await r.json();
+            if (!r.ok) { flash(d.error || 'That did not work', 'ng'); fetchMedia(); return; }
+            media = d; renderMedia();
+            if (media.pending) flash('Saved. Restart autocue (under System) to move to it', '', 7000);
+        } catch (err) { flash('The prompter did not answer', 'ng'); }
+    });
+
     function renderRecordings() {
         const box = $('rec-list');
         if (!recordings.length) { box.innerHTML = ''; return; }
@@ -2369,7 +2479,7 @@
             const key = 'rec:' + r.stamp;
             html += `<div class="rec-row${r.current ? ' current' : ''}"><div class="rec-info">` +
                 `<div class="rec-name">${escapeHtml(r.name)}${r.current ? ' · open' : ''}</div>` +
-                `<div class="rec-meta">${when(r.updated)} · ${r.lines} line${r.lines === 1 ? '' : 's'} · ${r.takes} take${r.takes === 1 ? '' : 's'}${r.sound ? '' : ' · no sound'}</div></div>` +
+                `<div class="rec-meta">${when(r.updated)} · ${r.lines} line${r.lines === 1 ? '' : 's'} · ${r.takes} take${r.takes === 1 ? '' : 's'}${r.sound ? '' : ' · no sound'}</div>${jobChips(r.stamp)}</div>` +
                 (r.current ? '' : `<button class="small-btn" type="button" data-act="open" data-stamp="${r.stamp}"${state.prompting ? ' disabled' : ''}>Open</button>`) +
                 `<button class="small-btn${armedKey === key ? ' armed' : ''}" type="button" data-act="delete" data-stamp="${r.stamp}" title="Delete this recording: its takes, cut list and sound">${armedKey === key ? 'Delete?' : '✕'}</button>` +
                 `</div>`;
@@ -2379,6 +2489,7 @@
     $('rec-list').addEventListener('click', e => {
         const b = e.target.closest('button');
         if (!b) return;
+        if (b.dataset.job) { askJob(e); return; }
         if (b.id === 'rec-new') {
             if (send({ type: 'new_recording' })) flash('New recording: the last one is in the list below');
         } else if (b.dataset.act === 'open') {
@@ -3193,6 +3304,10 @@
                 rec = data;
                 renderRec();
                 break;
+            case 'jobs':
+                jobs = data;
+                renderRecordings(); renderJobBar();
+                break;
             case 'recorder_warning':
                 flash(data.message, 'ng', 9000);
                 break;
@@ -3251,7 +3366,7 @@
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const sock = new WebSocket(`${proto}://${location.host}/ws`);
         ws = sock;
-        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); };
+        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); fetchMedia(); };
         sock.onclose = () => {
             if (ws !== sock) return;  // an older socket
             $('conn-dot').classList.remove('ok');
