@@ -379,6 +379,9 @@ class LineCheck:
         # What the recorder did, for syncing the cameras' clips with the takes
         self.events: list[dict[str, Any]] = []      # {"t": wall-clock seconds, "camera": name, "event": ...}
         self.clips_dir = self.out_dir / "clips"     # what the Pi itself records from a camera on USB
+        # The mic, whole, from Start to Stop (audio.MasterTape): the takes are places in these
+        self.master: Any = None
+        self.masters: list[dict[str, Any]] = []     # {"file", "rate", "seconds", "started": time of day of its first sample}
         self.recorder: dict[str, Any] = {}          # backend, cameras and clock, as the server gives them
         self.script_ref: dict[str, str] | None = None   # the script file on screen (set by the server)
         self.script_name = ""                   # and what it is called
@@ -601,6 +604,7 @@ class LineCheck:
             self.in_session = True
             return
         self.results = []
+        self.masters = []
         self._peaks = {}
         self.stale = False
         self._text = self._latest_text
@@ -856,7 +860,7 @@ class LineCheck:
                 pcm, clip_from = tape.cut(max(clip_since, self._clip_from), clip_to)
                 self._clip_from = clip_to
                 if self.settings["keep_audio"]:
-                    self._keep_audio(record, pcm, tape.sample_rate, started - clip_from)
+                    self._keep_audio(record, pcm, tape.sample_rate, started - clip_from, clip_from)
                 session = (self.results, self.file, self.cutlist)
                 if online is not None and online.submit(
                         pcm, tape.sample_rate, self.terms,
@@ -865,7 +869,61 @@ class LineCheck:
                     record["online"] = "waiting"
             await self._publish(record)
 
-    def _keep_audio(self, record: dict[str, Any], pcm: bytes, sample_rate: int, lead: float) -> None:
+    # ---------------------------------------------------------- the master
+    # One long recording of the mic for each run (Start to Stop), at full
+    # quality. A take's own small file is for playing and looking at in the
+    # remote; the edit cuts into the master, so every cut has room either side.
+
+    def master_path(self) -> Path | None:
+        """Where the next run's master goes."""
+        if self.audio_dir is None:
+            return None
+        when = datetime.fromtimestamp(self.wall()).strftime("%H-%M-%S")
+        return self.audio_dir / f"run_{len(self.masters) + 1:02d}_{when}.wav"
+
+    def begin_master(self, tape: Any) -> None:
+        self.master = tape
+
+    def end_master(self) -> None:
+        """The run's master is finished (closed by the audio side): note it, or drop it if no take is in it."""
+        tape, self.master = self.master, None
+        if tape is None or self.audio_dir is None:
+            return
+        name = f"{self.audio_dir.name}/{tape.path.name}"
+        if not any(r.get("master") == name for r in self.results):
+            try:
+                tape.path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return
+        started = self._wall(tape.began) if tape.began is not None else None
+        self.masters = [m for m in self.masters if m.get("file") != name]
+        self.masters.append({"file": name, "rate": tape.rate, "seconds": round(tape.seconds, 3),
+                             "started": round(started, 3) if started is not None else None})
+        self._save()
+
+    def _master_of(self, take: dict[str, Any]) -> dict[str, Any] | None:
+        """The master a take is in, if it is still on the disk."""
+        name = take.get("master")
+        if not name or take.get("masterAt") is None:
+            return None
+        path = self.out_dir / name
+        if not path.is_file():
+            return None
+        from .wavs import wav_seconds
+        known = next((m for m in self.masters if m.get("file") == name), None)
+        if known is None and self.master is not None and self.master.path == path:
+            known = {"file": name, "rate": self.master.rate, "seconds": self.master.seconds, "started": None}
+        if known is None:
+            known = {"file": name, "rate": 48000, "seconds": wav_seconds(path), "started": None}
+        if known.get("started") is None:
+            # From the take itself: when its own file began, less where that is in the master
+            known = {**known, "started": take.get("at", 0.0) - take["duration"] - take.get("audioLead", 0.0)
+                     - take["masterAt"]}
+        return {**known, "path": path}
+
+    def _keep_audio(self, record: dict[str, Any], pcm: bytes, sample_rate: int, lead: float,
+                    clip_from: float | None = None) -> None:
         """Save a take's sound beside the logs, for playing back in the remote."""
         if self.audio_dir is None or len(pcm) < MIN_AUDIO * sample_rate * 2:
             return
@@ -881,6 +939,13 @@ class LineCheck:
         record["audioLength"] = round(len(pcm) / 2 / sample_rate, 3)
         record["audioRate"] = sample_rate
         self._peaks[record["id"]] = peaks(pcm, sample_rate)
+        if self.master is not None and clip_from is not None and not self.master.failed:
+            at = self.master.position(clip_from)
+            if at is not None:
+                record["master"] = f"{self.audio_dir.name}/{self.master.path.name}"
+                # Where this take's own file begins in the master (a little before it, for
+                # a take that began as the run did: the tape was already listening)
+                record["masterAt"] = round(at, 4)
 
     def _wall(self, at: float) -> float:
         """Time of day for a moment on the monotonic clock."""
@@ -1123,14 +1188,20 @@ class LineCheck:
         """The timeline as an edit (FCP7 XML) over the takes' sound files."""
         pieces = []
         for take, start, end, _numbers in self._edit_pieces():
+            master = self._master_of(take)
             began = take.get("at", 0.0) - take["duration"] - take.get("audioLead", 0.0)
+            piece = {"name": f"Line {take['sentence']} take {take['take']}",
+                     "file": Path(take["audio"]).name, "file_seconds": take.get("audioLength", 0.0),
+                     "sample_rate": take.get("audioRate", 48000), "start": start, "end": end}
+            if master is not None:
+                # A cut into the run's long recording: the same length, with room to pull either end out
+                began = master["started"]
+                first = max(0.0, round((take["masterAt"] + start) * self.fps) / self.fps)
+                piece.update({"file": master["path"].name, "file_seconds": master["seconds"],
+                              "sample_rate": master["rate"], "depth": 32, "start": first, "end": first + end - start})
             clock = datetime.fromtimestamp(began)
-            pieces.append({
-                "name": f"Line {take['sentence']} take {take['take']}",
-                "file": Path(take["audio"]).name, "file_seconds": take.get("audioLength", 0.0),
-                "file_tc": clock.hour * 3600 + clock.minute * 60 + clock.second + clock.microsecond / 1e6,
-                "sample_rate": take.get("audioRate", 48000), "start": start, "end": end,
-            })
+            piece["file_tc"] = clock.hour * 3600 + clock.minute * 60 + clock.second + clock.microsecond / 1e6
+            pieces.append(piece)
         name = self.cutlist.stem.replace("cutlist_", "autocue_") if self.cutlist else "autocue"
         return edl.xmeml(name, self.fps, pieces)
 
@@ -1152,13 +1223,30 @@ class LineCheck:
         return subtitles.srt(pieces)
 
     def edit_files(self) -> list[Path]:
-        """The sound files the edit uses."""
+        """The sound files the edit uses: the runs' masters, and a take's own file where it is in none."""
         files: list[Path] = []
         for take, *_ in self._kept_audio():
-            path = self.audio_file(take["id"])
+            master = self._master_of(take)
+            path = master["path"] if master is not None else self.audio_file(take["id"])
             if path is not None and path not in files:
                 files.append(path)
+        # Every run with a take in it goes, used or not: the synced timeline lays them all out
+        for record in self.results:
+            master = self._master_of(record)
+            if master is not None and master["path"] not in files:
+                files.append(master["path"])
         return files
+
+    def edit_pieces(self) -> list[dict[str, Any]]:
+        """The edit as numbers, for a tool that puts pictures to it: each piece by its take, in seconds."""
+        out, at = [], 0.0
+        for take, start, end, _numbers in self._edit_pieces():
+            if round((end - start) * self.fps) <= 0:
+                continue
+            out.append({"take": take["id"], "name": f"Line {take['sentence']} take {take['take']}",
+                        "at": round(at, 4), "start": round(start, 4), "seconds": round(end - start, 4)})
+            at += end - start
+        return out
 
     async def trim(self, record_id: int, cut: list[Any]) -> dict[str, Any] | None:
         """
@@ -1294,7 +1382,7 @@ class LineCheck:
                 about = {"version": 1, "name": self.script_name or "Untitled", "script": self.script_ref,
                          "text": self._text, "updated": self.wall(), "takes": len(results),
                          "lines": len({r["sentence"] for r in results if r["sentence"] >= 0}),
-                         "fps": 25, **self.recorder, "events": self.events,
+                         "fps": 25, **self.recorder, "events": self.events, "masters": self.masters,
                          "files": {"lines": self.file.name if self.file else None,
                                    "cutlist": self.cutlist.name if self.cutlist else None,
                                    "audio": self.audio_dir.name + "/" if self.audio_dir else None}}
@@ -1351,6 +1439,7 @@ class LineCheck:
         heard_to, sent_to = self._cursor, self._clip_from
         self.results = []
         self.events = []
+        self.masters = []
         self._peaks = {}
         self.file = self.cutlist = self.audio_dir = None
         self.stale = False
@@ -1376,6 +1465,7 @@ class LineCheck:
             return False
         self.close()
         self.events = [e for e in about.get("events") or [] if isinstance(e, dict)]
+        self.masters = [m for m in about.get("masters") or [] if isinstance(m, dict) and m.get("file")]
         self.results = [r for r in results if isinstance(r, dict) and "id" in r and "sentence" in r]
         self.file = self.out_dir / f"lines_{stamp}.jsonl"
         self.cutlist = self.out_dir / f"cutlist_{stamp}.csv"

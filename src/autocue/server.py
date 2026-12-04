@@ -224,6 +224,8 @@ class WebServer:
         self._tidying = False
         self._redo_since = 0.0
         self._redo_task: asyncio.Future[None] | None = None
+        self.end_pause = 1.5        # seconds on the script's last word before the read counts as finished
+        self._end_task: asyncio.Future[None] | None = None
         # Scripts edited or saved on the prompter itself
         self.saved_dir: Path = Path(takes_dir) / "scripts"
 
@@ -537,6 +539,8 @@ class WebServer:
         csv.writer(table).writerows(check.cutlist_rows())
         texts = {f"{name}.xml": check.edit_xml(), f"{name}.srt": check.edit_subtitles(),
                  f"{name}.csv": "\ufeff" + table.getvalue()}
+        cut = check.edit_pieces()
+        check._save()                               # the session file in the zip is as things stand now
         target = check.out_dir / f"{name}.zip"      # on disk: a long read is too big to hold in memory
 
         def build() -> None:
@@ -547,6 +551,7 @@ class WebServer:
                     bundle.write(path, path.name)
                 # The session itself (cameras, their start and stop times) and
                 # every take: what a sync with the cameras' clips goes by
+                bundle.writestr(f"edit_{check.stamp}.json", json.dumps({"fps": check.fps, "pieces": cut}))
                 for path in (check.out_dir / f"session_{check.stamp}.json", check.file):
                     if path is not None and path.is_file():
                         bundle.write(path, path.name)
@@ -1943,6 +1948,25 @@ class WebServer:
         await self._on_start_prompting_message(ws, data)
         await self.broadcast({"type": "redos", "lines": lines, "index": 0, "done": False})
 
+    def _end_moved(self, word_index: int) -> None:
+        """The reader is on the last word of the script: that is the end of the read."""
+        sentences = self.line_check.sentences
+        if (not self.is_prompting or self.is_paused or self.redos is not None or self._end_task is not None
+                or not sentences or word_index < sentences[-1].last_raw):
+            return
+        self._end_task = asyncio.ensure_future(self._end_reached(sentences[-1].last_raw))
+
+    async def _end_reached(self, last: int) -> None:
+        try:
+            await asyncio.sleep(self.end_pause)     # the last word is still being said
+            if not self.is_prompting or self.is_paused or self.take_log.position < last:
+                return                              # they went back, or stopped it themselves
+            await self._on_stop_prompting_message(None, {})
+            # The remotes offer to play the whole read back
+            await self.broadcast({"type": "finished"})
+        finally:
+            self._end_task = None
+
     def _redo_moved(self, word_index: int) -> None:
         """The reader reached the end of the line being redone: on to the next."""
         if self.redos is None or self._redo_task is not None:
@@ -2054,6 +2078,7 @@ class WebServer:
         self.take_log.on_position(word_index)
         self.line_check.on_position(word_index, is_backtrack)
         self._redo_moved(word_index)
+        self._end_moved(word_index)
         if is_backtrack:
             logger.warning(
                 "[SERVER BROADCAST] Sending isBacktrack=True to %d client(s), "

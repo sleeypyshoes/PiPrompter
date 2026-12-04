@@ -79,6 +79,9 @@ def script_vocabulary(parsed: Any) -> list[str]:
     return sorted(words)
 
 
+
+MASTER_TAIL = 2.0       # seconds the master recording runs on after Stop
+
 class AutocueApp:
     """
     Main autocue application that coordinates all components.
@@ -140,6 +143,7 @@ class AutocueApp:
         self.listener: Listener | None = None
         self.tracker: ThreadedTracker | None = None
         self.server: WebServer | None = None
+        self._master_until: float | None = None    # when the run's master recording is to end
         self.transcript_file: Path | None = None
 
         self.running: bool = False
@@ -258,6 +262,37 @@ class AutocueApp:
                 print(f"[LINE] {check.unavailable}")
         check.listening = self.listener is not None
 
+    def _master_tick(self) -> None:
+        """
+        The mic is recorded whole from Start to Stop (and a moment more,
+        for the end of the last line), as the run's master. Called on
+        every turn of the loop.
+        """
+        if self.server is None:
+            return
+        check = self.server.line_check
+        now = time.monotonic()
+        audio = self.audio
+        want = bool(self.server.is_prompting and check.in_session and check.settings.get("keep_audio"))
+        if check.master is not None and (audio is None or getattr(audio, "master", None) is not check.master):
+            check.end_master()              # the mic went (and closed the file) in the middle of the run
+        if audio is None or not hasattr(audio, "record"):
+            return
+        if want:
+            self._master_until = None
+            if audio.master is None:
+                path = check.master_path()
+                tape = audio.record(path) if path is not None else None
+                if tape is not None:
+                    check.begin_master(tape)
+        elif audio.master is not None:
+            if self._master_until is None:
+                self._master_until = now + MASTER_TAIL
+            elif now >= self._master_until:
+                audio.end_record()
+                check.end_master()
+                self._master_until = None
+
     async def _start_audio(self, quiet: bool = False) -> bool:
         """Open the selected audio input and tell the UI how it went.
         quiet: a retry while waiting for an unplugged mic; only report success."""
@@ -286,6 +321,7 @@ class AutocueApp:
             chunk_duration_ms=self.chunk_ms,
             device=device,
             channel=self.audio_channel,
+            full=True,      # the device's own rate, in float: what the master recording is made from
         )
         try:
             self.audio.start()
@@ -724,6 +760,8 @@ class AutocueApp:
                     await self.start_transcript()
                 else:
                     await self.stop_transcript()
+
+            self._master_tick()
 
             # Process audio - only if audio and transcriber are initialized
             if self.audio and self.transcriber and self.tracker:

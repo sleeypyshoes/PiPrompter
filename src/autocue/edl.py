@@ -52,7 +52,7 @@ def xmeml(name: str, fps: float, pieces: list[dict[str, Any]]) -> str:
                 f'<duration>{frames(piece["file_seconds"])}</duration>'
                 f'<timecode>{rate}<string>{tc(piece["file_tc"])}</string>'
                 f'<frame>{frames(piece["file_tc"])}</frame><displayformat>NDF</displayformat></timecode>'
-                f'<media><audio><samplecharacteristics><depth>16</depth>'
+                f'<media><audio><samplecharacteristics><depth>{piece.get("depth", 16)}</depth>'
                 f'<samplerate>{piece["sample_rate"]}</samplerate></samplecharacteristics>'
                 f'<channelcount>1</channelcount></audio></media></file>')
         items.append(

@@ -7,6 +7,7 @@ import asyncio
 import csv
 import io
 import json
+import re
 from pathlib import Path
 import stat
 import sys
@@ -1034,12 +1035,96 @@ class TestTrimming:
         response = await server._handle_edit_zip(FakeRequest())
         assert response.status == 200 and response.headers["Content-Type"] == "application/zip"
         names = zipfile.ZipFile(response._path).namelist()
-        assert sorted(n.rsplit(".", 1)[1] for n in names) == ["csv", "srt", "wav", "xml"]
+        # The edit, its sound, and what a sync with the cameras goes by: the session, the takes, the cuts as numbers
+        assert sorted(n.rsplit(".", 1)[1] for n in names) == ["csv", "json", "json", "jsonl", "srt", "wav", "xml"]
         # The remote's message cuts the word
         await server._on_trim_take_message(None, {"id": record["id"], "cut": [0]})
         assert record["cut"] == [0]
         await server._on_trim_take_message(None, {"id": "1", "cut": "all"})     # nonsense is ignored
         assert record["cut"] == [0]
+
+
+class TestMaster:
+    """The mic is kept whole from Start to Stop; a take is a place in that recording."""
+
+    def tape(self, check, seconds=6.0, before=1.0):
+        """A run's master that began `before` the present moment, with a ramp in it to tell where one is."""
+        import numpy as np
+        from autocue.audio import MasterTape
+        now = check.clock()
+        tape = MasterTape(check.master_path(), 48000, 2, np.float32, 1)
+        for n in range(round(seconds * 10)):
+            block = np.zeros((4800, 2), dtype=np.float32)
+            block[:, 0] = (n * 4800 + np.arange(4800)) / 480000        # channel 1: its own place, in tenths of a second / 10
+            block[:, 1] = 9.0                                           # channel 2 is not the mic
+            tape.add(now - before + (n + 1) * 0.1, block.tobytes())
+        return tape, now
+
+    def test_a_master_is_a_float_wav_and_knows_where_a_moment_is(self, tmp_path):
+        import numpy as np
+        from autocue.audio import MasterTape
+        from autocue.wavs import read_wav, wav_info
+        tape = MasterTape(tmp_path / "a" / "run.wav", 48000, 1, np.int16, None)
+        for n in range(20):
+            tape.add(100.0 + (n + 1) * 0.1, (np.full(4800, n * 1000, dtype=np.int16)).tobytes())
+        assert tape.close() == 2.0 and tape.began == pytest.approx(100.0)
+        assert tape.position(100.75) == pytest.approx(0.75) and tape.position(50.0) is None
+        assert wav_info(tmp_path / "a" / "run.wav") == (48000, 2.0)
+        rate, sound = read_wav(tmp_path / "a" / "run.wav", 1.0, 0.5)
+        assert rate == 48000 and len(sound) == 24000 and sound[0] == pytest.approx(10000 / 32768) and sound.dtype == np.float32
+        head = (tmp_path / "a" / "run.wav").read_bytes()[:40]
+        assert head[20:22] == b"\x03\x00" and head[34:36] == b"\x20\x00"        # float, 32 bits
+        # The other kinds are read too: 16 and 24-bit whole numbers
+        (tmp_path / "s.wav").write_bytes(wav_bytes(pcm(0.5, value=16384), 16000))
+        assert read_wav(tmp_path / "s.wav")[1][0] == pytest.approx(0.5)
+        import struct
+        three = (b"RIFF" + struct.pack("<I", 36 + 6) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 48000, 144000, 3, 24)
+                 + b"data" + struct.pack("<I", 6) + b"\x00\x00\x40" + b"\x00\x00\xc0")
+        (tmp_path / "t.wav").write_bytes(three)
+        assert list(read_wav(tmp_path / "t.wav")[1]) == [0.5, -0.5]
+
+    async def test_a_take_is_a_place_in_the_run_and_the_edit_cuts_into_it(self, server):
+        import zipfile
+        from autocue.wavs import read_wav
+        check = server.line_check
+        check.set_script(render_script_with_word_indices(SCRIPT)[2], SCRIPT)
+        check.start_session()
+        tape, now = self.tape(check)
+        check.begin_master(tape)
+        tape.close()
+        record = check._record(check.sentences[1], [Heard("welcome", now + 0.2, now + 0.6)], now + 0.2, now + 1.2)
+        check._keep_audio(record, pcm(1.4), 16000, 0.2, now)       # its own file begins at `now`: a second into the run
+        assert record["master"].endswith(tape.path.name) and record["masterAt"] == pytest.approx(1.0, abs=0.002)
+        check.end_master()
+        assert check.masters[0]["seconds"] == 6.0 and check.masters[0]["rate"] == 48000
+        saved = json.loads((check.out_dir / f"session_{check.stamp}.json").read_text(encoding="utf-8"))
+        assert saved["masters"] == check.masters
+        # The sound at the take's in-point is the run's sound a second in (channel 1 only: the mic)
+        assert read_wav(tape.path, record["masterAt"], 0.01)[1][0] == pytest.approx(0.1, abs=0.001)
+        # The edit is over the run's file, at full depth, and long enough to pull either end out
+        xml = check.edit_xml()
+        assert tape.path.name in xml and "take_0001.wav" not in xml and "<depth>32</depth>" in xml
+        assert "<duration>150</duration>" in xml and "<samplerate>48000</samplerate>" in xml
+        first = int(re.search(r"<in>(\d+)</in>", xml).group(1))
+        cut = check.edit_pieces()
+        assert first == round((1.0 + cut[0]["start"]) * 25) and cut[0]["take"] == record["id"]
+        assert check.edit_files() == [tape.path]
+        names = zipfile.ZipFile((await server._handle_edit_zip(FakeRequest()))._path).namelist()
+        assert tape.path.name in names and "take_0001.wav" not in names and f"edit_{check.stamp}.json" in names
+        # Opened again later, the takes still know their run
+        stamp = check.stamp
+        check.close()
+        assert check.adopt(stamp) and check.masters[0]["file"] == record["master"] and tape.path.name in check.edit_xml()
+
+    async def test_a_run_with_no_take_in_it_is_not_kept(self, server):
+        check = server.line_check
+        check.set_script(render_script_with_word_indices(SCRIPT)[2], SCRIPT)
+        check.start_session()
+        tape, _ = self.tape(check)
+        check.begin_master(tape)
+        tape.close()
+        check.end_master()
+        assert not tape.path.exists() and check.masters == [] and check.master is None
 
 
 class TestTidy:

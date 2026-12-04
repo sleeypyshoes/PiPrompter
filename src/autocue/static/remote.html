@@ -204,6 +204,9 @@
     }
     #preview .tag.ok { border: 0; padding: 0; color: var(--green); font-size: 15px; }
     #preview .tag.retake { border-color: var(--red); color: var(--red); }
+    #done-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--panel); font-size: 14px; }
+    #done-bar[hidden] { display: none; }
+    #done-bar span { flex: 1; }
     #lines-list { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; padding: 6px 14px; border-bottom: 1px solid var(--border); background: var(--panel); }
     #lines-list[hidden] { display: none; }
     #lines-list .line-tally { text-align: left; }
@@ -526,6 +529,11 @@
 <main>
     <!-- ============================================================ LIVE -->
     <section class="tab active" id="tab-live">
+        <div id="done-bar" hidden>
+            <span>That is the end of the script: recording has stopped.</span>
+            <button class="small-btn" id="done-play" type="button">▶ Play it back</button>
+            <button class="small-btn" id="done-close" type="button" title="Not now">✕</button>
+        </div>
         <div id="lines-list"></div>
         <div id="preview-wrap">
             <div id="preview"><p class="empty">No script loaded. Choose one in Scripts.</p></div>
@@ -2622,6 +2630,16 @@
         renderSaid();
     }
     scheduleTimeline();
+    // The end of the script was reached: offer the whole read, played from the top
+    $('done-close').addEventListener('click', () => { $('done-bar').hidden = true; });
+    $('done-play').addEventListener('click', async () => {
+        $('done-bar').hidden = true;
+        if (view !== 'said') setView('said');
+        await fetchTimeline();
+        if (!tl.segments.length) { flash('Nothing to play yet', 'ng'); return; }
+        stopAfter = false;
+        cue(0, 0, true);
+    });
     $('said-btn').addEventListener('click', () => setView('said'));
     $('script-btn').addEventListener('click', () => setView('script'));
 
@@ -3072,7 +3090,11 @@
                 renderReading();
                 break;
 
+            case 'finished':
+                $('done-bar').hidden = false;
+                break;
             case 'prompting_state':
+                if (data.prompting) $('done-bar').hidden = true;
                 state.prompting = !!data.prompting;
                 state.paused = !!data.paused;
                 if (state.prompting) { state.wordIndex = data.wordIndex || 0; highlight(state.wordIndex, true); followNow(); }

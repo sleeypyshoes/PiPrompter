@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -105,16 +106,39 @@ def clips_for(bundle: Path, cameras: list[str]) -> dict[str, list[Path]]:
     return found
 
 
+def in_master(take: dict[str, Any], path: Path | None) -> bool:
+    """Is this the run's long recording the take is a place in (not the take's own small file)?"""
+    return bool(path is not None and take.get("master") and take.get("masterAt") is not None
+                and path.name == Path(str(take["master"])).name)
+
+
 def place(session: dict[str, Any], takes: list[dict[str, Any]], bundle: Path,
-          clips: dict[str, list[Path]], say=print) -> tuple[list[Placed], dict[int, Path]]:
-    """Find every take in every camera's clips."""
+          clips: dict[str, list[Path]], say=print, also: tuple[Path, ...] = ()) -> tuple[list[Placed], dict[int, Path]]:
+    """
+    Find every take in every camera's clips. A take's sound is its place
+    in the run's master recording (looked for in the session's folder and
+    in `also`), or, from before there were masters, its own file.
+    """
+    def find(name: object) -> Path | None:
+        name = Path(str(name or "")).name
+        return next((d / name for d in (bundle, *also) if name and (d / name).is_file()), None)
     wavs: dict[int, Path] = {}
+    sounds: dict[int, Any] = {}
     for take in takes:
-        path = bundle / Path(str(take.get("audio") or "")).name
-        if take.get("audio") and path.is_file():
+        path = find(take.get("master")) if take.get("masterAt") is not None else None
+        if path is not None:
             wavs[take["id"]] = path
+            at, length = float(take["masterAt"]), float(take.get("audioLength") or take.get("duration", 0.0) + 0.5)
+            sound = media.wav_audio(path, max(0.0, at), length + min(0.0, at))
+            if at < 0:      # the take's own file began a moment before the run did
+                sound = media.np.concatenate([media.np.zeros(round(-at * media.RATE), dtype=sound.dtype), sound])
+            sounds[take["id"]] = sound
+            continue
+        path = find(take.get("audio"))
+        if path is not None:
+            wavs[take["id"]] = path
+            sounds[take["id"]] = media.wav_audio(path)
     walls = {t["id"]: t["at"] - t.get("duration", 0.0) - t.get("audioLead", 0.0) for t in takes}
-    sounds = {k: media.wav_audio(p) for k, p in wavs.items()}
     placed: list[Placed] = []
     for camera, files in clips.items():
         rolled = [e["t"] for e in session.get("events") or [] if e.get("camera") == camera and e.get("event") == "recording"]
@@ -249,6 +273,23 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
         return Source(item.clip.path, item.clip.seconds, item.clip.timecode, (item.clip.width, item.clip.height),
                       min(2, item.clip.channels), item.clip.sample_rate)
 
+    whole: dict[Path, Source] = {}
+
+    def master(take_id: int) -> Source | None:
+        """The run's long recording a take is in, as a file the edit cuts into."""
+        path = wavs.get(take_id)
+        if not in_master(by_id[take_id], path):
+            return None
+        if path not in whole:
+            from ..wavs import wav_info
+            rate, seconds = wav_info(path)
+            began = next((m.get("started") for m in session.get("masters") or []
+                          if Path(str(m.get("file"))).name == path.name), None)
+            clock = time.localtime(began) if began else None
+            tc = clock.tm_hour * 3600 + clock.tm_min * 60 + clock.tm_sec + began % 1 if clock else 0.0
+            whole[path] = Source(path, seconds, tc, channels=1, sample_rate=rate or 48000)
+        return whole[path]
+
     def wav(take_id: int) -> Source:
         take = by_id[take_id]
         return Source(wavs[take_id], take.get("audioLength") or take.get("duration", 0.0) + 0.3,
@@ -268,16 +309,67 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
             owner.setdefault(take_id, item)
     for item in known:
         mine = [(at, wavs[k]) for k, at in sorted(item.takes.items(), key=lambda x: x[1])
-                if owner[k] is item and cameras.index(item.camera) == 0]
+                if owner[k] is item and cameras.index(item.camera) == 0 and master(k) is None]
         if mine:
             audio_dir.mkdir(exist_ok=True)
             target = audio_dir / f"{item.clip.path.stem} prompter mic.wav"
             media.lay_takes(target, item.clip.seconds, rate, mine)
             laid[item.clip.path] = Source(target, item.clip.seconds, item.clip.timecode, channels=1, sample_rate=rate)
 
+    # ---- the runs' long recordings, each put where its takes were found in a clip.
+    # An edit cuts on frames, and a run begins at no particular point of the clip's
+    # frames: cut as it is, sound and picture would be up to half a frame apart. So
+    # the run is copied whole with a few milliseconds of silence before it, enough
+    # that it begins on one of the clip's frames, and cuts in both then agree exactly.
+    from ..wavs import pad_wav
+    runs: dict[Path, tuple[Source, float]] = {}       # the run's own file -> (what the edit uses, when that begins on the Pi's clock)
+    stepped: dict[Path, tuple[Placed, int]] = {}      # the run's own file -> (the clip it is in step with, the frame of the clip it begins on)
+    for item in known:
+        offsets: dict[Path, list[float]] = {}
+        for take_id, at in item.takes.items():
+            if master(take_id) is not None and item.by_sound.get(take_id):
+                offsets.setdefault(wavs[take_id], []).append(at - by_id[take_id]["masterAt"])
+        for path, found in offsets.items():
+            if path in runs:
+                continue
+            begins = sorted(found)[len(found) // 2]            # seconds into the clip (before it, if negative)
+            frame = math.floor(begins * item.clip.fps)
+            ahead = begins - frame / item.clip.fps              # how far past that frame the run begins
+            used = whole[path]
+            try:
+                audio_dir.mkdir(parents=True, exist_ok=True)
+                target = audio_dir / path.name
+                if target.resolve() == path.resolve():
+                    target = audio_dir / f"{path.stem} in step.wav"
+                pad_wav(path, target, ahead)
+                used = Source(target, used.seconds + ahead, max(0.0, used.timecode - ahead), channels=1,
+                              sample_rate=used.sample_rate)
+                stepped[path] = (item, frame)
+            except (OSError, ValueError):
+                frame, ahead = 0, 0.0                           # as it is, then: within half a frame
+            runs[path] = (used, item.started + begins - ahead)
+    for take_id in wavs:                # a run found in no clip goes by the Pi's clock
+        run = master(take_id)
+        if run is not None and run.path not in runs:
+            take = by_id[take_id]
+            runs[run.path] = (run, take["at"] - take.get("duration", 0.0) - take.get("audioLead", 0.0)
+                                 - take["masterAt"])
+
     # ---- everything, in step
-    zero = min(p.started for p in known)
+    zero = min([p.started for p in known] + [began for _, began in runs.values()])
     pieces, markers = [], []
+    for run, began in runs.values():
+        pieces.append(Piece(run, began - zero, 0.0, run.seconds, "Prompter mic", audio=(mic,)))
+
+    def mic_piece(take_id: int, piece: dict[str, Any], item: Placed | None = None, inside: float = 0.0) -> Piece:
+        """A cut into the run's whole recording, at the same moment as the picture's: either end can be pulled out."""
+        path = wavs[take_id]
+        used = runs[path][0] if path in runs else master(take_id)
+        if item is not None and path in stepped and stepped[path][0] is item:
+            start = inside - stepped[path][1] / item.clip.fps      # the picture's own frame, counted from where the run begins
+        else:
+            start = by_id[take_id]["masterAt"] + piece["start"] + (used.seconds - whole[path].seconds)
+        return Piece(used, piece["at"], max(0.0, start), piece["seconds"], piece["name"], audio=(mic,))
     for item in known:
         pieces.append(Piece(source(item), item.started - zero, 0.0, item.clip.seconds, item.clip.path.name,
                             video=cameras.index(item.camera) + 1, audio=tracks(item.camera, item.clip.channels)))
@@ -298,7 +390,11 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
     (xml_dir / f"{name} - Synced.xml").write_text(sequence(f"{name} - Synced", fps, size, pieces, markers), encoding="utf-8")
 
     # ---- the takes in use, cut together: the Pi's edit, with the cameras' pictures put to it
-    _, cut = pi_pieces(edit) if edit else (25.0, [])
+    numbers = sorted(bundle.glob("edit_*.json"))
+    if numbers:     # the Pi's edit as numbers (its XML cuts into the masters, and no longer names the takes)
+        cut = json.loads(numbers[-1].read_text(encoding="utf-8")).get("pieces") or []
+    else:
+        _, cut = pi_pieces(edit) if edit else (25.0, [])
     pieces, missing = [], []
     for piece in cut:
         take_id = piece["take"]
@@ -310,12 +406,17 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
                     pieces.append(Piece(source(item), piece["at"], inside, piece["seconds"], piece["name"],
                                         video=cameras.index(item.camera) + 1,
                                         audio=tracks(item.camera, item.clip.channels)))
-                    if item.clip.path in laid and not there:
+                    long = master(take_id)
+                    if long is not None and not there:
+                        pieces.append(mic_piece(take_id, piece, item, inside))
+                    elif item.clip.path in laid and not there:
                         pieces.append(Piece(laid[item.clip.path], piece["at"], inside, piece["seconds"],
                                             piece["name"], audio=(mic,)))
                     there = True
         if not there:
-            if take_id in wavs:     # no picture for it: its own sound at least
+            if take_id in by_id and master(take_id) is not None:
+                pieces.append(mic_piece(take_id, piece))
+            elif take_id in wavs:     # no picture for it: its own sound at least
                 pieces.append(Piece(wav(take_id), piece["at"], piece["start"], piece["seconds"], piece["name"], audio=(mic,)))
             missing.append(piece["name"])
     if cut:
@@ -356,8 +457,8 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
         report.append(f"In no clip: take {', '.join(map(str, lost))} (the camera was not rolling, or the clip is not here).")
     if missing:
         report.append("In the cutdown without a picture: " + "; ".join(missing) + ".")
-    if not edit:
-        report.append("No cutdown: the Pi's edit (autocue_*.xml) is not in the folder.")
+    if not cut:
+        report.append("No cutdown: the Pi's edit (edit_*.json or autocue_*.xml) is not in the folder.")
     def short(path: Path) -> str:
         return str(path.relative_to(out)) if path != out else "."
     report.append(f"In {out}:")
@@ -365,7 +466,8 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
     if cut:
         report.append(f"  {short(xml_dir / (name + ' - Cutdown.xml'))}: the takes in use, cut together, with its .srt beside it")
     report.append(f"  {short(subs_dir)}: a .srt for each camera clip, on the clip's own time")
-    report.append(f"  {short(audio_dir)}: the prompter mic's takes, laid out to each clip")
+    report.append(f"  {short(audio_dir)}: " + ("the prompter mic, each run whole and in step with the picture: the edits cut into these"
+                                                 if runs else "the prompter mic's takes, laid out to each clip"))
     where["report"].parent.mkdir(parents=True, exist_ok=True)
     where["report"].write_text("\n".join(report) + "\n", encoding="utf-8")
     return report
@@ -492,7 +594,7 @@ def make(source: Path | None = None, pi: str = "http://autocue.local:8000",
     if not clips:
         raise NoClips(root, footage)
     say("Syncing the clips with the takes:")
-    placed, wavs = place(session, takes, bundle, clips, say)
+    placed, wavs = place(session, takes, bundle, clips, say, (where["audio"],))
     for line in write(bundle, root, session, takes, placed, wavs, edit):
         say(line)
     return root

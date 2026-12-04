@@ -73,7 +73,7 @@ class TestIsAlive:
 class FakeCapture:
     opened: list = []
 
-    def __init__(self, chunk_duration_ms=100, device=None, channel=None):
+    def __init__(self, chunk_duration_ms=100, device=None, channel=None, full=False):
         self.device = device
         self.description = f"device {device}"
         self.alive = True

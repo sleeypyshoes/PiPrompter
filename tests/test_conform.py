@@ -1,6 +1,7 @@
 """Conform: the takes of a session found in a camera clip's sound, and the edit written from that."""
 
 import json
+import re
 import struct
 import wave
 import zipfile
@@ -281,6 +282,90 @@ class TestConform:
         (tmp_path / "x.txt").write_text("x")
         with pytest.raises(SystemExit, match="Download the Edit zip again"):
             cli.main([str(tmp_path)])
+
+
+class TestMasters:
+    """Each run of the mic is one long recording: the edits cut into it, and no new sound files are made."""
+
+    def with_master(self, folder, rolled, takes, early=1.0):
+        """The session as it is now: one long 32-bit float recording that began `early` before the camera rolled."""
+        from autocue.wavs import wav_header
+        # The fixture's own draws again, to have the same voice
+        envelope = np.repeat(np.random.default_rng(7).random(40 * 20) ** 3, RATE // 20)
+        voice = np.random.default_rng(7)
+        voice.random(40 * 20)
+        voice = voice.normal(0, 6000, 40 * RATE) * envelope
+        whole = np.concatenate([np.zeros(int(early * RATE)), voice * 0.5]) / 32768.0
+        (folder / "run_01_01-00-00.wav").write_bytes(wav_header(RATE, len(whole)) + whole.astype("<f4").tobytes())
+        pieces, at = [], 0.0
+        for take in takes:
+            (folder / f"take_{take['id']:04d}.wav").unlink()      # the takes' own small files are not sent any more
+            start = take["at"] - take["duration"] - take["audioLead"] - rolled
+            take.update(master="audio_x/run_01_01-00-00.wav", masterAt=round(start + early, 4))
+            pieces.append({"take": take["id"], "name": f"Line {take['id']} take 1", "at": at,
+                           "start": take["audioLead"], "seconds": take["duration"]})
+            at += take["duration"]
+        (folder / "lines_2026-12-04_01-00-00.jsonl").write_text("\n".join(json.dumps(t) for t in takes), encoding="utf-8")
+        about = folder / "session_2026-12-04_01-00-00.json"
+        session = json.loads(about.read_text(encoding="utf-8"))
+        session["masters"] = [{"file": "audio_x/run_01_01-00-00.wav", "rate": RATE, "seconds": 41.0, "started": rolled - early}]
+        about.write_text(json.dumps(session), encoding="utf-8")
+        (folder / "edit_2026-12-04_01-00-00.json").write_text(json.dumps({"fps": 25, "pieces": pieces}), encoding="utf-8")
+        (folder / "autocue_2026-12-04_01-00-00.xml").unlink()
+        return pieces
+
+    def test_the_edits_cut_into_the_long_recording(self, session):
+        folder, rolled, takes = session
+        self.with_master(folder, rolled, takes)
+        assert cli.main([str(folder)]) == 0
+        report = (folder / "Report.txt").read_text(encoding="utf-8")
+        assert "4 takes, 4 takes found by sound" in report and "each run whole" in report
+        # Nothing is cut up: the one file made is the run itself, whole, begun on one of the clip's frames
+        assert [p.name for p in (folder / "Audio").iterdir()] == ["run_01_01-00-00.wav"]
+
+        def items(name):
+            text = (folder / name).read_text(encoding="utf-8")
+            out = []
+            for item in re.findall(r"<clipitem .*?</clipitem>", text, re.S):
+                number = {k: int(re.search(rf"<{k}>(-?\d+)</{k}>", item).group(1)) for k in ("start", "end", "in", "out")}
+                out.append((re.search(r"<name>([^<]*)</name>", item).group(1), number))
+            return text, out
+        text, synced = items("Show - Synced.xml")
+        assert "run_01_01-00-00.wav" in text
+        mic = [n for name, n in synced if name == "Prompter mic"]
+        clip = [n for name, n in synced if name == "C0001.MP4"]
+        # The run began a second before the camera: it sits first, whole, and the clip a second (25 frames) in
+        assert mic == [{"start": 0, "end": 1025, "in": 0, "out": 1025}] and clip[0]["start"] == 25
+        # The same sound at the same frame of both: a take's first sample in the clip is its first in the run
+        from autocue.wavs import read_wav
+        run = read_wav(folder / "Audio" / "run_01_01-00-00.wav", 4.0, 0.5)[1]
+        cam = media.clip_audio(media.probe(folder / "C0001.MP4"))[int(3.0 * media.RATE):int(3.5 * media.RATE)]
+        mono = run[:len(run) - len(run) % 6].reshape(-1, 6).mean(axis=1)
+        assert np.corrcoef(mono[:len(cam)], cam[:len(mono)])[0, 1] > 0.95
+        text, cutdown = items("Show - Cutdown.xml")
+        first = [n for name, n in cutdown if name == "Line 1 take 1"]
+        # Take 1 is said from 3.0 s into the clip, 4.0 s into the run: picture and sound cut at the same moment
+        assert {(n["in"], n["out"] - n["in"]) for n in first} == {(75, 100), (100, 100)}
+        assert text.count("take_0001.wav") == 0 and "run_01_01-00-00.wav" in text
+
+    def test_a_zip_puts_the_runs_with_the_sound(self, session, tmp_path_factory, monkeypatch):
+        folder, rolled, takes = session
+        self.with_master(folder, rolled, takes)
+        card = tmp_path_factory.mktemp("card")
+        for name in ("C0001.MP4", "C0001M01.XML"):
+            (folder / name).rename(card / name)
+        bundle = tmp_path_factory.mktemp("dl") / "autocue.zip"
+        with zipfile.ZipFile(bundle, "w") as z:
+            for path in folder.iterdir():
+                z.write(path, path.name)
+        monkeypatch.setattr(cli, "card_clips", lambda window, slack=1200: sorted(card.glob("*.MP4")))
+        edits = tmp_path_factory.mktemp("edits")
+        assert cli.main([str(bundle), "--edits", str(edits)]) == 0
+        root = edits / "2026-12-04 0100 Show"
+        assert [p.name for p in (root / "Audio").iterdir()] == ["run_01_01-00-00.wav"]
+        assert (root / "Session" / "run_01_01-00-00.wav").is_file()      # as the Pi made it, untouched
+        assert "Audio/run_01_01-00-00.wav" in (root / "Show - Cutdown.xml").read_text(encoding="utf-8")
+        assert cli.main([str(root)]) == 0                           # and again on the folder, the runs where they now are
 
 
 class TestPiClips:

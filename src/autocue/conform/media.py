@@ -200,12 +200,11 @@ def lay_takes(target: Path, seconds: float, rate: int, takes: list[tuple[float, 
         w.writeframes(out.tobytes())
 
 
-def wav_audio(path: Path) -> np.ndarray:
-    """A take's WAV, mono at RATE."""
-    with wave.open(str(path), "rb") as w:
-        rate, channels, width = w.getframerate(), w.getnchannels(), w.getsampwidth()
-        data = w.readframes(w.getnframes())
-    if width != 2:
-        raise RuntimeError(f"{path.name}: only 16-bit WAVs are read")
-    samples = np.frombuffer(data, dtype="<i2").reshape(-1, channels).mean(axis=1)
-    return _mono(samples, rate)
+def wav_audio(path: Path, start: float = 0.0, seconds: float | None = None) -> np.ndarray:
+    """A WAV (a take's own, or a stretch of a run's master), mono at RATE, on the scale of 16-bit sound."""
+    from ..wavs import read_wav
+    try:
+        rate, samples = read_wav(path, start, seconds)
+    except ValueError as e:
+        raise RuntimeError(str(e)) from e
+    return _mono(samples * 32768.0, rate)

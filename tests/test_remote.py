@@ -4,6 +4,9 @@ screen when prompting starts, stops or pauses so the prompter display
 follows a phone.
 """
 
+import asyncio
+from pathlib import Path
+
 import pytest
 
 from autocue.server import WebServer
@@ -509,3 +512,36 @@ class TestControllerMenus:
         html = server._get_html()
         assert "function openPadMenu" in html and 'id="pad-hints"' in html
         assert "alert(" not in html
+
+
+class TestEndOfScript:
+    """Reaching the last word stops the read, and the remotes offer to play it back."""
+
+    async def run(self, server, then=None):
+        server.end_pause = 0.05
+        await server._on_script_message(None, {"text": "One two three. Four five six."})
+        await server._on_start_prompting_message(None, {})
+        last = server.line_check.sentences[-1].last_raw
+        await server.send_position(last - 1, 0, 0, 1.0, False)
+        assert server._end_task is None                         # not on the last word yet
+        await server.send_position(last, 0, 0, 1.0, False)
+        if then is not None:
+            await then(last)
+        await asyncio.sleep(0.2)
+        return [m["type"] for m in server.sent]
+
+    async def test_the_last_word_ends_it(self, server):
+        sent = await self.run(server)
+        assert server.is_prompting is False and sent[-1] == "finished"
+        assert {"type": "prompting_state", "prompting": False, "paused": False} in server.sent
+
+    async def test_going_back_before_the_pause_is_up_carries_on(self, server):
+        async def back(last):
+            await server.send_position(last - 3, 0, 0, 1.0, True)
+        sent = await self.run(server, back)
+        assert server.is_prompting is True and "finished" not in sent
+        await server._on_stop_prompting_message(None, {})
+
+    def test_the_remote_offers_the_playback(self):
+        page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
+        assert "case 'finished':" in page and 'id="done-play"' in page

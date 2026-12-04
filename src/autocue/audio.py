@@ -31,6 +31,8 @@ import re
 import logging
 import math
 import queue
+import threading
+import struct
 import time as time_m
 from collections.abc import Sequence
 from pathlib import Path
@@ -39,6 +41,8 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import sounddevice as sd
+
+from .wavs import read_wav, wav_header, wav_seconds  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
@@ -163,6 +167,108 @@ class AudioConverter:
         return out.tobytes()
 
 
+class MasterTape:
+    """
+    One run of the microphone, whole: everything from the device between
+    Start and Stop, at the device's own rate, as a 32-bit float WAV (what
+    a 24-bit interface gives is kept exactly). The takes are places in
+    it. The audio thread only hands blocks over; a thread of its own
+    writes them, so nothing is dropped when recognition falls behind.
+    """
+
+    def __init__(self, path: Path, rate: int, channels: int, dtype: Any, channel: int | None) -> None:
+        self.path, self.rate = Path(path), int(rate)
+        self.channels, self.dtype, self.channel = int(channels), dtype, channel
+        self.frames = 0
+        self.failed = ""
+        self._marks: list[tuple[float, int]] = []       # (when a block ended, frames written by then)
+        self._blocks: queue.Queue[tuple[float, bytes] | None] = queue.Queue()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._file = open(self.path, "wb")
+        self._file.write(wav_header(self.rate, 0))
+        self._thread = threading.Thread(target=self._write, name="master-tape", daemon=True)
+        self._thread.start()
+
+    def add(self, arrived: float, raw: bytes) -> None:
+        """From the audio thread: one block as the device gave it."""
+        self._blocks.put((arrived, raw))
+
+    def _write(self) -> None:
+        headed = 0.0
+        while True:
+            item = self._blocks.get()
+            if item is None:
+                break
+            arrived, raw = item
+            try:
+                samples = np.frombuffer(raw, dtype=self.dtype)
+                frames = samples[:len(samples) - len(samples) % self.channels].reshape(-1, self.channels)
+                if self.channel is not None and self.channels > 1:
+                    mono = frames[:, self.channel - 1].astype(np.float32)
+                elif self.channels == 1:
+                    mono = frames[:, 0].astype(np.float32)
+                else:
+                    mono = frames.astype(np.float32).mean(axis=1)
+                if self.dtype == np.int16:
+                    mono = mono / np.float32(32768.0)
+                self._file.write(mono.astype("<f4").tobytes())
+                self.frames += len(mono)
+                self._marks.append((arrived, self.frames))
+                if arrived - headed > 5.0:
+                    # The sizes at the head are kept right, so a power cut leaves a file that opens
+                    headed = arrived
+                    self._head()
+            except (OSError, ValueError) as e:
+                self.failed = str(e)
+                break
+
+    def _head(self) -> None:
+        self._file.flush()
+        end = self._file.tell()
+        self._file.seek(0)
+        self._file.write(wav_header(self.rate, self.frames))
+        self._file.seek(end)
+        self._file.flush()
+
+    def position(self, moment: float) -> float | None:
+        """Seconds into the file at a moment on the clock the blocks are stamped by (None if not in it)."""
+        marks = self._marks
+        hi = len(marks)
+        if not hi:
+            return None
+        # The first block that ends at or after the moment
+        lo = 0
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if marks[mid][0] < moment:
+                lo = mid + 1
+            else:
+                hi = mid
+        if lo >= len(marks):
+            lo = len(marks) - 1         # only just heard, and its block not written yet: counted on from the last
+        ended, frames = marks[lo]
+        at = frames / self.rate - (ended - moment)
+        return at if at >= -2.0 else None
+
+    @property
+    def seconds(self) -> float:
+        return self.frames / self.rate
+
+    @property
+    def began(self) -> float | None:
+        """When the first sample was heard, on the clock the blocks are stamped by."""
+        return self._marks[0][0] - self._marks[0][1] / self.rate if self._marks else None
+
+    def close(self) -> float:
+        """Finish the file. Returns its length in seconds."""
+        self._blocks.put(None)
+        self._thread.join(timeout=10.0)
+        with contextlib.suppress(OSError, ValueError):
+            self._head()
+            self._file.close()
+        return self.seconds
+
+
 class AudioCapture:
     """Captures audio from an input device for streaming transcription."""
 
@@ -173,6 +279,7 @@ class AudioCapture:
         device: int | None = None,
         channel: int | None = None,
         max_latency_ms: int = 1500,
+        full: bool = False,
     ) -> None:
         """
         Args:
@@ -190,6 +297,13 @@ class AudioCapture:
         self.device = device
         self.channel = channel
         self.max_latency_ms = max_latency_ms
+        # Open the device at its own rate and in float, not at the recogniser's
+        # 16 kHz: what a master recording (see MasterTape) is made from
+        self.full = full
+        self.master: MasterTape | None = None
+        self.rate = 0
+        self.channels = 0
+        self.dtype: Any = np.int16
 
         max_chunks = max(2, math.ceil(max_latency_ms / chunk_duration_ms))
         # Items are (arrival time, raw bytes); the time feeds the latency readout
@@ -230,7 +344,8 @@ class AudioCapture:
             channel_options = [1] + ([max_ch] if max_ch != 1 else [])
 
         rates: list[int] = []
-        for r in (self.sample_rate, native_rate, 48000, 44100):
+        order = (native_rate, 48000, 44100, self.sample_rate) if self.full else (self.sample_rate, native_rate, 48000, 44100)
+        for r in order:
             if r not in rates:
                 rates.append(r)
 
@@ -238,7 +353,7 @@ class AudioCapture:
             (rate, ch, dtype)
             for rate in rates
             for ch in channel_options
-            for dtype in (np.int16, np.float32)
+            for dtype in ((np.float32, np.int16) if self.full else (np.int16, np.float32))
         ]
 
     def _audio_callback(
@@ -254,6 +369,9 @@ class AudioCapture:
         now = time_m.monotonic()
         self.last_callback = now
         data = (now, bytes(indata))
+        master = self.master
+        if master is not None:
+            master.add(now, data[1])
         try:
             self.audio_queue.put_nowait(data)
         except queue.Full:
@@ -298,6 +416,7 @@ class AudioCapture:
                 out_rate=self.sample_rate,
             )
             self.stream = stream
+            self.rate, self.channels, self.dtype = rate, channels, dtype
             self.opened_at = time_m.monotonic()
             self.stream.start()
             self.running = True
@@ -313,8 +432,28 @@ class AudioCapture:
         raise RuntimeError(
             f"Could not open audio input '{info.get('name', self.device)}'. Tried:\n  {detail}")
 
+    def record(self, path: Path) -> MasterTape | None:
+        """Begin a master recording of everything from now on. None if the device is not open."""
+        if not self.running or self.master is not None:
+            return self.master
+        try:
+            self.master = MasterTape(path, self.rate, self.channels, self.dtype,
+                                     self.channel if self.channels > 1 else None)
+        except OSError as e:
+            logger.error("Couldn't begin the master recording: %s", e)
+            return None
+        return self.master
+
+    def end_record(self) -> MasterTape | None:
+        """Finish the master recording. Returns it (closed), or None if there was none."""
+        master, self.master = self.master, None
+        if master is not None:
+            master.close()
+        return master
+
     def stop(self) -> None:
         """Stop capturing audio."""
+        self.end_record()
         self.running = False
         if self.stream:
             # A mic that has been unplugged can fail to stop cleanly
