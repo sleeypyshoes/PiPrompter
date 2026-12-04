@@ -267,7 +267,10 @@ class Footage:
                     mount, ours = await self.volumes.mount(dev, True), True
                     self.problem = ""
                 except OSError as e:
-                    self.problem = f"Couldn't open {volume['label'] or volume['model'] or dev}: {e}"
+                    why = str(e).strip().splitlines()[-1] if str(e).strip() else "no reason given"
+                    if "NotAuthorized" in why:
+                        why = "the prompter is not allowed to open drives yet (a one-off set-up step: see pi/README.txt)"
+                    self.problem = f"Couldn't open {volume['label'] or volume['model'] or dev}: {why}"
                     self.others.add(dev)
                     continue
             clips = card_at(mount)
