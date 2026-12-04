@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shutil
+import string
 import sys
+import tempfile
+import time
+import urllib.request
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,6 +49,12 @@ def load(bundle: Path, out: Path) -> tuple[Path, dict[str, Any], list[dict[str, 
     edits = [p for p in sorted(bundle.glob("*.xml")) if "<clipitem" in p.read_text(encoding="utf-8", errors="replace")[:20000]
              and not p.stem.endswith(("_synced", "_cutdown"))]
     return bundle, session, takes, edits[-1].read_text(encoding="utf-8") if edits else ""
+
+
+def title(session: dict[str, Any], bundle: Path) -> str:
+    """What the edit's files are called: the script's name."""
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", str(session.get("name") or "")).strip(" .")
+    return name or re.sub(r"^session_", "autocue_", sorted(bundle.glob("session_*.json"))[-1].stem)
 
 
 def clips_for(bundle: Path, cameras: list[str]) -> dict[str, list[Path]]:
@@ -143,7 +155,8 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
           placed: list[Placed], wavs: dict[int, Path], edit: str) -> list[str]:
     """The synced sequence, the cutdown, a subtitle file per clip and the report."""
     out.mkdir(parents=True, exist_ok=True)
-    name = re.sub(r"^session_", "autocue_", sorted(bundle.glob("session_*.json"))[-1].stem)
+    audio_dir, subs_dir = out / "Audio", out / "Subtitles"
+    name = title(session, bundle)
     by_id = {t["id"]: t for t in takes}
     report: list[str] = [f"Session {session.get('name') or name}: {len(takes)} takes, {len(wavs)} with sound."]
     known = [p for p in placed if p.started is not None]
@@ -179,7 +192,8 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
         mine = [(at, wavs[k]) for k, at in sorted(item.takes.items(), key=lambda x: x[1])
                 if owner[k] is item and cameras.index(item.camera) == 0]
         if mine:
-            target = out / f"{item.clip.path.stem}_pi.wav"
+            audio_dir.mkdir(exist_ok=True)
+            target = audio_dir / f"{item.clip.path.stem} prompter mic.wav"
             media.lay_takes(target, item.clip.seconds, rate, mine)
             laid[item.clip.path] = Source(target, item.clip.seconds, item.clip.timecode, channels=1, sample_rate=rate)
 
@@ -203,7 +217,7 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
             markers.append((item.started - zero + at + take.get("audioLead", 0.0),
                             f"L{take['sentence'] + 1} T{take['take']}" + (f" ({rating})" if rating else ""),
                             take.get("heard") or take.get("text") or ""))
-    (out / f"{name}_synced.xml").write_text(sequence(f"Synced {name}", fps, size, pieces, markers), encoding="utf-8")
+    (out / f"{name} - Synced.xml").write_text(sequence(f"{name} - Synced", fps, size, pieces, markers), encoding="utf-8")
 
     # ---- the takes in use, cut together: the Pi's edit, with the cameras' pictures put to it
     _, cut = pi_pieces(edit) if edit else (25.0, [])
@@ -227,7 +241,10 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
                 pieces.append(Piece(wav(take_id), piece["at"], piece["start"], piece["seconds"], piece["name"], audio=(mic,)))
             missing.append(piece["name"])
     if cut:
-        (out / f"{name}_cutdown.xml").write_text(sequence(f"Cutdown {name}", fps, size, pieces), encoding="utf-8")
+        (out / f"{name} - Cutdown.xml").write_text(sequence(f"{name} - Cutdown", fps, size, pieces), encoding="utf-8")
+        # Its subtitles are the Pi's own: the cutdown is the Pi's edit, picture added
+        for srt in bundle.glob("autocue_*.srt"):
+            shutil.copyfile(srt, out / f"{name} - Cutdown.srt")
 
     # ---- subtitles for each clip, on the clip's own time
     for item in known:
@@ -243,7 +260,8 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
             if n < len(rows):
                 end = min(end, rows[n][0])
             body += f"{n}\n{stamp(start)} --> {stamp(end)}\n{text}\n\n"
-        (out / f"{item.clip.path.stem}.srt").write_text(body, encoding="utf-8")
+        subs_dir.mkdir(exist_ok=True)
+        (subs_dir / f"{item.clip.path.stem}.srt").write_text(body, encoding="utf-8")
 
     # ---- what happened
     for item in placed:
@@ -262,28 +280,117 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
         report.append("In the cutdown without a picture: " + "; ".join(missing) + ".")
     if not edit:
         report.append("No cutdown: the Pi's edit (autocue_*.xml) is not in the folder.")
-    report.append(f"Written to {out}: {name}_synced.xml" + (f", {name}_cutdown.xml" if cut else "")
-                  + ", a .srt for each clip, and <clip>_pi.wav (the prompter mic's takes laid out to the clip, "
-                    "in step with it to the sample). The cutdown uses the .srt from the zip.")
-    (out / f"{name}_conform.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
+    report.append(f"In {out}:")
+    report.append(f"  {name} - Synced.xml     every clip in step, a marker on each take")
+    if cut:
+        report.append(f"  {name} - Cutdown.xml    the takes in use, cut together, with its .srt beside it")
+    report.append("  Subtitles\\             a .srt for each camera clip, on the clip's own time")
+    report.append("  Audio\\                 the prompter mic's takes, laid out to each clip")
+    (out / "Report.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
     return report
+
+
+def card_clips(window: tuple[float, float], slack: float = 20 * 60) -> list[Path]:
+    """
+    Clips on a camera card in this PC (Sony: PRIVATE/M4ROOT/CLIP) that
+    were shot during the session, going by the files' own times, with
+    slack for a camera clock that is a little out.
+    """
+    found = []
+    for letter in string.ascii_uppercase:
+        folder = Path(f"{letter}:/PRIVATE/M4ROOT/CLIP")
+        try:
+            files = sorted(p for p in folder.iterdir() if p.suffix.lower() in media.VIDEO)
+        except OSError:
+            continue
+        for path in files:
+            written = path.stat().st_mtime          # when the camera finished the clip
+            if window[0] - slack <= written <= window[1] + slack + 3600:
+                found.append(path)
+    return found
+
+
+def fetch(pi: str, edits: Path, say=print) -> Path:
+    """
+    The recording open on the prompter, as a folder ready to edit in:
+    Session/ (what the Pi made), Footage/ (the clips, copied from the
+    camera card if it is in this PC). Returns the folder.
+    """
+    say(f"Fetching the session from {pi} ...")
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "edit.zip"
+        try:
+            with urllib.request.urlopen(pi.rstrip("/") + "/line-check/edit.zip", timeout=30) as r, open(target, "wb") as f:
+                shutil.copyfileobj(r, f)
+        except OSError as e:
+            raise SystemExit(f"Couldn't reach the prompter at {pi} ({e}). Is it on, and on this network?\n"
+                             "Or download the Edit zip from the remote and drag it onto this file.")
+        return unpack(target, edits, say)
+
+
+def unpack(bundle: Path, edits: Path, say=print) -> Path:
+    """An Edit zip as a session folder under `edits`, named for when it was shot and its script."""
+    with zipfile.ZipFile(bundle) as z:
+        names = z.namelist()
+        about = next((n for n in names if re.match(r"session_.*\.json$", n)), None)
+        if about is None:
+            raise SystemExit("That zip has no session file in it. Download the Edit zip again from the remote.")
+        session = json.loads(z.read(about).decode("utf-8"))
+        when = re.search(r"(\d{4}-\d\d-\d\d)_(\d\d)-(\d\d)", about)
+        label = f"{when.group(1)} {when.group(2)}{when.group(3)} " if when else ""
+        root = edits / (label + title(session, Path("."))).strip() if session.get("name") else edits / Path(about).stem
+        (root / "Session").mkdir(parents=True, exist_ok=True)
+        z.extractall(root / "Session")
+    (root / "Footage").mkdir(exist_ok=True)
+    say(f"Session folder: {root}")
+    return root
+
+
+def gather(root: Path, takes: list[dict[str, Any]], say=print) -> None:
+    """Copy the session's clips from a camera card into Footage/, if there is a card and they are not there yet."""
+    times = [t["at"] for t in takes if t.get("at")]
+    if not times:
+        return
+    window = (min(times) - 60, max(times) + 60)
+    for path in card_clips(window):
+        for extra in (path, path.with_name(path.stem + "M01.XML")):
+            target = root / "Footage" / extra.name
+            if extra.is_file() and not (target.is_file() and target.stat().st_size == extra.stat().st_size):
+                say(f"  copying {extra.name} from the card ({extra.stat().st_size / 1e6:.0f} MB)...")
+                shutil.copy2(extra, target)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="autocue-conform", description=__doc__)
-    parser.add_argument("bundle", type=Path, help="the Edit zip from the remote, or the folder it was unpacked into")
+    parser.add_argument("bundle", type=Path, nargs="?",
+                        help="an Edit zip, or a session folder. Left out: the recording open on the prompter is fetched")
+    parser.add_argument("--pi", default="http://autocue.local:8000", help="where the prompter is")
+    parser.add_argument("--edits", type=Path, default=Path.home() / "Videos" / "Autocue",
+                        help="where session folders are made")
     parser.add_argument("--camera", action="append", default=[], metavar="NAME=PATH",
-                        help="a camera's clip, or the folder of its clips (default: camera A is every clip in the folder)")
-    parser.add_argument("--out", type=Path, help="where to write (default: the session's folder)")
+                        help="a camera's clip, or the folder of its clips (default: camera A is every clip in Footage)")
+    parser.add_argument("--no-open", action="store_true", help="don't open the folder at the end")
     args = parser.parse_args(argv)
-    if not args.bundle.exists():
+    if args.bundle is None:
+        root = fetch(args.pi, args.edits)
+    elif not args.bundle.exists():
         print(f"{args.bundle}: not found", file=sys.stderr)
         return 2
-    out = args.out or (args.bundle if args.bundle.is_dir() else args.bundle.with_suffix(""))
-    bundle, session, takes, edit = load(args.bundle, out)
-    clips = clips_for(bundle, args.camera)
+    elif args.bundle.is_file():
+        root = unpack(args.bundle, args.edits)
+    else:
+        root = args.bundle
+    # Laid out (Session/ and Footage/) or, as before, everything in one folder
+    session_dir = root / "Session" if (root / "Session").is_dir() else root
+    footage = root / "Footage" if (root / "Footage").is_dir() else root
+    bundle, session, takes, edit = load(session_dir, session_dir)
+    if footage is not root and not args.camera:
+        gather(root, takes)
+    clips = clips_for(footage, args.camera)
     if not clips:
-        print(f"No camera clips in {bundle}. Copy them in, or point at them with --camera A=<folder>.", file=sys.stderr)
+        print(f"\nNo camera clips yet. Put the camera's card in this PC and run this again, or copy the clips into\n"
+              f"  {footage}\nand drag the session folder onto this file.", file=sys.stderr)
+        _open(root, args.no_open)
         return 2
     print("Reading the clips:")
     try:
@@ -291,9 +398,24 @@ def main(argv: list[str] | None = None) -> int:
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
         return 1
-    for line in write(bundle, out, session, takes, placed, wavs, edit):
+    for line in write(bundle, root, session, takes, placed, wavs, edit):
         print(line)
+    # A Premiere project to open: a copy of the template kept beside the session folders, if there is one
+    template = root.parent / "Template.prproj"
+    project = root / f"{title(session, bundle)}.prproj"
+    if template.is_file() and not project.exists():
+        shutil.copyfile(template, project)
+        print(f"  {project.name}    a copy of Template.prproj: open it and import the two XMLs")
+    _open(root, args.no_open)
     return 0
+
+
+def _open(root: Path, quiet: bool) -> None:
+    if not quiet and hasattr(os, "startfile") and "PYTEST_CURRENT_TEST" not in os.environ:
+        try:
+            os.startfile(root)      # noqa: S606 - shows the folder in Explorer
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

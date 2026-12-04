@@ -145,12 +145,12 @@ class TestConform:
         assert cli.main([str(folder)]) == 0
         said = capsys.readouterr().out
         assert "Camera A, C0001.MP4: 4 takes, 4 takes found by sound." in said
-        synced = (folder / "autocue_2026-12-04_01-00-00_synced.xml").read_text(encoding="utf-8")
+        synced = (folder / "Show - Synced.xml").read_text(encoding="utf-8")
         # The clip on V1 with both its channels, the Pi's four takes under it, a marker each
         assert synced.count("<clipitem ") == 3 + 1 and synced.count("<marker>") == 4
         # The prompter mic is one file the length of the clip, each take at the sample it was found at,
         # so it cannot sit a fraction of a frame out as the takes' own files would
-        with wave.open(str(folder / "C0001_pi.wav")) as w:
+        with wave.open(str(folder / "Audio" / "C0001 prompter mic.wav")) as w:
             assert w.getframerate() == 16000 and abs(w.getnframes() - 40 * 16000) <= 1
             laid = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
         with wave.open(str(folder / "take_0002.wav")) as w:
@@ -162,7 +162,7 @@ class TestConform:
         assert "<name>L1 T1 (good)</name><comment>Line number 1.</comment><in>75</in>" in synced   # 3.0 s at 25 fps
         assert "<string>10:01:30:05</string>" in synced
         # The cutdown: each piece of the Pi's edit, with the picture from where the take was found
-        cutdown = (folder / "autocue_2026-12-04_01-00-00_cutdown.xml").read_text(encoding="utf-8")
+        cutdown = (folder / "Show - Cutdown.xml").read_text(encoding="utf-8")
         video = cutdown[cutdown.index("</format>"):cutdown.index("<audio><numOutputChannels>")]
         spans = [tuple(int(x) for x in m) for m in __import__("re").findall(
             r"<start>(\d+)</start><end>(\d+)</end><in>(\d+)</in><out>(\d+)</out>", video)]
@@ -174,23 +174,72 @@ class TestConform:
             ET.fromstring(text.split("<!DOCTYPE xmeml>")[1])           # well formed
         assert cutdown.count("<link>") == 4 * 9                       # picture and two channels, linked
         # Subtitles on the clip's own time
-        srt = (folder / "C0001.srt").read_text(encoding="utf-8")
+        srt = (folder / "Subtitles" / "C0001.srt").read_text(encoding="utf-8")
         assert "1\n00:00:03,000 --> 00:00:07,000\nLine number 1.\n" in srt.replace(",001", ",000").replace(",999", ",000") or \
             "00:00:03,0" in srt
-        assert (folder / "autocue_2026-12-04_01-00-00_conform.txt").read_text(encoding="utf-8").startswith("Session Show")
+        assert (folder / "Report.txt").read_text(encoding="utf-8").startswith("Session Show")
 
-    def test_from_the_zip_with_the_clips_elsewhere(self, session, tmp_path_factory):
-        folder, _, _ = session
-        elsewhere = tmp_path_factory.mktemp("card")
+    def zipped(self, folder, tmp_path_factory):
+        """The session as the Edit zip from the remote, and its clips as on a camera card."""
+        card = tmp_path_factory.mktemp("card")
         for name in ("C0001.MP4", "C0001M01.XML"):
-            (folder / name).rename(elsewhere / name)
+            (folder / name).rename(card / name)
+        (folder / "autocue_2026-12-04_01-00-00.srt").write_text("1\n00:00:00,000 --> 00:00:04,000\nLine number 1.\n", encoding="utf-8")
         bundle = tmp_path_factory.mktemp("dl") / "autocue.zip"
         with zipfile.ZipFile(bundle, "w") as z:
             for path in folder.iterdir():
                 z.write(path, path.name)
-        out = tmp_path_factory.mktemp("edit")
-        assert cli.main([str(bundle), "--camera", f"A={elsewhere}", "--out", str(out)]) == 0
-        assert (out / "autocue_2026-12-04_01-00-00_cutdown.xml").is_file() and (out / "take_0001.wav").is_file()
+        return bundle, card
+
+    def test_a_zip_becomes_a_laid_out_session_folder(self, session, tmp_path_factory, monkeypatch):
+        """Session/, Footage/ (from the card), Audio/, Subtitles/, the two XMLs, and a project from the template."""
+        folder, rolled, _ = session
+        bundle, card = self.zipped(folder, tmp_path_factory)
+        edits = tmp_path_factory.mktemp("edits")
+        (edits / "Template.prproj").write_bytes(b"project")
+        # The card: one clip from the session and one from another day
+        other = card / "C0009.MP4"
+        other.write_bytes(b"x")
+        import os
+        os.utime(card / "C0001.MP4", (rolled + 40, rolled + 40))
+        os.utime(other, (rolled - 86400, rolled - 86400))
+        monkeypatch.setattr(cli, "card_clips", lambda window, slack=1200: [
+            p for p in sorted(card.glob("*.MP4")) if window[0] - slack <= p.stat().st_mtime <= window[1] + slack + 3600])
+        assert cli.main([str(bundle), "--edits", str(edits)]) == 0
+        root = edits / "2026-12-04 0100 Show"
+        assert sorted(p.name for p in root.iterdir()) == [
+            "Audio", "Footage", "Report.txt", "Session", "Show - Cutdown.srt", "Show - Cutdown.xml",
+            "Show - Synced.xml", "Show.prproj", "Subtitles"]
+        assert sorted(p.name for p in (root / "Footage").iterdir()) == ["C0001.MP4", "C0001M01.XML"]
+        assert (root / "Session" / "take_0001.wav").is_file() and (root / "Subtitles" / "C0001.srt").is_file()
+        assert "Footage/C0001.MP4" in (root / "Show - Synced.xml").read_text(encoding="utf-8")
+        # Run again on the folder: nothing is copied twice, the project is left alone
+        (root / "Show.prproj").write_bytes(b"my edit")
+        assert cli.main([str(root)]) == 0 and (root / "Show.prproj").read_bytes() == b"my edit"
+
+    def test_without_clips_it_says_where_to_put_them(self, session, tmp_path_factory, monkeypatch, capsys):
+        folder, _, _ = session
+        bundle, _card = self.zipped(folder, tmp_path_factory)
+        monkeypatch.setattr(cli, "card_clips", lambda window, slack=1200: [])
+        edits = tmp_path_factory.mktemp("edits")
+        assert cli.main([str(bundle), "--edits", str(edits)]) == 2
+        assert "Put the camera's card in this PC" in capsys.readouterr().err
+        assert (edits / "2026-12-04 0100 Show" / "Footage").is_dir()
+
+    def test_the_session_is_fetched_from_the_prompter(self, session, tmp_path_factory, monkeypatch):
+        folder, _, _ = session
+        bundle, card = self.zipped(folder, tmp_path_factory)
+        asked = []
+
+        def urlopen(url, timeout=0):
+            asked.append(url)
+            return open(bundle, "rb")
+        monkeypatch.setattr(cli.urllib.request, "urlopen", urlopen)
+        monkeypatch.setattr(cli, "card_clips", lambda window, slack=1200: sorted(card.glob("*.MP4")))
+        edits = tmp_path_factory.mktemp("edits")
+        assert cli.main(["--pi", "http://pi.test:8000/", "--edits", str(edits)]) == 0
+        assert asked == ["http://pi.test:8000/line-check/edit.zip"]
+        assert (edits / "2026-12-04 0100 Show" / "Show - Synced.xml").is_file()
 
     def test_a_take_shot_while_the_camera_was_off_is_reported(self, session, capsys):
         folder, rolled, takes = session
@@ -202,7 +251,7 @@ class TestConform:
         assert "In no clip: take 9" in capsys.readouterr().out
 
     def test_no_clips_and_old_zips_are_explained(self, tmp_path, capsys):
-        assert cli.main([str(tmp_path / "nothing")]) == 2
+        assert cli.main([str(tmp_path / "nothing"), "--no-open"]) == 2
         (tmp_path / "x.txt").write_text("x")
         with pytest.raises(SystemExit, match="Download the Edit zip again"):
             cli.main([str(tmp_path)])
