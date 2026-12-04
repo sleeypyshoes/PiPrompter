@@ -486,7 +486,8 @@ class Footage:
         if not self.cards:
             raise RuntimeError("Plug in the camera (USB, Mass Storage) or its card, then try again")
         if set(self.cards) == {INBOX} and not self.cards[INBOX]["clips"] and not job.get("facts", {}).get("footage"):
-            raise RuntimeError("Nothing has arrived from the camera over Wi-Fi yet")
+            # Not a failure: it is filed by itself when the camera sends it
+            raise Skip("Nothing has arrived from the camera over Wi-Fi yet")
         stamp = job["stamp"]
         if window(self.folder / f"lines_{stamp}.jsonl") is None:
             raise Skip("No takes in this recording")

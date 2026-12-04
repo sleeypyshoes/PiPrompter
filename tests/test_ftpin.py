@@ -155,6 +155,16 @@ class TestFiledUnderTheirRecordings:
         assert [p.name for p in (target / "Proxy").iterdir()] == ["C0001S03.MP4"]
         assert queue.jobs[STAMP]["facts"]["footage"]["C0001S03.MP4"]["proxy"] is True
 
+    async def test_nothing_arrived_yet_is_not_a_failure(self, rig):
+        footage, queue, box, media = rig
+        await footage.scan()
+        queue.ask(STAMP, "ingest")                              # "Ingest now", before the camera has sent anything
+        await settle(lambda: queue.jobs[STAMP]["stages"]["ingest"]["state"] == "skipped")
+        assert "Nothing has arrived" in queue.jobs[STAMP]["stages"]["ingest"]["message"]
+        self.put(box, "C0001.MP4", SHOT + 40)                   # then it comes: filed without being asked
+        await footage.scan()
+        await settle(lambda: queue.jobs[STAMP]["stages"]["ingest"]["state"] == "done")
+
     async def test_switched_off_it_stops_listening(self, rig):
         footage, queue, box, media = rig
         footage.configure({"card": False, "ftp": False})

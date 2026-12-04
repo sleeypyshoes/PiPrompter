@@ -156,8 +156,21 @@ class Inbox:
         authorizer.add_user(USER, self.password(), str(self.incoming), perm="elmwaf")
 
         class Handler(FTPHandler):
+            # Said in the prompter's log, to tell what a camera did and did not do
+            def on_login(self, username: str) -> None:
+                print(f"[FTP] The camera signed in from {self.remote_ip}", flush=True)
+
+            def on_login_failed(self, username: str, password: str) -> None:
+                print(f"[FTP] A sign-in from {self.remote_ip} as '{username}' was refused", flush=True)
+
             def on_file_received(self, file: str) -> None:
-                inbox.file(Path(file))
+                size = os.path.getsize(file) if os.path.exists(file) else 0
+                went = inbox.file(Path(file))
+                print(f"[FTP] Received {Path(file).name}, {size / 1e6:.1f} MB"
+                      + ("" if went else " (not a clip: left where the camera put it)"), flush=True)
+
+            def on_incomplete_file_received(self, file: str) -> None:
+                print(f"[FTP] {Path(file).name} was cut off before it was whole", flush=True)
 
         Handler.authorizer = authorizer
         Handler.banner = "Autocue"
