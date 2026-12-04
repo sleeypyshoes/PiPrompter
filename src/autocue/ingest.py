@@ -79,6 +79,56 @@ def runs(session: Path, lines: Path) -> list[tuple[float, float]]:
     by the Pi's clock: from what the cameras were told and said, kept in
     the session file. Empty if no camera was rolled by the prompter.
     """
+    found = rolls(session)
+    takes = []
+    with contextlib.suppress(OSError):
+        for line in lines.read_text(encoding="utf-8").splitlines():
+            with contextlib.suppress(ValueError):
+                at = json.loads(line).get("at")
+                if isinstance(at, (int, float)):
+                    takes.append(float(at))
+    return sorted({run for run in found if any(run[0] - 2 <= at <= run[1] + 5 for at in takes)})
+
+
+_LENGTHS: dict[tuple[str, int, float], float | None] = {}
+
+
+def clip_seconds(path: Path) -> float | None:
+    """How long a clip runs, by its own header (None if that cannot be read). Remembered: cards are looked at often."""
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    key = (str(path), info.st_size, info.st_mtime)
+    if key not in _LENGTHS:
+        from .conform.media import probe
+        try:
+            seconds: float | None = probe(path).seconds or None
+        except Exception:                   # not a film the header reader knows: go without
+            seconds = None
+        if len(_LENGTHS) > 5000:
+            _LENGTHS.clear()
+        _LENGTHS[key] = seconds
+    return _LENGTHS[key]
+
+
+def fits(run: tuple[float | None, float], seconds: float | None) -> bool:
+    """
+    Whether a clip could be the one a run made, going by how long each
+    is. A clip written at the right moment but far too short or long is
+    some other clip: a camera's clock that is minutes out makes such
+    coincidences. Short runs are let through (a camera pads a very
+    short clip, and takes a moment to begin).
+    """
+    rolled, stopped = run
+    if seconds is None or rolled is None:
+        return True
+    length = stopped - rolled
+    return length < 10 or abs(seconds - length) <= max(3.0, 0.1 * length)
+
+
+def rolls(session: Path) -> list[tuple[float, float]]:
+    """Every time a camera was rolled and stopped in a recording, as (rolled, stopped) by the Pi's clock."""
     try:
         events = json.loads(session.read_text(encoding="utf-8")).get("events") or []
     except (OSError, ValueError, AttributeError):
@@ -93,17 +143,10 @@ def runs(session: Path, lines: Path) -> list[tuple[float, float]]:
             began.setdefault(camera, float(event["t"]))
         elif what in ("stopped", "stop_sent") and camera in began:
             found.append((began.pop(camera), float(event["t"])))
-    takes = []
-    with contextlib.suppress(OSError):
-        for line in lines.read_text(encoding="utf-8").splitlines():
-            with contextlib.suppress(ValueError):
-                at = json.loads(line).get("at")
-                if isinstance(at, (int, float)):
-                    takes.append(float(at))
-    return sorted({run for run in found if any(run[0] - 2 <= at <= run[1] + 5 for at in takes)})
+    return found
 
 
-def clock_offset(stops: list[float], written: list[float]) -> float | None:
+def clock_offset(stops: list[Any], written: list[float], lengths: list[float | None] | None = None) -> float | None:
     """
     How far a camera's clock is ahead of the Pi's, worked out from the
     card: a clip is written when its recording stops, so the right
@@ -112,11 +155,16 @@ def clock_offset(stops: list[float], written: list[float]) -> float | None:
     half hour out for a time zone or summer time, give or take five
     minutes of drift). None if nothing lines up, or two answers do
     equally well.
+    stops: when each run stopped, or (rolled, stopped) so that a clip of
+    the wrong length (given in `lengths`, beside `written`) has no say.
     """
     votes: dict[int, list[float]] = {}
-    for stop in stops:
-        for at in written:
-            d = at - stop
+    for run in stops:
+        run = run if isinstance(run, tuple) else (None, run)
+        for n, at in enumerate(written):
+            if lengths is not None and not fits(run, lengths[n]):
+                continue
+            d = at - run[1]
             if abs(d) <= 15 * 3600 and abs(d - round(d / 1800) * 1800) <= 300:
                 votes.setdefault(round(d / 4), []).append(d)
     if not votes:
@@ -133,7 +181,7 @@ def clock_offset(stops: list[float], written: list[float]) -> float | None:
 
 
 def choose(card: Path, shot: tuple[float, float], proxies: bool = True,
-           stops: list[float] | None = None, offset: float | None = None) -> list[tuple[Path, str]]:
+           stops: list[Any] | None = None, offset: float | None = None) -> list[tuple[Path, str]]:
     """
     The files on a card that belong to a recording, as (file, folder to
     put it in): each clip with its sidecar and its proxy. With the
@@ -147,13 +195,17 @@ def choose(card: Path, shot: tuple[float, float], proxies: bool = True,
     except OSError:
         return found
     sub = card.parent / "SUB"
+    ran = [run if isinstance(run, tuple) else (None, run) for run in stops or []]
+
+    def at_a_stop(path: Path, written: float) -> bool:
+        return any(abs(written - offset - run[1]) <= NEAR and fits(run, clip_seconds(path)) for run in ran)
     for clip in clips:
         try:
             written = clip.stat().st_mtime
         except OSError:
             continue
         if offset is not None and stops:
-            if not any(abs(written - offset - stop) <= NEAR for stop in stops):
+            if not at_a_stop(clip, written):
                 continue
         elif not shot[0] - SLACK <= written <= shot[1] + SLACK + 3600:
             continue
@@ -174,7 +226,7 @@ def choose(card: Path, shot: tuple[float, float], proxies: bool = True,
                 written = proxy.stat().st_mtime
             except OSError:
                 continue
-            if (any(abs(written - offset - stop) <= NEAR for stop in stops) if offset is not None and stops
+            if (at_a_stop(proxy, written) if offset is not None and stops
                     else shot[0] - SLACK <= written <= shot[1] + SLACK + 3600):
                 found.append((proxy, ""))
     return found
@@ -412,7 +464,7 @@ class Footage:
             return []
         have = (self.pipeline.jobs.get(stamp, {}).get("facts", {}).get("footage") or {})
         offset = self.offset(folder, stamp)
-        stops = [stop for _rolled, stop in runs(self.folder / f"session_{stamp}.json", self.folder / f"lines_{stamp}.jsonl")]
+        stops = runs(self.folder / f"session_{stamp}.json", self.folder / f"lines_{stamp}.jsonl")
         return [(path, sub) for path, sub in choose(folder, shot, self.settings["proxies"], stops, offset)
                 if not (path.name in have and (self.target(stamp) / sub / path.name).is_file())]
 
@@ -430,22 +482,18 @@ class Footage:
         return self._offset(clips, list(self.folder.glob("session_*.json")))
 
     def _offset(self, clips: Path, sessions: list[Path]) -> float | None:
-        stops: list[float] = []
+        stops: list[tuple[float, float]] = []
         for session in sessions:
-            try:
-                events = json.loads(session.read_text(encoding="utf-8")).get("events") or []
-            except (OSError, ValueError, AttributeError):
-                continue
-            stops += [float(e["t"]) for e in events if isinstance(e, dict) and e.get("event") == "stopped"
-                      and isinstance(e.get("t"), (int, float))]
+            stops += rolls(session)
         try:
-            written = [p.stat().st_mtime for p in clips.iterdir() if p.suffix.lower() in VIDEO]
-            if not written and (clips.parent / "SUB").is_dir():
+            files = [p for p in clips.iterdir() if p.suffix.lower() in VIDEO]
+            if not files and (clips.parent / "SUB").is_dir():
                 # Only proxies (sent over Wi-Fi): they are written when their clips are
-                written = [p.stat().st_mtime for p in (clips.parent / "SUB").iterdir() if p.suffix.lower() in VIDEO]
+                files = [p for p in (clips.parent / "SUB").iterdir() if p.suffix.lower() in VIDEO]
+            written = [p.stat().st_mtime for p in files]
         except OSError:
             return None
-        return clock_offset(stops, written)
+        return clock_offset(stops, written, [clip_seconds(p) for p in files])
 
     def queue(self, dev: str) -> list[str]:
         """Ask for the ingest of every recording with clips on a card that are not here yet. Returns their stamps."""

@@ -165,6 +165,25 @@ class TestFiledUnderTheirRecordings:
         await footage.scan()
         await settle(lambda: queue.jobs[STAMP]["stages"]["ingest"]["state"] == "done")
 
+    async def test_a_clip_of_the_wrong_length_is_not_taken_for_a_runs(self, rig):
+        """
+        A half-second clip from before the recording, lying in the inbox,
+        happens to be dated two minutes off where a clip of the long run
+        would be: within what a camera's clock may be out. It is no
+        ninety-second clip, so it is not this recording's.
+        """
+        footage, queue, box, media = rig
+        (media / f"session_{STAMP}.json").write_text(json.dumps({"events": [
+            {"t": SHOT, "camera": "A", "event": "recording"}, {"t": SHOT + 91, "camera": "A", "event": "stopped"}]}))
+        self.put(box, "C0002.MP4", SHOT + 91 - 3736, seconds=0.5)      # an hour behind, and 136 s more
+        await footage.scan()
+        assert footage.wanted(STAMP, footage.cards[INBOX]) == []
+        self.put(box, "C0003.MP4", SHOT + 0.5 - 3565, seconds=90.4)    # the run's own clip, by a clock an hour behind
+        await footage.scan()
+        await settle(lambda: queue.jobs[STAMP]["stages"]["ingest"]["state"] == "done")
+        assert [p.name for p in (media / f"footage_{STAMP}").iterdir()] == ["C0003.MP4"]
+        assert [p.name for p in box.clips.iterdir()] == ["C0002.MP4"]
+
     async def test_switched_off_it_stops_listening(self, rig):
         footage, queue, box, media = rig
         footage.configure({"card": False, "ftp": False})

@@ -98,6 +98,10 @@ class TestChoosing:
         assert ingest.clock_offset(stops, written) == pytest.approx(3647, abs=1)
         assert ingest.clock_offset(stops, [w - 3647 + 12 for w in written]) == pytest.approx(12, abs=1)
         assert ingest.clock_offset(stops, []) is None
+        # A clip far too short for the run it seems to end has no say in what the clock is out by
+        assert ingest.clock_offset([(SHOT, SHOT + 91)], [SHOT + 91 - 3736], [0.5]) is None
+        assert ingest.clock_offset([(SHOT, SHOT + 91)], [SHOT + 91 - 3565], [90.4]) == pytest.approx(-3565, abs=1)
+        assert ingest.fits((SHOT, SHOT + 4), 0.5) and ingest.fits((None, SHOT), 0.5) and ingest.fits((SHOT, SHOT + 91), None)
         assert ingest.clock_offset(stops, [SHOT + 100000]) is None          # nothing a clock would be out by
         # One stop, and a clip an hour before as well as the right one: either could be it
         assert ingest.clock_offset([SHOT], [SHOT + 5, SHOT + 3605]) is None

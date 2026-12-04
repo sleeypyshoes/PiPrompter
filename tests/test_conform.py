@@ -284,6 +284,29 @@ class TestConform:
             cli.main([str(tmp_path)])
 
 
+class TestAClipThatIsNotTheRecordings:
+    def test_one_roll_a_clip_does_not_pair_them_off_when_a_clip_is_a_strangers(self, session, capsys):
+        """
+        Two rolls and two clips, but the first clip is from before the
+        recording (it was filed by mistake) and the short second roll's
+        own clip is missing. Paired off by their order, the real clip
+        would be held to the second roll and its takes thrown out.
+        """
+        folder, rolled, takes = session
+        rng = np.random.default_rng(3)
+        make_mp4(folder / "C0000.MP4", rng.normal(0, 3000, RATE))          # a second of something else
+        about = json.loads((folder / "session_2026-12-04_01-00-00.json").read_text(encoding="utf-8"))
+        about["events"] = [{"t": rolled + 0.6, "camera": "A", "event": "recording"},
+                           {"t": rolled + 40.5, "camera": "A", "event": "stopped"},
+                           {"t": rolled + 60.0, "camera": "A", "event": "recording"},
+                           {"t": rolled + 63.0, "camera": "A", "event": "stopped"}]
+        (folder / "session_2026-12-04_01-00-00.json").write_text(json.dumps(about), encoding="utf-8")
+        assert cli.main([str(folder)]) == 0
+        said = capsys.readouterr().out
+        assert "C0001.MP4: 4 takes, 4 takes found by sound." in said
+        assert "C0000.MP4" not in (folder / "Show - Synced.xml").read_text(encoding="utf-8")
+
+
 class TestMasters:
     """Each run of the mic is one long recording: the edits cut into it, and no new sound files are made."""
 

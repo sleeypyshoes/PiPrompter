@@ -171,10 +171,24 @@ def place(session: dict[str, Any], takes: list[dict[str, Any]], bundle: Path,
             for n, match in found:
                 per_clip[n][take_id] = (walls[take_id], match)
         hints = rolled if len(rolled) == len(group) else []
+        # One roll for each clip is not enough to pair them off: a clip that is not this
+        # recording's (and one of its own missing) leaves the count right and every pair
+        # wrong. Each clip must also run about as long as its roll did
+        from ..ingest import fits
+        stopped = [e["t"] for e in session.get("events") or [] if e.get("camera") == camera and e.get("event") == "stopped"]
+        if hints and not (len(stopped) == len(rolled) and all(
+                fits((rolled[n], stopped[n]), item.clip.seconds) for n, item in enumerate(group))):
+            hints = []
         for n, item in enumerate(group):
             known = stamped.get(item.clip.path.name)
             hint = known if known is not None else hints[n] if hints else None
             item.started, own = sync.settle(per_clip[n], hint, *((1.0,) if known is not None else ()))
+            if item.started is None and known is None and hint is not None:
+                # Nothing near when the camera said it rolled: the sound alone, if takes agree
+                # (one match by itself could be chance, so two that say the same)
+                free, loose = sync.settle(per_clip[n])
+                if free is not None and sum(1 for ok in loose.values() if ok) >= 2:
+                    item.started, own = free, loose
             if item.started is None and known is not None:
                 item.started, item.clock = known, True         # the Pi stamped its first frame itself
             elif item.started is None and hints:
