@@ -63,7 +63,7 @@ class TestRemotePage:
     async def test_scripts_and_recordings_are_managed_in_the_panel(self, server):
         """Saved scripts can be copied, renamed, downloaded and deleted; recordings opened and deleted."""
         page = (await server._handle_remote(None)).text
-        for part in ("Saved on the prompter", "type: 'save_script_as'", "type: 'rename_script'",
+        for part in ("My scripts", "type: 'save_script_as'", "type: 'rename_script'",
                      "type: 'delete_script'", "/scripts/download?", 'id="rec-list"', "/recordings",
                      "type: 'open_recording'", "type: 'delete_recording'", "type: 'new_recording'",
                      'id="lc-pause"'):
@@ -164,7 +164,7 @@ class TestLoadedScriptInfo:
         assert (server.scripts_folder / "show.md").read_text(encoding="utf-8") == "Hello there everyone."
         listed = _of_type(server, "scripts_refreshed")
         assert len(listed) == 1 and listed[0]["samples"]["saved"] == [
-            {"name": "Show", "filename": "Show.md", "source": "saved"}]
+            {"name": "Show", "filename": "Show.md", "source": "saved", "folder": ""}]
         # Further edits go into the same file
         await server._on_script_message(None, {"text": "Changed again."})
         assert (server.saved_dir / "Show.md").read_text(encoding="utf-8") == "Changed again."
@@ -206,6 +206,67 @@ class TestLoadedScriptInfo:
         await server._on_delete_script_message(None, {"filename": "Friday late show.md"})
         assert not list(server.saved_dir.glob("*.md")) and server.loaded_script_filename is None
         assert server.script_text == "Hello there everyone."        # still on screen
+
+
+class TestScriptFolders:
+    """Saved scripts can be made from nothing and kept in folders."""
+
+    async def test_an_empty_script_folders_and_moving(self, server):
+        await server._on_new_script_message(None, {"name": "Episode 1"})
+        assert server.loaded_script_filename == "Episode 1.md" and server.script_text.startswith("# Episode 1")
+        await server._on_new_script_message(None, {})
+        assert server.loaded_script_filename == "New script.md"
+        await server._on_new_folder_message(None, {"name": "Series / one"})
+        listing = _of_type(server, "scripts_refreshed")[-1]["samples"]
+        assert listing["folders"] == [{"name": "Series one"}]
+        # Move one in: the screen and its recordings follow
+        await server._on_load_sample_message(None, {"filename": "Episode 1.md", "source": "saved"})
+        await server._on_script_message(None, {"text": "# Episode 1" + chr(10) + chr(10) + "Hello there everyone."})
+        await server._on_start_prompting_message(None, {})
+        await _read_a_line(server)
+        await server._on_stop_prompting_message(None, {})
+        await server._on_move_script_message(None, {"filename": "Episode 1.md", "folder": "Series one"})
+        assert server.loaded_script_filename == "Series one/Episode 1.md"
+        assert (server.saved_dir / "Series one" / "Episode 1.md").is_file()
+        assert server.line_check.recordings()[0]["script"]["filename"] == "Series one/Episode 1.md"
+        saved = _of_type(server, "scripts_refreshed")[-1]["samples"]["saved"]
+        assert [(x["name"], x["folder"]) for x in saved] == [("New script", ""), ("Episode 1", "Series one")]
+        # An edit goes into the file where it now is
+        await server._on_script_message(None, {"text": "# Episode 1" + chr(10) + chr(10) + "Hello there everyone. More."})
+        assert "More." in (server.saved_dir / "Series one" / "Episode 1.md").read_text(encoding="utf-8")
+        assert len(list(server.saved_dir.rglob("*.md"))) == 2
+        # A new script straight into the folder; a folder with scripts in it cannot be deleted
+        await server._on_new_script_message(None, {"name": "Episode 2", "folder": "Series one"})
+        assert server.loaded_script_filename == "Series one/Episode 2.md"
+        await server._on_delete_folder_message(None, {"folder": "Series one"})
+        assert (server.saved_dir / "Series one").is_dir()
+        # Rename the folder, with the script on screen in it
+        await server._on_rename_folder_message(None, {"folder": "Series one", "name": "Season 1"})
+        assert server.loaded_script_filename == "Season 1/Episode 2.md"
+        assert server.line_check.find_recording({"filename": "Season 1/Episode 1.md", "source": "saved"})
+        # A script in a folder loads, and downloads, like any other
+        await server._on_load_sample_message(None, {"filename": "Season 1/Episode 1.md", "source": "saved"})
+        assert "More." in server.script_text and server.loaded_script_filename == "Season 1/Episode 1.md"
+        await server._on_load_sample_message(None, {"filename": "Season 1/Episode 2.md", "source": "saved"})
+        # Back out to the top, delete the other, and the empty folder can go
+        await server._on_move_script_message(None, {"filename": "Season 1/Episode 1.md", "folder": ""})
+        await server._on_delete_script_message(None, {"filename": "Season 1/Episode 2.md"})
+        await server._on_delete_folder_message(None, {"folder": "Season 1"})
+        assert not (server.saved_dir / "Season 1").exists() and server.loaded_script_filename is None
+        # Nothing outside the saved scripts can be reached
+        await server._on_move_script_message(None, {"filename": "../scripts/show.md", "folder": ""})
+        await server._on_delete_folder_message(None, {"folder": ".."})
+        await server._on_rename_folder_message(None, {"folder": "", "name": "x"})
+        assert (server.scripts_folder / "show.md").exists() and server.saved_dir.is_dir()
+
+
+    async def test_the_page_has_no_takes_tab(self, server):
+        """The takes are worked on in the script: the page offers folders, a take picker and auto-tidy instead."""
+        page = (await server._handle_remote(None)).text
+        assert 'id="tab-takes"' not in page and 'data-tab="takes"' not in page
+        for piece in ('id="lines-list"', 'id="rec-list"', 'id="lc-auto"', "use_take", "new_script",
+                      "new_folder", "move_script", "rename_folder", "delete_folder"):
+            assert piece in page, piece
 
 
 async def _read_a_line(server):
@@ -297,6 +358,29 @@ class TestRedos:
         await check.end_session(None)
         assert check.unread_lines() == [] and check.redo_lines() == []
         assert "Not read" in (await server._handle_remote(None)).text
+
+    async def test_an_earlier_take_can_be_chosen_from_the_script(self, server):
+        await server._on_script_message(None, {"text": self.SCRIPT})
+        check = server.line_check
+        now = [100.0]
+        check.clock = lambda: now[0]
+        check.wall = lambda: 1_800_000_000.0 + now[0]
+        for _ in range(2):
+            await server._on_start_prompting_message(None, {})
+            for line in range(3):
+                await self.read(server, line)
+                now[0] += 5
+            await server._on_stop_prompting_message(None, {})
+            await check.end_session(None)
+        first, second = [r for r in check.results if r["sentence"] == 0]
+        assert check.lines()[0]["best"] is second
+        now[0] += 5
+        await server._on_use_take_message(None, {"id": first["id"]})
+        assert check.lines()[0]["best"] is first and _of_type(server, "line_check_state")
+        now[0] += 5
+        await server._on_use_take_message(None, {"id": second["id"]})
+        assert check.lines()[0]["best"] is second and first["rating"] == ""
+        await server._on_use_take_message(None, {"id": 999})
 
     async def test_nothing_to_redo_starts_nothing(self, server):
         await server._on_script_message(None, {"text": self.SCRIPT})

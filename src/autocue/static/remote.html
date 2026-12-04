@@ -195,6 +195,25 @@
     }
     #preview .tag.ok { border: 0; padding: 0; color: var(--green); font-size: 15px; }
     #preview .tag.retake { border-color: var(--red); color: var(--red); }
+    #lines-list { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; padding: 6px 14px; border-bottom: 1px solid var(--border); background: var(--panel); }
+    #lines-list[hidden] { display: none; }
+    #lines-list .line-tally { text-align: left; }
+    #lines-list .need { color: var(--red); font-weight: normal; }
+    #tab-live.plain #lines-list { display: none; }
+    #preview .tag.pick { cursor: pointer; margin-left: 4px; text-transform: none; letter-spacing: 0; }
+    #preview .tag.pick:hover { border-color: var(--accent); color: var(--accent); }
+    .script-menu { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px 10px; border-bottom: 1px solid var(--border); background: var(--panel); }
+    .script-menu.in-folder { padding-left: 34px; }
+    .script-menu a.small-btn { text-decoration: none; }
+    .script-menu .armed { color: var(--red); border-color: var(--red); }
+    .title-acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .script-row.in-folder .list-item { padding-left: 34px; }
+    .script-row.in-folder .rename-in { margin-left: 26px; }
+    .folder-row .name { color: var(--dim); }
+    .folder-row.drop, .section-title.drop { outline: 1px dashed var(--accent); outline-offset: -2px; }
+    .move-lbl { flex: 1; min-width: 0; padding: 12px 8px 12px 16px; font-size: 13px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .move-to { margin: 6px 4px; max-width: 45%; }
+    .folder-note { padding: 8px 16px 8px 34px; font-size: 12px; color: var(--dim); border-bottom: 1px solid var(--border); }
     #preview .tag.trim { cursor: pointer; margin-left: 4px; text-transform: none; letter-spacing: 0; }
     #preview .tag.trim:hover { border-color: var(--accent); color: var(--accent); }
     #preview .tag.trim.fixed { cursor: default; border-color: var(--border); color: var(--dim); }
@@ -443,7 +462,7 @@
         nav { display: none; }
         main {
             display: grid;
-            grid-template-columns: minmax(220px, 280px) 1fr minmax(360px, 460px);
+            grid-template-columns: minmax(240px, 320px) 1fr minmax(320px, 400px);
             grid-template-rows: auto 1fr;
         }
         .tab { position: static; display: none; min-height: 0; }
@@ -452,11 +471,11 @@
             border-right: 1px solid var(--border);
         }
         #tab-live { display: flex; grid-column: 2; grid-row: 1 / span 2; }
-        #tab-settings, #tab-takes {
-            grid-column: 3; grid-row: 2;
+        #tab-settings {
+            grid-column: 3; grid-row: 1 / span 2;
             border-left: 1px solid var(--border);
         }
-        #tab-settings.side-active, #tab-takes.side-active { display: flex; }
+        #tab-settings { display: flex; }
         .side-tabs {
             display: flex; grid-column: 3; grid-row: 1;
             border-left: 1px solid var(--border); border-bottom: 1px solid var(--border);
@@ -497,6 +516,7 @@
 <main>
     <!-- ============================================================ LIVE -->
     <section class="tab active" id="tab-live">
+        <div id="lines-list"></div>
         <div id="preview-wrap">
             <div id="preview"><p class="empty">No script loaded. Choose one in Scripts.</p></div>
             <div id="eye"></div>
@@ -560,15 +580,12 @@
         </div>
     </section>
 
-    <!-- Laptop layout: chooses what the right-hand column shows -->
-    <div class="side-tabs" id="side-tabs">
-        <button type="button" data-side="takes" class="active">🎬 Takes</button>
-        <button type="button" data-side="settings">⚙ Settings</button>
-    </div>
-
     <!-- ========================================================= SCRIPTS -->
     <section class="tab" id="tab-scripts">
-        <div class="scroll" id="scripts-list"></div>
+        <div class="scroll">
+            <div id="scripts-list"></div>
+            <div id="rec-list"></div>
+        </div>
     </section>
 
     <!-- ======================================================== SETTINGS -->
@@ -647,7 +664,7 @@
                     <option value="0">Never</option><option value="1">1 second</option>
                     <option value="1.5">1.5 seconds</option><option value="2">2 seconds</option>
                     <option value="3">3 seconds</option></select></div>
-            <div class="note">Takes log themselves either way: every read of a line is a take of that line, and you say which are good (✓ and ✗ in the Takes tab, G and N on the keyboard, A and B on the controller). With this on, a second recogniser on the Pi writes down roughly what was said on each take, ad-libs included. It needs no internet, and it makes mistakes.</div>
+            <div class="note">Takes log themselves either way: every read of a line is a take of that line, and you say which are good (G and N on the keyboard, A and B on the controller). With this on, a second recogniser on the Pi writes down roughly what was said on each take, ad-libs included. It needs no internet, and it makes mistakes.</div>
             <div class="row"><span class="lbl">Accurate transcript online (AssemblyAI)</span>
                 <label class="switch"><input type="checkbox" id="on-enabled"><span></span></label></div>
             <div id="on-more" hidden>
@@ -662,7 +679,7 @@
                 </div>
             </div>
             <div class="status-line" id="on-status"></div>
-            <div class="note">Optional, and it needs the internet. With this on, the sound of each take is sent to AssemblyAI, and a few seconds later its accurate words replace the Pi's rough ones in the Takes tab, the cut list and the subtitles. The recording is deleted from their servers as soon as the words are back. Without the internet everything else carries on as normal.</div>
+            <div class="note">Optional, and it needs the internet. With this on, the sound of each take is sent to AssemblyAI, and a few seconds later its accurate words replace the Pi's rough ones in the script, the cut list and the subtitles. The recording is deleted from their servers as soon as the words are back. Without the internet everything else carries on as normal.</div>
             <div class="section-title">Tidy with Claude</div>
             <div class="wifi-form">
                 <input type="password" id="lc-key" placeholder="Claude (Anthropic) API key" autocomplete="off" autocapitalize="none" spellcheck="false">
@@ -670,6 +687,9 @@
                     <button class="small-btn" id="lc-key-remove" type="button" hidden>Remove key</button></div>
                 <div class="warn">The key is stored on the Pi and never shown again.</div>
             </div>
+            <div class="row"><span class="lbl">Tidy each line by itself as its accurate words arrive</span>
+                <label class="switch"><input type="checkbox" id="lc-auto"><span></span></label></div>
+            <div class="status-line" id="lc-auto-status"></div>
             <div class="note">Optional, and it needs the internet. With a key saved, "Tidy" above the script has Claude go through the accurate transcript of each line against the script and cut the repeated starts and stumbles, keeping your last go at anything you said twice. Only the words are sent, never the sound. Each line it cut shows ✂: click that to put the words back.</div>
 
             <div class="section-title">Microphone</div>
@@ -686,19 +706,11 @@
         </div>
     </section>
 
-    <!-- =========================================================== TAKES -->
-    <section class="tab" id="tab-takes">
-        <div class="scroll">
-            <div id="lines-list"></div>
-            <div id="rec-list"></div>
-        </div>
-    </section>
 </main>
 
 <nav>
     <button class="active" data-tab="live" type="button"><span class="ico">◉</span>Live</button>
     <button data-tab="scripts" type="button"><span class="ico">☰</span>Scripts</button>
-    <button data-tab="takes" type="button"><span class="ico">🎬</span>Takes</button>
     <button data-tab="settings" type="button"><span class="ico">⚙</span>Settings</button>
 </nav>
 
@@ -751,22 +763,12 @@
     // ================================================================= tabs
     // Phone: the bottom bar shows one tab at a time (.active).
     // Laptop: scripts and live are always shown; the right-hand column
-    // shows takes or settings (.side-active). Both are kept in step
-    // so turning a tablet or resizing the window keeps a sensible view.
+    // is the settings. The takes are worked on in the script itself.
     const shown = el => el.getClientRects().length > 0;
 
     function afterShow(name) {
         if (name === 'live') followNow();
-        if (name === 'takes') renderLines();
         if (name === 'settings') loadWifi();
-    }
-
-    function setSide(name) {
-        document.querySelectorAll('#side-tabs button').forEach(b =>
-            b.classList.toggle('active', b.dataset.side === name));
-        ['settings', 'takes'].forEach(t =>
-            $('tab-' + t).classList.toggle('side-active', t === name));
-        afterShow(name);
     }
 
     document.querySelectorAll('nav button').forEach(btn => {
@@ -776,12 +778,9 @@
             document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b === btn));
             document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
             $('tab-' + name).classList.add('active');
-            if (['settings', 'takes'].includes(name)) setSide(name);
-            else afterShow(name);
+            afterShow(name);
         });
     });
-    document.querySelectorAll('#side-tabs button').forEach(btn =>
-        btn.addEventListener('click', () => setSide(btn.dataset.side)));
 
     // ============================================================== header
     function renderState() {
@@ -922,6 +921,11 @@
         if (use) { useSaid(parseInt(use.dataset.id, 10)); return; }
         const flag = e.target.closest('.flag');
         if (flag) { send({ type: 'flag_take', id: parseInt(flag.dataset.id, 10), redo: flag.dataset.on !== '1' }); return; }
+        const pick = e.target.closest('.tag.pick[data-id]');
+        if (pick) {
+            if (send({ type: 'use_take', id: parseInt(pick.dataset.id, 10) })) flash('Using the other take: click the line to hear it');
+            return;
+        }
         const trim = e.target.closest('.tag.trim[data-id]');
         if (trim) {
             if (send({ type: 'trim_take', id: parseInt(trim.dataset.id, 10), cut: [] })) flash('The cut words are back in the take');
@@ -1393,59 +1397,31 @@
             `</div>`;
     }
 
+    // What was the Takes tab is now a strip over the script: the tally and the files to take away
     function renderLines() {
         const list = $('lines-list');
-        if (!shown($('tab-takes'))) return;
-        requestAnimationFrame(markPlaying);
         const lines = groupLines();
-        const needs = lines.filter(l => !l.best || l.retake || l.redo).concat(lineCheck.stale ? [] : lineCheck.unread || []);
-        const tally = lines.length
-            ? `${lines.length} line${lines.length === 1 ? '' : 's'} read · ` +
-              `${lines.filter(l => l.best && l.best.rating === 'good').length} marked good` +
-              (needs.length ? ` · ${needs.length} need${needs.length === 1 ? 's' : ''} another go` : '')
-            : '';
-        let html = `<div class="section-title"><span>Takes</span><span class="line-tally">${tally}` +
-            (lines.length ? `<a class="cutlist-link" href="/line-check/cutlist.csv" download>Cut list ⬇</a>` : '') +
-            (lines.some(l => l.best && l.best.heard) ? `<a class="cutlist-link" href="/line-check/subtitles.srt" download title="Timed for the takes in the cut list, cut back to back">Subtitles ⬇</a>` : '') +
-            (lines.some(l => l.best && l.best.audio) ? `<a class="cutlist-link" href="/line-check/edit.zip" download title="For Premiere or Resolve: the edit as an XML sequence, with the takes' sound, the subtitles and the cut list">Edit ⬇</a>` : '') +
-            `</span></div>`;
-        if (!lines.length) {
-            html += '<div class="note">Takes log themselves. Start the prompter and read: each line shows here ' +
-                'once you have read it. Go back and read a line again and that is take 2 of the line. ' +
-                'Tap a line to see its takes and mark them ✓ or ✗.' +
-                (lineCheck.enabled ? '' : ' Switch on "Note what was said" in Settings to have the words of each take written down.') + '</div>';
-        }
-        if (needs.length) {
-            html += `<div class="section-title"><span>Needs another go</span></div>` +
-                needs.map(l => lineRow(l, 'n')).join('');
-            html += `<div class="section-title"><span>Every line</span></div>`;
-        }
-        html += lines.map(l => lineRow(l, 'a')).join('');
-        list.innerHTML = html;
+        list.hidden = !lines.length;
+        if (!lines.length) { list.innerHTML = ''; return; }
+        const needs = lines.filter(l => !l.gone && (!l.best || l.retake || l.redo)).concat(lineCheck.stale ? [] : lineCheck.unread || []);
+        const more = lines.filter(l => !l.gone && l.takes.length > 1).length;
+        list.innerHTML = `<span class="line-tally">${lines.length} line${lines.length === 1 ? '' : 's'} read` +
+            (more ? ` · ${more} with more than one take` : '') +
+            (needs.length ? ` · <b class="need">${needs.length} to redo</b>` : '') + `</span>` +
+            `<a class="cutlist-link" href="/line-check/cutlist.csv" download title="Every take, with the one to use of each line marked">Cut list ⬇</a>` +
+            (lines.some(l => l.best && l.best.heard) ? `<a class="cutlist-link" href="/line-check/subtitles.srt" download title="Timed for the takes in use, cut back to back">Subtitles ⬇</a>` : '') +
+            (lines.some(l => l.best && l.best.audio) ? `<a class="cutlist-link" href="/line-check/edit.zip" download title="For Premiere or Resolve: the edit as an XML sequence, with the takes' sound, the subtitles and the cut list">Edit ⬇</a>` : '');
     }
-
-    $('lines-list').addEventListener('click', e => {
-        const play = e.target.closest('.play');
-        if (play) { playTake(parseInt(play.dataset.id, 10)); return; }
-        const rate = e.target.closest('.rate');
-        if (rate) {
-            send({ type: 'mark_take', rating: rate.dataset.rating, id: parseInt(rate.dataset.id, 10) });
-            return;
-        }
-        const go = e.target.closest('.goto');
-        if (go) { jumpTo(parseInt(go.dataset.word, 10)); flash('Prompter moved to the line'); return; }
-        const row = e.target.closest('.line-v');
-        if (!row || e.target.closest('a')) return;
-        const key = row.dataset.key;
-        if (openLines.has(key)) openLines.delete(key); else openLines.add(key);
-        row.classList.toggle('open');
-    });
 
     function renderLineCheck() {
         const lc = lineCheck;
         $('lc-enabled').checked = !!lc.enabled;
         $('lc-audio').checked = lc.keep_audio !== false;
         $('lc-pause').value = String(lc.trim_pauses == null ? 1.5 : lc.trim_pauses);
+        $('lc-auto').checked = !!lc.auto_tidy;
+        $('lc-auto-status').textContent = !lc.auto_tidy ? ''
+            : !lc.keySaved ? 'Save a Claude key above for this to work'
+            : !online.enabled ? 'Switch on the accurate transcript too: tidying goes by its words' : 'On';
         $('lc-key-remove').hidden = !lc.keySaved;
         $('lc-key').placeholder = lc.keySaved ? 'Key saved. Paste a new one to replace it' : 'Claude (Anthropic) API key';
         $('lc-status').textContent = lc.enabled
@@ -1470,6 +1446,7 @@
 
     $('lc-enabled').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { enabled: e.target.checked }));
     $('lc-audio').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { keep_audio: e.target.checked }));
+    $('lc-auto').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { auto_tidy: e.target.checked }));
     $('lc-pause').addEventListener('change', async e => {
         await lineCheckRequest('POST', '/line-check', { trim_pauses: parseFloat(e.target.value) });
         scheduleTimeline();
@@ -1498,7 +1475,7 @@
             const data = await r.json().catch(() => ({}));
             if (!r.ok) { if (!quiet) flash(data.error || 'Could not save', 'ng'); renderOnline(); return false; }
             online = data;
-            renderOnline();
+            renderOnline(); renderLineCheck();
             return true;
         } catch (e) {
             if (!quiet) flash('Could not reach the Pi', 'ng'); renderOnline(); return false;
@@ -1561,49 +1538,92 @@
     let confirmKey = null;
     let confirmTimer = null;
 
+    let shut = new Set();
+    try { shut = new Set(JSON.parse(localStorage.getItem('folders-shut') || '[]')); } catch (e) {}
+    let moving = null, adding = false, menuKey = null;
+
+    function scriptRow(s, folders) {
+        const key = s.source + '/' + s.filename;
+        const ls = state.loadedScript;
+        const loaded = ls && ls.filename === s.filename && ls.source === s.source;
+        const cls = 'list-item' + (loaded ? ' loaded' : '') + (confirmKey === key ? ' confirm' : '');
+        const tag = confirmKey === key ? 'Tap again to load' : (loaded ? 'On prompter' : '');
+        const where = `data-filename="${escapeHtml(s.filename)}" data-source="${escapeHtml(s.source)}"`;
+        const link = `/scripts/download?source=${encodeURIComponent(s.source)}&filename=${encodeURIComponent(s.filename)}`;
+        const row = 'script-row' + (s.folder ? ' in-folder' : '');
+        const mine = s.source === 'saved';
+        if (renaming === key) {
+            return `<div class="${row}"><input class="rename-in" id="rename-in" value="${escapeHtml(s.name)}" maxlength="60" ${where}>` +
+                `<button class="script-act" type="button" data-act="rename-ok">Save</button>` +
+                `<button class="script-act" type="button" data-act="rename-no">Cancel</button></div>`;
+        }
+        if (moving === key) {
+            const places = [['', 'Top (no folder)'], ...folders.map(f => [f.name, f.name])].filter(([v]) => v !== (s.folder || ''));
+            return `<div class="${row}"><span class="move-lbl">Move “${escapeHtml(s.name)}” to</span>` +
+                `<select class="move-to" ${where}><option value="?" selected disabled>Choose…</option>` +
+                places.map(([v, name]) => `<option value="${escapeHtml(v)}">${escapeHtml(name)}</option>`).join('') + `</select>` +
+                `<button class="script-act" type="button" data-act="rename-no">Cancel</button></div>`;
+        }
+        return `<div class="${row}"${mine ? ` draggable="true" data-drag="${escapeHtml(s.filename)}"` : ''}>` +
+            `<button class="${cls}" type="button" data-key="${escapeHtml(key)}" ${where}>` +
+            `<span class="name">${escapeHtml(s.name)}</span><span class="tag">${tag}</span></button>` +
+            (mine ? '' : `<a class="script-act" href="${link}" download title="Download as a Markdown file">⬇</a>`) +
+            (mine ? `<button class="script-act" type="button" data-act="menu" data-key="${escapeHtml(key)}" title="Rename, move, download or delete">⋯</button>` : '') +
+            `</div>` +
+            (mine && menuKey === key
+                ? `<div class="script-menu${s.folder ? ' in-folder' : ''}">` +
+                  `<button class="small-btn" type="button" data-act="rename" data-key="${escapeHtml(key)}">Rename</button>` +
+                  (folders.length ? `<button class="small-btn" type="button" data-act="move" data-key="${escapeHtml(key)}" title="Or drag the script onto a folder">Move</button>` : '') +
+                  `<a class="small-btn" href="${link}" download>Download</a>` +
+                  `<button class="small-btn${armedKey === 'script:' + key ? ' armed' : ''}" type="button" data-act="delete" data-key="${escapeHtml(key)}" ${where} title="Delete this script (its recordings stay)">${armedKey === 'script:' + key ? 'Sure?' : 'Delete'}</button>` +
+                  `</div>`
+                : '');
+    }
+
     function renderScripts() {
         const list = $('scripts-list');
-        const groups = [
-            ['Saved on the prompter', state.samples.saved || []],
-            ['From Google Drive', state.samples.extras || []],
-            ['Samples', state.samples.samples || []],
-        ];
-        let html = '';
-        groups.forEach(([title, items], gi) => {
+        const saved = state.samples.saved || [], folders = state.samples.folders || [];
+        let html = `<div class="section-title" data-drop=""><span>My scripts</span><span class="title-acts">` +
+            `<button class="small-btn" type="button" data-act="new" data-folder="" title="Start an empty script, to type or paste into">＋ Script</button>` +
+            `<button class="small-btn" type="button" data-act="new-folder" title="Make a folder to keep scripts in">＋ Folder</button>` +
+            (wordEls.length ? '<button class="small-btn" id="copy-btn" type="button" title="Save the script on screen as a new saved script">Copy</button>' : '') +
+            `</span></div>`;
+        if (adding) {
+            html += `<div class="script-row"><input class="rename-in" id="rename-in" placeholder="Folder name" maxlength="60" data-new="folder">` +
+                `<button class="script-act" type="button" data-act="rename-ok">Make</button>` +
+                `<button class="script-act" type="button" data-act="rename-no">Cancel</button></div>`;
+        }
+        if (!saved.length && !folders.length) {
+            html += '<div class="note">＋ Script starts an empty one to type or paste into. A script from Drive or the samples that you edit here is saved by itself too, and its takes are kept with it.</div>';
+        }
+        saved.filter(s => !s.folder).forEach(s => { html += scriptRow(s, folders); });
+        folders.forEach(f => {
+            const inside = saved.filter(s => s.folder === f.name);
+            const name = escapeHtml(f.name), fkey = 'folder:' + f.name;
+            if (renaming === fkey) {
+                html += `<div class="script-row"><input class="rename-in" id="rename-in" value="${name}" maxlength="60" data-folder="${name}">` +
+                    `<button class="script-act" type="button" data-act="rename-ok">Save</button>` +
+                    `<button class="script-act" type="button" data-act="rename-no">Cancel</button></div>`;
+            } else {
+                html += `<div class="script-row folder-row" data-drop="${name}">` +
+                    `<button class="list-item" type="button" data-act="folder-toggle" data-folder="${name}">` +
+                    `<span class="name">${shut.has(f.name) ? '▸' : '▾'} 📁 ${name}</span><span class="tag">${inside.length || 'empty'}</span></button>` +
+                    `<button class="script-act" type="button" data-act="new" data-folder="${name}" title="Start an empty script in this folder">＋</button>` +
+                    `<button class="script-act" type="button" data-act="rename" data-key="${escapeHtml(fkey)}" title="Rename the folder">✎</button>` +
+                    (inside.length ? '' : `<button class="script-act${armedKey === fkey ? ' armed' : ''}" type="button" data-act="folder-delete" data-folder="${name}" title="Delete this empty folder">${armedKey === fkey ? 'Sure?' : '🗑'}</button>`) +
+                    `</div>`;
+            }
+            if (!shut.has(f.name)) inside.forEach(s => { html += scriptRow(s, folders); });
+        });
+        [['From Google Drive', state.samples.extras || []], ['Samples', state.samples.samples || []]].forEach(([title, items], gi) => {
             html += `<div class="section-title"><span>${title}</span>` +
-                (gi === 0 && wordEls.length ? '<button class="small-btn" id="copy-btn" type="button" title="Save the script on screen as a new saved script">Save a copy</button>' : '') +
-                (gi === 1 ? '<button class="small-btn" id="refresh-btn" type="button">Refresh</button>' : '') +
-                '</div>';
+                (gi === 0 ? '<button class="small-btn" id="refresh-btn" type="button">Refresh</button>' : '') + '</div>';
             if (!items.length) {
                 html += gi === 0
-                    ? '<div class="note">A script you edit here is saved on the prompter by itself, under its own name, and its takes are kept with it.</div>'
-                    : gi === 1
                     ? '<div class="note">No scripts yet. Add Google Docs to the "Autocue Scripts" folder in your Drive and they will appear here.</div>'
                     : '<div class="note">None</div>';
             }
-            items.forEach(s => {
-                const key = s.source + '/' + s.filename;
-                const ls = state.loadedScript;
-                const loaded = ls && ls.filename === s.filename && ls.source === s.source;
-                const cls = 'list-item' + (loaded ? ' loaded' : '') + (confirmKey === key ? ' confirm' : '');
-                const tag = confirmKey === key ? 'Tap again to load' : (loaded ? 'On prompter' : '');
-                const where = `data-filename="${escapeHtml(s.filename)}" data-source="${escapeHtml(s.source)}"`;
-                const link = `/scripts/download?source=${encodeURIComponent(s.source)}&filename=${encodeURIComponent(s.filename)}`;
-                if (renaming === key) {
-                    html += `<div class="script-row"><input class="rename-in" id="rename-in" value="${escapeHtml(s.name)}" maxlength="60" ${where}>` +
-                        `<button class="script-act" type="button" data-act="rename-ok" ${where}>Save</button>` +
-                        `<button class="script-act" type="button" data-act="rename-no">Cancel</button></div>`;
-                    return;
-                }
-                html += `<div class="script-row"><button class="${cls}" type="button" data-key="${escapeHtml(key)}" ${where}>` +
-                    `<span class="name">${escapeHtml(s.name)}</span><span class="tag">${tag}</span></button>` +
-                    `<a class="script-act" href="${link}" download title="Download as a Markdown file">⬇</a>` +
-                    (s.source === 'saved'
-                        ? `<button class="script-act" type="button" data-act="rename" data-key="${escapeHtml(key)}" title="Rename">✎</button>` +
-                          `<button class="script-act${armedKey === 'script:' + key ? ' armed' : ''}" type="button" data-act="delete" data-key="${escapeHtml(key)}" ${where} title="Delete this script (its recordings stay)">${armedKey === 'script:' + key ? 'Delete?' : '✕'}</button>`
-                        : '') +
-                    `</div>`;
-            });
+            items.forEach(s => { html += scriptRow(s, folders); });
         });
         list.innerHTML = html;
         const copy = $('copy-btn');
@@ -1617,7 +1637,7 @@
             box.addEventListener('keydown', e => {
                 e.stopPropagation();
                 if (e.key === 'Enter') renameTo(box);
-                if (e.key === 'Escape') { renaming = null; renderScripts(); }
+                if (e.key === 'Escape') { renaming = null; adding = false; renderScripts(); }
             });
         }
         const refresh = $('refresh-btn');
@@ -1627,12 +1647,53 @@
         });
     }
 
+    // Moving a saved script: pick the folder, or drag the script onto it
+    function moveScript(filename, folder) {
+        moving = null;
+        if (send({ type: 'move_script', filename, folder })) flash(folder ? `Moved to ${folder}` : 'Moved out of the folder');
+        renderScripts();
+    }
+    $('scripts-list').addEventListener('change', e => {
+        const pick = e.target.closest('select.move-to');
+        if (pick && pick.value !== '?') moveScript(pick.dataset.filename, pick.value);
+    });
+    $('scripts-list').addEventListener('dragstart', e => {
+        const row = e.target.closest('[data-drag]');
+        if (!row) return;
+        e.dataTransfer.setData('text/plain', row.dataset.drag);
+        e.dataTransfer.effectAllowed = 'move';
+    });
+    const dropPlace = e => e.target.closest && e.target.closest('[data-drop]');
+    $('scripts-list').addEventListener('dragover', e => {
+        const place = dropPlace(e);
+        if (!place) return;
+        e.preventDefault();
+        place.classList.add('drop');
+    });
+    $('scripts-list').addEventListener('dragleave', e => {
+        const place = dropPlace(e);
+        if (place) place.classList.remove('drop');
+    });
+    $('scripts-list').addEventListener('drop', e => {
+        const place = dropPlace(e);
+        if (!place) return;
+        e.preventDefault();
+        const filename = e.dataTransfer.getData('text/plain');
+        const from = filename.includes('/') ? filename.split('/')[0] : '';
+        if (filename && from !== place.dataset.drop) moveScript(filename, place.dataset.drop);
+        else place.classList.remove('drop');
+    });
+
     // Renaming a saved script in place, and a second tap before anything is deleted
     let renaming = null, armedKey = null, armedTimer = null;
     function renameTo(box) {
         const name = box.value.trim();
         renaming = null;
-        if (name) send({ type: 'rename_script', filename: box.dataset.filename, name });
+        adding = false;
+        if (!name) { renderScripts(); return; }
+        if (box.dataset.new === 'folder') send({ type: 'new_folder', name });
+        else if (box.dataset.folder !== undefined) send({ type: 'rename_folder', folder: box.dataset.folder, name });
+        else send({ type: 'rename_script', filename: box.dataset.filename, name });
         renderScripts();
     }
     function armed(key, redraw) {
@@ -1645,11 +1706,30 @@
     }
 
     $('scripts-list').addEventListener('click', e => {
-        const act = e.target.closest('button.script-act');
+        const act = e.target.closest('button[data-act]');
         if (act) {
             const what = act.dataset.act;
-            if (what === 'rename') { renaming = act.dataset.key; renderScripts(); }
-            else if (what === 'rename-no') { renaming = null; renderScripts(); }
+            if (what === 'menu') { menuKey = menuKey === act.dataset.key ? null : act.dataset.key; renderScripts(); }
+            else if (what === 'rename') { renaming = act.dataset.key; moving = null; adding = false; renderScripts(); }
+            else if (what === 'rename-no') { renaming = null; moving = null; adding = false; renderScripts(); }
+            else if (what === 'move') { moving = act.dataset.key; renaming = null; adding = false; renderScripts(); }
+            else if (what === 'new-folder') { adding = true; renaming = null; moving = null; renderScripts(); }
+            else if (what === 'new') {
+                if (state.prompting) flash('Stop the prompter first', 'ng');
+                else if (send({ type: 'new_script', folder: act.dataset.folder })) {
+                    shut.delete(act.dataset.folder);
+                    flash('New script on screen: double-click it to type or paste. Rename it with ✎', null, 6000);
+                }
+            }
+            else if (what === 'folder-toggle') {
+                const f = act.dataset.folder;
+                if (shut.has(f)) shut.delete(f); else shut.add(f);
+                remember('folders-shut', JSON.stringify([...shut]));
+                renderScripts();
+            }
+            else if (what === 'folder-delete' && armed('folder:' + act.dataset.folder, renderScripts)) {
+                if (send({ type: 'delete_folder', folder: act.dataset.folder })) flash('Folder deleted');
+            }
             else if (what === 'rename-ok') renameTo($('rename-in'));
             else if (what === 'delete' && armed('script:' + act.dataset.key, renderScripts)) {
                 if (send({ type: 'delete_script', filename: act.dataset.filename })) flash('Script deleted');
@@ -2037,6 +2117,13 @@
             if (!line.best || line.retake || line.redo) place.els.forEach(el => el.classList.add('redo'));
             if (line.best && !line.retake) {
                 tags += `<button class="flag${line.redo ? ' on' : ''}" type="button" data-id="${line.best.id}" data-on="${line.redo ? 1 : 0}" title="${line.redo ? 'Flagged to be read again. Click to take the flag off' : 'Flag this line to be read again'}">⚑</button>`;
+            }
+            // More than one take of the line: which is in use, and a click for the one before
+            const choice = line.takes.filter(takeUsable);
+            if (line.best && choice.length > 1) {
+                const at = choice.indexOf(line.best);
+                const other = choice[(at - 1 + choice.length) % choice.length];
+                tags += `<span class="tag pick" data-id="${other.id}" title="Take ${at + 1} of ${choice.length} is in use (the latest, unless you pick another). Click to use take ${choice.indexOf(other) + 1} instead, then click the line to hear it">take ${at + 1}/${choice.length}</span>`;
             }
             const last = spans[spans.length - 1];
             if (note) last.after(note);
@@ -2991,7 +3078,7 @@
         if (document.visibilityState === 'visible' && ws && ws.readyState === WebSocket.CLOSED) connect();
     });
 
-    setSide('takes');
+    if (shown($('tab-settings'))) loadWifi();
     connect();
 </script>
 </body>

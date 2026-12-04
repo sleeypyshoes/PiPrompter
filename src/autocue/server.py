@@ -309,10 +309,17 @@ class WebServer:
         }
 
         # Scripts edited or saved here: newest first
+        # (in folders one deep, by name)
+        result["folders"] = []
         if self.saved_dir.exists():
-            files = [f for f in self.saved_dir.glob("*.md") if f.is_file()]
-            for f in sorted(files, key=lambda f: f.stat().st_mtime, reverse=True):
-                result["saved"].append({"name": f.stem, "filename": f.name, "source": "saved"})
+            folders = sorted((d for d in self.saved_dir.iterdir() if d.is_dir() and not d.name.startswith(".")),
+                             key=lambda d: d.name.lower())
+            result["folders"] = [{"name": d.name} for d in folders]
+            for folder in [self.saved_dir, *folders]:
+                for f in sorted((f for f in folder.glob("*.md") if f.is_file()), key=lambda f: f.name.lower()):
+                    result["saved"].append({
+                        "name": f.stem, "filename": f.relative_to(self.saved_dir).as_posix(), "source": "saved",
+                        "folder": "" if folder is self.saved_dir else folder.name})
 
         # Add sample scripts
         if self.samples_dir.exists():
@@ -563,14 +570,118 @@ class WebServer:
         self.line_check.script_ref = self._loaded_script_info()
         self.line_check.script_name = self._script_display() or _script_title(self.script_text)
 
-    def _new_saved_file(self, name: str) -> Path:
+    def _saved_file(self, filename: object) -> Path | None:
+        """A saved script by its path within the saved scripts (a folder at most), or None."""
+        if not isinstance(filename, str) or not filename.endswith(".md"):
+            return None
+        target = (self.saved_dir / filename).resolve()
+        if not target.is_relative_to(self.saved_dir.resolve()) or not target.is_file():
+            return None
+        return target
+
+    def _saved_folder(self, name: object, must_exist: bool = True) -> Path | None:
+        """A folder of the saved scripts by name ("" is the top), or None."""
+        if not isinstance(name, str):
+            return None
+        if not name:
+            return self.saved_dir
+        folder = self.saved_dir / _safe_name(name)
+        return folder if folder.is_dir() or not must_exist else None
+
+    def _saved_ref(self, path: Path) -> dict[str, str]:
+        return {"filename": path.resolve().relative_to(self.saved_dir.resolve()).as_posix(), "source": "saved"}
+
+    def _new_saved_file(self, name: str, folder: Path | None = None) -> Path:
         """A file in the saved scripts for a name, not one that is there already."""
         stem = _safe_name(name)
-        target, n = self.saved_dir / f"{stem}.md", 1
+        folder = folder or self.saved_dir
+        target, n = folder / f"{stem}.md", 1
         while target.exists():
             n += 1
-            target = self.saved_dir / f"{stem} {n}.md"
+            target = folder / f"{stem} {n}.md"
         return target
+
+    async def _saved_moved(self, old: dict[str, str], target: Path) -> None:
+        """A saved script has a new path: its recordings and the screen follow."""
+        new = self._saved_ref(target)
+        self.line_check.rename_ref(old, new, target.stem)
+        if self.loaded_script_source == "saved" and self.loaded_script_filename == old["filename"]:
+            self._set_loaded(new["filename"], "saved")
+
+    async def _on_new_script_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        """Make an empty saved script (just its heading) and put it on screen."""
+        folder = self._saved_folder(data.get("folder") or "")
+        if folder is None or self.is_prompting:
+            return
+        name = _safe_name(str(data.get("name") or "")) if str(data.get("name") or "").strip() else "New script"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            target = self._new_saved_file(name, folder)
+            text = f"# {target.stem}\n\n"
+            target.write_text(text, encoding="utf-8", newline="\n")
+        except OSError as e:
+            logger.warning("Couldn't make the script: %s", e)
+            return
+        await self._open_script(text, self._saved_ref(target)["filename"], "saved")
+        await self._scripts_changed()
+
+    async def _on_new_folder_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        name = str(data.get("name") or "").strip()
+        if not name:
+            return
+        try:
+            (self.saved_dir / _safe_name(name)).mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            logger.warning("Couldn't make the folder: %s", e)
+            return
+        await self._scripts_changed()
+
+    async def _on_rename_folder_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        """Rename a folder of saved scripts: the scripts in it keep their recordings."""
+        folder = self._saved_folder(data.get("folder"))
+        name = _safe_name(str(data.get("name") or ""))
+        if folder is None or folder == self.saved_dir or not str(data.get("name") or "").strip():
+            return
+        target = self.saved_dir / name
+        if target.exists():
+            return
+        inside = [f.name for f in folder.glob("*.md")]
+        try:
+            folder.rename(target)
+        except OSError as e:
+            logger.warning("Couldn't rename the folder: %s", e)
+            return
+        for filename in inside:
+            await self._saved_moved({"filename": f"{folder.name}/{filename}", "source": "saved"}, target / filename)
+        await self._scripts_changed()
+
+    async def _on_delete_folder_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        """Remove a folder of saved scripts, only once it is empty."""
+        folder = self._saved_folder(data.get("folder"))
+        if folder is None or folder == self.saved_dir or any(folder.iterdir()):
+            return
+        try:
+            folder.rmdir()
+        except OSError as e:
+            logger.warning("Couldn't remove the folder: %s", e)
+            return
+        await self._scripts_changed()
+
+    async def _on_move_script_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        """Move a saved script into a folder ("" for the top)."""
+        old = self._saved_file(data.get("filename"))
+        folder = self._saved_folder(data.get("folder") if data.get("folder") is not None else None)
+        if old is None or folder is None or old.parent.resolve() == folder.resolve():
+            return
+        was = self._saved_ref(old)
+        try:
+            target = self._new_saved_file(old.stem, folder)
+            old.rename(target)
+        except OSError as e:
+            logger.warning("Couldn't move the script: %s", e)
+            return
+        await self._saved_moved(was, target)
+        await self._scripts_changed()
 
     def _autosave(self, text: str) -> bool:
         """
@@ -583,9 +694,9 @@ class WebServer:
             return False
         try:
             self.saved_dir.mkdir(parents=True, exist_ok=True)
-            if self.loaded_script_source == "saved" and self.loaded_script_filename:
-                target = self.saved_dir / Path(self.loaded_script_filename).name
-                fresh = not target.exists()
+            mine = self._saved_file(self.loaded_script_filename) if self.loaded_script_source == "saved" else None
+            if mine is not None:
+                target, fresh = mine, False
             else:
                 target = self._new_saved_file(self._script_display() or _script_title(text))
                 fresh = True
@@ -593,7 +704,7 @@ class WebServer:
         except OSError as e:
             logger.warning("Couldn't save the script: %s", e)
             return False
-        self._set_loaded(target.name, "saved")
+        self._set_loaded(self._saved_ref(target)["filename"], "saved")
         return fresh
 
     async def _scripts_changed(self) -> None:
@@ -680,34 +791,33 @@ class WebServer:
     async def _on_rename_script_message(self, _ws: web.WebSocketResponse | None,
                                         data: dict[str, object]) -> None:
         """Rename a saved script (its recordings go with it)."""
-        old = self.saved_dir / Path(str(data.get("filename") or "")).name
+        old = self._saved_file(data.get("filename"))
         name = _safe_name(str(data.get("name") or ""))
-        if not old.is_file() or old.suffix != ".md" or name == old.stem:
+        if old is None or name == old.stem:
             return
+        was = self._saved_ref(old)
         try:
-            target = self._new_saved_file(name)
+            target = self._new_saved_file(name, old.parent)
             old.rename(target)
         except OSError as e:
             logger.warning("Couldn't rename the script: %s", e)
             return
-        self.line_check.rename_ref({"filename": old.name, "source": "saved"},
-                                   {"filename": target.name, "source": "saved"}, target.stem)
-        if self.loaded_script_source == "saved" and self.loaded_script_filename == old.name:
-            self._set_loaded(target.name, "saved")
+        await self._saved_moved(was, target)
         await self._scripts_changed()
 
     async def _on_delete_script_message(self, _ws: web.WebSocketResponse | None,
                                         data: dict[str, object]) -> None:
         """Delete a saved script. Its recordings stay: each holds the script as it was read."""
-        target = self.saved_dir / Path(str(data.get("filename") or "")).name
-        if not target.is_file() or target.suffix != ".md":
+        target = self._saved_file(data.get("filename"))
+        if target is None:
             return
+        was = self._saved_ref(target)["filename"]
         try:
             target.unlink()
         except OSError as e:
             logger.warning("Couldn't delete the script: %s", e)
             return
-        if self.loaded_script_source == "saved" and self.loaded_script_filename == target.name:
+        if self.loaded_script_source == "saved" and self.loaded_script_filename == was:
             self._set_loaded(None, None)
         await self._scripts_changed()
 
@@ -789,7 +899,7 @@ class WebServer:
             return web.json_response({"error": "Bad request"}, status=400)
         config = load_config()
         current = dict(config.get("line_check") or {})
-        for name in ("enabled", "keep_audio"):
+        for name in ("enabled", "keep_audio", "auto_tidy"):
             if name in data:
                 current[name] = bool(data[name])
         if isinstance(data.get("trim_pauses"), (int, float)) and not isinstance(data["trim_pauses"], bool):
@@ -927,6 +1037,12 @@ class WebServer:
             "mark_take": self._on_mark_take_message,
             "trim_take": self._on_trim_take_message,
             "flag_take": self._on_flag_take_message,
+            "use_take": self._on_use_take_message,
+            "new_script": self._on_new_script_message,
+            "new_folder": self._on_new_folder_message,
+            "rename_folder": self._on_rename_folder_message,
+            "delete_folder": self._on_delete_folder_message,
+            "move_script": self._on_move_script_message,
             "start_redos": self._on_start_redos_message,
             "open_recording": self._on_open_recording_message,
             "delete_recording": self._on_delete_recording_message,
@@ -1573,6 +1689,11 @@ class WebServer:
         if word_index is None:
             return
         await self._on_jump_to_message(ws, {"wordIndex": word_index})
+
+    async def _on_use_take_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        """Pick which take of a line is used, from the script in the remote."""
+        if await self.line_check.use(data.get("id")) is not None:
+            await self.broadcast({"type": "line_check_state", **self.line_check.state()})
 
     async def _on_flag_take_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
         """Flag a take for redoing, from the script in the remote (or take the flag off)."""

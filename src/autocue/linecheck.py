@@ -72,6 +72,7 @@ KEPT = 1000         # takes kept in memory and sent to the screens
 DEFAULTS: dict[str, Any] = {
     "enabled": False,   # note what was said (the second recogniser)
     "keep_audio": True,     # keep the sound of each take, to play back in the remote
+    "auto_tidy": False,     # have Claude tidy each line as its accurate words arrive (needs a key)
     "trim_pauses": 1.5,     # seconds: a silence longer than this inside a take is cut short (0: never)
     "audio_mb": 5000,       # most disk the kept sound may use; oldest sessions go first (0: no limit)
 }
@@ -373,6 +374,8 @@ class LineCheck:
         self.audio_dir: Path | None = None      # the sound of each take (WAV)
         self._peaks: dict[int, list[int]] = {}  # each kept take's waveform, by take id
         self.in_session = False
+        self._tidy_task: asyncio.Future[None] | None = None
+        self.tidy_wait = 2.0                    # seconds after accurate words arrive before tidying by itself
         self.script_ref: dict[str, str] | None = None   # the script file on screen (set by the server)
         self.script_name = ""                   # and what it is called
         self._text = ""                         # the script the takes in hand are of
@@ -940,6 +943,8 @@ class LineCheck:
         results, file, cutlist = session
         if results is self.results:
             self._fit_takes()
+            if result is not None and self.settings.get("auto_tidy"):
+                self._tidy_soon()
         self._save(results, file, cutlist)
         if results is self.results:     # else a new session has begun: the files are right
             await self.notify({"type": "line_updated", "line": public(record)})
@@ -1160,6 +1165,37 @@ class LineCheck:
         await self.notify({"type": "line_updated", "line": public(record)})
         return record
 
+    def _tidy_soon(self) -> None:
+        """Tidy by itself, a moment after accurate words arrive (several lines' worth go in one pass)."""
+        from .director import key_saved
+        if self._tidy_task is not None or not (
+                key_saved(self.director.key_file) or self.director._client is not None):
+            return
+
+        async def run() -> None:
+            try:
+                await asyncio.sleep(self.tidy_wait)
+                self._tidy_task = None      # words arriving from here on get the next pass
+                await self.tidy()
+            finally:
+                self._tidy_task = None
+        self._tidy_task = asyncio.ensure_future(run())
+
+    async def use(self, record_id: object) -> dict[str, Any] | None:
+        """
+        Use this take of its line, chosen by hand over the others (until
+        the line is read again).
+        """
+        record = next((r for r in self.results if r["id"] == record_id), None)
+        if record is None or record.get("falseStart"):
+            return None
+        for other in self.results:
+            if other["sentence"] == record["sentence"] and other.get("rating") == "good":
+                other["rating"], other["ratedAt"] = "", 0.0
+        record["rating"], record["ratedAt"] = "good", round(self.wall(), 3)
+        self._save()
+        return record
+
     async def tidy(self) -> dict[str, Any]:
         """
         Have Claude go through the read: for the take to use of each line
@@ -1191,6 +1227,7 @@ class LineCheck:
             async with gate:
                 return await self.director.tidy(text, [w for _, w in kept])
         answers = await asyncio.gather(*(ask(text, kept) for text, _take, kept in todo))
+        changed: list[dict[str, Any]] = []
         for (_text, take, kept), answer in zip(todo, answers):
             if answer is None:
                 done["failed"] += 1
@@ -1205,8 +1242,11 @@ class LineCheck:
                 take["cut"] = sorted(set(take.get("cut") or []) | new)
                 done["lines"] += 1
                 done["words"] += len(new)
+                changed.append(take)
         self._fit_takes()
         self._save()
+        for take in changed:
+            await self.notify({"type": "line_updated", "line": public(take)})
         return done
 
     def _keep_column(self, take: dict[str, Any]) -> str:

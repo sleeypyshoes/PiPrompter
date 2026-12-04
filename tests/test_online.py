@@ -1097,6 +1097,29 @@ class TestTidy:
         await rig.check.trim(take["id"], [])
         assert take["cut"] == []
 
+    async def test_it_tidies_by_itself_when_asked_to(self, tmp_path):
+        """With the setting on, a line is tidied a moment after its accurate words arrive."""
+        said = ("So, um, welcome back to the channel.",
+                [("So,", 100, 300), ("um,", 400, 700), ("welcome", 1000, 1300), ("back", 1300, 1500),
+                 ("to", 1500, 1600), ("the", 1600, 1700), ("channel.", 1700, 2200)])
+        rig = Rig(tmp_path, FakeClient(said))
+        rig.check.configure({"enabled": True, "auto_tidy": True})
+        rig.check.tidy_wait = 0.0
+        rig.check.director, asked = self.claude({"cut": [0, 1], "reason": "lead-in"})
+        rig.say("so um")
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        await rig.online.drain()
+        for _ in range(20):
+            await asyncio.sleep(0.01)
+        take = rig.check.results[0]
+        assert len(asked) == 1 and take["cut"] == [0, 1] and take["tidied"]
+        assert rig.sent[-1]["type"] == "line_updated" and rig.sent[-1]["line"]["cut"] == [0, 1]
+
+    async def test_it_does_not_tidy_by_itself_unless_asked(self, tmp_path):
+        rig = await self.a_read(tmp_path)
+        assert rig.check._tidy_task is None and rig.check.settings["auto_tidy"] is False
+
     async def test_a_line_said_as_written_is_not_asked_about(self, tmp_path):
         rig = await self.a_read(tmp_path, ("Welcome back to the channel.",
                                            [("Welcome", 0, 300), ("back", 300, 500), ("to", 500, 600),
@@ -1130,6 +1153,10 @@ class TestTidy:
         rig.check.director, asked = self.claude({"cut": [0], "reason": ""})
         done = await rig.check.tidy()
         assert (done["asked"], done["rough"]) == (0, 1) and asked == []
+
+    async def test_tidying_by_itself_is_a_setting(self, server):
+        response = await server._handle_line_check_save(FakeRequest({"auto_tidy": True}))
+        assert json.loads(response.body)["auto_tidy"] is True and server.line_check.settings["auto_tidy"] is True
 
     async def test_the_route_wants_a_key(self, server):
         from autocue.director import Director

@@ -54,6 +54,7 @@ That is the end of the read. Thank you for watching, and good night.
 - Double-click a blue line, delete a word or two, and click away. The words should go from the sound, with a scissors tag to put them back.
 - Press Tidy (it needs a Claude key in Settings) and check the stumble and the false start are cut.
 - Click the flag after the two bad lines so they turn red, then press Redo 2 lines and read them again in one run.
-- Edit a line of the script. It should save itself under Scripts, Saved on the prompter.
+- Edit a line of the script. It should save itself under My scripts. Try a new folder there and move it in.
 - Load another script, then come back to this one. The takes should still be here.
-- In the Takes tab, download the Edit zip and open the XML in your editor.
+- A line read more than once shows a tag such as take 2/2. Click it to use the earlier take instead.
+- Above the script, download the Edit zip and open the XML in your editor.
