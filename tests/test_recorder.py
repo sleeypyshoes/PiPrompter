@@ -357,7 +357,7 @@ class FakeFfmpeg:
         return self.returncode
 
 
-def usb(tmp_path, found=True, picture=True, free=50e9):
+def usb(tmp_path, found=True, picture=True, free=50e9, sound=True):
     from autocue.recorder import UsbCapture
     log: list[dict] = []
     ran: list[FakeFfmpeg] = []
@@ -369,7 +369,7 @@ def usb(tmp_path, found=True, picture=True, free=50e9):
         ran.append(FakeFfmpeg(args, picture))
         return ran[-1]
     camera = {"video": "/dev/video0", "name": "ILCE-7M4", "sound": "ILCE7M4"} if found else None
-    rec = UsbCapture({"megabits": 10}, lambda name, event, **more: log.append({"camera": name, "event": event, **more}),
+    rec = UsbCapture({"megabits": 10, "sound": sound}, lambda name, event, **more: log.append({"camera": name, "event": event, **more}),
                      changed, tmp_path / "clips", find=lambda: camera, spawn=spawn, free=lambda folder: free)
     rec.confirm, rec.log_kept, rec.ran = 1.0, log, ran
     return rec
@@ -403,6 +403,7 @@ class TestUsbCapture:
         assert await rec.roll() == [] and rec.state()["recording"] is True
         args = rec.ran[0].args
         assert args[args.index("-b:v") + 1] == "10M" and "plughw:CARD=ILCE7M4" in args and "h264_v4l2m2m" in args
+        assert args[args.index("-fps_mode") + 1] == "cfr"
         assert await rec.cut() == [] and rec.ran[0].typed == b"q"
         for _ in range(50):
             await asyncio.sleep(0.01)
@@ -415,6 +416,11 @@ class TestUsbCapture:
         assert [p.name for p in (tmp_path / "clips").iterdir()] == [clip["file"]]     # rewrapped, the raw file gone
         assert rec.state()["cameras"][0] == {"name": "USB", "address": "usb", "connected": True, "recording": False,
                                              "error": "", "device": "ILCE-7M4", "sound": True}
+        await rec.close()
+
+    async def test_the_cameras_own_sound_is_left_out_unless_asked_for(self, tmp_path):
+        rec = usb(tmp_path, sound=False)
+        assert await rec.roll() == [] and "alsa" not in rec.ran[0].args and rec.state()["cameras"][0]["sound"] is False
         await rec.close()
 
     async def test_no_camera_no_picture_or_no_room_is_said_not_shown_as_recording(self, tmp_path):
@@ -457,7 +463,7 @@ class TestUsbCapture:
         async def spawn(args):
             ran.append(FakeFfmpeg(args))
             return ran[-1]
-        server.recorder_usb = {"find": lambda: {"video": "/dev/video0", "name": "ILCE-7M4", "sound": ""},
+        server.recorder_usb = {"find": lambda: {"video": "/dev/video0", "name": "ILCE-7M4", "sound": "ILCE7M4"},
                                "spawn": spawn, "free": lambda folder: 50e9}
         state = body(await server._handle_recorder_save(Request({"backend": "usb"})))
         assert state["backend"] == "usb" and state["cameras"][0]["connected"] is True and "usb" in state["backends"]
@@ -465,7 +471,7 @@ class TestUsbCapture:
         await server._on_script_message(None, {"text": "One two three. Four five six."})
         await server._on_start_prompting_message(None, {})
         await server._recorder_task
-        assert server.recorder.state()["recording"] is True and "alsa" not in ran[0].args      # no sound card: picture only
+        assert server.recorder.state()["recording"] is True and "alsa" not in ran[0].args      # the picture only, as set
         await server._on_stop_prompting_message(None, {})
         await server._recorder_task
         for _ in range(50):

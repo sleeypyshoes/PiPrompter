@@ -78,7 +78,7 @@ def probe(path: Path) -> Clip:
                 data = f.read(36)
                 tracks[-1]["scale"] = struct.unpack(">I", data[20:24] if data[0] == 1 else data[12:16])[0]
             elif kind == b"hdlr":
-                tracks[-1]["kind"] = f.read(12)[8:12]
+                tracks[-1].setdefault("kind", f.read(12)[8:12])      # the first: a QuickTime file has a second, for its data
             elif kind == b"stsd":
                 tracks[-1]["stsd"] = f.read(min(end - start, 256))
             elif kind == b"stts":
@@ -104,6 +104,8 @@ def probe(path: Path) -> Clip:
                     bits = entry[at + 9]
                 if order and bits in (16, 24):
                     clip._audio = {"order": order, "bits": bits, **{k: track[k] for k in track if isinstance(k, bytes)}}
+        if tracks and not any(t.get("kind") == b"soun" for t in tracks):
+            clip.channels = 0           # a picture with no sound (what the Pi records from a camera on USB)
     sidecar = path.with_name(path.stem + "M01.XML")
     if sidecar.is_file():
         text = sidecar.read_text(encoding="utf-8", errors="replace")

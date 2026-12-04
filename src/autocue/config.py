@@ -160,14 +160,14 @@ DEFAULT_CONFIG: Config = {
     # recorder.py). backend: off; sony_ble for Sony cameras over
     # Bluetooth (up to three, paired from the remote's Settings), which
     # record to their own cards; usb for a camera plugged into the Pi as
-    # a webcam, which the Pi records itself (megabits: how much it keeps
-    # a second); or both. press: "pair" (record pressed and released) or
+    # a webcam, whose picture the Pi records itself (megabits: how much
+    # it keeps a second); or both. press: "pair" (record pressed and released) or
     # "single".
     "recorder": {
         "backend": "off",
         "cameras": [],
         "press": "pair",
-        "usb": {"megabits": 12},
+        "usb": {"megabits": 12, "sound": False},     # sound: the camera's own, over USB (see recorder.py)
     },
 
     # PiSugar UPS under the Pi (see ups.py). On battery: warn the screens at

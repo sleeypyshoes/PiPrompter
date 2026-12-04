@@ -414,7 +414,8 @@ def capture_command(found: dict[str, str], target: Path, megabits: float) -> lis
             "-thread_queue_size", "1024", "-f", "v4l2", "-input_format", "nv12", "-i", found["video"]]
     if found.get("sound"):
         args += ["-thread_queue_size", "1024", "-f", "alsa", "-ac", "2", "-ar", "48000", "-i", f"plughw:CARD={found['sound']}"]
-    args += ["-c:v", "h264_v4l2m2m", "-b:v", f"{megabits:g}M", "-g", "25", "-pix_fmt", "nv12"]
+    # An even frame rate (a frame repeated or dropped where the camera's timing wanders): editors want no less
+    args += ["-c:v", "h264_v4l2m2m", "-b:v", f"{megabits:g}M", "-g", "25", "-pix_fmt", "nv12", "-fps_mode", "cfr"]
     if found.get("sound"):
         args += ["-c:a", "pcm_s16le"]
     return [*args, "-f", "matroska", str(target)]
@@ -450,6 +451,9 @@ class UsbCapture:
             self.megabits = min(40.0, max(2.0, float(settings.get("megabits") or 12)))
         except (TypeError, ValueError):
             self.megabits = 12.0
+        # The camera's own sound over USB. Off unless asked for: an A7 IV's arrives
+        # on a Pi as noise (half as much again as there should be, mostly zeros)
+        self.sound = settings.get("sound") is True
         self.confirm = 8.0              # seconds for the first frames to arrive
         self.watch = 3.0                # seconds between looks for the camera
         self.found: dict[str, str] | None = None
@@ -470,7 +474,7 @@ class UsbCapture:
     # ---- watching for the camera, and finishing what a power cut left
 
     async def connect(self) -> None:
-        self.found = self.find()
+        self.found = self._look()
         if self._keeper is None:
             for raw in sorted(self.folder.glob("usb_*.mkv")):
                 self._wrap_soon(raw)
@@ -479,10 +483,14 @@ class UsbCapture:
     async def _keep(self) -> None:
         while True:
             await asyncio.sleep(self.watch)
-            found = self.find()
+            found = self._look()
             if found != self.found and not self.recording:
                 self.found = found
                 await self.changed()
+
+    def _look(self) -> dict[str, str] | None:
+        found = self.find()
+        return found if found is None or self.sound else {**found, "sound": ""}
 
     # ---- one recording
 
@@ -526,7 +534,7 @@ class UsbCapture:
         if self.recording:
             return []
         self.error = ""
-        self.found = self.find()
+        self.found = self._look()
         if self.found is None:
             self.error = "No camera on USB: plug it in and choose USB Streaming on it"
         elif self.free(self.folder if self.folder.is_dir() else self.folder.parent) < MIN_FREE:
@@ -601,12 +609,12 @@ class UsbCapture:
         self._wrap_soon(raw)
 
     def _wrap_soon(self, raw: Path) -> None:
+        self.wrapping += 1              # counted from now, so nothing takes the clip for finished in between
         task = asyncio.ensure_future(self._wrap(raw))
         self._wraps.add(task)
         task.add_done_callback(self._wraps.discard)
 
     async def _wrap(self, raw: Path) -> None:
-        self.wrapping += 1
         part = raw.with_suffix(".part")
         try:
             proc = await self.spawn(wrap_command(raw, part))

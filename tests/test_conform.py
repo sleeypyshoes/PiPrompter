@@ -18,7 +18,7 @@ def box(kind: bytes, body: bytes) -> bytes:
     return struct.pack(">I4s", len(body) + 8, kind) + body
 
 
-def make_mp4(path, sound: np.ndarray, fps=25, chunk=4800):
+def make_mp4(path, sound: np.ndarray, fps=25, chunk=4800, quicktime=False):
     """A small MP4 as a Sony camera writes it: big-endian PCM stereo ('twos') and a picture track."""
     stereo = np.repeat(sound.astype(">i2")[:, None], 2, axis=1)
     data = stereo.tobytes()
@@ -32,7 +32,8 @@ def make_mp4(path, sound: np.ndarray, fps=25, chunk=4800):
     def trak(kind, scale, stsd, tables):
         mdhd = box(b"mdhd", bytes(12) + struct.pack(">II", scale, int(seconds * scale)) + bytes(4))
         hdlr = box(b"hdlr", bytes(8) + kind + bytes(13))
-        return box(b"trak", box(b"mdia", mdhd + hdlr + box(b"minf", box(b"stbl", box(b"stsd", stsd) + tables))))
+        data = box(b"hdlr", bytes(4) + b"dhlralis" + bytes(13)) if quicktime else b""
+        return box(b"trak", box(b"mdia", mdhd + hdlr + box(b"minf", data + box(b"stbl", box(b"stsd", stsd) + tables))))
     picture = bytes(8) + struct.pack(">I4s", 86, b"avc1") + bytes(24) + struct.pack(">HH", 3840, 2160) + bytes(50)
     video = trak(b"vide", 25000, picture,
                  box(b"stts", struct.pack(">IIII", 0, 1, int(seconds * fps), 25000 // fps)))
@@ -284,6 +285,13 @@ class TestConform:
 
 class TestPiClips:
     """Clips the Pi recorded itself from a camera on USB."""
+
+    def test_a_quicktime_file_is_read_like_a_cameras(self, tmp_path):
+        """The Pi's clips are QuickTime: each track has a second handler box, which is not the track's kind."""
+        sound = np.random.default_rng(1).normal(0, 3000, 2 * RATE)
+        make_mp4(tmp_path / "usb.mov", sound, quicktime=True)
+        clip = cli.media.probe(tmp_path / "usb.mov")
+        assert clip.codec == b"twos" and clip.fps == 25 and len(cli.media.clip_audio(clip)) == 2 * cli.media.RATE
 
     def stamped(self, folder, rolled, at=0.6):
         (folder / "C0001.MP4").rename(folder / "usb_2026-12-04_01-00-00.mov")

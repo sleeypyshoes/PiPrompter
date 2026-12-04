@@ -123,8 +123,11 @@ def place(session: dict[str, Any], takes: list[dict[str, Any]], bundle: Path,
         matches: dict[int, list[tuple[int, sync.Match]]] = {}
         for n, path in enumerate(files):
             clip = media.probe(path)
-            say(f"  {camera}: {path.name}  {clip.seconds:.1f} s  {clip.fps:g} fps  reading its sound...")
+            say(f"  {camera}: {path.name}  {clip.seconds:.1f} s  {clip.fps:g} fps  "
+                + ("reading its sound..." if clip.channels else "no sound in it: placed by the Pi's clock"))
             try:
+                if not clip.channels:
+                    raise ValueError("no sound in it")
                 sound = media.clip_audio(clip)
             except (RuntimeError, OSError, ValueError):
                 if path.name not in stamped:

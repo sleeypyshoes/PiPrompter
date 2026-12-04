@@ -709,7 +709,7 @@
             <div id="cam-found"></div>
             <div class="status-line" id="cam-status"></div>
             <div class="note">Sony cameras, up to three. On the camera: MENU, Network, Bluetooth, then Bluetooth Function On and Bluetooth Rmt Ctrl On. To add one, open Pairing on the camera so it shows its pairing screen, press Find cameras here, then Pair. Start rolls every camera and Stop cuts them: one clip per camera per session. REC shows only once every camera has itself reported that it is recording. The sound of each take is kept while this is on, since the clips are synced by it.</div>
-            <div class="note">USB: plug the camera into one of the Pi's blue USB ports and choose USB Streaming on it. The Pi then records the camera's picture and sound itself (1080p), a clip each time the prompter runs, already in step with the takes. The clips appear as Video above the script, and Autocue Edit on the PC fetches them with the session. It is webcam quality: for the best picture, choose Both and the camera records to its own card as well.</div>
+            <div class="note">USB: plug the camera into one of the Pi's blue USB ports and choose USB Streaming on it. The Pi then records the camera's picture itself (1080p, 25 frames a second), a clip each time the prompter runs, stamped by the Pi's clock so it lines up with the takes. The sound is the prompter mic's takes. The clips appear as Video above the script, and Autocue Edit on the PC fetches them with the session. It is webcam quality: for the best picture, choose Both and the camera records to its own card as well.</div>
 
             <div class="section-title">Microphone</div>
             <div class="row"><span class="lbl">Input</span><select id="audio-device"></select></div>
@@ -1486,7 +1486,7 @@
             if (c.address === 'usb') {
                 const about = !c.connected ? '<span class="bad">no camera on USB</span>'
                     : c.recording === true ? '<span class="rec">● recording</span>'
-                    : `<b>${escapeHtml(c.device || 'connected')}</b>` + (c.sound ? '' : ' · no sound');
+                    : `<b>${escapeHtml(c.device || 'connected')}</b>` + (c.sound ? ' · with its sound' : '');
                 return `<div class="cam-row"><span class="cam-name" style="border-color:transparent">USB</span>` +
                     `<span class="cam-info">${about}${c.error ? ' · <span class="bad">' + escapeHtml(c.error) + '</span>' : ''}</span></div>`;
             }
