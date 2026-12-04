@@ -60,6 +60,12 @@ class TestRemotePage:
             assert part in page
         assert "Retake" in page and 'id="lc-audio"' in page
 
+    async def test_words_can_be_cut_from_a_take_in_the_transcript(self, server):
+        """Deleting words from a said line trims the take; the edit downloads for Premiere or Resolve."""
+        page = (await server._handle_remote(None)).text
+        assert "type: 'trim_take'" in page and "trimSaidLines()" in page
+        assert 'class="tag trim"' in page and "/line-check/edit.zip" in page
+
     def test_remote_route_registered(self, server):
         """The /remote route exists alongside / and /edit."""
         paths = {r.resource.canonical for r in server.app.router.routes()}

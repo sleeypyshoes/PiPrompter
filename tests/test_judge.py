@@ -405,7 +405,7 @@ class TestTakeLog:
         assert all(m["action"] == "log" for m in rig.sent if m["type"] == "line_verdict")
         assert rig.check.lines()[0]["best"]["id"] == take["id"]
         assert rig.cutlist()[1][3:] == ["1", take["startTimecode"], take["timecode"], "not rated",
-                                        "the price is nine pounds a month um which is a bargain", "25"]
+                                        "the price is nine pounds a month um which is a bargain", "25", ""]
 
     async def test_without_listening_takes_have_times_only(self, tmp_path):
         """Automatic takes don't depend on the second recogniser."""
@@ -420,7 +420,7 @@ class TestTakeLog:
         assert rig.lines[1]["startTimecode"] < rig.lines[1]["timecode"]
         rows = rig.cutlist()
         assert rows[0] == ["Line", "Script", "Takes", "Use take", "Start TC", "End TC",
-                           "Rating", "Said", "FPS"]
+                           "Rating", "Said", "FPS", "Keep"]
         assert rows[1][2:4] == ["2", "2"] and rows[1][6] == "not rated"
 
     async def test_nothing_is_logged_outside_a_session(self, tmp_path):

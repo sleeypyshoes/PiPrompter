@@ -16,7 +16,8 @@ from aiohttp import web
 
 from autocue import subtitles
 from autocue.judge import Heard
-from autocue.linecheck import LineCheck, key_terms, last_go, prune_audio, public
+from autocue.linecheck import (LineCheck, fit_cut, kept_spans, key_terms, last_go, prune_audio,
+                               public, trimmed)
 from autocue.online import (
     AssemblyAI,
     Online,
@@ -440,6 +441,12 @@ class Rig:
     def words(self, since, until):
         return [h for h in self.heard if h.start >= since and (until is None or h.start <= until)]
 
+    def edit(self, script: str) -> bool:
+        """The script is changed while takes are already logged."""
+        moved = self.check.set_script(render_script_with_word_indices(script)[2], script)
+        self.sentences = self.check.sentences
+        return moved
+
     def say(self, text, each=0.3):
         """Speak: the Pi's recogniser hears the words, the tape gets the sound."""
         for word in text.split():
@@ -837,3 +844,155 @@ class TestTakeAudio:
         assert check.audio_file(1) is None
         state = body(await server._handle_line_check_save(FakeRequest({"keep_audio": False})))
         assert state["keep_audio"] is False
+
+
+class TestTrimming:
+    """Words deleted from a take's transcript are cut from its sound, the subtitles and the edit."""
+
+    SAID = ("So, um, welcome back to the channel.",
+            [("So,", 100, 300), ("um,", 400, 700), ("welcome", 1000, 1300), ("back", 1300, 1500),
+             ("to", 1500, 1600), ("the", 1600, 1700), ("channel.", 1700, 2200)])
+
+    async def one_take(self, tmp_path) -> Rig:
+        rig = Rig(tmp_path, FakeClient(self.SAID))
+        rig.say("so um")
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        await rig.online.drain()
+        return rig
+
+    def test_the_pieces_that_stay(self):
+        take = {"duration": 2.0, "words": [["a", 0, 300], ["b", 400, 700], ["c", 1000, 1300], ["d", 1400, 2000]]}
+        assert kept_spans(take) == [(0.0, 2.0, [0, 1, 2, 3])]             # nothing cut: in to out
+        take["cut"] = [1]
+        # A little either side of the words kept, never past half way to a cut word
+        assert kept_spans(take) == [(0.0, 0.35, [0]), (0.92, 2.08, [2, 3])]
+        closed = trimmed(take)
+        assert closed["duration"] == pytest.approx(0.35 + 1.16)
+        assert closed["words"][1] == ["c", 430, 730]            # moved up to where the cut closed
+        take["cut"] = [0, 1, 2, 3]
+        assert kept_spans(take) == [] and trimmed(take)["duration"] == 0
+
+    async def test_cutting_words_out_of_a_take(self, tmp_path):
+        rig = await self.one_take(tmp_path)
+        take = rig.check.results[0]
+        assert public(take)["wordCount"] == 7 and rig.check.lines()[0]["retake"] is False
+        whole = rig.check.timeline()["segments"]
+        assert len(whole) == 1 and (whole[0]["skip"], whole[0]["total"]) == (0, 7)
+        assert await rig.check.trim(take["id"], [1, 0, 99, "x"]) is take      # "So, um," goes
+        assert take["cut"] == [0, 1] and rig.sent[-1]["type"] == "line_updated"
+        assert rig.sent[-1]["line"]["cut"] == [0, 1]
+        # It is still the take, and no retake is asked for
+        line = rig.check.lines()[0]
+        assert line["best"] is take and line["retake"] is False
+        (piece,) = rig.check.timeline()["segments"]
+        assert piece["from"] > whole[0]["from"] + 0.5 and len(piece["words"]) == 5
+        assert (piece["skip"], piece["total"]) == (0, 5) and piece["words"][0][0] == pytest.approx(0.08, abs=0.02)
+        srt = rig.check.subtitles()
+        assert "welcome back to the channel." in srt and "um" not in srt and srt.startswith("1" + chr(10) + "00:00:00,0")
+        assert "-" in rig.check.cutlist_rows()[1][9]                       # the piece to keep, as timecodes
+        # A cut in the middle makes two pieces of the one take
+        await rig.check.trim(take["id"], [0, 1, 4, 5])
+        first, second = rig.check.timeline()["segments"]
+        assert first["id"] == second["id"] and (first["skip"], second["skip"], second["total"]) == (0, 2, 3)
+        assert second["from"] >= first["from"] + first["length"]
+        assert rig.check.cutlist_rows()[1][9].count(";") == 1
+        # An empty list puts everything back
+        await rig.check.trim(take["id"], [])
+        assert rig.check.timeline()["segments"] == whole and rig.check.cutlist_rows()[1][9] == ""
+        assert await rig.check.trim(99, [0]) is None
+
+    def test_a_subtitle_never_runs_into_the_next_takes_first(self):
+        """The last subtitle of a take lingers; the next take's first word cuts it short."""
+        from autocue import subtitles
+        srt = subtitles.srt([
+            {"duration": 1.0, "words": [["One", 0, 400], ["two.", 400, 1000]]},
+            {"duration": 1.0, "words": [["Three", 0, 400], ["four.", 400, 900]]}])
+        first, second = [block.split(chr(10))[1] for block in srt.split(chr(10) + chr(10))]
+        assert first.endswith("--> 00:00:01,000") and second.startswith("00:00:01,000 -->")
+
+    def test_the_cut_that_makes_a_take_say_a_line(self):
+        take = {"words": [[w, 0, 0] for w in "and a major environment- and a major environmental milestone".split()]}
+        # A word said twice is kept where it was said last
+        assert fit_cut(take, "And a major environmental milestone.") == [0, 1, 2, 3]
+        assert fit_cut(take, "a major milestone") == [0, 1, 2, 3, 4, 7]
+        assert fit_cut(take, "and a minor milestone") is None       # a new word: cutting can't do it
+        assert fit_cut(take, "") is None
+        # With the second "and a major" cut already, the first is the one to keep
+        assert fit_cut(take, "and a major environmental milestone", [4, 5, 6]) == [3, 4, 5, 6]
+        assert fit_cut(take, "and a major environmental milestone", [7]) is None
+        assert fit_cut(take, "and environmental milestone", [4, 5, 6]) == [1, 2, 3, 4, 5, 6]
+
+    async def test_a_line_shortened_to_what_was_said_trims_the_take(self, tmp_path):
+        """Words deleted from the script line itself: no retake, the take loses them too."""
+        rig = await self.one_take(tmp_path)
+        take = rig.check.results[0]
+        rig.edit(SCRIPT.replace("Welcome back to the channel.", "Welcome back."))
+        assert take["cut"] == [0, 1, 4, 5, 6] and "cutByHand" not in take
+        line = rig.check.lines()[0]
+        assert line["best"] is take and line["retake"] is False
+        assert "Welcome back" not in rig.check.subtitles() and "welcome back" in rig.check.subtitles()
+        assert rig.check.cutlist_rows()[1][7] == "welcome back"
+        # Asking for the words back changes nothing while the script leaves them out
+        await rig.check.trim(take["id"], [])
+        assert take["cut"] == [0, 1, 4, 5, 6] and take["cutByHand"] == []
+        # Reworded with a word that was never said: that does want a retake
+        rig.edit(SCRIPT.replace("Welcome back to the channel.", "Welcome home."))
+        assert rig.check.lines()[0]["retake"] is True
+        # Put back as it was: the words come back
+        rig.edit(SCRIPT)
+        assert take["cut"] == [] and rig.check.lines()[0]["retake"] is False
+        # Words cut by hand stay cut whatever the script does
+        await rig.check.trim(take["id"], [0, 1])
+        rig.edit(SCRIPT.replace("Welcome back to the channel.", "Welcome back to the channel!"))
+        assert take["cut"] == [0, 1]
+        rig.edit(SCRIPT.replace("Welcome back to the channel.", "Welcome to the channel!"))
+        assert take["cut"] == [0, 1, 3] and take["cutByHand"] == [0, 1]
+        assert rig.check.lines()[0]["retake"] is False
+
+    async def test_the_edit_for_premiere_or_resolve(self, tmp_path):
+        import xml.etree.ElementTree as ET
+        rig = await self.one_take(tmp_path)
+        take = rig.check.results[0]
+        await rig.check.trim(take["id"], [0, 1, 4, 5])
+        tree = ET.fromstring(rig.check.edit_xml().split("<!DOCTYPE xmeml>")[1])
+        sequence = tree.find("sequence")
+        assert tree.tag == "xmeml" and sequence.find("rate/timebase").text == "25"
+        clips = sequence.findall("media/audio/track/clipitem")
+        assert len(clips) == 2
+        # End to end on the timeline, each pointing into the take's sound file
+        assert clips[0].find("start").text == "0" and clips[1].find("start").text == clips[0].find("end").text
+        assert int(clips[1].find("in").text) > int(clips[0].find("out").text)
+        assert clips[0].find("file/pathurl").text == "take_0001.wav"
+        assert clips[1].find("file").attrib["id"] == clips[0].find("file").attrib["id"]
+        assert clips[0].find("file/timecode/string").text.count(":") == 3
+        assert sequence.find("duration").text == clips[1].find("end").text
+        assert [p.name for p in rig.check.edit_files()] == ["take_0001.wav"]
+        # The subtitles that go with it are timed to the edit: each piece from where the last ended
+        frames = [int(c.find(tag).text) for c in clips for tag in ("start", "end", "in")]
+        srt = rig.check.edit_subtitles()
+        assert "welcome back" in srt and "channel." in srt and "um" not in srt
+        first_cue = srt.split(chr(10))[1]
+        assert first_cue.startswith("00:00:00,") and frames[0] == 0
+        second = [b for b in srt.split(chr(10) + chr(10)) if "channel." in b][0].split(chr(10))[1]
+        seconds = int(second[6:8]) + int(second[9:12]) / 1000
+        assert frames[1] / 25 <= seconds < frames[4] / 25       # inside the second clip
+
+    async def test_the_edit_downloads_as_one_zip(self, server):
+        import zipfile
+        assert (await server._handle_edit_zip(FakeRequest())).status == 404
+        check = server.line_check
+        check.set_script(render_script_with_word_indices(SCRIPT)[2], SCRIPT)
+        check.start_session()
+        now = check.clock()
+        record = check._record(check.sentences[1], [Heard("welcome", now, now + 0.4)], now, now + 1.0)
+        check._keep_audio(record, pcm(1.0), 16000, 0.0)
+        response = await server._handle_edit_zip(FakeRequest())
+        assert response.status == 200 and response.headers["Content-Type"] == "application/zip"
+        names = zipfile.ZipFile(response._path).namelist()
+        assert sorted(n.rsplit(".", 1)[1] for n in names) == ["csv", "srt", "wav", "xml"]
+        # The remote's message cuts the word
+        await server._on_trim_take_message(None, {"id": record["id"], "cut": [0]})
+        assert record["cut"] == [0]
+        await server._on_trim_take_message(None, {"id": "1", "cut": "all"})     # nonsense is ignored
+        assert record["cut"] == [0]

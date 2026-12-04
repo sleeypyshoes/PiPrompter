@@ -74,7 +74,7 @@ def srt(takes: list[dict[str, Any]]) -> str:
     ([text, start ms, end ms] from the in-point); words said outside the in
     and out points (an ad-lib on the way in) are left out, as the cut is.
     """
-    blocks: list[str] = []
+    rows: list[Cue] = []
     offset = 0.0
     for take in takes:
         duration = float(take.get("duration") or 0.0)
@@ -84,7 +84,12 @@ def srt(takes: list[dict[str, Any]]) -> str:
             start, end = max(0.0, start), min(end, duration + EDGE)
             if end <= start:
                 continue
-            blocks.append(f"{len(blocks) + 1}\n{stamp(offset + start)} --> {stamp(offset + end)}\n"
-                          f"{two_lines(text)}\n")
+            rows.append((offset + start, offset + end, text))
         offset += duration
+    blocks = []
+    for i, (start, end, text) in enumerate(rows):
+        if i + 1 < len(rows):
+            end = min(end, rows[i + 1][0])      # nor into the first of the next take
+        if end > start:
+            blocks.append(f"{len(blocks) + 1}\n{stamp(start)} --> {stamp(end)}\n{two_lines(text)}\n")
     return "\n".join(blocks)

@@ -189,6 +189,9 @@
     }
     #preview .tag.ok { border: 0; padding: 0; color: var(--green); font-size: 15px; }
     #preview .tag.retake { border-color: var(--red); color: var(--red); }
+    #preview .tag.trim { cursor: pointer; margin-left: 4px; text-transform: none; letter-spacing: 0; }
+    #preview .tag.trim:hover { border-color: var(--accent); color: var(--accent); }
+    #preview .tag.trim.fixed { cursor: default; border-color: var(--border); color: var(--dim); }
     #preview .said.diff {
         display: block; margin: .3em 0 .8em; padding: 7px 10px; font-size: .68em; line-height: 1.45;
         border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0;
@@ -879,6 +882,11 @@
         if (editing) return;
         const use = e.target.closest('.said-use');
         if (use) { useSaid(parseInt(use.dataset.id, 10)); return; }
+        const trim = e.target.closest('.tag.trim[data-id]');
+        if (trim) {
+            if (send({ type: 'trim_take', id: parseInt(trim.dataset.id, 10), cut: [] })) flash('The cut words are back in the take');
+            return;
+        }
         const el = e.target.closest('.word') || e.target.closest('.said-line');
         if (!el) return;
         clearTimeout(clickTimer);
@@ -958,6 +966,7 @@
 
     function sendEdit() {
         if (!editing) return;
+        trimSaidLines();
         const md = frontmatterOf(textarea.value) + domToMarkdown(preview);
         if (md === lastSentText) return;
         if (send({ type: 'script', text: md })) {
@@ -1309,10 +1318,11 @@
             t.rating === 'good' ? 'good' : t.rating === 'ng' ? 'no good' : (t.falseStart ? 'false start' : ''),
             t.restarts ? 'went back mid-line' + (t.restarts > 1 ? ' ×' + t.restarts : '') : '',
             t.cutGoes ? 'earlier goes cut off the start' : '',
+            t.cut && t.cut.length ? `✂ ${t.cut.length} word${t.cut.length === 1 ? '' : 's'} cut` : '',
             ].filter(Boolean).join(' · ');
         const by = t.online === 'done' ? '' : t.online === 'waiting' ? ' (rough: the accurate words are on their way)'
             : t.online === 'failed' ? ' (rough: the online transcript failed)' : (t.heard ? ' (rough)' : '');
-        const body = t.heard ? 'Said: ' + escapeHtml(t.heard) + `<span class="by">${by}</span>`
+        const body = t.heard ? 'Said: ' + escapeHtml(t.cut && t.cut.length ? saidWords(t).map(x => x.w).join(' ') : t.heard) + `<span class="by">${by}</span>`
             : (t.online === 'waiting' ? '<span class="by">Waiting for the online transcript…</span>' : '');
         return `<div class="tk${used ? ' used' : ''}"><div class="tk-info">` +
             `<div class="tk-head">${escapeHtml(head)}${used ? ' · use this one' : ''}</div>${body}</div>` +
@@ -1356,6 +1366,7 @@
         let html = `<div class="section-title"><span>Takes</span><span class="line-tally">${tally}` +
             (lines.length ? `<a class="cutlist-link" href="/line-check/cutlist.csv" download>Cut list ⬇</a>` : '') +
             (lines.some(l => l.best && l.best.heard) ? `<a class="cutlist-link" href="/line-check/subtitles.srt" download title="Timed for the takes in the cut list, cut back to back">Subtitles ⬇</a>` : '') +
+            (lines.some(l => l.best && l.best.audio) ? `<a class="cutlist-link" href="/line-check/edit.zip" download title="For Premiere or Resolve: the edit as an XML sequence, with the takes' sound, the subtitles and the cut list">Edit ⬇</a>` : '') +
             `</span></div>`;
         if (!lines.length) {
             html += '<div class="note">Takes log themselves. Start the prompter and read: each line shows here ' +
@@ -1690,7 +1701,48 @@
     // Reworded since this take: not as it read then, nor as it was said
     function needsRetake(now, take) {
         const keys = keysOf(now);
-        return keys !== keysOf(take.text) && keys !== keysOf(take.heard);
+        if (keys === keysOf(take.text) || keys === keysOf(take.heard)) return false;
+        // Nor as what is left of the take once words were cut from it
+        return !(take.cut && take.cut.length) || keys !== keysOf(saidWords(take).map(x => x.w).join(' '));
+    }
+
+    // Words deleted from a line shown as it was said: they are cut from the
+    // take (its sound, the subtitles, the edit) and the script is left be.
+    // Anything else done to the line is a rewording, and goes into the script
+    function trimSaidLines() {
+        preview.querySelectorAll('.said-line').forEach(node => {
+            const take = node._take != null && (lineCheck.results || []).find(t => t.id === node._take);
+            const was = node._words;
+            if (!take || !was || !saidLineEdited(node)) return;
+            const tokens = node.textContent.replace(/\u00a0/g, ' ').split(/\s+/).map(sayKey).filter(Boolean);
+            const key = new Map(was.map(x => [x.n, sayKey(x.w)]));
+            // By the words still standing on the page
+            const there = [...node.querySelectorAll('.sw')].map(s => ({ n: parseInt(s.dataset.n, 10), key: sayKey(s.textContent) }));
+            const said = there.filter(s => s.key);
+            let keep = null;
+            if (there.every((s, k) => key.has(s.n) && s.key === key.get(s.n) && (!k || s.n > there[k - 1].n)) &&
+                    said.map(s => s.key).join(' ') === tokens.join(' ')) {
+                keep = new Set(there.map(s => s.n));
+            } else {
+                // The page has been through the wars: go by the text, a word said twice kept where it was said last
+                keep = new Set();
+                let k = tokens.length - 1;
+                for (let i = was.length - 1; i >= 0; i--)
+                    if (k >= 0 && key.get(was[i].n) && key.get(was[i].n) === tokens[k]) { keep.add(was[i].n); k--; }
+                if (k >= 0) return;
+                was.forEach((x, i) => { if (!key.get(x.n) && i && keep.has(was[i - 1].n)) keep.add(x.n); });
+            }
+            const lost = was.filter(x => !keep.has(x.n));
+            if (!lost.some(x => key.get(x.n))) return;      // no word gone: spelling or punctuation, for the script
+            const cut = [];
+            for (let n = 0; n < take.wordCount; n++) if (!keep.has(n)) cut.push(n);
+            if (!send({ type: 'trim_take', id: take.id, cut })) return;
+            take.cut = cut;
+            take.cutByHand = cut;
+            node._words = was.filter(x => keep.has(x.n));
+            node.dataset.text = node.textContent.replace(/\u00a0/g, ' ');
+            flash(`${lost.length} word${lost.length === 1 ? '' : 's'} cut from the take · ✂ puts them back`);
+        });
     }
     const saidLineEdited = node => node.textContent.replace(/\u00a0/g, ' ') !== node.dataset.text;
 
@@ -1741,8 +1793,14 @@
     }
 
     // The Pi's own recogniser gives bare lower-case words: tidy the ends
+    // The words of a take that are still in it (not cut), each with its number in the take
+    function saidWords(take) {
+        const all = (take.heard || '').trim().split(/\s+/).filter(Boolean);
+        const cut = new Set(all.length === take.wordCount ? take.cut || [] : []);
+        return all.map((w, n) => ({ w, n })).filter(x => !cut.has(x.n));
+    }
     function saidText(take) {
-        let text = (take.heard || '').trim();
+        let text = saidWords(take).map(x => x.w).join(' ');
         if (text && take.online !== 'done') {
             text = text[0].toUpperCase() + text.slice(1);
             if (!/[.!?…]$/.test(text)) text += '.';
@@ -1771,7 +1829,7 @@
         $('said-btn').classList.toggle('on', view === 'said');
         $('script-btn').classList.toggle('on', view === 'script');
         $('hint').textContent = view === 'said'
-            ? 'Click a line to hear it · double-click to edit'
+            ? 'Click a line to hear it · double-click to edit, or delete words to cut them'
             : 'Tap a word to move the prompter · double-click to edit';
         if (lineCheck.stale || !wordEls.length) { markHead(); return; }
         for (const line of groupLines()) {
@@ -1790,6 +1848,7 @@
             // Accurate words on their way: wait for them rather than show a rough guess
             const text = take.online === 'waiting' ? '' : saidText(take);
             const which = `take ${take.take}` + (line.takes.length > 1 ? ` of ${line.takes.length}` : '');
+            const kept = saidWords(take), cuts = take.wordCount ? take.wordCount - kept.length : 0;
             if (!line.best) {
                 tags = `<span class="tag retake" title="No good take of this line yet">Redo</span>`;
             } else if (line.retake) {
@@ -1810,9 +1869,10 @@
                     el.className = 'said-line';
                     el.dataset.text = said.join(' ');
                     el.dataset.first = take.firstWord;
-                    el.title = `As it was said (${which}). Click to hear it, double-click to edit`;
-                    el.innerHTML = said.map(word => `<span class="sw">${escapeHtml(word)}</span>`).join(' ');
+                    el.title = `As it was said (${which}). Click to hear it. Double-click to edit: delete words to cut them from the take`;
+                    el.innerHTML = said.map((word, k) => `<span class="sw" data-n="${kept[k].n}">${escapeHtml(word)}</span>`).join(' ');
                     el._take = take.id;
+                    el._words = kept;
                     spans[0].before(el);
                     spans.forEach(span => { span.classList.add('swapped'); span._said = el; });
                     place.els = [el];
@@ -1836,6 +1896,14 @@
                         `<span class="said-text">${html}</span>` +
                         `<button class="said-use" type="button" data-id="${take.id}" title="Put these words into the script in place of this line">Use these words</button>`;
                 }
+            }
+            if (cuts && line.best) {
+                if (!text) spans.forEach(el => el.classList.add('unsaid'));    // all of it cut
+                // Cut in the transcript: a click puts them back. Cut by shortening
+                // the script line: they come back when the line gets its words back
+                tags += (take.cutByHand || []).length
+                    ? `<span class="tag trim" data-id="${take.id}" title="${cuts} word${cuts === 1 ? '' : 's'} cut from this take. Click to put ${cuts === 1 ? 'it' : 'them'} back">✂ ${cuts}</span>`
+                    : `<span class="tag trim fixed" title="${cuts} word${cuts === 1 ? '' : 's'} cut from this take, to match the line as it now reads">✂ ${cuts}</span>`;
             }
             const last = spans[spans.length - 1];
             if (note) last.after(note);
@@ -1885,6 +1953,7 @@
         const again = was ? tl.segments.findIndex(x => x.id === was.id && x.audio === was.audio) : -1;
         if (again >= 0) {
             head.seg = again;
+            head.off = Math.min(head.off, tl.segments[again].length);
         } else {
             deck.pause();
             head = { seg: 0, off: 0 };
@@ -1908,6 +1977,7 @@
         const piece = tl.segments[i];
         if (!piece) return;
         stopPlaying();
+        if (!play) { if (going()) deck.pause(); $('pl-play').textContent = '▶'; }
         headUsed = true;
         head = { seg: i, off: Math.max(0, Math.min(off || 0, piece.length - 0.05)) };
         const at = piece.from + head.off;
@@ -1931,25 +2001,40 @@
         stopPlaying();
     }
 
-    deck.addEventListener('ended', () => {
-        const next = head.seg + 1;
-        if (stopAfter || next >= tl.segments.length) {
+    // The end of a piece. A take with words cut from it plays as several
+    // pieces, one after the other; one line asked for stops after its last
+    function pieceDone() {
+        const piece = tl.segments[head.seg], next = head.seg + 1, after = tl.segments[next];
+        if (!after || (stopAfter && !(piece && after.id === piece.id))) {
             // Parked at the start of the next line (or back at the top), ready to carry on
             stopAfter = false;
-            cue(next < tl.segments.length ? next : 0, 0, false);
+            cue(after ? next : 0, 0, false);
         } else {
             cue(next, 0, true);
         }
-    });
+    }
+    deck.addEventListener('ended', pieceDone);
+    // A piece that ends before its sound file does (the next words were cut)
+    function pastEnd() {
+        const piece = tl.segments[head.seg];
+        return !!piece && going() && loadedPiece === piece.audio && deck.readyState >= 1 && !deck.seeking &&
+            deck.currentTime >= piece.from + piece.length;
+    }
+    deck.addEventListener('timeupdate', () => { if (pastEnd()) pieceDone(); });
+    let nextFrame = 0;
+    function run() {
+        if (!nextFrame) nextFrame = requestAnimationFrame(() => { nextFrame = 0; frame(); });
+    }
     function frame() {
+        if (pastEnd()) pieceDone();
         const piece = tl.segments[head.seg];
         if (piece && loadedPiece === piece.audio && deck.readyState >= 1 && !deck.seeking)
             head.off = Math.max(0, Math.min(deck.currentTime - piece.from, piece.length));
         drawWave();
         markHead();
-        if (going()) requestAnimationFrame(frame);
+        if (going()) run();
     }
-    deck.addEventListener('play', () => { $('pl-play').textContent = '❚❚'; requestAnimationFrame(frame); });
+    deck.addEventListener('play', () => { $('pl-play').textContent = '❚❚'; run(); });
     deck.addEventListener('pause', () => { $('pl-play').textContent = '▶'; drawWave(); markHead(); });
 
     // Light up the line being played, and the word where its place is known
@@ -1957,8 +2042,9 @@
         const piece = tl.segments[head.seg];
         const line = piece && headUsed ? shownLines.get(piece.id) : null;
         let word = null;
-        if (line && line.words && line.words.length === piece.words.length) {
-            for (let k = 0; k < piece.words.length && piece.words[k][0] <= head.off + 0.03; k++) word = line.words[k] || word;
+        const skip = piece ? piece.skip || 0 : 0;       // its words come after these of the take
+        if (line && line.words && line.words.length === (piece.total == null ? piece.words.length : piece.total)) {
+            for (let k = 0; k < piece.words.length && piece.words[k][0] <= head.off + 0.03; k++) word = line.words[skip + k] || word;
         }
         if (!lit || lit.line !== line || lit.word !== word) {
             if (lit && lit.line) lit.line.els.forEach(el => el.classList.remove('playing'));

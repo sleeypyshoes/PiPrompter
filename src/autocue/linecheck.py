@@ -41,7 +41,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import subtitles
+from . import edl, subtitles
 from .director import Director
 from .judge import (Heard, Sentence, choose_words, measure, normalize_word, same_word,
                     sentence_at, split_sentences)
@@ -75,6 +75,7 @@ DEFAULTS: dict[str, Any] = {
 }
 MIN_AUDIO = 0.3     # seconds: a clip shorter than this isn't worth keeping
 PLAY_LEAD = 0.25    # seconds before the first word that playback starts
+TRIM_PAD = 0.08     # seconds kept either side of the words left after a trim
 PEAK_RATE = 25      # loudness readings a second, for the waveform in the remote
 
 
@@ -105,6 +106,7 @@ def public(take: dict[str, Any]) -> dict[str, Any]:
     where in its sound to start playing (just before the first word).
     """
     out = {k: v for k, v in take.items() if k != "words"}
+    out["wordCount"] = len(take.get("words") or [])
     if take.get("audio"):
         first = take["words"][0][1] / 1000 if take.get("words") else 0.0
         out["audioFrom"] = round(max(0.0, take.get("audioLead", 0.0) + first - PLAY_LEAD), 2)
@@ -171,6 +173,79 @@ def said_keys(text: str) -> list[str]:
     return [k for k in (re.sub(r"[\W_]+", "", w.lower()) for w in text.split()) if k]
 
 
+def kept_spans(take: dict[str, Any]) -> list[tuple[float, float, list[int]]]:
+    """
+    The pieces of a take that stay once words have been cut from it (`cut`,
+    word numbers): each (start, end, its words), in seconds from the
+    in-point. With nothing cut it is one piece, the take from in to out.
+    """
+    words = take.get("words") or []
+    cut = set(take.get("cut") or [])
+    duration = float(take.get("duration") or 0.0)
+    if not cut or not words:
+        return [(0.0, duration, list(range(len(words))))]
+    spans, i, n = [], 0, len(words)
+    while i < n:
+        if i in cut:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and j + 1 not in cut:
+            j += 1
+        start, end = words[i][1] / 1000 - TRIM_PAD, words[j][2] / 1000 + TRIM_PAD
+        # Never into a word that was cut: at most half way across the gap to it
+        start = min(0.0, words[0][1] / 1000) if i == 0 else max(start, (words[i - 1][2] + words[i][1]) / 2000)
+        end = max(duration, end) if j == n - 1 else min(end, (words[j][2] + words[j + 1][1]) / 2000)
+        if end > start:
+            spans.append((round(start, 3), round(end, 3), list(range(i, j + 1))))
+        i = j + 1
+    return spans
+
+
+def kept_words(take: dict[str, Any], cut: list[int] | None = None) -> list[str]:
+    """The words of a take that have not been cut from it."""
+    gone = set(take.get("cut") or [] if cut is None else cut)
+    return [str(w[0]) for i, w in enumerate(take.get("words") or []) if i not in gone]
+
+
+def fit_cut(take: dict[str, Any], text: str, held: list[int] | None = None) -> list[int] | None:
+    """
+    The words to cut from a take for it to say `text` (with those in `held`,
+    cut already): None if cutting alone can't do it. A word said twice is
+    kept where it was said last, as a correction has it.
+    """
+    words = take.get("words") or []
+    keys = [re.sub(r"[\W_]+", "", str(w[0]).lower()) for w in words]
+    want = said_keys(text)
+    gone = set(held or [])
+    keep: set[int] = set()
+    k = len(want) - 1
+    for i in range(len(words) - 1, -1, -1):
+        if k >= 0 and i not in gone and keys[i] and keys[i] == want[k]:
+            keep.add(i)
+            k -= 1
+    if k >= 0 or not want:
+        return None
+    for i in range(len(words)):
+        # Punctuation heard on its own goes the way of the word before it
+        if i not in keep and (keys[i] or i in gone or i - 1 in gone):
+            gone.add(i)
+    return sorted(gone)
+
+
+def trimmed(take: dict[str, Any]) -> dict[str, Any]:
+    """A take as it plays once its cuts are closed up: fewer words, shorter."""
+    if not take.get("cut"):
+        return take
+    words, at = [], 0.0
+    for start, end, numbers in kept_spans(take):
+        for i in numbers:
+            text, a, b = take["words"][i]
+            words.append([text, round((a / 1000 - start + at) * 1000), round((b / 1000 - start + at) * 1000)])
+        at += end - start
+    return {**take, "words": words, "duration": round(at, 3)}
+
+
 def last_go(line: str, words: list[str]) -> int:
     """
     Where, in the accurate words of a take, the last go at the line begins:
@@ -195,7 +270,10 @@ def needs_retake(now: str, take: dict[str, Any] | None) -> bool:
     if take is None or not now:
         return False
     keys = said_keys(now)
-    return keys != said_keys(take["text"]) and keys != said_keys(take.get("heard", ""))
+    if keys == said_keys(take["text"]) or keys == said_keys(take.get("heard", "")):
+        return False
+    # Nor if it reads as what is left of the take once words were cut from it
+    return not take.get("cut") or keys != said_keys(" ".join(kept_words(take)))
 
 
 def peaks(pcm: bytes, sample_rate: int) -> list[int]:
@@ -355,8 +433,31 @@ class LineCheck:
         self._follow_edit(matcher.get_opcodes(), old_sentences)
         if not self.results:
             return False
+        self._fit_takes()
         self._save()
         return True
+
+    def _fit_takes(self) -> None:
+        """
+        A line now reading as what was said on its take with words left
+        out: those words are cut from the take, where a retake would have
+        been asked for. Put the line back and the words come back. Words
+        cut by hand (`cutByHand`, from the transcript) stay cut either way.
+        """
+        if self.stale:
+            return
+        for line in self.lines():
+            take = line["best"]
+            if take is None or line["retired"] or not take.get("words"):
+                continue
+            hand = list(take.get("cutByHand") or [])
+            keys = said_keys(line["text"])
+            if keys in (said_keys(take["text"]), said_keys(" ".join(kept_words(take, hand)))):
+                cut: list[int] | None = hand
+            else:
+                cut = fit_cut(take, line["text"], hand)
+            if cut is not None and cut != (take.get("cut") or []):
+                take["cut"] = cut
 
     def _follow_edit(self, changes: list[tuple[str, int, int, int, int]],
                      old_sentences: list[Sentence]) -> None:
@@ -657,6 +758,7 @@ class LineCheck:
         record["audio"] = f"{self.audio_dir.name}/{path.name}"
         record["audioLead"] = round(lead, 3)    # seconds from the start of the sound to the in-point
         record["audioLength"] = round(len(pcm) / 2 / sample_rate, 3)
+        record["audioRate"] = sample_rate
         self._peaks[record["id"]] = peaks(pcm, sample_rate)
 
     def _wall(self, at: float) -> float:
@@ -720,12 +822,17 @@ class LineCheck:
             record["heard"] = text
             record["words"] = [[w, shift + start, shift + end] for w, start, end in words]
             record["online"] = "done"
+            # Cuts were by the number of the rough words: these are other words
+            record.pop("cut", None)
+            record.pop("cutByHand", None)
             # The Pi's own recogniser can miss that a line was begun again.
             # The accurate words show it: keep the last go
             cut = last_go(record["text"], [w[0] for w in record["words"]])
             if cut:
                 self._keep_last_go(record, cut)
         results, file, cutlist = session
+        if results is self.results:
+            self._fit_takes()
         self._save(results, file, cutlist)
         if results is self.results:     # else a new session has begun: the files are right
             await self.notify({"type": "line_updated", "line": public(record)})
@@ -796,7 +903,7 @@ class LineCheck:
 
     def cutlist_rows(self, results: list[dict[str, Any]] | None = None) -> list[list[Any]]:
         rows: list[list[Any]] = [["Line", "Script", "Takes", "Use take", "Start TC", "End TC",
-                                  "Rating", "Said", "FPS"]]
+                                  "Rating", "Said", "FPS", "Keep"]]
         for number, line in enumerate(self.lines(results), start=1):
             best = line["best"]
             if best is None:
@@ -810,7 +917,8 @@ class LineCheck:
             rows.append([number, line["text"], len(line["takes"]), best["take"],
                          best["startTimecode"], best["timecode"],
                          "REMOVED FROM SCRIPT" if line["retired"] else rating,
-                         best["heard"], self.fps])
+                         " ".join(kept_words(best)) if best.get("cut") else best["heard"],
+                         self.fps, self._keep_column(best)])
         return rows
 
     def timeline(self) -> dict[str, Any]:
@@ -821,25 +929,120 @@ class LineCheck:
         its waveform and when each word is said (seconds into the piece).
         """
         pieces = []
+        for take, start, end, numbers, skip, total in self._kept_audio():
+            lead = take.get("audioLead", 0.0)
+            pieces.append({
+                "id": take["id"], "sentence": take["sentence"], "take": take["take"],
+                "audio": take["audio"], "from": start, "length": round(end - start, 2),
+                "peaks": self._peaks.get(take["id"], [])[int(start * PEAK_RATE):int(end * PEAK_RATE) + 1],
+                "words": [[round(lead + take["words"][i][1] / 1000 - start, 2),
+                           round(lead + take["words"][i][2] / 1000 - start, 2)] for i in numbers],
+                # Where its words sit among those of the take that are kept
+                "skip": skip, "total": total,
+            })
+        return {"rate": PEAK_RATE, "segments": pieces}
+
+    def _kept_audio(self) -> list[tuple[dict[str, Any], float, float, list[int], int, int]]:
+        """
+        What plays, in order: for the take to use of each line, each piece
+        kept as (take, start, end in seconds into its sound, its words, how
+        many kept words come before it, how many are kept in all).
+        """
+        out = []
         for line in self.lines():
             take = line["best"]
             if take is None or line["retired"] or not take.get("audio"):
                 continue
-            start = public(take)["audioFrom"]
-            lead = take.get("audioLead", 0.0)
+            lead, length = take.get("audioLead", 0.0), take.get("audioLength", 0.0)
+            if not take.get("cut"):
+                # Whole: from just before the first word to the cut after the line
+                count = len(take["words"])
+                out.append((take, public(take)["audioFrom"], length, list(range(count)), 0, count))
+                continue
+            spans = kept_spans(take)
+            total, skip, count = sum(len(s[2]) for s in spans), 0, len(take["words"])
+            for start, end, numbers in spans:
+                a, b = max(0.0, lead + start), min(length, lead + end)
+                # Its two ends are where the whole take's would be
+                if numbers[0] == 0:
+                    a = public(take)["audioFrom"]
+                if numbers[-1] == count - 1:
+                    b = length
+                if b > a:
+                    out.append((take, round(a, 2), round(b, 2), numbers, skip, total))
+                skip += len(numbers)
+        return out
+
+    def edit_xml(self) -> str:
+        """The timeline as an edit (FCP7 XML) over the takes' sound files."""
+        pieces = []
+        for take, start, end, _numbers in self._edit_pieces():
+            began = take.get("at", 0.0) - take["duration"] - take.get("audioLead", 0.0)
+            clock = datetime.fromtimestamp(began)
             pieces.append({
-                "id": take["id"], "sentence": take["sentence"], "take": take["take"],
-                "audio": take["audio"], "from": start,
-                "length": round(max(0.0, take.get("audioLength", 0.0) - start), 2),
-                "peaks": self._peaks.get(take["id"], [])[int(start * PEAK_RATE):],
-                "words": [[round(lead + w[1] / 1000 - start, 2), round(lead + w[2] / 1000 - start, 2)]
-                          for w in take["words"]],
+                "name": f"Line {take['sentence']} take {take['take']}",
+                "file": Path(take["audio"]).name, "file_seconds": take.get("audioLength", 0.0),
+                "file_tc": clock.hour * 3600 + clock.minute * 60 + clock.second + clock.microsecond / 1e6,
+                "sample_rate": take.get("audioRate", 48000), "start": start, "end": end,
             })
-        return {"rate": PEAK_RATE, "segments": pieces}
+        name = self.cutlist.stem.replace("cutlist_", "autocue_") if self.cutlist else "autocue"
+        return edl.xmeml(name, self.fps, pieces)
+
+    def _edit_pieces(self) -> list[tuple[dict[str, Any], float, float, list[int]]]:
+        """What plays, each piece cut on a frame, as an edit has it."""
+        def on_frame(seconds: float) -> float:
+            return round(seconds * self.fps) / self.fps
+        return [(take, on_frame(start), on_frame(end), numbers)
+                for take, start, end, numbers, _skip, _total in self._kept_audio()]
+
+    def edit_subtitles(self) -> str:
+        """SRT timed to the edit: the pieces end to end, as the XML lays them out."""
+        pieces = []
+        for take, start, end, numbers in self._edit_pieces():
+            lead = take.get("audioLead", 0.0) - start
+            pieces.append({"duration": end - start, "words": [
+                [take["words"][i][0], round((lead + take["words"][i][1] / 1000) * 1000),
+                 round((lead + take["words"][i][2] / 1000) * 1000)] for i in numbers]})
+        return subtitles.srt(pieces)
+
+    def edit_files(self) -> list[Path]:
+        """The sound files the edit uses."""
+        files: list[Path] = []
+        for take, *_ in self._kept_audio():
+            path = self.audio_file(take["id"])
+            if path is not None and path not in files:
+                files.append(path)
+        return files
+
+    async def trim(self, record_id: int, cut: list[Any]) -> dict[str, Any] | None:
+        """
+        Cut words out of a take (by number; an empty list puts them all
+        back). The take stays the take: its sound, the subtitles and the
+        edit just leave those words out.
+        """
+        record = next((r for r in self.results if r["id"] == record_id), None)
+        if record is None or not record.get("words"):
+            return None
+        count = len(record["words"])
+        record["cut"] = sorted({i for i in cut if isinstance(i, int) and 0 <= i < count})
+        record["cutByHand"] = list(record["cut"])
+        self._fit_takes()       # words the script itself leaves out stay out
+        self._save()
+        await self.notify({"type": "line_updated", "line": public(record)})
+        return record
+
+    def _keep_column(self, take: dict[str, Any]) -> str:
+        """For a take with words cut out: the timecodes of the pieces to keep."""
+        if not take.get("cut"):
+            return ""
+        began = take.get("at", 0.0) - take["duration"]
+        spans = kept_spans(take)
+        return "; ".join(f"{timecode(began + a, self.fps)}-{timecode(began + b, self.fps)}"
+                         for a, b, _ in spans) or "NOTHING (all cut)"
 
     def subtitles(self) -> str:
         """SRT for the takes in the cut list, cut back to back in script order."""
-        return subtitles.srt([line["best"] for line in self.lines()
+        return subtitles.srt([trimmed(line["best"]) for line in self.lines()
                               if line["best"] and not line["retired"]])
 
     def _save(self, results: list[dict[str, Any]] | None = None, file: Path | None = None,

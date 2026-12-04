@@ -354,6 +354,7 @@ class WebServer:
         self.app.router.add_get('/line-check/subtitles.srt', self._handle_subtitles)
         self.app.router.add_get('/line-check/audio/{id}', self._handle_take_audio)
         self.app.router.add_get('/line-check/timeline', self._handle_timeline)
+        self.app.router.add_get('/line-check/edit.zip', self._handle_edit_zip)
         self.app.router.add_get('/online', self._handle_online)
         self.app.router.add_post('/online', self._handle_online_save)
         self.app.router.add_post('/online/key', self._handle_online_key)
@@ -458,6 +459,37 @@ class WebServer:
         return web.Response(
             body=text.encode("utf-8"), content_type="application/x-subrip", charset="utf-8",
             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    async def _handle_edit_zip(self, request: web.Request) -> web.Response:
+        """
+        The edit, ready for Premiere or Resolve: the XML sequence, the takes'
+        sound files it points at, the subtitles and the cut list, zipped.
+        """
+        import asyncio
+        import csv
+        import io
+        import zipfile
+        check = self.line_check
+        files = check.edit_files()
+        if not files:
+            return web.Response(status=404, text="No takes with sound to make an edit from yet")
+        name = check.cutlist.stem.replace("cutlist_", "autocue_") if check.cutlist else "autocue"
+        table = io.StringIO()
+        csv.writer(table).writerows(check.cutlist_rows())
+        texts = {f"{name}.xml": check.edit_xml(), f"{name}.srt": check.edit_subtitles(),
+                 f"{name}.csv": "\ufeff" + table.getvalue()}
+        target = check.out_dir / f"{name}.zip"      # on disk: a long read is too big to hold in memory
+
+        def build() -> None:
+            with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as bundle:
+                for filename, text in texts.items():
+                    bundle.writestr(filename, text)
+                for path in files:
+                    bundle.write(path, path.name)
+        await asyncio.to_thread(build)
+        return web.FileResponse(target, headers={
+            "Content-Type": "application/zip", "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="{name}.zip"'})
 
     async def _handle_timeline(self, request: web.Request) -> web.Response:
         """The takes to use, in script order, for the remote's playback bar."""
@@ -657,6 +689,7 @@ class WebServer:
             "new_take": self._on_new_take_message,
             "redo": self._on_redo_message,
             "mark_take": self._on_mark_take_message,
+            "trim_take": self._on_trim_take_message,
             "get_takes": self._on_get_takes_message,
         }
 
@@ -1289,6 +1322,12 @@ class WebServer:
         if word_index is None:
             return
         await self._on_jump_to_message(ws, {"wordIndex": word_index})
+
+    async def _on_trim_take_message(self, _ws: web.WebSocketResponse, data: dict[str, object]) -> None:
+        """Words were deleted from a take's transcript in the remote: cut them from it."""
+        take, cut = data.get("id"), data.get("cut")
+        if isinstance(take, int) and isinstance(cut, list):
+            await self.line_check.trim(take, cut)
 
     async def _on_mark_take_message(
         self, _ws: web.WebSocketResponse, data: dict[str, object]
