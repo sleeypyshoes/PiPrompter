@@ -1,0 +1,184 @@
+"""
+Fetch a finished session from the prompter over the local network.
+
+The prompter has already brought the footage in and made the edit. This
+copies the whole session (timelines, sound, clips, the Premiere
+project) into a folder on this computer, points the timelines at the
+files where they now lie, and it is ready to open. A fetch that was cut
+off carries on from where it stopped; files already here are not
+fetched again; a Premiere project already here is never replaced.
+
+    python -m autocue.conform.pull                the newest finished session
+    python -m autocue.conform.pull --watch        each one, as it is finished
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable
+
+from . import launcher
+
+CHUNK = 1 << 20
+
+
+class NothingReady(Exception):
+    """The prompter has no finished session to give."""
+
+
+def sessions(pi: str, timeout: float = 6.0) -> list[dict[str, Any]]:
+    """The finished sessions on the prompter, newest first."""
+    try:
+        with urllib.request.urlopen(pi.rstrip("/") + "/handover", timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8")).get("sessions") or []
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"Couldn't reach the prompter at {pi} ({e}). Is it on, and on this network?") from None
+
+
+MARK = ".autocue-fetched.json"
+
+
+def settled(session: dict[str, Any], edits: Path) -> bool:
+    """
+    Whether a session, as the prompter has it now, is already on this
+    computer: every file is here, and what was fetched last was this
+    (the same files at the same sizes on the prompter). Sizes here are
+    not compared: pointing a timeline at its media changes its size.
+    """
+    root = edits / session["folder"]
+    try:
+        fetched = json.loads((root / MARK).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return fetched == {f["path"]: f["size"] for f in session["files"]} and all(
+        (root / f["path"]).is_file() for f in session["files"])
+
+
+def fetch_file(url: str, target: Path, size: int, moved: Callable[[int], None] = lambda n: None) -> None:
+    """One file, to `target`. What was fetched before a break is kept (as .part) and carried on from."""
+    part = target.with_name(target.name + ".part")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    have = part.stat().st_size if part.is_file() else 0
+    if have > size:
+        part.unlink()
+        have = 0
+    if have < size or size == 0:
+        request = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
+        with urllib.request.urlopen(request, timeout=30) as r:
+            if have and r.status != 206:        # it would not carry on: from the start
+                have = 0
+            with open(part, "ab" if have else "wb") as f:
+                while True:
+                    block = r.read(CHUNK)
+                    if not block:
+                        break
+                    f.write(block)
+                    moved(len(block))
+    if part.stat().st_size != size:
+        raise OSError(f"{target.name} came through as {part.stat().st_size} bytes, not {size}")
+    part.replace(target)
+
+
+def pull(pi: str, edits: Path, stamp: str | None = None, say: Callable[[str], None] = print,
+         found: list[dict[str, Any]] | None = None) -> Path:
+    """A finished session (the newest, or the one named) as a folder under `edits`. Returns the folder."""
+    found = sessions(pi) if found is None else found
+    session = next((s for s in found if stamp in (None, s["stamp"])), None)
+    if session is None:
+        raise NothingReady("No finished edit on the prompter yet. It is listed once Footage and Edit are done.")
+    root = edits / session["folder"]
+    total = sum(f["size"] for f in session["files"])
+    say(f"Fetching {session['name']} from the prompter: {len(session['files'])} files, {megabytes(total)}, into {root}")
+    try:        # what was fetched last time, by its size on the prompter: a timeline changed here is not fetched again
+        before = json.loads((root / MARK).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        before = {}
+    began, done, got, told = time.monotonic(), 0, 0, 0.0
+    for f in session["files"]:
+        target = root / f["path"]
+        if target.is_file() and (target.stat().st_size == f["size"] or target.suffix.lower() == ".prproj"
+                                 or before.get(f["path"]) == f["size"]):
+            done += f["size"]           # here already; and a project here may hold an edit: it is left alone
+            continue
+        current = 0
+
+        def moved(n: int, name: str = target.name) -> None:
+            nonlocal got, current, told
+            got, current = got + n, current + n
+            now = time.monotonic()
+            if now - told >= 2.0:
+                told = now
+                say(f"  {name}: {megabytes(done + current)} of {megabytes(total)} in all, "
+                    f"{got / max(now - began, 0.001) / 1e6:.1f} MB/s")
+        query = urllib.parse.urlencode({"stamp": session["stamp"], "path": f["path"]})
+        for attempt in range(4):
+            try:
+                fetch_file(f"{pi.rstrip('/')}/handover/file?{query}", target, f["size"], moved)
+                break
+            except (OSError, urllib.error.URLError) as e:
+                if attempt == 3:
+                    raise SystemExit(f"{f['path']} could not be fetched ({e}). Fetch again to carry on from here.") from None
+                say(f"  {target.name}: the connection dropped, carrying on ...")
+                time.sleep(2)
+        done += f["size"]
+    took = max(time.monotonic() - began, 0.001)
+    if got:
+        say(f"Fetched {megabytes(got)} in {took:.0f} s ({got / took / 1e6:.1f} MB/s).")
+    else:
+        say("Everything was here already.")
+    (root / MARK).write_text(json.dumps({f["path"]: f["size"] for f in session["files"]}), encoding="utf-8")
+    changed, missing = launcher.point(root)
+    say(f"Timelines pointed at the media in this folder: {changed}.")
+    if missing:
+        say("Not in the folder (named by a timeline): " + ", ".join(sorted(missing)))
+    return root
+
+
+def megabytes(n: int) -> str:
+    return f"{n / 1e9:.2f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB"
+
+
+def watch(pi: str, edits: Path, say: Callable[[str], None] = print, every: float = 15.0,
+          then: Callable[[Path], None] = lambda root: None, going: Callable[[], bool] = lambda: True) -> None:
+    """Fetch each session as the prompter finishes it, until `going` says stop."""
+    told = False
+    while going():
+        try:
+            found = sessions(pi)
+            for session in reversed(found):         # the oldest first
+                if not settled(session, edits):
+                    then(pull(pi, edits, session["stamp"], say, found))
+            told = False
+        except SystemExit as e:
+            if not told:
+                say(str(e.code))
+                told = True
+        time.sleep(every)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
+    parser.add_argument("--pi", default="http://autocue.local:8000", help="where the prompter is")
+    parser.add_argument("--edits", type=Path, default=Path.home() / "Videos" / "Autocue", help="where session folders go")
+    parser.add_argument("--stamp", help="a recording by its stamp, in place of the newest")
+    parser.add_argument("--watch", action="store_true", help="keep fetching each session as it is finished")
+    args = parser.parse_args(argv)
+    try:
+        if args.watch:
+            watch(args.pi, args.edits)
+        else:
+            print(pull(args.pi, args.edits, args.stamp))
+    except NothingReady as e:
+        print(e)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

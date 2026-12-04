@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from . import cli
+from . import cli, pull
 
 SETTINGS = Path(os.environ.get("APPDATA") or Path.home()) / "Autocue" / "edit.json"
 DEFAULTS: dict[str, Any] = {
@@ -27,6 +27,8 @@ DEFAULTS: dict[str, Any] = {
     "clips": "",                # a folder to take clips from in place of the camera card
     "open_folder": True,
     "open_project": False,
+    "source": "done",           # done: the finished edit, fetched whole; pi: made here from the open recording
+    "watch": False,             # fetch each finished edit by itself
 }
 
 
@@ -63,6 +65,19 @@ def on_prompter(pi: str) -> str:
     return f"{current.get('name')}  ·  {takes} take{'' if takes == 1 else 's'}  ·  {when}"
 
 
+def finished(pi: str, edits: Path) -> str:
+    """One line on the newest finished edit on the prompter, and whether it is on this PC yet."""
+    try:
+        found = pull.sessions(pi, timeout=4)
+    except SystemExit:
+        return "Can't reach the prompter. Is it on, and on this network?"
+    if not found:
+        return "No finished edit on the prompter yet."
+    newest = found[0]
+    where = "already on this PC" if pull.settled(newest, edits) else "not on this PC yet"
+    return f"{newest['name']}  ·  {len(newest['files'])} files, {pull.megabytes(newest['bytes'])}  ·  {where}"
+
+
 def on_cards() -> str:
     found = cli.cards()
     if not found:
@@ -80,6 +95,8 @@ class App:
         self.said: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.busy = False
         self.made: Path | None = None
+        self.fetching = threading.Lock()        # one fetch at a time, asked for or by itself
+        self.open = True
         root.title("Autocue Edit")
         try:
             ttk.Style().theme_use("vista")
@@ -98,18 +115,25 @@ class App:
 
         # ---- the session
         box = section("Session")
-        self.source = tk.StringVar(value="pi")
+        self.source = tk.StringVar(value=self.settings["source"] if self.settings["source"] in ("done", "pi") else "done")
         self.zip = tk.StringVar()
-        ttk.Radiobutton(box, text="The recording open on the prompter", variable=self.source, value="pi").grid(
-            row=0, column=0, columnspan=2, sticky="w")
+        self.watch = tk.BooleanVar(value=self.settings["watch"])
+        ttk.Radiobutton(box, text="The finished edit from the prompter: footage, sound and timelines, over the network",
+                        variable=self.source, value="done").grid(row=0, column=0, columnspan=2, sticky="w")
+        self.done_line = ttk.Label(box, text="Looking...", foreground="#555")
+        self.done_line.grid(row=1, column=0, columnspan=2, sticky="w", padx=(22, 0))
+        ttk.Checkbutton(box, text="Fetch each new edit by itself, as soon as the prompter has finished it",
+                        variable=self.watch, command=self.keep).grid(row=2, column=0, columnspan=3, sticky="w", padx=(22, 0))
+        ttk.Radiobutton(box, text="The recording open on the prompter (the edit is made on this PC)", variable=self.source,
+                        value="pi").grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
         self.pi_line = ttk.Label(box, text="Looking...", foreground="#555")
-        self.pi_line.grid(row=1, column=0, columnspan=2, sticky="w", padx=(22, 0))
+        self.pi_line.grid(row=4, column=0, columnspan=2, sticky="w", padx=(22, 0))
         ttk.Button(box, text="Refresh", command=self.refresh, width=9).grid(row=0, column=2, rowspan=2, sticky="e")
         ttk.Radiobutton(box, text="An Edit zip or a session folder:", variable=self.source, value="file").grid(
-            row=2, column=0, sticky="w", pady=(8, 0))
-        ttk.Entry(box, textvariable=self.zip).grid(row=2, column=1, sticky="ew", padx=6, pady=(8, 0))
+            row=5, column=0, sticky="w", pady=(8, 0))
+        ttk.Entry(box, textvariable=self.zip).grid(row=5, column=1, sticky="ew", padx=6, pady=(8, 0))
         pick = ttk.Frame(box)
-        pick.grid(row=2, column=2, pady=(8, 0))
+        pick.grid(row=5, column=2, pady=(8, 0))
         ttk.Button(pick, text="Zip...", width=6, command=self.pick_zip).pack(side="left")
         ttk.Button(pick, text="Folder...", width=8, command=self.pick_session).pack(side="left", padx=(4, 0))
 
@@ -150,6 +174,9 @@ class App:
         bar.grid(sticky="ew", **pad)
         bar.columnconfigure(1, weight=1)
         self.go = ttk.Button(bar, text="Make the edit", command=self.start)
+        self.source.trace_add("write", lambda *_: self.go.configure(
+            text="Fetch the edit" if self.source.get() == "done" else "Make the edit"))
+        self.source.set(self.source.get())
         self.go.grid(row=0, column=0, ipadx=14, ipady=4)
         self.progress = ttk.Progressbar(bar, mode="indeterminate")
         self.progress.grid(row=0, column=1, sticky="ew", padx=12)
@@ -166,6 +193,7 @@ class App:
         frame.rowconfigure(frame.grid_size()[1] - 1, weight=1)
 
         root.protocol("WM_DELETE_WINDOW", self.close)
+        threading.Thread(target=self.watching, daemon=True).start()
         self.refresh()
         self.tick()
 
@@ -197,8 +225,10 @@ class App:
     def refresh(self) -> None:
         self.pi_line.configure(text="Looking...")
         self.card_line.configure(text=on_cards())
-        pi = self.settings["pi"]
+        self.done_line.configure(text="Looking...")
+        pi, edits = self.settings["pi"], Path(self.edits.get().strip() or DEFAULTS["edits"])
         threading.Thread(target=lambda: self.said.put(("pi", on_prompter(pi))), daemon=True).start()
+        threading.Thread(target=lambda: self.said.put(("ready", finished(pi, edits))), daemon=True).start()
 
     def say(self, text: str, tag: str = "") -> None:
         self.log.configure(state="normal")
@@ -210,10 +240,30 @@ class App:
         self.settings.update({
             "edits": self.edits.get().strip(), "template": self.template.get().strip(),
             "clips": self.clips.get().strip() if self.clips_from.get() == "folder" else "",
-            "open_folder": bool(self.open_folder.get()), "open_project": bool(self.open_project.get())})
+            "open_folder": bool(self.open_folder.get()), "open_project": bool(self.open_project.get()),
+            "source": self.source.get() if self.source.get() in ("done", "pi") else self.settings["source"],
+            "watch": bool(self.watch.get())})
         save_settings(self.settings, self.path)
 
+    def watching(self) -> None:
+        """Off the window's thread, for as long as it is open: each edit the prompter finishes is fetched, if that is ticked."""
+        while self.open:
+            time.sleep(15)
+            if not self.settings["watch"] or self.busy:
+                continue
+            pi, edits = self.settings["pi"], Path(self.settings["edits"] or DEFAULTS["edits"])
+            try:
+                found = pull.sessions(pi)
+                for session in reversed(found):
+                    if self.open and not pull.settled(session, edits):
+                        with self.fetching:
+                            made = pull.pull(pi, edits, session["stamp"], lambda text: self.said.put(("say", str(text))), found)
+                        self.said.put(("fetched", made))
+            except (SystemExit, pull.NothingReady, OSError):
+                continue        # the prompter is off or away: looked for again in a moment
+
     def close(self) -> None:
+        self.open = False
         self.keep()
         self.root.destroy()
 
@@ -233,6 +283,7 @@ class App:
             return
         self.keep()
         source = None
+        fetch = self.source.get() == "done"
         if self.source.get() == "file":
             if not self.zip.get().strip():
                 self.say("Choose the zip or the session folder first.", "bad")
@@ -250,9 +301,16 @@ class App:
 
         def work() -> None:
             try:
+                if fetch:
+                    with self.fetching:
+                        made = pull.pull(self.settings["pi"], edits, say=lambda text: self.said.put(("say", str(text))))
+                    self.said.put(("fetched", made))
+                    return
                 made = cli.make(source, self.settings["pi"], edits, template, clips_from=clips,
                                 say=lambda text: self.said.put(("say", str(text))))
                 self.said.put(("done", made))
+            except pull.NothingReady as e:
+                self.said.put(("failed", str(e)))
             except cli.NoClips as e:
                 self.said.put(("noclips", e))
             except SystemExit as e:
@@ -267,6 +325,8 @@ class App:
                 kind, what = self.said.get_nowait()
                 if kind == "pi":
                     self.pi_line.configure(text=what)
+                elif kind == "ready":
+                    self.done_line.configure(text=what)
                 elif kind == "say":
                     self.say(what)
                 else:
@@ -288,7 +348,12 @@ class App:
         if kind == "noclips":
             self.say(str(what), "bad")
             return
-        self.say("Done. Import the two XMLs from the session's XML folder into the Premiere project.", "good")
+        if kind == "fetched":
+            named = next((p.name for p in self.made.rglob("* - Premiere.xml")), "the Premiere.xml")
+            self.say(f"Done. Open the project and import {named}: it brings in the footage, the sound and both timelines.", "good")
+            self.done_line.configure(text=f"Fetched: {self.made.name}")
+        else:
+            self.say("Done. Import the two XMLs from the session's XML folder into the Premiere project.", "good")
         if self.open_folder.get():
             self.show_folder()
         if self.open_project.get():

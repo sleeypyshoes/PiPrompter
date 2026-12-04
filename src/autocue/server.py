@@ -24,6 +24,7 @@ from aiohttp import web
 from . import debug_log
 from . import storage
 from .deliver import Delivery
+from . import handover
 from .ftpin import Inbox
 from .ingest import Footage
 from .pipeline import Pipeline
@@ -481,6 +482,8 @@ class WebServer:
         self.app.router.add_post('/delivery/signin', self._handle_delivery_signin)
         self.app.router.add_post('/delivery/signout', self._handle_delivery_signout)
         self.app.router.add_get('/media', self._handle_media)
+        self.app.router.add_get('/handover', self._handle_handover)
+        self.app.router.add_get('/handover/file', self._handle_handover_file)
         self.app.router.add_get('/storage', self._handle_storage)
         self.app.router.add_post('/storage/clear', self._handle_storage_clear)
         self.app.router.add_get('/storage/browse', self._handle_storage_browse)
@@ -945,6 +948,41 @@ class WebServer:
 
     def _browse_roots(self) -> list[str]:
         return [p["path"] for p in self._places()]
+
+    def _handover_folders(self, stamp: str) -> tuple[Path, Path] | None:
+        """A recording's session folder and footage, once its edit is made (and not being made again)."""
+        job = self.pipeline.jobs.get(stamp)
+        if job is None or job["stages"]["conform"]["state"] != "done" or job["stages"]["ingest"]["state"] == "running":
+            return None
+        session = Path(str(job.get("facts", {}).get("session") or ""))
+        if not job.get("facts", {}).get("session") or not session.is_dir():
+            return None
+        return session, Path(self.media_dir) / f"footage_{stamp}"
+
+    async def _handle_handover(self, request: web.Request) -> web.Response:
+        """The finished sessions, newest first, each with its files: for a computer on the network to fetch."""
+        def look() -> list[dict[str, Any]]:
+            found = []
+            for stamp in sorted(self.pipeline.jobs, reverse=True):
+                folders = self._handover_folders(stamp)
+                if folders is None:
+                    continue
+                listed = [{"path": inside, "size": path.stat().st_size} for inside, path in handover.files(*folders)]
+                found.append({"stamp": stamp, "name": self.pipeline.jobs[stamp].get("name") or "", "folder": folders[0].name,
+                              "bytes": sum(f["size"] for f in listed), "files": listed})
+            return found
+        sessions = await asyncio.get_event_loop().run_in_executor(None, look)
+        return web.json_response({"sessions": sessions}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_handover_file(self, request: web.Request) -> web.StreamResponse:
+        """One file of a finished session: ?stamp=&path= (a path the list gave, and nothing else)."""
+        folders = self._handover_folders(request.query.get("stamp", ""))
+        wanted = request.query.get("path", "")
+        path = await asyncio.get_event_loop().run_in_executor(
+            None, lambda: handover.find(*folders, wanted)) if folders else None
+        if path is None:
+            return web.json_response({"error": "That file is not part of a finished session"}, status=404)
+        return web.FileResponse(path, chunk_size=1 << 20)
 
     async def _handle_storage_browse(self, request: web.Request) -> web.Response:
         """What is in a folder on the card's recordings or on a plugged-in drive: ?path="""

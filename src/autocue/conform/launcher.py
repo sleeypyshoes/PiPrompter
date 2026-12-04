@@ -11,7 +11,10 @@ Windows first (a .bat holding PowerShell, which every Windows has).
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+from urllib.parse import quote, unquote
+from xml.sax.saxutils import escape, unescape
 
 PREMIERE_BAT = r'''@echo off
 rem Autocue: sets this folder up for Adobe Premiere Pro. Double-click it.
@@ -84,6 +87,48 @@ if ($import) {
     Write-Host 'It brings in the footage, the sound and both timelines, in their own bins.'
 }
 '''
+
+
+MEDIA = (".mp4", ".mov", ".mxf", ".wav")
+
+
+def url(path: Path) -> str:
+    """A file as the editing programs name it."""
+    return "file://localhost/" + "/".join(quote(part, safe="") for part in str(path).replace(chr(92), "/").split("/") if part)
+
+
+def point(root: Path) -> tuple[int, set[str]]:
+    """
+    What the launcher does, done from Python (after a fetch over the
+    network): every timeline in the folder names its media where it now
+    lies. Returns how many timelines were changed, and the names of any
+    files they want that are not in the folder.
+    """
+    root = Path(root)
+    media: dict[str, Path] = {}
+    found = [p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in MEDIA]
+    for path in sorted(found, key=lambda p: ("Session" in p.relative_to(root).parts, str(p))):
+        media.setdefault(path.name, path)       # the copies in Session are working files: one anywhere else first
+    changed, missing = 0, set()
+
+    def swap(match: re.Match[str]) -> str:
+        name = unquote(unescape(match.group(1)).split("/")[-1])
+        if name in media:
+            return "<pathurl>" + escape(url(media[name].resolve())) + "</pathurl>"
+        missing.add(name)
+        return match.group(0)
+    for xml in root.rglob("*.xml"):
+        try:
+            text = xml.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if "<xmeml" not in text:
+            continue
+        new = re.sub(r"<pathurl>([^<]*)</pathurl>", swap, text)
+        if new != text:
+            xml.write_text(new, encoding="utf-8", newline="")
+            changed += 1
+    return changed, missing
 
 
 def write(root: Path) -> list[Path]:

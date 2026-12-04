@@ -1,0 +1,178 @@
+"""A finished session fetched from the prompter over the network, into a folder ready to edit in."""
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+from aiohttp import web
+
+from autocue import handover
+from autocue.conform import launcher, pull
+
+STAMP = "2026-12-04_19-49-12"
+XML = ('<?xml version="1.0"?><!DOCTYPE xmeml><xmeml version="4"><sequence><file id="f1"><pathurl>'
+       'file://localhost/media/autocue/USB_Disk/Autocue/footage_2026-12-04_19-49-12/C0003.MP4</pathurl></file>'
+       '<file id="f2"><pathurl>file://localhost/media/autocue/sessions/x/Audio/run_01%20a%20%26%20b.wav</pathurl></file>'
+       '<file id="f3"><pathurl>file://localhost/media/elsewhere/gone.wav</pathurl></file></sequence></xmeml>')
+
+
+def on_the_prompter(media: Path) -> tuple[Path, Path]:
+    """A session folder as the Pi makes it from a template, and its footage beside it."""
+    session = media / "sessions" / "2026-12-04 1949 Show"
+    for inside, body in (("XML/Show - Premiere.xml", XML.encode()), ("Premiere/Show.prproj", b"blank project"),
+                         ("Audio/run_01 a & b.wav", bytes(40_000)), ("MIsc/Report.txt", b"report"),
+                         ("MIsc/Session/run_01.wav", bytes(90_000)), ("MIsc/Session/lines.jsonl", b"{}"),
+                         ("Open in Premiere (Windows).bat", b"@echo off")):
+        (session / inside).parent.mkdir(parents=True, exist_ok=True)
+        (session / inside).write_bytes(body)
+    (session / "VIdeo").mkdir()
+    footage = media / f"footage_{STAMP}"
+    (footage / "Proxy").mkdir(parents=True)
+    (footage / "C0003.MP4").write_bytes(bytes(range(256)) * 12_000)         # 3 MB, not all one byte
+    (footage / "C0003M01.XML").write_bytes(b"<NonRealTimeMeta/>")
+    (footage / "Proxy" / "C0003S03.MP4").write_bytes(bytes(70_000))
+    (footage / "half.MP4.part").write_bytes(bytes(10))
+    return session, footage
+
+
+class TestWhatASessionIsMadeOf:
+    def test_the_edit_first_then_proxies_then_clips_laid_out_as_the_template_has_it(self, tmp_path):
+        session, footage = on_the_prompter(tmp_path)
+        listed = [inside for inside, _ in handover.files(session, footage)]
+        assert listed.index("XML/Show - Premiere.xml") < listed.index("VIdeo/Proxy/C0003S03.MP4") < listed.index("VIdeo/C0003.MP4")
+        assert "VIdeo/C0003M01.XML" in listed and "Premiere/Show.prproj" in listed
+        # The prompter's working sound stays behind, and nothing half-arrived is offered
+        assert "MIsc/Session/run_01.wav" not in listed and "MIsc/Session/lines.jsonl" in listed
+        assert not any(inside.endswith(".part") for inside in listed)
+
+    def test_only_a_listed_file_is_ever_found(self, tmp_path):
+        session, footage = on_the_prompter(tmp_path)
+        (tmp_path / "secret.txt").write_text("no")
+        assert handover.find(session, footage, "VIdeo/C0003.MP4") == footage / "C0003.MP4"
+        for wanted in ("../secret.txt", "VIdeo/../../secret.txt", "MIsc/Session/run_01.wav", "/etc/passwd", ""):
+            assert handover.find(session, footage, wanted) is None
+
+
+class TestPointingTheTimelines:
+    def test_each_file_is_named_where_it_now_lies_and_what_is_not_here_is_said(self, tmp_path):
+        from urllib.parse import unquote
+        from xml.sax.saxutils import unescape
+        import re
+        root = tmp_path / "down loads" / "Show"
+        for inside, body in (("XML/Show.xml", XML.encode()), ("VIdeo/C0003.MP4", b"v"), ("Audio/run_01 a & b.wav", b"a"),
+                             ("MIsc/Session/C0003.MP4", b"a working copy")):
+            (root / inside).parent.mkdir(parents=True, exist_ok=True)
+            (root / inside).write_bytes(body)
+        assert launcher.point(root) == (1, {"gone.wav"})
+        urls = re.findall(r"<pathurl>([^<]*)</pathurl>", (root / "XML" / "Show.xml").read_text(encoding="utf-8"))
+        there = [Path(unquote(unescape(u)[len("file://localhost/"):])) for u in urls[:2]]
+        assert there == [(root / "VIdeo" / "C0003.MP4").resolve(), (root / "Audio" / "run_01 a & b.wav").resolve()]
+        assert urls[2].endswith("gone.wav")
+        assert launcher.point(root) == (0, {"gone.wav"})       # done again, nothing to change
+
+
+@pytest.fixture
+async def prompter(tmp_path, monkeypatch):
+    """The real server's two routes, on a real port, over a session on disk."""
+    import autocue.server as srv
+    monkeypatch.setattr(srv, "load_config", lambda: {})
+    monkeypatch.setattr(srv, "save_config", lambda config: True)
+    media = tmp_path / "pi"
+    session, footage = on_the_prompter(media)
+    server = srv.WebServer(takes_dir=str(tmp_path / "takes"), media_dir=str(media))
+
+    def stage(state):
+        return {"state": state, "asked": False, "progress": None, "message": ""}
+    server.pipeline.jobs[STAMP] = {"stamp": STAMP, "name": "Show", "link": "", "facts": {"session": str(session)},
+                                   "stages": {"ingest": stage("done"), "conform": stage("done"), "deliver": stage("waiting")}}
+    server.pipeline.jobs["2026-12-05_10-00-00"] = {
+        "stamp": "2026-12-05_10-00-00", "name": "Not made yet", "link": "", "facts": {},
+        "stages": {"ingest": stage("done"), "conform": stage("waiting"), "deliver": stage("waiting")}}
+    app = web.Application()
+    app.router.add_get("/handover", server._handle_handover)
+    app.router.add_get("/handover/file", server._handle_handover_file)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    yield f"http://127.0.0.1:{port}", server, session, footage
+    await runner.cleanup()
+
+
+def off_thread(work, *args):
+    return asyncio.get_event_loop().run_in_executor(None, work, *args)
+
+
+class TestFetchedOverTheNetwork:
+    async def test_the_whole_session_arrives_ready_to_edit(self, prompter, tmp_path):
+        pi, server, session, footage = prompter
+        found = await off_thread(pull.sessions, pi)
+        assert [s["stamp"] for s in found] == [STAMP]           # one whose edit is not made is not offered
+        said: list[str] = []
+        root = await off_thread(lambda: pull.pull(pi, tmp_path / "Videos", say=said.append))
+        assert root == tmp_path / "Videos" / "2026-12-04 1949 Show"
+        assert (root / "VIdeo" / "C0003.MP4").read_bytes() == (footage / "C0003.MP4").read_bytes()
+        assert (root / "VIdeo" / "Proxy" / "C0003S03.MP4").stat().st_size == 70_000
+        assert (root / "Premiere" / "Show.prproj").read_bytes() == b"blank project"
+        assert not (root / "MIsc" / "Session" / "run_01.wav").exists() and not list(root.rglob("*.part"))
+        # The timeline names the clip and the sound on this computer; what the prompter never had is said
+        text = (root / "XML" / "Show - Premiere.xml").read_text(encoding="utf-8")
+        assert "footage_2026-12-04_19-49-12" not in text and "/VIdeo/C0003.MP4" in text
+        assert any("gone.wav" in line for line in said) and any(line.startswith("Fetched") for line in said)
+        # It is known to be here, though the timeline's size changed when it was pointed at this computer's files
+        assert pull.settled(found[0], tmp_path / "Videos") is True
+
+    async def test_an_edit_made_again_on_the_prompter_is_fetched_again_but_not_its_clips(self, prompter, tmp_path):
+        pi, server, session, footage = prompter
+        edits = tmp_path / "Videos"
+        root = await off_thread(lambda: pull.pull(pi, edits, say=lambda line: None))
+        (session / "XML" / "Show - Premiere.xml").write_text(XML.replace("gone.wav", "still-gone.wav"), encoding="utf-8")
+        found = await off_thread(pull.sessions, pi)
+        assert pull.settled(found[0], edits) is False
+        said: list[str] = []
+        await off_thread(lambda: pull.pull(pi, edits, say=said.append))
+        assert "still-gone.wav" in (root / "XML" / "Show - Premiere.xml").read_text(encoding="utf-8")
+        assert not any("C0003.MP4:" in line for line in said) and pull.settled(found[0], edits) is True
+
+    async def test_fetched_again_nothing_is_copied_and_an_edit_in_the_project_is_kept(self, prompter, tmp_path):
+        pi, server, session, footage = prompter
+        edits = tmp_path / "Videos"
+        root = await off_thread(lambda: pull.pull(pi, edits, say=lambda line: None))
+        (root / "Premiere" / "Show.prproj").write_bytes(b"hours of editing, a different size")
+        clip = root / "VIdeo" / "C0003.MP4"
+        stamp = clip.stat().st_mtime_ns
+        said: list[str] = []
+        await off_thread(lambda: pull.pull(pi, edits, say=said.append))
+        assert (root / "Premiere" / "Show.prproj").read_bytes() == b"hours of editing, a different size"
+        assert clip.stat().st_mtime_ns == stamp
+        assert not any("C0003.MP4:" in line for line in said)
+
+    async def test_a_fetch_that_was_cut_off_carries_on_from_where_it_stopped(self, prompter, tmp_path):
+        pi, server, session, footage = prompter
+        root = tmp_path / "Videos" / "2026-12-04 1949 Show"
+        whole = (footage / "C0003.MP4").read_bytes()
+        (root / "VIdeo").mkdir(parents=True)
+        (root / "VIdeo" / "C0003.MP4.part").write_bytes(whole[:1_000_000])
+        moved: list[int] = []
+        query = f"stamp={STAMP}&path=VIdeo/C0003.MP4"
+        await off_thread(lambda: pull.fetch_file(f"{pi}/handover/file?{query}", root / "VIdeo" / "C0003.MP4", len(whole), moved.append))
+        assert sum(moved) == len(whole) - 1_000_000             # only the rest came over
+        assert (root / "VIdeo" / "C0003.MP4").read_bytes() == whole
+
+    async def test_a_file_that_is_not_listed_is_refused(self, prompter):
+        import urllib.error
+        import urllib.request
+        pi, *_ = prompter
+        for query in (f"stamp={STAMP}&path=../../secret", f"stamp={STAMP}&path=MIsc/Session/run_01.wav",
+                      "stamp=2026-12-05_10-00-00&path=XML/Show.xml", "stamp=nope&path=x"):
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                await off_thread(urllib.request.urlopen, f"{pi}/handover/file?{query}")
+            assert refused.value.code == 404
+
+    async def test_nothing_finished_is_said_plainly(self, prompter, tmp_path):
+        pi, server, *_ = prompter
+        server.pipeline.jobs[STAMP]["stages"]["conform"]["state"] = "running"
+        with pytest.raises(pull.NothingReady, match="No finished edit"):
+            await off_thread(lambda: pull.pull(pi, tmp_path / "Videos", say=lambda line: None))
