@@ -124,6 +124,8 @@ DEFAULT_CONFIG: Config = {
     # a folder on a plugged-in drive otherwise (chosen in the remote)
     "media": {"folder": None},
     # Footage from a camera (USB, Mass Storage) or its card plugged into the Pi
+    # Where a finished recording is sent (Google Drive, by rclone), and how it is filed there
+    "delivery": {"destination": "none", "folder": "Autocue", "by_script": True, "auto": True},
     "footage": {"card": True, "auto": True, "proxies": True, "edit": True},
 
     # Scripts folder (optional - set to a folder path to show extra scripts in UI)

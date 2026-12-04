@@ -23,6 +23,7 @@ from aiohttp import web
 
 from . import debug_log
 from . import storage
+from .deliver import Delivery
 from .ingest import Footage
 from .pipeline import Pipeline
 from .audio import device_name, find_input, input_devices, rescan_devices
@@ -297,6 +298,9 @@ class WebServer:
                                         refresh=lambda: self.pipeline.sync(self.line_check.recordings()))
         self.footage.configure(load_config().get("footage"))
         self.pipeline.register("conform", self._conform_work)
+        # A finished recording sent on (Google Drive): the deliver stage
+        self.delivery: Delivery = Delivery(self.pipeline, self.footage.target, self._delivery_changed)
+        self.delivery.configure(load_config().get("delivery"))
         self.line_check.configure(load_config().get("line_check"))
 
         # Optional: an accurate transcript of each take from a speech service
@@ -456,6 +460,11 @@ class WebServer:
         self.app.router.add_get('/footage', self._handle_footage)
         self.app.router.add_post('/footage', self._handle_footage_save)
         self.app.router.add_post('/footage/eject', self._handle_footage_eject)
+        self.app.router.add_get('/delivery', self._handle_delivery)
+        self.app.router.add_post('/delivery', self._handle_delivery_save)
+        self.app.router.add_post('/delivery/client', self._handle_delivery_client)
+        self.app.router.add_post('/delivery/signin', self._handle_delivery_signin)
+        self.app.router.add_post('/delivery/signout', self._handle_delivery_signout)
         self.app.router.add_get('/media', self._handle_media)
         self.app.router.add_post('/media', self._handle_media_save)
         self.app.router.add_get('/scripts/download', self._handle_script_download)
@@ -731,6 +740,60 @@ class WebServer:
         if problem:
             return web.json_response({"error": problem}, status=409)
         return web.json_response(self.footage.state())
+
+    async def _delivery_changed(self) -> None:
+        await self.broadcast({"type": "delivery", **self.delivery.state()})
+        await self._jobs_changed()
+
+    async def _handle_delivery(self, request: web.Request) -> web.Response:
+        return web.json_response(self.delivery.state(), headers={"Cache-Control": "no-store"})
+
+    async def _delivery_body(self, request: web.Request) -> dict[str, Any] | None:
+        try:
+            data = await request.json()
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    async def _handle_delivery_save(self, request: web.Request) -> web.Response:
+        data = await self._delivery_body(request)
+        if data is None:
+            return web.json_response({"error": "Bad request"}, status=400)
+        config = load_config()
+        current = {**(config.get("delivery") or {}),
+                   **{k: v for k, v in data.items() if k in ("destination", "folder", "by_script", "auto")}}
+        self.delivery.configure(current)
+        config["delivery"] = dict(self.delivery.settings)
+        if not save_config(config):
+            return web.json_response({"error": "Couldn't save the settings"}, status=500)
+        await self._delivery_changed()
+        return web.json_response(self.delivery.state())
+
+    async def _handle_delivery_client(self, request: web.Request) -> web.Response:
+        """Save the Google client to sign in as. It is never sent back."""
+        data = await self._delivery_body(request)
+        if data is None:
+            return web.json_response({"error": "Bad request"}, status=400)
+        try:
+            self.delivery.save_client(str(data.get("id") or ""), str(data.get("secret") or ""))
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        except OSError:
+            return web.json_response({"error": "Couldn't save it"}, status=500)
+        await self._delivery_changed()
+        return web.json_response(self.delivery.state())
+
+    async def _handle_delivery_signin(self, request: web.Request) -> web.Response:
+        problem = await self.delivery.begin_signin()
+        if problem:
+            return web.json_response({"error": problem}, status=409)
+        await self._delivery_changed()
+        return web.json_response(self.delivery.state())
+
+    async def _handle_delivery_signout(self, request: web.Request) -> web.Response:
+        self.delivery.sign_out()
+        await self._delivery_changed()
+        return web.json_response(self.delivery.state())
 
     def _media_state(self) -> dict[str, Any]:
         wanted = str((load_config().get("media") or {}).get("folder") or "")

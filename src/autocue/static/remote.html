@@ -649,6 +649,28 @@
             <div id="ft-cards"></div>
             <div class="note">After the shoot, plug the camera into one of the Pi's blue USB ports with its USB connection set to Mass Storage (or put its card in a reader). The clips of each recording are found by their times, copied with their sidecar files, and every copy is read back and checked. The card is only read: nothing on it is changed or removed. Copying waits while the prompter is running.</div>
 
+            <div class="section-title">Delivery</div>
+            <div class="row"><span class="lbl">Send finished recordings to</span>
+                <select id="dl-dest"><option value="none">Nowhere: keep them on the prompter</option><option value="drive">Google Drive</option></select></div>
+            <div id="dl-drive">
+                <div class="status-line" id="dl-status"></div>
+                <div class="row" id="dl-code-row" hidden><span class="lbl">On your phone, open <b id="dl-url"></b> and type</span>
+                    <b id="dl-code" style="font-family: var(--mono); font-size: 20px; letter-spacing: 2px;"></b></div>
+                <div class="row"><span class="lbl">Google account</span>
+                    <button class="small-btn" id="dl-signin" type="button">Sign in</button>
+                    <button class="small-btn" id="dl-signout" type="button" hidden>Sign out</button></div>
+                <div class="row"><span class="lbl">Folder in the Drive</span>
+                    <input type="text" id="dl-folder" style="width: 11em;" maxlength="80"></div>
+                <div class="row"><span class="lbl">A folder for each script, its recordings inside</span>
+                    <label class="switch"><input type="checkbox" id="dl-byscript"><span></span></label></div>
+                <div class="row"><span class="lbl">Send by itself once the edit is made</span>
+                    <label class="switch"><input type="checkbox" id="dl-auto"><span></span></label></div>
+                <div class="row"><input type="text" id="dl-client-id" placeholder="Google client ID" autocomplete="off" style="flex: 1; min-width: 0;">
+                    <input type="password" id="dl-client-secret" placeholder="Client secret" autocomplete="off" style="width: 9em;">
+                    <button class="small-btn" id="dl-client-save" type="button">Save</button></div>
+                <div class="note">The edit goes first, then proxies, then the camera's clips, so the editor can begin while the big files are still on their way. Sending waits for the internet, and stops while the prompter is running. The prompter signs in with a Google client of your own (set up once: see the prompter's README), and is only allowed to see the files it puts in your Drive itself. The client's secret and the sign-in stay on the prompter.</div>
+            </div>
+
             <div class="section-title">Storage</div>
             <div class="status-line" id="media-status"></div>
             <div class="row"><span class="lbl">Keep recordings on</span>
@@ -2484,6 +2506,56 @@
         if (b) footagePost('/footage/eject', { dev: b.dataset.eject });
     });
 
+    // ------------------------------------------------------------- delivery
+    let delivery = null;
+    async function fetchDelivery() {
+        try {
+            const r = await fetch('/delivery');
+            if (!r.ok) return;
+            delivery = await r.json();
+        } catch (e) { return; }
+        renderDelivery();
+    }
+    function renderDelivery() {
+        const d = delivery;
+        if (!d) return;
+        $('dl-dest').value = d.destination;
+        $('dl-drive').hidden = d.destination !== 'drive';
+        if (document.activeElement !== $('dl-folder')) $('dl-folder').value = d.folder;
+        $('dl-byscript').checked = !!d.by_script;
+        $('dl-auto').checked = !!d.auto;
+        $('dl-signin').hidden = d.signedIn; $('dl-signin').disabled = !d.clientSaved;
+        $('dl-signout').hidden = !d.signedIn;
+        $('dl-code-row').hidden = !d.signin;
+        if (d.signin) { $('dl-url').textContent = d.signin.url.replace(/^https?:\/\//, ''); $('dl-code').textContent = d.signin.code; }
+        $('dl-client-id').placeholder = d.clientSaved ? 'Client saved. Paste a new ID to replace it' : 'Google client ID';
+        const wrong = d.problem || (!d.rclone ? 'rclone is not installed on the prompter yet'
+            : !d.clientSaved ? 'Save your Google client ID and secret below, then sign in' : '');
+        $('dl-status').textContent = wrong || (d.signedIn ? 'Signed in to Google Drive' : d.signin ? 'Waiting for the code to be typed in' : 'Not signed in');
+        $('dl-status').classList.toggle('ng', !!wrong);
+    }
+    async function deliveryPost(path, body) {
+        try {
+            const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+            const d = await r.json();
+            if (!r.ok) { flash(d.error || 'That did not work', 'ng', 7000); return false; }
+            delivery = d; renderDelivery();
+            return true;
+        } catch (err) { flash('The prompter did not answer', 'ng'); return false; }
+    }
+    $('dl-dest').addEventListener('change', e => deliveryPost('/delivery', { destination: e.target.value }));
+    $('dl-folder').addEventListener('change', e => deliveryPost('/delivery', { folder: e.target.value }));
+    $('dl-byscript').addEventListener('change', e => deliveryPost('/delivery', { by_script: e.target.checked }));
+    $('dl-auto').addEventListener('change', e => deliveryPost('/delivery', { auto: e.target.checked }));
+    $('dl-signin').addEventListener('click', () => deliveryPost('/delivery/signin'));
+    $('dl-signout').addEventListener('click', () => deliveryPost('/delivery/signout'));
+    $('dl-client-save').addEventListener('click', async () => {
+        if (await deliveryPost('/delivery/client', { id: $('dl-client-id').value, secret: $('dl-client-secret').value })) {
+            $('dl-client-id').value = ''; $('dl-client-secret').value = '';
+            flash('Saved. Now press Sign in');
+        }
+    });
+
     // -------------------------------------------------------------- storage
     let media = null;
     const gb = n => (n / 1e9).toFixed(n < 1e10 ? 1 : 0) + ' GB';
@@ -3358,6 +3430,10 @@
                 rec = data;
                 renderRec();
                 break;
+            case 'delivery':
+                delivery = data;
+                renderDelivery();
+                break;
             case 'footage':
                 footage = data;
                 renderFootage();
@@ -3424,7 +3500,7 @@
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const sock = new WebSocket(`${proto}://${location.host}/ws`);
         ws = sock;
-        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); fetchMedia(); fetchFootage(); };
+        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); fetchMedia(); fetchFootage(); fetchDelivery(); };
         sock.onclose = () => {
             if (ws !== sock) return;  // an older socket
             $('conn-dot').classList.remove('ok');

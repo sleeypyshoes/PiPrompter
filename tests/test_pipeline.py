@@ -251,8 +251,8 @@ class TestInTheServer:
         monkeypatch.setattr(server.line_check, "recordings", lambda: RECS)
         state = json.loads((await server._handle_jobs(None)).body)
         assert [j["name"] for j in state["jobs"]] == ["Second", "First"]
-        r = await server._handle_jobs_ask(self.Asked({"stamp": A, "stage": "deliver"}))
-        assert r.status == 409 and "set up" in json.loads(r.body)["error"]
+        r = await server._handle_jobs_ask(self.Asked({"stamp": A, "stage": "polish"}))
+        assert r.status == 409 and json.loads(r.body)["error"] == "No such recording"
 
         async def ingest(job, q):
             await asyncio.sleep(60)

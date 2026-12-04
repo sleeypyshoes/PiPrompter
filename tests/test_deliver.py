@@ -1,0 +1,217 @@
+"""Recordings sent on to Google Drive: the sign-in by code, and the deliver stage (rclone and Google stood in for)."""
+
+import asyncio
+import json
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+from aiohttp import web
+
+from autocue import deliver
+from autocue.deliver import Delivery
+from autocue.pipeline import Pipeline, Skip
+
+STAMP = "2026-12-04_10-00-00"
+
+# A stand-in for rclone: copies into a folder beside it, logs as rclone does, and keeps what it was asked
+FAKE_RCLONE = r'''
+import json, shutil, sys, fnmatch
+from pathlib import Path
+here = Path(__file__).parent
+args = sys.argv[1:]
+with open(here / "calls.jsonl", "a") as f:
+    f.write(json.dumps(args) + "\n")
+if (here / "fail").exists():
+    print(json.dumps({"level": "error", "msg": "couldn't list directory: quota exceeded"}), file=sys.stderr)
+    sys.exit(3)
+config = args[args.index("--config") + 1]
+assert "refresh_token" in Path(config).read_text()
+if "lsjson" in args:
+    remote = args[-1].split(":", 1)[1]
+    print(json.dumps([{"Name": p.name, "ID": "id-of-" + p.name, "IsDir": True} for p in (here / "drive" / remote).iterdir()]))
+    sys.exit(0)
+source, target = Path(args[args.index("copy") + 1]), here / "drive" / args[args.index("copy") + 2].split(":", 1)[1]
+skip = [args[i + 1] for i, a in enumerate(args) if a == "--exclude"]
+done = 0
+for path in sorted(source.rglob("*")):
+    rel = path.relative_to(source).as_posix()
+    if path.is_dir() or any(fnmatch.fnmatch(rel, s) or (s.endswith("/**") and rel.startswith(s[:-2])) for s in skip):
+        continue
+    (target / rel).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(path, target / rel)
+    done += path.stat().st_size
+    print(json.dumps({"level": "notice", "msg": "stats", "stats": {"bytes": done}}), file=sys.stderr, flush=True)
+'''
+
+
+@pytest.fixture
+def rig(tmp_path):
+    media = tmp_path / "media"
+    session = media / "sessions" / "2026-12-04 1000 Camera review"
+    for rel, size in (("Camera review - Synced.xml", 500), ("Audio/run_01.wav", 9000), ("Session/run_01.wav", 9000),
+                      ("Session/lines.jsonl", 100)):
+        (session / rel).parent.mkdir(parents=True, exist_ok=True)
+        (session / rel).write_bytes(bytes(size))
+    footage = media / f"footage_{STAMP}"
+    for rel, size in (("C0050.MP4", 50_000), ("C0050M01.XML", 200), ("Proxy/C0050S03.MP4", 4000)):
+        (footage / rel).parent.mkdir(parents=True, exist_ok=True)
+        (footage / rel).write_bytes(bytes(size))
+    tool = tmp_path / "tool"
+    tool.mkdir()
+    (tool / "rclone.py").write_text(FAKE_RCLONE, encoding="utf-8")
+    queue = Pipeline(media)
+    queue.poll = 0.01
+    queue.sync([{"stamp": STAMP, "name": "Camera review"}])
+    queue.jobs[STAMP]["facts"]["session"] = str(session)
+    delivery = Delivery(queue, lambda stamp: media / f"footage_{stamp}", None, tmp_path / "rclone.conf",
+                        tmp_path / "client.json", [sys.executable, str(tool / "rclone.py")])
+
+    async def online():
+        return True
+    delivery.online = online
+    delivery.configure({"destination": "drive"})
+    return delivery, queue, tool, tmp_path
+
+
+def signed_in(delivery):
+    delivery.save_client("123-abc.apps.googleusercontent.com", "GOCSPX-secret-secret")
+    delivery._write_config(delivery._client(), {"access_token": "at", "refresh_token": "rt", "expires_in": 3600})
+
+
+class TestSettings:
+    def test_the_state_never_has_the_secret_or_the_sign_in(self, rig):
+        delivery, queue, tool, tmp = rig
+        assert delivery.state()["clientSaved"] is False and delivery.state()["signedIn"] is False
+        signed_in(delivery)
+        state = delivery.state()
+        assert state["clientSaved"] is True and state["signedIn"] is True and state["rclone"] is True
+        assert "secret" not in json.dumps(state) and '"rt"' not in json.dumps(state)
+        if not sys.platform.startswith("win"):
+            assert stat.S_IMODE((tmp / "rclone.conf").stat().st_mode) == 0o600
+            assert stat.S_IMODE((tmp / "client.json").stat().st_mode) == 0o600
+        conf = (tmp / "rclone.conf").read_text()
+        assert "scope = drive.file" in conf and "client_id = 123-abc.apps.googleusercontent.com" in conf
+        delivery.sign_out()
+        assert delivery.state()["signedIn"] is False and delivery.state()["clientSaved"] is True
+
+    def test_a_client_that_is_not_one_is_refused(self, rig):
+        with pytest.raises(ValueError):
+            rig[0].save_client("me@gmail.com", "hunter2hunter2")
+
+    def test_sending_follows_the_edit_by_itself_only_with_somewhere_to_send(self, rig):
+        delivery, queue, tool, tmp = rig
+        assert queue.auto == {"deliver"}
+        delivery.configure({"destination": "none"})
+        assert queue.auto == set()
+        delivery.configure({"destination": "drive", "auto": False, "folder": "Clients/ACME: shoots", "by_script": False})
+        assert queue.auto == set() and delivery.settings["folder"] == "Clients/ACME shoots"
+        assert delivery.remote({"name": "x"}, Path("2026-12-04 1000 Camera review")) == "Clients/ACME shoots/2026-12-04 1000 Camera review"
+
+
+class TestSignIn:
+    async def test_a_code_is_shown_and_the_sign_in_kept_once_it_is_typed(self, rig, monkeypatch, aiohttp_server=None):
+        delivery, queue, tool, tmp = rig
+        polls = []
+
+        async def device(request):
+            data = await request.post()
+            assert data["scope"] == deliver.SCOPE and data["client_id"].endswith("googleusercontent.com")
+            return web.json_response({"device_code": "dev-1", "user_code": "ABCD-EFGH", "verification_url": "https://www.google.com/device",
+                                      "expires_in": 1800, "interval": 0.02})
+
+        async def token(request):
+            data = await request.post()
+            polls.append(data["device_code"])
+            if len(polls) < 3:
+                return web.json_response({"error": "authorization_pending"}, status=428)
+            assert data["client_secret"] == "GOCSPX-secret-secret"
+            return web.json_response({"access_token": "at-1", "refresh_token": "rt-1", "expires_in": 3599, "token_type": "Bearer"})
+        app = web.Application()
+        app.router.add_post("/device", device)
+        app.router.add_post("/token", token)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        monkeypatch.setattr(deliver, "GOOGLE", {"device": f"http://127.0.0.1:{port}/device", "token": f"http://127.0.0.1:{port}/token"})
+        try:
+            assert await delivery.begin_signin() == "Save a Google client ID and secret first"
+            delivery.save_client("123-abc.apps.googleusercontent.com", "GOCSPX-secret-secret")
+            assert await delivery.begin_signin() == ""
+            shown = delivery.state()["signin"]
+            assert shown["code"] == "ABCD-EFGH" and shown["url"] == "https://www.google.com/device" and "device" not in shown
+            for _ in range(200):
+                if delivery.signed_in():
+                    break
+                await asyncio.sleep(0.02)
+            assert delivery.signed_in() and delivery.state()["signin"] is None and len(polls) == 3
+            assert '"refresh_token": "rt-1"' in (tmp / "rclone.conf").read_text()
+        finally:
+            await runner.cleanup()
+
+
+class TestSending:
+    async def run(self, delivery, queue):
+        return await delivery.work(queue.jobs[STAMP], queue)
+
+    async def test_the_edit_goes_first_then_proxies_then_the_footage(self, rig):
+        delivery, queue, tool, tmp = rig
+        signed_in(delivery)
+        said = await self.run(delivery, queue)
+        calls = [json.loads(line) for line in (tool / "calls.jsonl").read_text().splitlines()]
+        base = "drive:Autocue/Camera review/2026-12-04 1000 Camera review"
+        assert [(c[c.index("copy") + 2] if "copy" in c else "lsjson " + c[-1]) for c in calls] == [
+            base, "lsjson drive:Autocue/Camera review", base + "/Footage/Proxy", base + "/Footage"]
+        sent = sorted(p.relative_to(tool / "drive").as_posix() for p in (tool / "drive").rglob("*") if p.is_file())
+        root = "Autocue/Camera review/2026-12-04 1000 Camera review/"
+        assert sent == [root + f for f in ("Audio/run_01.wav", "Camera review - Synced.xml", "Footage/C0050.MP4",
+                                            "Footage/C0050M01.XML", "Footage/Proxy/C0050S03.MP4", "Session/lines.jsonl")]
+        job = queue.jobs[STAMP]
+        assert job["link"] == "https://drive.google.com/drive/folders/id-of-2026-12-04 1000 Camera review"
+        assert said == "0.0 GB in Autocue/Camera review/2026-12-04 1000 Camera review"
+        assert job["stages"]["deliver"]["progress"] == 1.0
+
+    async def test_it_says_what_is_missing(self, rig):
+        delivery, queue, tool, tmp = rig
+        with pytest.raises(RuntimeError, match="Sign in"):
+            await self.run(delivery, queue)
+        signed_in(delivery)
+        del queue.jobs[STAMP]["facts"]["session"]
+        with pytest.raises(RuntimeError, match="Make the edit first"):
+            await self.run(delivery, queue)
+        delivery.configure({"destination": "none"})
+        with pytest.raises(Skip):
+            await self.run(delivery, queue)
+        delivery.configure({"destination": "drive"})
+        delivery.rclone = None
+        import shutil
+        if shutil.which("rclone") is None:
+            with pytest.raises(RuntimeError, match="rclone is not installed"):
+                await self.run(delivery, queue)
+
+    async def test_rclones_own_reason_is_passed_on(self, rig):
+        delivery, queue, tool, tmp = rig
+        signed_in(delivery)
+        (tool / "fail").write_text("")
+        with pytest.raises(RuntimeError, match="quota exceeded"):
+            await self.run(delivery, queue)
+
+    async def test_it_waits_for_the_internet(self, rig):
+        delivery, queue, tool, tmp = rig
+        signed_in(delivery)
+        looks = []
+
+        async def online():
+            looks.append(1)
+            return len(looks) > 2
+        delivery.online, delivery.wait = online, 0.01
+        await self.run(delivery, queue)
+        assert len(looks) >= 3 and (tool / "drive").is_dir()
+
+    def test_the_remote_has_the_delivery_settings(self):
+        page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
+        for needle in ('id="dl-dest"', "case 'delivery':", "/delivery/signin", 'id="dl-code"', 'type="password" id="dl-client-secret"'):
+            assert needle in page
