@@ -73,6 +73,9 @@ class TestChoosing:
         assert card_at(tmp_path) is None
         folder = make_card(tmp_path, {})
         assert card_at(tmp_path) == folder
+        # An exFAT card has the folder at its top
+        (tmp_path / "x" / "M4ROOT" / "CLIP").mkdir(parents=True)
+        assert card_at(tmp_path / "x") == tmp_path / "x" / "M4ROOT" / "CLIP"
 
     def test_when_a_recording_was_shot(self, tmp_path):
         make_recording(tmp_path, STAMP, SHOT)

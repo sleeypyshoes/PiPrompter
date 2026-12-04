@@ -27,8 +27,8 @@ from .pipeline import Pipeline, Skip
 logger = logging.getLogger(__name__)
 
 VIDEO = (".mp4", ".mov", ".mxf")
-CLIPS = Path("PRIVATE") / "M4ROOT" / "CLIP"
-PROXIES = Path("PRIVATE") / "M4ROOT" / "SUB"
+# Where a Sony card keeps its clips: at the top of an exFAT card (SDXC, CFexpress), under PRIVATE on others
+CLIPS = (Path("M4ROOT") / "CLIP", Path("PRIVATE") / "M4ROOT" / "CLIP")
 SLACK = 20 * 60                 # a camera's clock may be this far out (and an hour ahead: summer time)
 BLOCK = 8 << 20
 DEFAULTS: dict[str, Any] = {
@@ -51,8 +51,7 @@ except ImportError:
 
 def card_at(mount: Path | str) -> Path | None:
     """The clip folder of a camera card mounted there, if it is one."""
-    folder = Path(mount) / CLIPS
-    return folder if folder.is_dir() else None
+    return next((Path(mount) / clips for clips in CLIPS if (Path(mount) / clips).is_dir()), None)
 
 
 def window(lines: Path) -> tuple[float, float] | None:

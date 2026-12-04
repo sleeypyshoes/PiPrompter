@@ -475,8 +475,8 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
 
 def cards() -> list[Path]:
     """The clip folders of the camera cards in this PC (Sony: PRIVATE/M4ROOT/CLIP)."""
-    return [folder for folder in (Path(f"{letter}:/PRIVATE/M4ROOT/CLIP") for letter in string.ascii_uppercase)
-            if folder.is_dir()]
+    return [folder for letter in string.ascii_uppercase
+            for folder in (Path(f"{letter}:/M4ROOT/CLIP"), Path(f"{letter}:/PRIVATE/M4ROOT/CLIP")) if folder.is_dir()]
 
 
 def card_clips(window: tuple[float, float], slack: float = 20 * 60, folders: list[Path] | None = None) -> list[Path]:
