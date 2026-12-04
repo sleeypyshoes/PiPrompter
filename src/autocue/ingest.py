@@ -144,6 +144,41 @@ async def copy_checked(source: Path, target: Path, between: Callable[[int], Awai
     return str(wrote.hexdigest())
 
 
+LSBLK = "NAME,PATH,PKNAME,FSTYPE,LABEL,MOUNTPOINT,TRAN,SIZE,MODEL"
+
+
+def usb_filesystems(listing: str, kinds: tuple[str, ...]) -> list[dict[str, Any]]:
+    """
+    The filesystems on USB drives in lsblk's JSON (columns LSBLK), each
+    as {dev, kind, label, mount, size, model}. Whether a partition is
+    on USB, and the drive's model, are its parent's to say.
+    """
+    try:
+        nodes: list[dict[str, Any]] = []
+
+        def flat(items: list[dict[str, Any]], parent: str | None) -> None:
+            for node in items:
+                nodes.append({**node, "pkname": node.get("pkname") or parent})
+                flat(node.get("children") or [], node.get("name"))
+        flat(json.loads(listing).get("blockdevices") or [], None)
+    except (ValueError, AttributeError):
+        return []
+    by_name = {node.get("name"): node for node in nodes}
+    found = []
+    for node in nodes:
+        if node.get("fstype") not in kinds:
+            continue
+        up, usb, model, seen = node, False, "", 0
+        while up is not None and seen < 8:
+            usb = usb or up.get("tran") == "usb"
+            model = model or str(up.get("model") or "").strip()
+            up, seen = by_name.get(up.get("pkname")), seen + 1
+        if usb:
+            found.append({"dev": node["path"], "kind": node["fstype"], "label": node.get("label") or "",
+                          "mount": node.get("mountpoint") or "", "size": int(node.get("size") or 0), "model": model})
+    return found
+
+
 class Volumes:
     """The drives plugged into the Pi, by lsblk and udisks (nothing, on a machine without them)."""
 
@@ -160,27 +195,8 @@ class Volumes:
 
     async def list(self) -> list[dict[str, Any]]:
         """Each filesystem on a plugged-in (USB) drive: {dev, kind, label, mount, size, model}."""
-        code, out = await self._run("lsblk", "-J", "-b", "-o", "PATH,FSTYPE,LABEL,MOUNTPOINT,TRAN,HOTPLUG,SIZE,MODEL")
-        if code:
-            return []
-        try:
-            tree = json.loads(out).get("blockdevices") or []
-        except ValueError:
-            return []
-        found: list[dict[str, Any]] = []
-
-        def walk(node: dict[str, Any], usb: bool, model: str) -> None:
-            usb = usb or node.get("tran") == "usb"
-            model = str(node.get("model") or model or "").strip()
-            if usb and node.get("fstype") in self.KINDS:
-                found.append({"dev": node["path"], "kind": node["fstype"], "label": node.get("label") or "",
-                              "mount": node.get("mountpoint") or "", "size": int(node.get("size") or 0),
-                              "model": model})
-            for child in node.get("children") or []:
-                walk(child, usb, model)
-        for node in tree:
-            walk(node, False, "")
-        return found
+        code, out = await self._run("lsblk", "-J", "-b", "-o", LSBLK)
+        return usb_filesystems(out, self.KINDS) if not code else []
 
     async def mount(self, dev: str, readonly: bool) -> str:
         """Mount a filesystem; returns where. Raises OSError with the reason."""

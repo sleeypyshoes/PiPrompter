@@ -223,17 +223,21 @@ class TestFootage:
         await queue.stop()
 
     def test_the_drives_are_read_from_lsblk(self):
+        # As the Pi's lsblk gives it: a flat list, each partition naming its drive
         tree = {"blockdevices": [
-            {"path": "/dev/mmcblk0", "tran": "mmc", "children": [{"path": "/dev/mmcblk0p2", "fstype": "ext4", "mountpoint": "/"}]},
-            {"path": "/dev/sda", "tran": "usb", "model": "ILCE-7M4 ", "children": [
-                {"path": "/dev/sda1", "fstype": "exfat", "label": None, "mountpoint": None, "size": 64000000000}]}]}
+            {"name": "mmcblk0", "path": "/dev/mmcblk0", "pkname": None, "tran": "mmc"},
+            {"name": "mmcblk0p2", "path": "/dev/mmcblk0p2", "pkname": "mmcblk0", "fstype": "ext4", "mountpoint": "/"},
+            {"name": "sda", "path": "/dev/sda", "pkname": None, "tran": "usb", "model": "DSC"},
+            {"name": "sda1", "path": "/dev/sda1", "pkname": "sda", "fstype": "exfat", "label": None,
+             "mountpoint": None, "tran": None, "size": 64000000000, "model": None},
+            {"name": "sdb", "path": "/dev/sdb", "pkname": None, "tran": "usb", "size": 0}]}
 
         class Canned(ingest.Volumes):
             async def _run(self, *command):
                 return 0, json.dumps(tree)
         found = asyncio.get_event_loop_policy().new_event_loop().run_until_complete(Canned().list())
         assert found == [{"dev": "/dev/sda1", "kind": "exfat", "label": "", "mount": "", "size": 64000000000,
-                          "model": "ILCE-7M4"}]
+                          "model": "DSC"}]
 
     def test_the_remote_has_the_footage_settings(self):
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")

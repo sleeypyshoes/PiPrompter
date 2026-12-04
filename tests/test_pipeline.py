@@ -191,13 +191,14 @@ class TestStorage:
             calls.append(command)
             if command[0] == "lsblk":
                 return Ran(json.dumps({"blockdevices": [
-                    {"path": "/dev/mmcblk0", "tran": "mmc", "children": [{"path": "/dev/mmcblk0p2", "fstype": "ext4", "mountpoint": "/"}]},
-                    {"path": "/dev/sda", "tran": "usb", "children": [
-                        {"path": "/dev/sda1", "fstype": "exfat", "mountpoint": None},
-                        {"path": "/dev/sda2", "fstype": "exfat", "mountpoint": "/media/autocue/B"}]}]}))
+                    {"name": "mmcblk0", "path": "/dev/mmcblk0", "tran": "mmc", "children": [
+                        {"name": "mmcblk0p2", "path": "/dev/mmcblk0p2", "fstype": "ext4", "mountpoint": "/"}]},
+                    {"name": "sda", "path": "/dev/sda", "tran": "usb", "children": [
+                        {"name": "sda1", "path": "/dev/sda1", "fstype": "exfat", "mountpoint": None},
+                        {"name": "sda2", "path": "/dev/sda2", "fstype": "exfat", "mountpoint": "/media/autocue/B"}]}]}))
             return Ran()
         assert storage.mount_drives(run) == ["/dev/sda1"]
-        assert calls[1] == ["udisksctl", "mount", "--no-user-interaction", "-b", "/dev/sda1"] and len(calls) == 2
+        assert calls[0][0] == "lsblk" and calls[1] == ["udisksctl", "mount", "--no-user-interaction", "-b", "/dev/sda1"] and len(calls) == 2
 
     def test_sound_with_work_still_to_do_is_not_cleared_away(self, tmp_path):
         for stamp in ("1", "2", "3"):

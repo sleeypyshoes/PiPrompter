@@ -62,21 +62,12 @@ def mount_drives(run: Any = subprocess.run) -> list[str]:
     no desktop to do it): called at start-up when the folder chosen is
     on a drive that is not there yet. Returns the devices mounted.
     """
+    from .ingest import LSBLK, usb_filesystems
     try:
-        listed = run(["lsblk", "-J", "-o", "PATH,FSTYPE,MOUNTPOINT,TRAN"], capture_output=True, text=True, timeout=10)
-        tree = json.loads(listed.stdout).get("blockdevices") or []
-    except (OSError, ValueError, subprocess.SubprocessError):
+        listed = run(["lsblk", "-J", "-b", "-o", LSBLK], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
         return []
-    todo: list[str] = []
-
-    def walk(node: dict[str, Any], usb: bool) -> None:
-        usb = usb or node.get("tran") == "usb"
-        if usb and node.get("fstype") in KINDS and not node.get("mountpoint"):
-            todo.append(node["path"])
-        for child in node.get("children") or []:
-            walk(child, usb)
-    for node in tree:
-        walk(node, False)
+    todo = [v["dev"] for v in usb_filesystems(listed.stdout, KINDS) if not v["mount"]]
     done = []
     for dev in todo:
         try:
