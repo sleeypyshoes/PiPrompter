@@ -313,3 +313,138 @@ class TestInTheServer:
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
         for needle in ('id="job-bar"', "case 'jobs':", 'id="media-drive"', "fetch('/media'", "Send to editor"):
             assert needle in page
+
+
+STAMP = "2026-12-04_17-37-30"
+
+
+def recording(folder, stamp=STAMP, name="New script"):
+    """A recording as it lies in a prompter's folder: its takes, sound, copied clips and edit folder."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"session_{stamp}.json").write_text(json.dumps({"name": name, "takes": 2, "text": "x"}), encoding="utf-8")
+    (folder / f"lines_{stamp}.jsonl").write_text("", encoding="utf-8")
+    day, clock = stamp.split("_")
+    for rel, n in ((f"audio_{stamp}/run_01.wav", 3000), (f"footage_{stamp}/C0050.MP4", 50_000),
+                   (f"sessions/{day} {clock[:2]}{clock[3:5]} {name}/Edit.xml", 700)):
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_bytes(bytes(n))
+
+
+class TestWhatIsKept:
+    """The storage view: what each recording takes, clearing parts of it, and looking at a drive's files."""
+
+    def test_each_recording_and_the_room_its_parts_take(self, tmp_path):
+        recording(tmp_path)
+        recording(tmp_path, "2026-12-03_09-00-00", "Older")
+        found = storage.kept(tmp_path)
+        assert [r["stamp"] for r in found] == [STAMP, "2026-12-03_09-00-00"]
+        assert (found[0]["sound"], found[0]["footage"], found[0]["edit"], found[0]["total"]) == (3000, 50_000, 700, 53_700)
+        assert found[0]["name"] == "New script" and found[0]["takes"] == 2
+        assert storage.kept(tmp_path / "nowhere") == []
+
+    def test_a_part_is_cleared_and_the_rest_stays(self, tmp_path):
+        recording(tmp_path)
+        recording(tmp_path, "2026-12-03_09-00-00", "Older")
+        assert storage.clear(tmp_path, STAMP, "footage") == 50_000
+        left = storage.kept(tmp_path)[0]
+        assert (left["sound"], left["footage"], left["edit"]) == (3000, 0, 700)
+        assert storage.clear(tmp_path, STAMP, "all") >= 3700
+        assert [r["stamp"] for r in storage.kept(tmp_path)] == ["2026-12-03_09-00-00"]
+        assert storage.kept(tmp_path)[0]["total"] == 53_700             # the other recording is whole
+        for bad in ("../x", "2026-12-04", ""):
+            with pytest.raises(ValueError):
+                storage.clear(tmp_path, bad, "all")
+        with pytest.raises(ValueError):
+            storage.clear(tmp_path, STAMP, "everything")
+
+    def test_a_folder_is_listed_biggest_first_and_only_in_its_place(self, tmp_path):
+        drive = tmp_path / "drive"
+        (drive / "Old shoots" / "a").mkdir(parents=True)
+        (drive / "Old shoots" / "a" / "big.mov").write_bytes(bytes(9000))
+        (drive / "notes.txt").write_bytes(bytes(40))
+        found = storage.listing(drive, [str(drive)])
+        assert [(e["name"], e["dir"], e["size"]) for e in found] == [("Old shoots", True, 9000), ("notes.txt", False, 40)]
+        assert storage.listing(tmp_path, [str(drive)]) is None
+        assert storage.listing(drive / ".." / "..", [str(drive)]) is None
+        assert storage.listing(drive / "Old shoots", [str(drive)], budget=-1)[0]["size"] is None   # no time to count it
+
+    def test_deleting_keeps_to_the_drive_and_off_the_recordings(self, tmp_path):
+        drive, other = tmp_path / "drive", tmp_path / "other"
+        (drive / "Old shoots").mkdir(parents=True)
+        (drive / "Old shoots" / "big.mov").write_bytes(bytes(9000))
+        recording(drive / "Autocue")
+        other.mkdir()
+        (other / "keep.txt").write_bytes(b"x")
+        roots, own = [str(drive)], [str(drive / "Autocue")]
+        for path in (drive, other / "keep.txt", drive / ".." / "other" / "keep.txt", drive / "Autocue",
+                     drive / "Autocue" / f"audio_{STAMP}"):
+            with pytest.raises(ValueError):
+                storage.delete(path, roots, own)
+        with pytest.raises(ValueError, match="no longer there"):
+            storage.delete(drive / "gone", roots, own)
+        assert storage.delete(drive / "Old shoots", roots, own) == 9000
+        assert not (drive / "Old shoots").exists() and (other / "keep.txt").exists()
+        assert storage.kept(drive / "Autocue")[0]["total"] == 53_700
+
+
+class TestStorageOverTheWeb:
+    @pytest.fixture
+    def server(self, tmp_path, monkeypatch):
+        import autocue.server as srv
+        drive = tmp_path / "USB_Disk"
+        recording(drive / "Autocue")
+        recording(tmp_path / "takes", "2026-12-03_09-00-00", "Older")
+        (drive / "Other").mkdir()
+        (drive / "Other" / "film.mov").write_bytes(bytes(8000))
+        monkeypatch.setattr(storage, "drives", lambda mounts=None: [
+            {"path": str(drive), "name": "USB_Disk", "free": 42_000_000_000, "total": 256_000_000_000, "writable": True}])
+        monkeypatch.setattr(srv, "load_config", lambda: {})
+        monkeypatch.setattr(srv, "save_config", lambda config: True)
+        server = srv.WebServer(takes_dir=str(tmp_path / "takes"), media_dir=str(drive / "Autocue"))
+        server.drive = drive
+        return server
+
+    class Asked:
+        def __init__(self, body=None, query=None):
+            self.body, self.query = body, query or {}
+
+        async def json(self):
+            return self.body
+
+    async def test_the_places_and_what_is_in_them(self, server, tmp_path):
+        state = json.loads((await server._handle_storage(None)).body)
+        card, drive = state["places"]
+        assert card["kind"] == "card" and card["active"] is False and [r["name"] for r in card["recordings"]] == ["Older"]
+        assert drive["name"] == "USB_Disk" and drive["active"] is True and drive["kept"] == 53_700
+        assert drive["recordings"][0]["footage"] == 50_000 and drive["recordings"][0]["sent"] is False
+
+    async def test_clearing_over_the_web(self, server, tmp_path):
+        drive = str(server.drive)
+        server.is_prompting = True
+        r = await server._handle_storage_clear(self.Asked({"place": drive, "stamp": STAMP, "part": "footage"}))
+        assert r.status == 409 and "Stop the prompter" in json.loads(r.body)["error"]
+        server.is_prompting = False
+        r = await server._handle_storage_clear(self.Asked({"place": "/media/nope", "stamp": STAMP, "part": "footage"}))
+        assert r.status == 404
+        r = await server._handle_storage_clear(self.Asked({"place": drive, "stamp": STAMP, "part": "footage"}))
+        out = json.loads(r.body)
+        assert r.status == 200 and out["freed"] == 50_000 and out["places"][1]["recordings"][0]["footage"] == 0
+        # A recording left on the card is cleared there, though the drive is the one in use
+        card = str((tmp_path / "takes").resolve())
+        r = await server._handle_storage_clear(self.Asked({"place": card, "stamp": "2026-12-03_09-00-00", "part": "all"}))
+        assert r.status == 200 and json.loads(r.body)["places"][0]["recordings"] == []
+        r = await server._handle_storage_clear(self.Asked({"place": drive, "stamp": STAMP, "part": "all"}))
+        assert json.loads(r.body)["places"][1]["recordings"] == [] and server.line_check.recordings() == []
+
+    async def test_browsing_and_deleting_over_the_web(self, server, tmp_path):
+        drive = server.drive
+        r = await server._handle_storage_browse(self.Asked(query={"path": str(drive)}))
+        seen = json.loads(r.body)
+        assert seen["deletable"] is True and {e["name"] for e in seen["entries"]} == {"Autocue", "Other"}
+        r = await server._handle_storage_browse(self.Asked(query={"path": str(tmp_path / "takes")}))
+        assert json.loads(r.body)["deletable"] is False         # the card can be looked at, not deleted from
+        assert (await server._handle_storage_browse(self.Asked(query={"path": str(tmp_path)}))).status == 404
+        for path in (drive / "Autocue", tmp_path / "takes" / "session_2026-12-03_09-00-00.json", drive):
+            assert (await server._handle_storage_delete(self.Asked({"path": str(path)}))).status == 409
+        r = await server._handle_storage_delete(self.Asked({"path": str(drive / "Other")}))
+        assert r.status == 200 and json.loads(r.body)["freed"] == 8000 and not (drive / "Other").exists()

@@ -75,6 +75,8 @@ DEFAULTS: dict[str, Any] = {
     "auto_tidy": False,     # have Claude tidy each line as its accurate words arrive (needs a key)
     "trim_pauses": 1.5,     # seconds: a silence longer than this inside a take is cut short (0: never)
     "audio_bits": 32,       # each run's whole recording: 32 (float), 24 or 16 bits
+    "gain_db": 0.0,         # the mic turned up or down by so many decibels, before it is recognised and recorded
+    "audio_rate": 0,        # the sample rate asked of the mic (0: its own); it gives the nearest it can
     "audio_mb": 32000,       # most disk the kept sound may use; oldest sessions go first (0: no limit)
 }
 MIN_AUDIO = 0.3     # seconds: a clip shorter than this isn't worth keeping

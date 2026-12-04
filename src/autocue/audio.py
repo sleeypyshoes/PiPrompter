@@ -86,6 +86,7 @@ class AudioConverter:
         self.dtype = dtype
         self.channel = channel
         self.out_rate = int(out_rate)
+        self.gain = 1.0             # what the sound is multiplied by (the gain chosen in the remote)
 
         self.needs_resample = self.in_rate != self.out_rate
         self.step = self.in_rate / self.out_rate  # input samples per output sample
@@ -124,6 +125,8 @@ class AudioConverter:
 
         if self.dtype == np.int16:
             mono /= 32768.0
+        if self.gain != 1.0:
+            mono = mono * self.gain
         return mono
 
     def _lowpass(self, x: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
@@ -167,6 +170,10 @@ class AudioConverter:
         return out.tobytes()
 
 
+GAIN_RANGE = 24.0                   # the most the gain can be turned up or down, in decibels
+RATES = (0, 44100, 48000, 88200, 96000)     # the rates that can be asked of the mic (0: its own)
+
+
 class MasterTape:
     """
     One run of the microphone, whole: everything from the device between
@@ -182,6 +189,7 @@ class MasterTape:
         self.bits = bits if bits in (24, 16) else 32        # 32 is float; 24 and 16 are whole numbers
         self.channels, self.dtype, self.channel = int(channels), dtype, channel
         self.frames = 0
+        self.gain = 1.0             # what the sound is multiplied by (the gain chosen in the remote)
         self.failed = ""
         self._marks: list[tuple[float, int]] = []       # (when a block ended, frames written by then)
         self._blocks: queue.Queue[tuple[float, bytes] | None] = queue.Queue()
@@ -213,6 +221,8 @@ class MasterTape:
                     mono = frames.astype(np.float32).mean(axis=1)
                 if self.dtype == np.int16:
                     mono = mono / np.float32(32768.0)
+                if self.gain != 1.0:
+                    mono = mono * np.float32(self.gain)
                 self._file.write(self._packed(mono))
                 self.frames += len(mono)
                 self._marks.append((arrived, self.frames))
@@ -291,6 +301,8 @@ class AudioCapture:
         channel: int | None = None,
         max_latency_ms: int = 1500,
         full: bool = False,
+        rate: int = 0,
+        gain_db: float = 0.0,
     ) -> None:
         """
         Args:
@@ -311,6 +323,9 @@ class AudioCapture:
         # Open the device at its own rate and in float, not at the recogniser's
         # 16 kHz: what a master recording (see MasterTape) is made from
         self.full = full
+        self.want_rate = int(rate or 0)     # the rate asked of the device (0: its own); it gives what it can
+        self.gain_db = 0.0
+        self.gain = 1.0
         self.master: MasterTape | None = None
         self.rate = 0
         self.channels = 0
@@ -326,6 +341,7 @@ class AudioCapture:
         self.stream: sd.RawInputStream | None = None
         self.converter: AudioConverter | None = None
         self.running = False
+        self.set_gain(gain_db)
 
         # Counters written by the audio thread, read and reported elsewhere
         self.dropped_chunks = 0
@@ -355,7 +371,7 @@ class AudioCapture:
             channel_options = [1] + ([max_ch] if max_ch != 1 else [])
 
         rates: list[int] = []
-        order = (native_rate, 48000, 44100, self.sample_rate) if self.full else (self.sample_rate, native_rate, 48000, 44100)
+        order = (self.want_rate or native_rate, native_rate, 48000, 44100, self.sample_rate) if self.full else (self.sample_rate, native_rate, 48000, 44100)
         for r in order:
             if r not in rates:
                 rates.append(r)
@@ -426,6 +442,7 @@ class AudioCapture:
                 channel=self.channel if channels > 1 else None,
                 out_rate=self.sample_rate,
             )
+            self.converter.gain = self.gain
             self.stream = stream
             self.rate, self.channels, self.dtype = rate, channels, dtype
             self.opened_at = time_m.monotonic()
@@ -443,6 +460,17 @@ class AudioCapture:
         raise RuntimeError(
             f"Could not open audio input '{info.get('name', self.device)}'. Tried:\n  {detail}")
 
+    def set_gain(self, db: float) -> None:
+        """Turn the sound up or down by so many decibels: what is recognised, measured and recorded."""
+        db = min(GAIN_RANGE, max(-GAIN_RANGE, float(db)))
+        if db == self.gain_db:
+            return
+        self.gain_db, self.gain = db, 10.0 ** (db / 20.0)
+        if self.converter is not None:
+            self.converter.gain = self.gain
+        if self.master is not None:
+            self.master.gain = self.gain
+
     def record(self, path: Path, bits: int = 32) -> MasterTape | None:
         """Begin a master recording of everything from now on. None if the device is not open."""
         if not self.running or self.master is not None:
@@ -450,6 +478,7 @@ class AudioCapture:
         try:
             self.master = MasterTape(path, self.rate, self.channels, self.dtype,
                                      self.channel if self.channels > 1 else None, bits)
+            self.master.gain = self.gain
         except OSError as e:
             logger.error("Couldn't begin the master recording: %s", e)
             return None

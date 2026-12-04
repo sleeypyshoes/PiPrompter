@@ -320,6 +320,7 @@ class WebServer:
         self.meter_until = 0.0
         self.meter_since = 0.0
         self._levels: list[tuple[float, float, float]] = []    # (when, peak, mean square) of each chunk lately
+        self.mic_opened: dict[str, int] = {}                    # the rate the mic gave, and the one asked of it
         self._recorder_task: asyncio.Future[None] | None = None
 
         # Settings to apply now, picked up by the main loop:
@@ -470,6 +471,10 @@ class WebServer:
         self.app.router.add_post('/delivery/signin', self._handle_delivery_signin)
         self.app.router.add_post('/delivery/signout', self._handle_delivery_signout)
         self.app.router.add_get('/media', self._handle_media)
+        self.app.router.add_get('/storage', self._handle_storage)
+        self.app.router.add_post('/storage/clear', self._handle_storage_clear)
+        self.app.router.add_get('/storage/browse', self._handle_storage_browse)
+        self.app.router.add_post('/storage/delete', self._handle_storage_delete)
         self.app.router.add_post('/media', self._handle_media_save)
         self.app.router.add_get('/scripts/download', self._handle_script_download)
         self.app.router.add_get('/recorder', self._handle_recorder)
@@ -838,6 +843,105 @@ class WebServer:
             return web.json_response({"error": "Couldn't save the settings"}, status=500)
         return web.json_response(self._media_state())
 
+    # ---------------------------------------------- what is kept, and clearing it
+
+    def _places(self) -> list[dict[str, Any]]:
+        """Where recordings are or could be kept: the Pi's own card, and each drive plugged in."""
+        card, active = str(Path(self.takes_dir).resolve()), str(Path(self.media_dir).resolve())
+        free, total = storage.space(card)
+        places = [{"path": card, "name": "The Pi's own card", "kind": "card", "folder": card,
+                   "free": free, "total": total, "active": active == card}]
+        for drive in storage.drives():
+            folder = str(Path(drive["path"]) / storage.FOLDER)
+            places.append({"path": drive["path"], "name": drive["name"], "kind": "drive", "folder": folder,
+                           "free": drive["free"], "total": drive["total"], "active": active == str(Path(folder).resolve()),
+                           "writable": drive["writable"]})
+        return places
+
+    def _storage_state(self) -> dict[str, Any]:
+        jobs = self.pipeline.jobs
+        places = self._places()
+        for place in places:
+            recordings = storage.kept(place["folder"])
+            for r in recordings:
+                job = jobs.get(r["stamp"]) if place["active"] else None
+                r["sent"] = bool(job and job["stages"]["deliver"]["state"] == "done")
+                r["open"] = bool(place["active"] and self.line_check.results and r["stamp"] == self.line_check.stamp)
+            place["recordings"] = recordings
+            place["kept"] = sum(r["total"] for r in recordings)
+        return {"places": places, "prompting": bool(self.is_prompting)}
+
+    async def _handle_storage(self, request: web.Request) -> web.Response:
+        """Every place recordings are kept, what is in each and the room it takes."""
+        state = await asyncio.get_event_loop().run_in_executor(None, self._storage_state)
+        return web.json_response(state, headers={"Cache-Control": "no-store"})
+
+    async def _storage_body(self, request: web.Request) -> dict[str, Any] | None:
+        try:
+            data = await request.json()
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    async def _handle_storage_clear(self, request: web.Request) -> web.Response:
+        """Clear a recording's kept sound, copied footage or edit folder, or all of it: {place, stamp, part}."""
+        data = await self._storage_body(request)
+        if data is None:
+            return web.json_response({"error": "Bad request"}, status=400)
+        if self.is_prompting:
+            return web.json_response({"error": "Stop the prompter first"}, status=409)
+        place = next((p for p in self._places() if p["path"] == data.get("place")), None)
+        stamp, part = str(data.get("stamp") or ""), str(data.get("part") or "")
+        if place is None:
+            return web.json_response({"error": "That drive is not plugged in"}, status=404)
+        if place["active"] and stamp in self.pipeline.unfinished():
+            return web.json_response({"error": "That recording still has work queued: wait for it, then clear"}, status=409)
+        try:
+            if place["active"] and part == "all":
+                self.line_check.delete_recording(stamp)        # closes it if it is open, and its clips go too
+            freed = await asyncio.get_event_loop().run_in_executor(None, storage.clear, place["folder"], stamp, part)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=404)
+        if place["active"]:
+            await self.broadcast({"type": "line_check_state", **self.line_check.state()})
+            await self._jobs_changed()
+        state = await asyncio.get_event_loop().run_in_executor(None, self._storage_state)
+        return web.json_response({**state, "freed": freed})
+
+    def _browse_roots(self) -> list[str]:
+        return [p["path"] for p in self._places()]
+
+    async def _handle_storage_browse(self, request: web.Request) -> web.Response:
+        """What is in a folder on the card's recordings or on a plugged-in drive: ?path="""
+        path = request.query.get("path", "")
+        roots = self._browse_roots()
+        found = await asyncio.get_event_loop().run_in_executor(None, storage.listing, path, roots)
+        if found is None:
+            return web.json_response({"error": "That folder can't be looked at from here"}, status=404)
+        real = storage.within(path, roots) or path
+        root = next((r for r in roots if storage.within(real, [r])), roots[0])
+        return web.json_response({"path": real, "root": str(Path(root).resolve()), "entries": found,
+                                  "deletable": root != roots[0]}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_storage_delete(self, request: web.Request) -> web.Response:
+        """Delete a file or folder on a plugged-in drive: {path}. Not the prompter's own recordings (cleared by name)."""
+        data = await self._storage_body(request)
+        if data is None:
+            return web.json_response({"error": "Bad request"}, status=400)
+        if self.is_prompting:
+            return web.json_response({"error": "Stop the prompter first"}, status=409)
+        places = self._places()
+        drives = [p["path"] for p in places if p["kind"] == "drive" and p.get("writable")]
+        own = [p["folder"] for p in places] + [str(self.media_dir)]
+        try:
+            freed = await asyncio.get_event_loop().run_in_executor(
+                None, storage.delete, str(data.get("path") or ""), drives, own)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=409)
+        except OSError as e:
+            return web.json_response({"error": f"Couldn't delete it ({e.strerror or e})"}, status=500)
+        return web.json_response({"freed": freed})
+
     async def _handle_script_download(self, request: web.Request) -> web.Response:
         """A script as a Markdown file: the one named, else the one on screen."""
         filename = request.query.get("filename", "")
@@ -1068,8 +1172,8 @@ class WebServer:
                                   "message": "That recording still has work queued: wait for it, then delete"})
             return
         if self.line_check.delete_recording(data.get("stamp")):
-            import shutil
-            shutil.rmtree(self.footage.target(str(data.get("stamp"))), ignore_errors=True)   # its footage goes with it
+            with contextlib.suppress(ValueError):
+                storage.clear(self.media_dir, str(data.get("stamp")), "all")       # its footage and edit go with it
             await self.broadcast({"type": "line_check_state", **self.line_check.state()})
             await self._jobs_changed()
 
@@ -1200,6 +1304,7 @@ class WebServer:
                 "average": db(math.sqrt(sum(e[2] for e in fresh) / len(fresh))) if fresh else -100.0,
                 "peak": db(max((e[1] for e in lately), default=0.0)),
                 "clipping": any(e[1] >= 0.999 for e in lately),
+                "rate": self.mic_opened.get("rate", 0), "asked": self.mic_opened.get("asked", 0),
                 # Asked for a while now and still nothing: the mic is not there
                 "missing": not lately and now - self.meter_since > 4.0}
 
@@ -1453,6 +1558,10 @@ class WebServer:
                 current[name] = bool(data[name])
         if data.get("audio_bits") in (32, 24, 16) and not isinstance(data["audio_bits"], bool):
             current["audio_bits"] = int(data["audio_bits"])     # the next run is recorded at it
+        if isinstance(data.get("gain_db"), (int, float)) and not isinstance(data["gain_db"], bool):
+            current["gain_db"] = min(24.0, max(-24.0, round(float(data["gain_db"]), 1)))    # heard straight away
+        if data.get("audio_rate") in (0, 44100, 48000, 88200, 96000) and not isinstance(data["audio_rate"], bool):
+            current["audio_rate"] = int(data["audio_rate"])     # asked of the mic the next time it is opened
         if isinstance(data.get("trim_pauses"), (int, float)) and not isinstance(data["trim_pauses"], bool):
             current["trim_pauses"] = min(10.0, max(0.0, float(data["trim_pauses"])))
         config["line_check"] = current

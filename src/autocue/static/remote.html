@@ -342,6 +342,22 @@
     #mic-bar.warm { background: #e0b020; } #mic-bar.hot { background: #e04040; }
     #mic-peak { position: absolute; top: -2px; bottom: -2px; width: 2px; left: 0; background: #fff; transition: left .12s linear; }
     #mic-meter span { position: absolute; top: 20px; transform: translateX(-50%); font-size: 10px; color: var(--dim); font-family: var(--mono); }
+    .st-place { margin: 0 16px 14px; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .st-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 15px; }
+    .st-bar { position: relative; height: 10px; margin: 8px 0 6px; border-radius: 5px; background: #1b1b1b; overflow: hidden; }
+    .st-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #555; }
+    .st-bar i.ours { background: var(--accent); }
+    .st-bar.low i:first-child { background: #a33; }
+    .st-sub { font-size: 12px; color: var(--dim); }
+    .st-rec { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 8px; }
+    .st-rec .st-name { font-size: 14px; display: flex; justify-content: space-between; gap: 8px; }
+    .st-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .st-btns .small-btn { font-size: 11px; padding: 5px 8px; }
+    #st-browse { margin: 0 16px 14px; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .st-file { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 13px; }
+    .st-file .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .st-file .nm.dir { color: var(--accent); cursor: pointer; }
+    .st-file .sz { font-family: var(--mono); font-size: 11px; color: var(--dim); white-space: nowrap; }
     #job-bar { padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--panel); }
     #job-bar[hidden] { display: none; }
     .rec-row .rec-meta { font-size: 12px; color: var(--dim); font-family: var(--mono); margin-top: 2px; }
@@ -683,6 +699,8 @@
 
             <div class="section-title">Storage</div>
             <div class="status-line" id="media-status"></div>
+            <div id="st-places"></div>
+            <div id="st-browse" hidden></div>
             <div class="row"><span class="lbl">Keep recordings on</span>
                 <select id="media-drive"></select></div>
             <div class="note">Recordings, their sound and footage are kept here. A USB SSD in one of the Pi's blue ports is the better home for footage: plug it in and it appears in this list. A change takes effect when autocue restarts (below), and recordings already made stay where they are. Saved scripts always stay on the Pi.</div>
@@ -745,11 +763,6 @@
             <div class="status-line" id="lc-status"></div>
             <div class="row"><span class="lbl">Keep the sound of each take, to play back</span>
                 <label class="switch"><input type="checkbox" id="lc-audio"><span></span></label></div>
-            <div class="row"><span class="lbl">Recording quality</span>
-                <select id="lc-bits" title="Each run of the microphone is recorded whole, from Start to Stop, at the interface's own sample rate. This is the file the edit uses. A change applies from the next Start">
-                    <option value="32">32-bit float (best, about 690 MB an hour)</option>
-                    <option value="24">24-bit (about 520 MB an hour)</option>
-                    <option value="16">16-bit (about 350 MB an hour)</option></select></div>
             <div class="row"><span class="lbl">Cut short a silence in a take longer than</span>
                 <select id="lc-pause" title="A long silence while you work out how to go on is cut down to a natural pause, in playback, the subtitles and the edit. Shorter pauses are left as you spoke them">
                     <option value="0">Never</option><option value="1">1 second</option>
@@ -803,6 +816,24 @@
             </div>
             <div class="row"><span class="lbl">Input</span><select id="audio-device"></select></div>
             <div class="row"><span class="lbl">Channel</span><select id="audio-channel"></select></div>
+            <div class="row"><span class="lbl">Gain <b id="mic-gain-db" style="font-family: var(--mono);">0 dB</b></span>
+                <button class="small-btn" id="mic-gain-down" type="button" title="Quieter by 1 dB">−</button>
+                <input type="range" id="mic-gain" min="-24" max="24" step="1" value="0" style="flex: 2; min-width: 90px;">
+                <button class="small-btn" id="mic-gain-up" type="button" title="Louder by 1 dB">+</button></div>
+            <div class="row"><span class="lbl">Sample rate</span>
+                <select id="mic-rate" title="Asked of the mic the next time it is opened. A mic gives only the rates it has: the level check shows what it gave">
+                    <option value="0">The mic's own</option>
+                    <option value="44100">44.1 kHz</option>
+                    <option value="48000">48 kHz</option>
+                    <option value="88200">88.2 kHz</option>
+                    <option value="96000">96 kHz</option></select></div>
+            <div class="row"><span class="lbl">Bit depth</span>
+                <select id="lc-bits" title="Each run of the microphone is recorded whole, from Start to Stop. This is the file the edit uses. A change applies from the next Start">
+                    <option value="32">32-bit float (best, about 690 MB an hour)</option>
+                    <option value="24">24-bit (about 520 MB an hour)</option>
+                    <option value="16">16-bit (about 350 MB an hour)</option></select></div>
+            <div class="status-line" id="mic-rate-note"></div>
+            <div class="note">Gain turns the mic up or down inside the prompter: what it follows, what the level check shows and what is recorded. Set the level on the mic or its transmitter first, and use this to trim it. Aim for peaks between -18 and -6 dB. In 32-bit float nothing is lost either way; in 24 or 16-bit, anything turned up past 0 dB is clipped. Sizes are for 48 kHz: 96 kHz doubles them. The edit's timeline is 48 kHz whatever is chosen.</div>
             <div class="status-line" id="audio-status"></div>
 
             <div class="section-title">Speech model</div>
@@ -1530,6 +1561,8 @@
         $('lc-audio').checked = lc.keep_audio !== false;
         $('lc-bits').value = String(lc.audio_bits || 32);
         $('lc-bits').disabled = lc.keep_audio === false;
+        if (document.activeElement !== $('mic-gain') && micGainTimer === null) showGain(lc.gain_db || 0);
+        $('mic-rate').value = String(lc.audio_rate || 0);
         $('lc-pause').value = String(lc.trim_pauses == null ? 1.5 : lc.trim_pauses);
         $('lc-auto').checked = !!lc.auto_tidy;
         $('lc-auto-status').textContent = !lc.auto_tidy ? ''
@@ -1560,6 +1593,25 @@
     $('lc-enabled').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { enabled: e.target.checked }));
     $('lc-audio').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { keep_audio: e.target.checked }));
     $('lc-auto').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { auto_tidy: e.target.checked }));
+    // The gain: heard, measured and recorded from the moment it is turned
+    let micGainTimer = null;
+    function showGain(db) {
+        $('mic-gain').value = String(db);
+        $('mic-gain-db').textContent = (db > 0 ? '+' : '') + Math.round(db) + ' dB';
+    }
+    function setGain(db) {
+        db = Math.min(24, Math.max(-24, Math.round(db)));
+        showGain(db);
+        clearTimeout(micGainTimer);
+        micGainTimer = setTimeout(() => { micGainTimer = null; lineCheckRequest('POST', '/line-check', { gain_db: db }); }, 150);
+    }
+    $('mic-gain').addEventListener('input', e => setGain(parseFloat(e.target.value)));
+    $('mic-gain-down').addEventListener('click', () => setGain(parseFloat($('mic-gain').value) - 1));
+    $('mic-gain-up').addEventListener('click', () => setGain(parseFloat($('mic-gain').value) + 1));
+    $('mic-rate').addEventListener('change', async e => {
+        await lineCheckRequest('POST', '/line-check', { audio_rate: parseInt(e.target.value, 10) });
+        if (micTimer === null) $('mic-check').click();      // the level check opens the mic, and shows the rate it gave
+    });
     $('lc-bits').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { audio_bits: parseInt(e.target.value, 10) }));
     $('lc-pause').addEventListener('change', async e => {
         await lineCheckRequest('POST', '/line-check', { trim_pauses: parseFloat(e.target.value) });
@@ -2490,7 +2542,7 @@
     const SET_GROUPS = [
         ['Camera and sound', ['Microphone', 'Cameras', 'Camera']],
         ['Recording', ['What was said', 'Tidy with Claude', 'Voice tracking', 'Speech model']],
-        ['After the shoot', ['Footage', 'Delivery', 'Storage']],
+        ['After the shoot', ['Storage', 'Footage', 'Delivery']],
         ['Display', ['Text', 'Layout', 'Glass', 'Colours']],
         ['System', ['Wi-Fi', 'System']],
     ];
@@ -2561,6 +2613,13 @@
             : `Loud (peaks ${Math.round(l.peak)} dB): turn it down a little, to leave room`;
         v.textContent = text;
         v.classList.toggle('ng', !!(l.missing || l.clipping || (l.open && (l.peak < -85 || l.peak > -3))));
+        const khz = n => (n / 1000) + ' kHz';
+        const refused = l.open && l.rate && l.asked && l.asked !== l.rate;
+        $('mic-rate-note').textContent = !(l.open && l.rate) ? ''
+            : refused ? `The mic is giving ${khz(l.rate)}: it doesn't offer ${khz(l.asked)}`
+            : l.prompting && lineCheck && (lineCheck.audio_rate || 0) && lineCheck.audio_rate !== l.rate ? `The mic is open at ${khz(l.rate)}: the change applies from the next Start`
+            : `The mic is giving ${khz(l.rate)}`;
+        $('mic-rate-note').classList.toggle('ng', !!refused);
     }
     function micStop() {
         clearTimeout(micTimer); micTimer = null;
@@ -2574,6 +2633,99 @@
         $('mic-verdict').textContent = 'Opening the microphone…';
         micUntil = Date.now() + 120000;
         micTimer = setTimeout(micTick, 0);
+    });
+
+    // ------------------------------------------- what is kept, and clearing it
+    let stored = null, browsing = null;
+    const sz = n => n == null ? 'big' : n >= 1e9 ? (n / 1e9).toFixed(n < 1e10 ? 1 : 0) + ' GB' : n >= 1e6 ? Math.round(n / 1e6) + ' MB' : n >= 1e3 ? Math.round(n / 1e3) + ' KB' : n + ' B';
+    const stampDate = s => { const m = /^(\d{4})-(\d\d)-(\d\d)_(\d\d)-(\d\d)/.exec(s); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : s; };
+    async function fetchStorage() {
+        try {
+            const r = await fetch('/storage');
+            if (!r.ok) return;
+            stored = await r.json();
+        } catch (e) { return; }
+        renderStorage();
+    }
+    function armBtn(key, label, attrs, title) {
+        const on = armedKey === key;
+        return `<button class="small-btn${on ? ' armed' : ''}" type="button" ${attrs} data-arm="${escapeHtml(key)}" title="${title || ''}">${on ? 'Sure?' : label}</button>`;
+    }
+    function renderStorage() {
+        if (!stored) return;
+        $('st-places').innerHTML = stored.places.map((p, i) => {
+            const used = p.total ? (p.total - p.free) / p.total * 100 : 0, ours = p.total ? Math.min(used, p.kept / p.total * 100) : 0;
+            const recs = p.recordings.map(r => {
+                const at = `data-place="${i}" data-stamp="${r.stamp}"`;
+                const bits = [r.sound ? 'sound ' + sz(r.sound) : '', r.footage ? 'camera clips ' + sz(r.footage) : '', r.edit ? 'edit ' + sz(r.edit) : ''].filter(Boolean).join(' · ');
+                return `<div class="st-rec"><div class="st-name"><span>${escapeHtml(r.name)}${r.open ? ' <span class="st-sub">(open)</span>' : ''}${r.sent ? ' <span class="st-sub">(sent)</span>' : ''}</span><b>${sz(r.total)}</b></div>` +
+                    `<div class="st-sub">${stampDate(r.stamp)} · ${r.takes} take${r.takes === 1 ? '' : 's'}${bits ? ' · ' + bits : ''}</div><div class="st-btns">` +
+                    (r.footage ? armBtn(`st:${i}:${r.stamp}:footage`, 'Clear camera clips', at + ' data-part="footage"', 'Remove the clips copied from the camera card. The card itself is not touched') : '') +
+                    (r.edit ? armBtn(`st:${i}:${r.stamp}:edit`, 'Clear edit', at + ' data-part="edit"', 'Remove the session folder made for the editor. It can be made again while the clips are here') : '') +
+                    (r.sound ? armBtn(`st:${i}:${r.stamp}:sound`, 'Clear sound', at + ' data-part="sound"', "Remove the mic's recordings of this session. The takes and what was said are kept") : '') +
+                    armBtn(`st:${i}:${r.stamp}:all`, 'Delete recording', at + ' data-part="all"', 'Remove everything of this recording') + `</div></div>`;
+            }).join('');
+            return `<div class="st-place"><div class="st-head"><span>${escapeHtml(p.name)}${p.active ? ' <span class="st-sub">(recording here)</span>' : ''}</span>` +
+                `<button class="small-btn" type="button" data-browse="${escapeHtml(p.path)}">Browse files</button></div>` +
+                `<div class="st-bar${p.total && p.free < 5e9 ? ' low' : ''}"><i style="width:${used}%"></i><i class="ours" style="width:${ours}%"></i></div>` +
+                `<div class="st-sub">${sz(p.free)} free of ${sz(p.total)}${p.kept ? '. Recordings here: ' + sz(p.kept) : '. No recordings here'}</div>${recs}</div>`;
+        }).join('');
+    }
+    $('st-places').addEventListener('click', async e => {
+        const browse = e.target.closest('[data-browse]');
+        if (browse) { browseTo(browse.dataset.browse); return; }
+        const b = e.target.closest('[data-part]');
+        if (!b || !armed(b.dataset.arm, renderStorage)) return;
+        const place = stored.places[parseInt(b.dataset.place, 10)];
+        try {
+            const r = await fetch('/storage/clear', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ place: place.path, stamp: b.dataset.stamp, part: b.dataset.part }) });
+            const d = await r.json();
+            if (!r.ok) { flash(d.error || 'That did not work', 'ng', 6000); renderStorage(); return; }
+            stored = d; renderStorage(); fetchMedia(); fetchRecordings();
+            flash(`Cleared ${sz(d.freed)}`);
+        } catch (err) { flash('The prompter did not answer', 'ng'); }
+    });
+    // A plain look at the files on the card's recordings or on a drive
+    async function browseTo(path) {
+        const box = $('st-browse');
+        box.hidden = false;
+        if (!browsing) box.innerHTML = '<div class="st-sub">Looking…</div>';
+        try {
+            const r = await fetch('/storage/browse?path=' + encodeURIComponent(path));
+            const d = await r.json();
+            if (!r.ok) { flash(d.error || 'That did not work', 'ng'); return; }
+            browsing = d;
+        } catch (err) { flash('The prompter did not answer', 'ng'); return; }
+        renderBrowse();
+    }
+    function renderBrowse() {
+        const d = browsing, box = $('st-browse');
+        if (!d) { box.hidden = true; return; }
+        const up = d.path !== d.root;
+        box.innerHTML = `<div class="st-head"><span class="st-sub" style="overflow-wrap:anywhere">${escapeHtml(d.path)}</span><span style="white-space:nowrap">` +
+            (up ? `<button class="small-btn" type="button" data-up="1">Up</button> ` : '') + `<button class="small-btn" type="button" data-close="1">Close</button></span></div>` +
+            (d.entries.length ? '' : '<div class="st-sub" style="padding-top:8px">Nothing here</div>') +
+            d.entries.map((f, i) => `<div class="st-file"><span class="nm${f.dir ? ' dir' : ''}" ${f.dir ? `data-open="${i}"` : ''}>${f.dir ? '▸ ' : ''}${escapeHtml(f.name)}</span>` +
+                `<span class="sz">${sz(f.size)}</span>` + (d.deletable ? armBtn('file:' + d.path + '/' + f.name, 'Delete', `data-delete="${i}"`, 'Delete this for good') : '') + `</div>`).join('');
+    }
+    $('st-browse').addEventListener('click', async e => {
+        const d = browsing;
+        if (!d) return;
+        if (e.target.closest('[data-close]')) { browsing = null; renderBrowse(); return; }
+        if (e.target.closest('[data-up]')) { browseTo(d.path.replace(/\/[^\/]+\/?$/, '') || d.root); return; }
+        const open = e.target.closest('[data-open]');
+        if (open) { browseTo(d.path + '/' + d.entries[parseInt(open.dataset.open, 10)].name); return; }
+        const del = e.target.closest('[data-delete]');
+        if (!del || !armed(del.dataset.arm, renderBrowse)) return;
+        try {
+            const r = await fetch('/storage/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path: d.path + '/' + d.entries[parseInt(del.dataset.delete, 10)].name }) });
+            const out = await r.json();
+            if (!r.ok) { flash(out.error || 'That did not work', 'ng', 6000); renderBrowse(); return; }
+            flash(`Deleted, ${sz(out.freed)} freed`);
+            browseTo(d.path); fetchStorage(); fetchMedia();
+        } catch (err) { flash('The prompter did not answer', 'ng'); }
     });
 
     // -------------------------------------------------------------- footage
@@ -3611,7 +3763,7 @@
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const sock = new WebSocket(`${proto}://${location.host}/ws`);
         ws = sock;
-        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); fetchMedia(); fetchFootage(); fetchDelivery(); };
+        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); fetchMedia(); fetchStorage(); fetchFootage(); fetchDelivery(); };
         sock.onclose = () => {
             if (ws !== sock) return;  // an older socket
             $('conn-dot').classList.remove('ok');

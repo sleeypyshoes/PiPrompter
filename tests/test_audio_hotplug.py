@@ -73,8 +73,9 @@ class TestIsAlive:
 class FakeCapture:
     opened: list = []
 
-    def __init__(self, chunk_duration_ms=100, device=None, channel=None, full=False):
+    def __init__(self, chunk_duration_ms=100, device=None, channel=None, full=False, rate=0, gain_db=0.0):
         self.device = device
+        self.want_rate, self.rate, self.gain_db = rate, rate or 48000, gain_db
         self.description = f"device {device}"
         self.alive = True
         self.stopped = False
@@ -84,6 +85,9 @@ class FakeCapture:
 
     def stop(self):
         self.stopped = True
+
+    def set_gain(self, db):
+        self.gain_db = db
 
     def is_alive(self, timeout=2.0, now=None):
         return self.alive
@@ -284,3 +288,84 @@ class TestLevelMeter:
         titles = re.findall(r'<div class="section-title">(?:<span>)?([^<]+)', page[start:page.index("</section>", start)])
         groups = page[page.index("const SET_GROUPS"):page.index("(function groupSettings")]
         assert titles and all(f"'{t.strip()}'" in groups for t in titles), titles
+
+
+class TestGainAndRate:
+    """The mic turned up or down in decibels, and the sample rate asked of it."""
+
+    def test_the_gain_is_in_what_is_recognised_and_what_is_recorded(self, tmp_path):
+        import numpy as np
+        from autocue.audio import AudioConverter, MasterTape
+        from autocue.wavs import read_wav
+        tone = (np.sin(np.arange(4800) / 10.0) * 0.1).astype(np.float32)
+        converter = AudioConverter(in_rate=16000, dtype=np.float32, out_rate=16000)
+        plain = np.frombuffer(converter.process(tone.tobytes()), dtype="<i2")
+        converter.gain = 10 ** (6 / 20)
+        louder = np.frombuffer(converter.process(tone.tobytes()), dtype="<i2")
+        assert np.abs(louder).max() / np.abs(plain).max() == pytest.approx(1.995, abs=0.01)
+        tape = MasterTape(tmp_path / "run.wav", 48000, 1, np.float32, None, 32)
+        tape.gain = 0.5
+        tape.add(1.0, tone.tobytes())
+        tape.close()
+        _rate, samples = read_wav(tmp_path / "run.wav")[:2]
+        assert np.abs(np.asarray(samples)).max() == pytest.approx(0.05, abs=0.001)
+
+    def test_the_gain_is_held_within_its_range_and_reaches_a_run_under_way(self):
+        capture = AudioCapture(gain_db=6)
+        assert capture.gain == pytest.approx(1.995, abs=0.01)
+        capture.set_gain(99)
+        assert capture.gain_db == 24.0
+        capture.set_gain(-99)
+        assert capture.gain_db == -24.0 and capture.gain == pytest.approx(0.063, abs=0.001)
+
+        class Part:
+            gain = 1.0
+        capture.converter, capture.master = Part(), Part()
+        capture.set_gain(-6)
+        assert capture.converter.gain == capture.master.gain == pytest.approx(0.501, abs=0.001)
+
+    def test_the_rate_asked_for_is_tried_first_then_the_mics_own(self):
+        info = {"max_input_channels": 1, "default_samplerate": 48000}
+        asked = AudioCapture(full=True, rate=96000)._candidate_settings(info)
+        assert [c[0] for c in asked][:4] == [96000, 96000, 48000, 48000]
+        own = AudioCapture(full=True)._candidate_settings(info)
+        assert own[0][0] == 48000
+
+    async def test_the_mic_is_opened_with_the_settings_from_the_remote(self, app):
+        class Check:
+            settings = {"gain_db": 4.0, "audio_rate": 44100}
+        app.server.line_check = Check()
+        await app._start_audio()
+        assert app.audio.want_rate == 44100 and app.audio.gain_db == 4.0
+        # Turned in the remote while the mic is open: it follows
+        Check.settings = {"gain_db": -3.0, "audio_rate": 44100}
+        app.server.meter_wanted = lambda: False
+        await app._meter_tick()
+        assert app.audio.gain_db == -3.0 and app.server.mic_opened == {"rate": 44100, "asked": 44100}
+
+    async def test_the_settings_are_saved_within_their_limits(self, tmp_path, monkeypatch):
+        import json
+        import autocue.server as srv
+        kept = {}
+        monkeypatch.setattr(srv, "load_config", lambda: dict(kept))
+        monkeypatch.setattr(srv, "save_config", lambda config: kept.update(config) or True)
+        server = srv.WebServer(takes_dir=str(tmp_path / "takes"))
+
+        class Asked:
+            def __init__(self, body):
+                self.body = body
+
+            async def json(self):
+                return self.body
+        out = json.loads((await server._handle_line_check_save(Asked({"gain_db": 40, "audio_rate": 96000}))).body)
+        assert out["gain_db"] == 24.0 and out["audio_rate"] == 96000
+        out = json.loads((await server._handle_line_check_save(Asked({"gain_db": -2.5, "audio_rate": 12345}))).body)
+        assert out["gain_db"] == -2.5 and out["audio_rate"] == 96000        # a rate that is not offered is not taken
+
+    def test_the_remote_has_the_controls(self):
+        from pathlib import Path
+        page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
+        for needle in ('id="mic-gain"', 'id="mic-rate"', "gain_db: db", "fetch('/storage')", "/storage/clear", "/storage/browse", 'id="st-places"'):
+            assert needle in page
+        mic = page[page.index('<span>Microphone</span>'):page.index('<div class="section-title">Speech model')]
+        assert 'id="lc-bits"' in mic         # the bit depth sits with the other sound settings

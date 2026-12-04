@@ -328,6 +328,8 @@ class AutocueApp:
             device=device,
             channel=self.audio_channel,
             full=True,      # the device's own rate, in float: what the master recording is made from
+            rate=self._mic_setting("audio_rate"),
+            gain_db=self._mic_setting("gain_db"),
         )
         try:
             self.audio.start()
@@ -351,6 +353,12 @@ class AutocueApp:
             "message": f"Listening: {self.audio.description}"})
         return True
 
+    def _mic_setting(self, name: str) -> Any:
+        """The mic's gain or sample rate as set in the remote."""
+        check = getattr(self.server, "line_check", None)
+        value = check.settings.get(name) if check is not None else None
+        return (float(value or 0.0) if name == "gain_db" else int(value or 0))
+
     async def _meter_tick(self) -> None:
         """
         The level meter in the remote: while one is being watched and the
@@ -359,9 +367,15 @@ class AutocueApp:
         come from the sound already being read.)
         """
         server = self.server
+        if server is not None and self.audio is not None:
+            self.audio.set_gain(self._mic_setting("gain_db"))      # the gain follows the remote as it is turned
+            server.mic_opened = {"rate": self.audio.rate, "asked": self.audio.want_rate}
         if server is None or self._prompting_active():
             self._meter_audio = False
             return
+        if self._meter_audio and self.audio is not None and self.audio.want_rate != self._mic_setting("audio_rate"):
+            self.audio.stop()       # another sample rate was chosen: opened again at it below
+            self.audio = None
         if server.meter_wanted():
             now = time.monotonic()
             if self.audio is None and now >= self._next_meter_try:
