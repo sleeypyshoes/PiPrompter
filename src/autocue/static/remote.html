@@ -601,6 +601,15 @@
     <!-- ======================================================== SETTINGS -->
     <section class="tab" id="tab-settings">
         <div class="scroll">
+            <div class="section-title"><span>Camera</span>
+                <span><button class="small-btn" id="pv-listen" type="button" title="Hear the prompter's mic. Off until you turn it on.">🔇 Listen</button>
+                <button class="small-btn" id="pv-toggle" type="button">Show preview</button></span></div>
+            <div id="pv-box" hidden>
+                <img id="pv-img" alt="" style="display:block;width:100%;background:#000;aspect-ratio:16/9;object-fit:contain">
+                <div class="status-line" id="pv-status"></div>
+            </div>
+            <audio id="pv-audio" preload="none"></audio>
+
             <div class="section-title"><span>Wi-Fi</span>
                 <button class="small-btn" id="wifi-scan-btn" type="button">Scan</button></div>
             <div class="wifi-status" id="wifi-status">Checking…</div>
@@ -1520,6 +1529,50 @@
             return data;
         } catch (e) { flash('Could not reach the Pi', 'ng'); renderRec(); return null; }
     }
+    // ---- camera preview and listening in: for somebody running the session from elsewhere
+    let pvOn = localStorage.getItem('autocue-preview') === '1', pvTimer = null, pvUrl = null;
+    async function pvNext() {
+        if (!pvOn) return;
+        let wait = 250;
+        try {
+            const r = await fetch('/preview.jpg', { cache: 'no-store' });
+            if (r.ok) {
+                const url = URL.createObjectURL(await r.blob());
+                $('pv-img').src = url;
+                if (pvUrl) URL.revokeObjectURL(pvUrl);
+                pvUrl = url;
+                $('pv-status').textContent = rec.recording ? 'Recording' : '';
+            } else { $('pv-status').textContent = await r.text(); wait = 1000; }
+        } catch (e) { $('pv-status').textContent = 'Could not reach the Pi'; wait = 2000; }
+        if (document.hidden) wait = 3000;
+        pvTimer = setTimeout(pvNext, wait);
+    }
+    function pvShow() {
+        $('pv-box').hidden = !pvOn;
+        $('pv-toggle').textContent = pvOn ? 'Hide preview' : 'Show preview';
+        clearTimeout(pvTimer);
+        if (pvOn) pvNext();
+    }
+    $('pv-toggle').addEventListener('click', () => {
+        pvOn = !pvOn;
+        localStorage.setItem('autocue-preview', pvOn ? '1' : '0');
+        pvShow();
+    });
+    $('pv-listen').addEventListener('click', () => {
+        const audio = $('pv-audio'), on = !audio.dataset.on;
+        if (on) {
+            audio.dataset.on = '1';
+            audio.src = '/listen.wav?' + Date.now();
+            audio.play().catch(() => flash('The browser would not play the sound', 'ng'));
+        } else {
+            delete audio.dataset.on;
+            audio.pause(); audio.removeAttribute('src'); audio.load();
+        }
+        $('pv-listen').textContent = on ? '🔊 Listening' : '🔇 Listen';
+        $('pv-listen').classList.toggle('armed', on);
+    });
+    pvShow();
+
     async function fetchRec() { const d = await recRequest('/recorder'); if (d) { rec = d; renderRec(); } }
     $('cam-backend').addEventListener('change', async e => {
         const d = await recRequest('/recorder', { backend: e.target.value });

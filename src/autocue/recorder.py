@@ -408,7 +408,110 @@ def find_capture(sys: Path = Path("/sys/class/video4linux")) -> dict[str, str] |
     return None
 
 
-def capture_command(found: dict[str, str], target: Path, megabits: float) -> list[str]:
+SMALL = ["-vf", "fps=5,scale=480:-2", "-pix_fmt", "yuvj420p", "-q:v", "7", "-f", "mjpeg", "pipe:1"]     # the preview
+
+
+def preview_command(found: dict[str, str]) -> list[str]:
+    """ffmpeg: the camera's picture, small and a few times a second, as JPEGs on its output."""
+    return ["ffmpeg", "-hide_banner", "-v", "error", "-nostdin", "-f", "v4l2", "-input_format", "nv12",
+            "-i", found["video"], *SMALL]
+
+
+async def _stop(proc: Any, wait: float = 3.0) -> None:
+    if proc.returncode is None:
+        try:
+            proc.terminate()
+        except (AttributeError, ProcessLookupError):
+            proc.kill()
+        try:
+            await asyncio.wait_for(proc.wait(), wait)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+
+
+class Preview:
+    """
+    What the camera on USB sees, for the remote: the latest small frame.
+    Only one program can read the camera, so while the Pi records, the
+    frames come from the recording itself (see UsbCapture); otherwise a
+    small ffmpeg runs for as long as somebody is watching.
+    """
+
+    def __init__(self, find: Callable[[], dict[str, str] | None] = find_capture,
+                 spawn: Callable[[list[str]], Awaitable[Any]] | None = None) -> None:
+        self.find, self.spawn = find, spawn or _spawn
+        self.idle = 10.0                # seconds with nobody asking before the camera is let go
+        self.frame = b""
+        self.at = 0.0
+        self.wanted = 0.0
+        self.held = False               # a recording has the camera
+        self.problem = ""
+        self._task: asyncio.Future[None] | None = None
+
+    def want(self) -> None:
+        """Somebody is watching: keep the frames coming."""
+        self.wanted = time.monotonic()
+        if not self.held and self._task is None:
+            self._task = asyncio.ensure_future(self._run())
+
+    def latest(self, fresh: float = 3.0) -> bytes | None:
+        return self.frame if self.frame and time.monotonic() - self.at <= fresh else None
+
+    async def read(self, stream: Any) -> None:
+        """Take JPEGs off a stream as they come (each ends FF D9, which cannot occur inside one)."""
+        data = b""
+        while True:
+            chunk = await stream.read(65536)
+            if not chunk:
+                break
+            data += chunk
+            while True:
+                end = data.find(b"\xff\xd9")
+                if end < 0:
+                    break
+                start = data.find(b"\xff\xd8")
+                if 0 <= start < end:
+                    self.frame, self.at, self.problem = data[start:end + 2], time.monotonic(), ""
+                data = data[end + 2:]
+            if len(data) > 4_000_000:
+                data = b""
+
+    async def _run(self) -> None:
+        try:
+            found = self.find()
+            if found is None:
+                self.problem = "No camera on USB"
+                await asyncio.sleep(2.0)
+                return
+            proc = await self.spawn(preview_command(found))
+            reader = asyncio.ensure_future(self.read(proc.stdout))
+            began = time.monotonic()
+            while proc.returncode is None and not self.held and time.monotonic() - self.wanted < self.idle:
+                await asyncio.sleep(0.2)
+            if proc.returncode is not None and self.at < began:
+                self.problem = "No picture from the camera: is USB Streaming on, or is something else using it?"
+                await asyncio.sleep(2.0)
+            await _stop(proc)
+            reader.cancel()
+        except OSError:
+            self.problem = "ffmpeg is not installed on the Pi"
+        finally:
+            self._task = None
+
+    async def hold(self) -> None:
+        """A recording wants the camera: let go of it, and wait until it is free."""
+        self.held = True
+        if self._task is not None:
+            await asyncio.wait([self._task], timeout=5.0)
+
+    def release(self) -> None:
+        self.held = False
+        if time.monotonic() - self.wanted < self.idle:
+            self.want()
+
+
+def capture_command(found: dict[str, str], target: Path, megabits: float, preview: bool = False) -> list[str]:
     """ffmpeg: the camera's picture through the Pi's own H.264 encoder, its sound as it comes, into one file."""
     args = ["ffmpeg", "-hide_banner", "-y", "-stats_period", "0.5",
             "-thread_queue_size", "1024", "-f", "v4l2", "-input_format", "nv12", "-i", found["video"]]
@@ -417,10 +520,11 @@ def capture_command(found: dict[str, str], target: Path, megabits: float) -> lis
     # An even frame rate (a frame repeated or dropped where the camera's timing wanders): editors want no less
     # yuv420p, not the camera's own nv12: given nv12, this encoder reads the colour
     # from the wrong place (the lower half of the picture comes out green)
-    args += ["-c:v", "h264_v4l2m2m", "-b:v", f"{megabits:g}M", "-g", "25", "-pix_fmt", "yuv420p", "-fps_mode", "cfr"]
+    args += ["-map", "0:v", "-c:v", "h264_v4l2m2m", "-b:v", f"{megabits:g}M", "-g", "25", "-pix_fmt", "yuv420p", "-fps_mode", "cfr"]
     if found.get("sound"):
-        args += ["-c:a", "pcm_s16le"]
-    return [*args, "-f", "matroska", str(target)]
+        args += ["-map", "1:a", "-c:a", "pcm_s16le"]
+    args += ["-f", "matroska", str(target)]
+    return [*args, "-map", "0:v", *SMALL] if preview else args
 
 
 def wrap_command(raw: Path, target: Path) -> list[str]:
@@ -431,7 +535,8 @@ def wrap_command(raw: Path, target: Path) -> list[str]:
 
 async def _spawn(args: list[str]) -> Any:
     return await asyncio.create_subprocess_exec(
-        *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        *args, stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE if args[-1] == "pipe:1" else asyncio.subprocess.DEVNULL)
 
 
 class UsbCapture:
@@ -446,8 +551,10 @@ class UsbCapture:
     def __init__(self, settings: dict[str, Any], log: Log, changed: Changed, folder: Path,
                  find: Callable[[], dict[str, str] | None] = find_capture,
                  spawn: Callable[[list[str]], Awaitable[Any]] = _spawn,
-                 free: Callable[[Path], float] = lambda folder: shutil.disk_usage(folder).free) -> None:
+                 free: Callable[[Path], float] = lambda folder: shutil.disk_usage(folder).free,
+                 preview: Preview | None = None) -> None:
         self.log, self.changed, self.folder = log, changed, Path(folder)
+        self.preview = preview
         self.find, self.spawn, self.free = find, spawn, free
         try:
             self.megabits = min(40.0, max(2.0, float(settings.get("megabits") or 12)))
@@ -554,13 +661,19 @@ class UsbCapture:
         self._raw = self.folder / time.strftime("usb_%Y-%m-%d_%H-%M-%S.mkv")
         self._started, self._frames, self._said, self._stopping = None, 0, [], False
         self.log(USB, "roll_sent")
+        if self.preview is not None:
+            await self.preview.hold()       # the camera is ours now; the preview's frames come from the recording
         try:
-            proc = self._proc = await self.spawn(capture_command(self.found, self._raw, self.megabits))
+            proc = self._proc = await self.spawn(
+                capture_command(self.found, self._raw, self.megabits, self.preview is not None))
         except OSError:
             self.error = "ffmpeg is not installed on the Pi"
+            self._let_go()
             await self.changed()
             return [USB]
         self._reader = asyncio.ensure_future(self._read(proc))
+        if self.preview is not None and getattr(proc, "stdout", None) is not None:
+            asyncio.ensure_future(self.preview.read(proc.stdout))
         end = time.monotonic() + self.confirm
         while self._frames < 1 and proc.returncode is None and time.monotonic() < end:
             await asyncio.sleep(0.05)
@@ -571,6 +684,7 @@ class UsbCapture:
             self.error = self._why()
             if self._raw.is_file() and self._raw.stat().st_size < 100_000:
                 self._raw.unlink(missing_ok=True)
+            self._let_go()
             await self.changed()
             return [USB]
         if self._started is None:
@@ -606,8 +720,13 @@ class UsbCapture:
         await self.changed()
         return []
 
+    def _let_go(self) -> None:
+        if self.preview is not None:
+            self.preview.release()
+
     def _finish(self) -> None:
         """Say which file the clip will be, and rewrap it in the background (a long clip takes a minute or two)."""
+        self._let_go()
         raw, started = self._raw, self._started
         if raw is None or started is None:
             return
@@ -713,7 +832,7 @@ def make(settings: dict[str, Any] | None, log: Log, changed: Changed, folder: Pa
 
     def usb() -> UsbCapture:
         return UsbCapture(settings.get("usb") if isinstance(settings.get("usb"), dict) else {}, log, changed,
-                          folder or Path("clips"), **{k: v for k, v in kwargs.items() if k in ("find", "spawn", "free")})
+                          folder or Path("clips"), **{k: v for k, v in kwargs.items() if k in ("find", "spawn", "free", "preview")})
     if backend == "sony_ble":
         return sony()
     if backend == "usb":

@@ -499,3 +499,98 @@ class TestUsbCapture:
         state = server.recorder.state()
         assert state["backend"] == "both" and [c["name"] for c in state["cameras"]] == ["A", "USB"]
         await server.recorder.close()
+
+
+class FakeFeed:
+    """ffmpeg sending small JPEGs: two frames, then it waits to be stopped."""
+
+    def __init__(self, args):
+        self.args, self.returncode = args, None
+        self.stdout = asyncio.StreamReader()
+        self.stdout.feed_data(b"\xff\xd8one\xff\xd9\xff\xd8tw")
+        self.stdout.feed_data(b"o\xff\xd9\xff\xd8part")
+        self._gone = asyncio.Event()
+
+    def terminate(self):
+        self.returncode = 0
+        self.stdout.feed_eof()
+        self._gone.set()
+
+    kill = terminate
+
+    async def wait(self):
+        await self._gone.wait()
+        return self.returncode
+
+
+class TestPreview:
+    def feed(self, found=True):
+        from autocue.recorder import Preview
+        ran: list[FakeFeed] = []
+
+        async def spawn(args):
+            ran.append(FakeFeed(args))
+            return ran[-1]
+        preview = Preview(find=lambda: {"video": "/dev/video0", "name": "ILCE-7M4", "sound": ""} if found else None, spawn=spawn)
+        preview.ran = ran
+        return preview
+
+    async def test_frames_come_while_somebody_watches_and_stop_when_nobody_does(self):
+        preview = self.feed()
+        assert preview.latest() is None and not preview.ran       # nobody has asked: the camera is left alone
+        preview.want()
+        await asyncio.sleep(0.05)
+        assert preview.latest() == b"\xff\xd8two\xff\xd9" and preview.ran[0].args[-1] == "pipe:1"
+        preview.idle = 0.1
+        await asyncio.sleep(0.5)
+        assert preview.ran[0].returncode == 0 and preview._task is None
+        preview.want()
+        await asyncio.sleep(0.05)
+        assert len(preview.ran) == 2
+        await preview.hold()
+
+    async def test_a_recording_takes_the_camera_and_feeds_the_preview_itself(self, tmp_path):
+        preview = self.feed()
+        preview.want()
+        await asyncio.sleep(0.05)
+        rec = usb(tmp_path, sound=False)
+        rec.preview = preview
+        assert await rec.roll() == []
+        assert preview.ran[0].returncode == 0 and preview.held        # let go of before the recording began
+        assert rec.ran[0].args[-1] == "pipe:1" and rec.ran[0].args.count("-map") == 2
+        preview.want()
+        await asyncio.sleep(0.05)
+        assert len(preview.ran) == 1                                    # no second reader of the camera
+        assert await rec.cut() == []
+        await asyncio.sleep(0.05)
+        assert not preview.held and len(preview.ran) == 2               # still watched: its own feed again
+        await preview.hold()
+        await rec.close()
+
+    async def test_the_remote_gets_the_frame_or_the_reason(self, server):
+        ran: list[FakeFeed] = []
+
+        async def spawn(args):
+            ran.append(FakeFeed(args))
+            return ran[-1]
+        server.preview.find, server.preview.spawn = (lambda: None), spawn
+        assert (await server._handle_preview(None)).status == 503
+        await asyncio.sleep(0.05)
+        response = await server._handle_preview(None)
+        assert response.status == 503 and response.text == "No camera on USB"
+        await server.preview.hold()
+        server.preview.release()
+        server.preview.find = lambda: {"video": "/dev/video0", "name": "ILCE-7M4", "sound": ""}
+        server.preview.want()
+        await asyncio.sleep(0.05)
+        response = await server._handle_preview(None)
+        assert response.status == 200 and response.body == b"\xff\xd8two\xff\xd9" and response.content_type == "image/jpeg"
+        await server.preview.hold()
+
+    async def test_the_mic_is_passed_on_only_to_those_listening(self, server):
+        server.hear(b"\x01\x00" * 10, 16000)                            # nobody listening: nothing kept
+        queue: asyncio.Queue = asyncio.Queue(2)
+        server.listeners.add(queue)
+        for n in range(3):
+            server.hear(bytes([n]) * 4, 16000)
+        assert [queue.get_nowait(), queue.get_nowait()] == [b"\x01" * 4, b"\x02" * 4]      # the oldest was dropped

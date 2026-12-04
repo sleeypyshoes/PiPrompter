@@ -262,6 +262,9 @@ class WebServer:
         self.recorder_link: Callable[[str], Any] = recorders.BleakLink
         self.recorder_busy = False
         self.recorder_usb: dict[str, Any] = {}      # the tests' stand-ins for the camera on USB and ffmpeg
+        self.preview = recorders.Preview()          # what the camera on USB sees, for the remote
+        self.listeners: set[asyncio.Queue[bytes]] = set()      # remotes listening to the mic
+        self.mic_rate = 16000
         self._recorder_task: asyncio.Future[None] | None = None
 
         # Settings to apply now, picked up by the main loop:
@@ -404,6 +407,8 @@ class WebServer:
         self.app.router.add_get('/scripts/download', self._handle_script_download)
         self.app.router.add_get('/recorder', self._handle_recorder)
         self.app.router.add_get('/clips/{name}', self._handle_clip)
+        self.app.router.add_get('/preview.jpg', self._handle_preview)
+        self.app.router.add_get('/listen.wav', self._handle_listen)
         self.app.router.add_post('/recorder', self._handle_recorder_save)
         self.app.router.add_post('/recorder/scan', self._handle_recorder_scan)
         self.app.router.add_post('/recorder/pair', self._handle_recorder_pair)
@@ -865,6 +870,47 @@ class WebServer:
         if event == "clip":
             self.line_check._save()         # a clip can end by itself (the cable pulled), with no stop to save it
 
+    async def _handle_preview(self, request: web.Request) -> web.Response:
+        """The camera's latest small frame. Asking keeps the preview running; it stops by itself when nobody does."""
+        self.preview.want()
+        frame = self.preview.latest()
+        if frame is None:
+            return web.Response(status=503, text=self.preview.problem or "Starting the preview…",
+                                headers={"Cache-Control": "no-store"})
+        return web.Response(body=frame, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    def hear(self, chunk: bytes, rate: int) -> None:
+        """The mic's sound as it comes (16-bit mono), passed on to whoever is listening on a remote."""
+        self.mic_rate = rate
+        for queue in self.listeners:
+            if queue.full():
+                queue.get_nowait()          # a slow listener loses the oldest, and stays close to now
+            queue.put_nowait(chunk)
+
+    async def _handle_listen(self, request: web.Request) -> web.StreamResponse:
+        """The prompter's mic, live, as a WAV with no end. Silence while the mic is not open (not prompting)."""
+        import struct
+        rate = self.mic_rate
+        response = web.StreamResponse(headers={"Content-Type": "audio/wav", "Cache-Control": "no-store"})
+        await response.prepare(request)
+        queue: asyncio.Queue[bytes] = asyncio.Queue(40)
+        self.listeners.add(queue)
+        try:
+            await response.write(b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVEfmt " +
+                                 struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) +
+                                 b"data" + struct.pack("<I", 0xFFFFFFFF))
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(queue.get(), 0.5)
+                except asyncio.TimeoutError:
+                    chunk = bytes(rate)     # half a second of silence keeps the player going
+                await response.write(chunk)
+        except (ConnectionError, RuntimeError, asyncio.CancelledError):
+            pass
+        finally:
+            self.listeners.discard(queue)
+        return response
+
     async def _handle_clip(self, request: web.Request) -> web.StreamResponse:
         """A clip the Pi recorded from a camera on USB."""
         name = request.match_info["name"]
@@ -886,7 +932,8 @@ class WebServer:
         """Bring up the recorder the settings ask for, in place of the one running."""
         await self.recorder.close()
         self.recorder = recorders.make(self.recorder_settings, self._recorder_log, self._recorder_changed,
-                                       self.line_check.clips_dir, link=self.recorder_link, **self.recorder_usb)
+                                       self.line_check.clips_dir, link=self.recorder_link,
+                                       **{"preview": self.preview, **self.recorder_usb})
         cameras = [{"name": c["name"], "address": c["address"]} for c in self.recorder.state()["cameras"]]
         self.line_check.recorder = {"recorder": self.recorder.name, "cameras": cameras} if cameras else {}
         await self.recorder.connect()
