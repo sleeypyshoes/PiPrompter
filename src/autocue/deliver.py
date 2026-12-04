@@ -238,7 +238,7 @@ class Delivery:
         if command is None:
             raise RuntimeError("rclone is not installed on the prompter (see pi/README.txt)")
         if not self.signed_in():
-            raise RuntimeError("Sign in to Google Drive first (Settings, Delivery)")
+            raise RuntimeError("Sign in to Google Drive first (Settings, Post, Delivery)")
         session = Path(str(job.get("facts", {}).get("session") or ""))
         if not job.get("facts", {}).get("session") or not session.is_dir():
             raise RuntimeError("Make the edit first")

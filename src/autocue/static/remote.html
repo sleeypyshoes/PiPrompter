@@ -326,10 +326,24 @@
     .rec-row { display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
     .rec-row .rec-info { flex: 1; min-width: 0; }
     .rec-row .rec-name { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #set-nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px; position: sticky; top: 0; z-index: 3; background: var(--bg, #0b0b0b); border-bottom: 1px solid var(--border); }
-    #set-nav button { flex: 1 1 auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--dim); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+    #set-nav { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; padding: 10px 12px; position: sticky; top: 0; z-index: 3; background: var(--bg, #0b0b0b); border-bottom: 1px solid var(--border); }
+    #set-nav button { min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 9px 2px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--dim); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
     #set-nav button.on { color: var(--accent); border-color: var(--accent); }
     .set-group[hidden] { display: none; }
+    /* Each section of the settings is a line that opens: its name, how it stands, and its switch if it has one */
+    .set-sec { border-bottom: 1px solid var(--border); }
+    .sec-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px; cursor: pointer; user-select: none; }
+    .sec-head:hover { background: var(--panel); }
+    .sec-head .sec-name { font-size: 15px; white-space: nowrap; }
+    .sec-head .sec-sum { flex: 1; min-width: 0; font-size: 12px; color: var(--dim); text-align: right;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sec-head .sec-go { color: var(--dim); transition: transform .15s; }
+    .set-sec.open > .sec-head .sec-go { transform: rotate(90deg); }
+    .set-sec.open > .sec-head .sec-name { color: var(--accent); }
+    .sec-body { display: none; padding-bottom: 8px; background: var(--panel); }
+    .set-sec.open > .sec-body { display: block; }
+    .sec-body > .section-title.bare { display: none; }
+    .sec-body > .section-title > span:first-child { visibility: hidden; }
     #mic-meter { position: relative; height: 18px; margin: 4px 16px 20px; border: 1px solid var(--border); border-radius: 4px;
         background: linear-gradient(to right, #1d3a1d 0, #1d3a1d 70%, #2f5a22 70%, #2f5a22 90%, #5a4a16 90%, #5a4a16 95%, #5a1a1a 95%); }
     #mic-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #4caf50; border-radius: 3px 0 0 3px; transition: width .12s linear; }
@@ -697,15 +711,18 @@
             <div class="row"><span class="lbl" id="wifi-hotspot-label">Pi's own hotspot</span>
                 <button class="small-btn" id="wifi-hotspot-btn" type="button">Turn on</button></div>
 
-            <div class="section-title">Footage</div>
+            <div class="section-title">Card reader</div>
             <div class="row"><span class="lbl">Copy footage from a camera or card plugged into the Pi</span>
                 <label class="switch"><input type="checkbox" id="ft-card"><span></span></label></div>
             <div class="row"><span class="lbl">Begin by itself when it is plugged in</span>
                 <label class="switch"><input type="checkbox" id="ft-auto"><span></span></label></div>
             <div class="row"><span class="lbl">Bring the camera's proxy files too</span>
                 <label class="switch"><input type="checkbox" id="ft-proxies"><span></span></label></div>
-            <div class="row"><span class="lbl">Make the edit by itself once the footage is in</span>
-                <label class="switch"><input type="checkbox" id="ft-edit"><span></span></label></div>
+            <div class="status-line" id="ft-status"></div>
+            <div id="ft-cards"></div>
+            <div class="note">After the shoot, plug the camera into one of the Pi's blue USB ports with its USB connection set to Mass Storage (or put its card in a reader). The clips of each recording are found by their times, copied with their sidecar files, and every copy is read back and checked. The card is only read: nothing on it is changed or removed. Copying waits while the prompter is running.</div>
+
+            <div class="section-title">Camera Wi-Fi</div>
             <div class="row"><span class="lbl">Take clips the camera sends over Wi-Fi (FTP)</span>
                 <label class="switch"><input type="checkbox" id="ft-ftp"><span></span></label></div>
             <div id="ft-wifi" hidden>
@@ -713,9 +730,11 @@
                 <div class="st-place" id="ft-wifi-box"></div>
                 <div class="note">On a Sony camera: MENU, Network, FTP Transfer, Server Setting, Server 1. Type in the host name, port, user and password above; secure protocol off, passive mode on; leave the directory empty. Then turn FTP Function on and choose what to send: each clip by itself as it is shot (Auto FTP Transfer), or pick clips to send afterwards. The camera must be on the same Wi-Fi as the prompter. Sending proxies only is far quicker: the edit is made from them, and the full clips can follow by card. Menu names differ a little between models. FTP sends its password unhidden, which is fine on the prompter's own hotspot or your studio's network, not on a public one. This account can only add files.</div>
             </div>
-            <div class="status-line" id="ft-status"></div>
-            <div id="ft-cards"></div>
-            <div class="note">After the shoot, plug the camera into one of the Pi's blue USB ports with its USB connection set to Mass Storage (or put its card in a reader). The clips of each recording are found by their times, copied with their sidecar files, and every copy is read back and checked. The card is only read: nothing on it is changed or removed. Copying waits while the prompter is running.</div>
+
+            <div class="section-title">The edit</div>
+            <div class="row"><span class="lbl">Make the edit by itself once the footage is in</span>
+                <label class="switch"><input type="checkbox" id="ft-edit"><span></span></label></div>
+            <div class="note">The prompter finds each take in the camera's sound and lays the clips out in step with the script. Off, it waits for Make edit on the recording.</div>
 
             <div class="section-title">Delivery</div>
             <div class="row"><span class="lbl">Send finished recordings to</span>
@@ -2673,12 +2692,22 @@
     // at a time, what is needed on a shoot first. Each section (a title
     // and what follows it) is filed by its title.
     const SET_GROUPS = [
-        ['Camera and sound', ['Microphone', 'Cameras', 'Camera']],
-        ['Recording', ['What was said', 'Tidy with Claude', 'Voice tracking', 'Speech model']],
-        ['Post', ['Storage', 'Footage', 'Delivery']],
+        ['Capture', ['Microphone', 'Cameras', 'Camera']],
+        ['Voice', ['Voice tracking', 'Speech model', 'What was said', 'Tidy with Claude']],
+        ['Post', ['Card reader', 'Camera Wi-Fi', 'The edit', 'Delivery', 'Storage']],
         ['Display', ['Text', 'Layout', 'Glass', 'Colours']],
         ['System', ['Wi-Fi', 'System']],
     ];
+    // What a section's line says while it is shut: a switch that is the section's own (sw, or sel for a
+    // choice with an "off"), and where its standing is read from (sum: a status line; opt: a choice)
+    const SEC_LINE = {
+        'Microphone': { opt: 'audio-device' }, 'Cameras': { sum: 'cam-status' }, 'Speech model': { opt: 'model-select' },
+        'What was said': { sw: 'lc-enabled', sum: 'lc-status' },
+        'Card reader': { sw: 'ft-card', sum: 'ft-status' }, 'Camera Wi-Fi': { sw: 'ft-ftp', sum: 'ft-wifi-status' },
+        'The edit': { sw: 'ft-edit', on: 'Made by itself', off: 'When asked' },
+        'Delivery': { sel: 'dl-dest', none: 'none', sum: 'dl-status', off: 'Kept on the prompter' },
+        'Storage': { sum: 'media-status' }, 'Wi-Fi': { sum: 'wifi-status' }, 'System': { sum: 'ups-line' },
+    };
     (function groupSettings() {
         const scroll = document.querySelector('#tab-settings .scroll');
         const sections = {};
@@ -2690,6 +2719,53 @@
             }
             if (name) sections[name].push(el);
         });
+        let shut = {};
+        try { shut = JSON.parse(localStorage.getItem('autocue-settings-open') || '{}') || {}; } catch (e) {}
+        const lines = [];
+        function section(name, parts) {
+            const line = SEC_LINE[name] || {}, sec = document.createElement('div'), body = document.createElement('div');
+            sec.className = 'set-sec' + (shut[name] ? ' open' : '');
+            body.className = 'sec-body';
+            parts.forEach(el => {
+                if (el.classList.contains('section-title') && !el.querySelector('button')) el.classList.add('bare');
+                body.appendChild(el);
+            });
+            const head = document.createElement('div');
+            head.className = 'sec-head';
+            head.setAttribute('role', 'button'); head.tabIndex = 0;
+            head.innerHTML = `<span class="sec-name">${escapeHtml(name)}</span><span class="sec-sum"></span>` +
+                (line.sw || line.sel ? '<label class="switch"><input type="checkbox"><span></span></label>' : '') +
+                '<span class="sec-go">›</span>';
+            const flip = () => {
+                sec.classList.toggle('open');
+                shut[name] = sec.classList.contains('open');
+                try { localStorage.setItem('autocue-settings-open', JSON.stringify(shut)); } catch (e) {}
+            };
+            head.addEventListener('click', e => { if (!e.target.closest('.switch')) flip(); });
+            head.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === head) { e.preventDefault(); flip(); } });
+            const own = head.querySelector('.switch input');
+            if (own) own.addEventListener('change', () => {
+                // The section's switch is the setting's own control, worked from the line
+                if (line.sw) { const c = $(line.sw); c.checked = own.checked; c.dispatchEvent(new Event('change', { bubbles: true })); }
+                else { const c = $(line.sel); c.value = own.checked ? (c.dataset.last || [...c.options].find(o => o.value !== line.none).value) : line.none; c.dispatchEvent(new Event('change', { bubbles: true })); }
+            });
+            sec.append(head, body);
+            lines.push({ line, own, sum: head.querySelector('.sec-sum') });
+            return sec;
+        }
+        // The lines follow the settings under them (which other code fills in and changes)
+        setInterval(() => lines.forEach(({ line, own, sum }) => {
+            let on = true;
+            if (line.sw) on = $(line.sw).checked;
+            if (line.sel) { const c = $(line.sel); on = c.value !== line.none; if (on) c.dataset.last = c.value; }
+            if (own && own.checked !== on) own.checked = on;
+            const pick = line.opt && $(line.opt).selectedOptions[0];
+            const text = !on ? (line.off || 'Off')
+                : line.on ? line.on
+                : pick ? pick.textContent
+                : line.sum ? $(line.sum).textContent : '';
+            if (sum.textContent !== text.trim()) sum.textContent = text.trim();
+        }), 700);
         const nav = document.createElement('div');
         nav.id = 'set-nav';
         scroll.prepend(nav);
@@ -2698,7 +2774,7 @@
             const box = document.createElement('div');
             box.className = 'set-group';
             const mine = i === SET_GROUPS.length - 1 ? names.concat(Object.keys(sections).filter(n => !SET_GROUPS.some(g => g[1].includes(n)))) : names;
-            mine.forEach(n => { (sections[n] || []).forEach(el => box.appendChild(el)); filed.add(n); });
+            mine.forEach(n => { if (sections[n]) box.appendChild(section(n, sections[n])); filed.add(n); });
             scroll.appendChild(box);
             const b = document.createElement('button');
             b.type = 'button'; b.textContent = label;
