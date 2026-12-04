@@ -3,6 +3,8 @@
 import asyncio
 import json
 
+from pathlib import Path
+
 import pytest
 
 from autocue import recorder
@@ -305,3 +307,182 @@ class TestServer:
             assert piece in remote, piece
         prompter = (await server._handle_index(None)).text
         assert 'id="rec-badge"' in prompter and "recorder_state" in prompter
+
+
+# ------------------------------------------------------------------ USB capture
+
+class FakeFfmpeg:
+    """ffmpeg as the recorder sees it: what it prints, its file, and q to stop."""
+
+    def __init__(self, args, picture=True):
+        self.args, self.returncode = args, None
+        self.stderr = asyncio.StreamReader()
+        self.stdin = self
+        self.typed = b""
+        self._gone = asyncio.Event()
+        target = Path(args[-1])
+        if "matroska" in args:
+            self.stderr.feed_data(b"Input #0, video4linux2,v4l2, from '/dev/video0':\n"
+                                  b"  Duration: N/A, start: 1796354762.199686, bitrate: 622080 kb/s\n"
+                                  b"Input #1, alsa, from 'plughw:CARD=ILCE7M4':\n  Duration: N/A, start: 1796354762.208286\n")
+            if picture:
+                target.write_bytes(b"x" * 200_000)
+                self.stderr.feed_data(b"frame=   12 fps=0.0 q=-0.0 size=       0KiB time=00:00:00.48\r")
+            else:
+                self.stderr.feed_data(b"/dev/video0: Device or resource busy\n")
+                self.finish(1)
+        else:
+            target.write_bytes(b"mov")
+            self.finish(0)
+
+    def write(self, data):
+        self.typed += data
+        if b"q" in data:
+            self.finish(0)
+
+    async def drain(self):
+        return None
+
+    def finish(self, code):
+        if self.returncode is None:
+            self.returncode = code
+            self.stderr.feed_eof()
+            self._gone.set()
+
+    def kill(self):
+        self.finish(-9)
+
+    async def wait(self):
+        await self._gone.wait()
+        return self.returncode
+
+
+def usb(tmp_path, found=True, picture=True, free=50e9):
+    from autocue.recorder import UsbCapture
+    log: list[dict] = []
+    ran: list[FakeFfmpeg] = []
+
+    async def changed():
+        return None
+
+    async def spawn(args):
+        ran.append(FakeFfmpeg(args, picture))
+        return ran[-1]
+    camera = {"video": "/dev/video0", "name": "ILCE-7M4", "sound": "ILCE7M4"} if found else None
+    rec = UsbCapture({"megabits": 10}, lambda name, event, **more: log.append({"camera": name, "event": event, **more}),
+                     changed, tmp_path / "clips", find=lambda: camera, spawn=spawn, free=lambda folder: free)
+    rec.confirm, rec.log_kept, rec.ran = 1.0, log, ran
+    return rec
+
+
+class TestUsbCapture:
+    def test_finds_the_camera_among_the_pis_own_devices(self, tmp_path):
+        from autocue.recorder import find_capture
+        sys = tmp_path / "class"
+        usbdev = tmp_path / "devices" / "usb2" / "2-2"
+        for node, name, index, device in (("video10", "bcm2835-codec-decode", "0", tmp_path / "devices" / "soc" / "codec"),
+                                          ("video1", "ILCE-7M4", "1", usbdev / "2-2:1.2"),
+                                          ("video0", "ILCE-7M4", "0", usbdev / "2-2:1.2")):
+            (sys / node / "device").mkdir(parents=True)
+            (sys / node / "name").write_text(name + "\n")
+            (sys / node / "index").write_text(index + "\n")
+            device.mkdir(parents=True, exist_ok=True)
+            (sys / node / "device").rmdir()
+            try:
+                (sys / node / "device").symlink_to(device, target_is_directory=True)
+            except OSError:
+                pytest.skip("no symlinks here")
+        (usbdev / "2-2:1.0" / "sound" / "card4").mkdir(parents=True)
+        (usbdev / "2-2:1.0" / "sound" / "card4" / "id").write_text("ILCE7M4\n")
+        assert find_capture(sys) == {"video": "/dev/video0", "name": "ILCE-7M4", "sound": "ILCE7M4"}
+        assert find_capture(tmp_path / "nothing") is None
+
+    async def test_a_roll_is_a_clip_stamped_by_the_pis_clock(self, tmp_path):
+        rec = usb(tmp_path)
+        await rec.connect()
+        assert await rec.roll() == [] and rec.state()["recording"] is True
+        args = rec.ran[0].args
+        assert args[args.index("-b:v") + 1] == "10M" and "plughw:CARD=ILCE7M4" in args and "h264_v4l2m2m" in args
+        assert await rec.cut() == [] and rec.ran[0].typed == b"q"
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+            if not rec.state()["wrapping"]:
+                break
+        events = {e["event"]: e for e in rec.log_kept}
+        assert events["recording"]["t"] == 1796354762.2          # when ffmpeg said the first frame was taken
+        clip = events["clip"]
+        assert clip["t"] == 1796354762.2 and clip["file"].startswith("usb_") and clip["file"].endswith(".mov")
+        assert [p.name for p in (tmp_path / "clips").iterdir()] == [clip["file"]]     # rewrapped, the raw file gone
+        assert rec.state()["cameras"][0] == {"name": "USB", "address": "usb", "connected": True, "recording": False,
+                                             "error": "", "device": "ILCE-7M4", "sound": True}
+        await rec.close()
+
+    async def test_no_camera_no_picture_or_no_room_is_said_not_shown_as_recording(self, tmp_path):
+        rec = usb(tmp_path, found=False)
+        assert await rec.roll() == ["USB"] and "No camera on USB" in rec.state()["cameras"][0]["error"]
+        rec = usb(tmp_path, picture=False)
+        assert await rec.roll() == ["USB"] and rec.state()["recording"] is False
+        assert "in use" in rec.state()["cameras"][0]["error"] and not [e for e in rec.log_kept if e["event"] == "recording"]
+        rec = usb(tmp_path, free=1e9)
+        assert await rec.roll() == ["USB"] and "nearly full" in rec.state()["cameras"][0]["error"] and not rec.ran
+
+    async def test_the_cable_pulled_ends_the_clip_and_keeps_it(self, tmp_path):
+        rec = usb(tmp_path)
+        assert await rec.roll() == []
+        rec.ran[0].finish(1)
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+            if not rec.recording and not rec.wrapping:
+                break
+        assert rec.state()["recording"] is False and "feed stopped" in rec.state()["cameras"][0]["error"]
+        assert [e["event"] for e in rec.log_kept][-2:] == ["stopped", "clip"]
+        assert len(list((tmp_path / "clips").glob("usb_*.mov"))) == 1
+        assert await rec.cut() == []
+
+    async def test_a_recording_left_by_a_power_cut_is_finished_at_the_next_start(self, tmp_path):
+        (tmp_path / "clips").mkdir()
+        (tmp_path / "clips" / "usb_2026-12-04_01-00-00.mkv").write_bytes(b"raw")
+        rec = usb(tmp_path)
+        await rec.connect()
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+            if not rec.wrapping:
+                break
+        assert [p.name for p in (tmp_path / "clips").iterdir()] == ["usb_2026-12-04_01-00-00.mov"]
+        await rec.close()
+
+    async def test_the_prompter_rolls_it_and_the_clip_goes_with_the_recording(self, server, tmp_path):
+        ran: list[FakeFfmpeg] = []
+
+        async def spawn(args):
+            ran.append(FakeFfmpeg(args))
+            return ran[-1]
+        server.recorder_usb = {"find": lambda: {"video": "/dev/video0", "name": "ILCE-7M4", "sound": ""},
+                               "spawn": spawn, "free": lambda folder: 50e9}
+        state = body(await server._handle_recorder_save(Request({"backend": "usb"})))
+        assert state["backend"] == "usb" and state["cameras"][0]["connected"] is True and "usb" in state["backends"]
+        assert server.saved["line_check"]["keep_audio"] is True
+        await server._on_script_message(None, {"text": "One two three. Four five six."})
+        await server._on_start_prompting_message(None, {})
+        await server._recorder_task
+        assert server.recorder.state()["recording"] is True and "alsa" not in ran[0].args      # no sound card: picture only
+        await server._on_stop_prompting_message(None, {})
+        await server._recorder_task
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+            if not server.recorder.state()["wrapping"]:
+                break
+        clips = server.line_check.state()["clips"]
+        assert len(clips) == 1 and clips[0]["camera"] == "USB" and clips[0]["ready"] is True
+        name = clips[0]["file"]
+
+        class Asked:
+            match_info = {"name": name}
+        assert (await server._handle_clip(Asked())).status == 200
+        Asked.match_info = {"name": "../config.yaml"}
+        assert (await server._handle_clip(Asked())).status == 404
+        # Both: the camera's own card over Bluetooth as well, each camera named in the state
+        await server._handle_recorder_pair(Request({"address": ONE}))
+        state = server.recorder.state()
+        assert state["backend"] == "both" and [c["name"] for c in state["cameras"]] == ["A", "USB"]
+        await server.recorder.close()

@@ -378,6 +378,7 @@ class LineCheck:
         self.tidy_wait = 2.0                    # seconds after accurate words arrive before tidying by itself
         # What the recorder did, for syncing the cameras' clips with the takes
         self.events: list[dict[str, Any]] = []      # {"t": wall-clock seconds, "camera": name, "event": ...}
+        self.clips_dir = self.out_dir / "clips"     # what the Pi itself records from a camera on USB
         self.recorder: dict[str, Any] = {}          # backend, cameras and clock, as the server gives them
         self.script_ref: dict[str, str] | None = None   # the script file on screen (set by the server)
         self.script_name = ""                   # and what it is called
@@ -452,7 +453,15 @@ class LineCheck:
                        for s in self.unread_lines()],
             "file": str(self.file) if self.file else None,
             "cutlist": str(self.cutlist) if self.cutlist else None,
+            "clips": self.clips(),
         }
+
+    def clips(self, events: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+        """The clips the Pi recorded for this recording, and whether each is ready to download."""
+        return [{"file": e["file"], "camera": e.get("camera"), "seconds": e.get("seconds"),
+                 "ready": (self.clips_dir / str(e["file"])).is_file()}
+                for e in (self.events if events is None else events)
+                if e.get("event") == "clip" and isinstance(e.get("file"), str)]
 
     # ----------------------------------------------------------------- script
 
@@ -1388,8 +1397,18 @@ class LineCheck:
         """Remove a recording from the disk: its takes, cut list and sound."""
         if self.read_recording(stamp) is None:
             return False
+        try:
+            about = json.loads((self.out_dir / f"session_{stamp}.json").read_text(encoding="utf-8"))
+            events = [e for e in about.get("events") or [] if isinstance(e, dict)]
+        except (OSError, ValueError, AttributeError):
+            events = []
         if stamp == self.stamp:
             self.close()
+        for clip in self.clips(events):         # the video the Pi recorded goes with it
+            name = Path(clip["file"]).name
+            if re.fullmatch(r"usb_[0-9_-]+[.]mov", name):
+                (self.clips_dir / name).unlink(missing_ok=True)
+                (self.clips_dir / name).with_suffix(".mkv").unlink(missing_ok=True)
         for name in (f"session_{stamp}.json", f"lines_{stamp}.jsonl", f"cutlist_{stamp}.csv",
                      f"autocue_{stamp}.zip"):
             (self.out_dir / name).unlink(missing_ok=True)

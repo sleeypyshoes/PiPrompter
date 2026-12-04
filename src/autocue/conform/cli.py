@@ -28,6 +28,7 @@ class Placed:
     clip: media.Clip
     started: float | None = None            # on the Pi's clock (seconds), None if it could not be told
     rough: bool = False                     # placed by when the camera said it rolled, not by sound
+    clock: bool = False                     # recorded by the Pi itself: placed by the Pi's own stamp on its first frame
     takes: dict[int, float] = field(default_factory=dict)      # take id -> where its WAV starts in the clip
     by_sound: dict[int, bool] = field(default_factory=dict)
 
@@ -117,12 +118,18 @@ def place(session: dict[str, Any], takes: list[dict[str, Any]], bundle: Path,
     placed: list[Placed] = []
     for camera, files in clips.items():
         rolled = [e["t"] for e in session.get("events") or [] if e.get("camera") == camera and e.get("event") == "recording"]
+        stamped = pi_clips(session)
         group: list[Placed] = []
         matches: dict[int, list[tuple[int, sync.Match]]] = {}
         for n, path in enumerate(files):
             clip = media.probe(path)
             say(f"  {camera}: {path.name}  {clip.seconds:.1f} s  {clip.fps:g} fps  reading its sound...")
-            sound = media.clip_audio(clip)
+            try:
+                sound = media.clip_audio(clip)
+            except (RuntimeError, OSError, ValueError):
+                if path.name not in stamped:
+                    raise
+                sound = media.np.zeros(media.RATE, dtype=media.np.float32)     # no sound to go by, but the Pi stamped it
             size = sync.clip_size(len(sound))
             spectrum = sync.clip_spectrum(sound, size)
             for take_id, take_sound in sounds.items():
@@ -138,8 +145,12 @@ def place(session: dict[str, Any], takes: list[dict[str, Any]], bundle: Path,
                 per_clip[n][take_id] = (walls[take_id], match)
         hints = rolled if len(rolled) == len(group) else []
         for n, item in enumerate(group):
-            item.started, own = sync.settle(per_clip[n], hints[n] if hints else None)
-            if item.started is None and hints:
+            known = stamped.get(item.clip.path.name)
+            hint = known if known is not None else hints[n] if hints else None
+            item.started, own = sync.settle(per_clip[n], hint, *((1.0,) if known is not None else ()))
+            if item.started is None and known is not None:
+                item.started, item.clock = known, True         # the Pi stamped its first frame itself
+            elif item.started is None and hints:
                 item.started, item.rough = hints[n], True      # the camera said when: right to a second or so
             for take_id, (wall, match) in per_clip[n].items():
                 if own.get(take_id):
@@ -156,6 +167,37 @@ def place(session: dict[str, Any], takes: list[dict[str, Any]], bundle: Path,
                     break
         placed.extend(group)
     return placed, wavs
+
+
+def pi_clips(session: dict[str, Any]) -> dict[str, float]:
+    """The clips the Pi recorded itself (a camera on USB): file name -> when its first frame was taken."""
+    return {str(e["file"]): float(e["t"]) for e in session.get("events") or []
+            if e.get("event") == "clip" and isinstance(e.get("file"), str) and isinstance(e.get("t"), (int, float))}
+
+
+def pull(session: dict[str, Any], footage: Path, pi: str, say=print) -> None:
+    """Fetch the clips the Pi recorded itself into the footage folder, if they are not there yet."""
+    for name in pi_clips(session):
+        name = Path(name).name
+        target = footage / name
+        try:
+            with urllib.request.urlopen(f"{pi.rstrip('/')}/clips/{name}", timeout=30) as r:
+                size = int(r.headers.get("Content-Length") or 0)
+                if target.is_file() and size and target.stat().st_size == size:
+                    continue
+                say(f"  fetching {name} from the prompter ({size / 1e6:.0f} MB)...")
+                footage.mkdir(parents=True, exist_ok=True)
+                part = target.with_name(name + ".part")
+                with open(part, "wb") as f:
+                    shutil.copyfileobj(r, f, 1 << 20)
+                part.replace(target)
+        except OSError as e:
+            if target.is_file():
+                continue
+            code = getattr(e, "code", None)
+            say(f"  {name}: " + ("the prompter is still finishing it. Try again in a minute." if code == 425
+                                 else "no longer on the prompter." if code == 404
+                                 else f"couldn't fetch it from {pi} ({e})."))
 
 
 def pi_pieces(edit: str) -> tuple[float, list[dict[str, Any]]]:
@@ -303,9 +345,9 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
             continue
         sure = sum(1 for ok in item.by_sound.values() if ok and True)
         by_clock = [k for k in item.takes if not item.by_sound.get(k)]
-        how = "by when the camera said it rolled (ROUGH: check it by eye)" if item.rough else f"{sure} take{'s' if sure != 1 else ''} found by sound"
+        how = "by when the camera said it rolled (ROUGH: check it by eye)" if item.rough else "by the Pi's own clock" if item.clock else f"{sure} take{'s' if sure != 1 else ''} found by sound"
         report.append(f"Camera {item.camera}, {item.clip.path.name}: {len(item.takes)} takes, {how}"
-                      + (f", {len(by_clock)} put by the clock (take {', '.join(map(str, sorted(by_clock)))})" if by_clock and not item.rough else "") + ".")
+                      + (f", {len(by_clock)} put by the clock (take {', '.join(map(str, sorted(by_clock)))})" if by_clock and not item.rough and not item.clock else "") + ".")
     lost = sorted(k for k in wavs if not any(k in item.takes for item in known))
     if lost:
         report.append(f"In no clip: take {', '.join(map(str, lost))} (the camera was not rolling, or the clip is not here).")
@@ -436,8 +478,14 @@ def make(source: Path | None = None, pi: str = "http://autocue.local:8000",
     footage = where["footage"] if session_dir is not root else root
     bundle, session, takes, edit = load(session_dir, session_dir)
     if footage is not root and not cameras:
+        pull(session, footage, pi, say)
         gather(root, takes, say, [clips_from] if clips_from else None)
     clips = clips_for(footage, list(cameras))
+    if not cameras and clips:
+        # What the Pi recorded over USB is its own camera, apart from the clips off the card
+        own = [p for p in clips["A"] if p.name in pi_clips(session)]
+        rest = [p for p in clips["A"] if p not in own]
+        clips = {**({"A": rest} if rest else {}), **({"USB": own} if own else {})}
     if not clips:
         raise NoClips(root, footage)
     say("Syncing the clips with the takes:")

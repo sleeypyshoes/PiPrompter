@@ -261,6 +261,7 @@ class WebServer:
         self.recorder: recorders.Recorder = recorders.Off()
         self.recorder_link: Callable[[str], Any] = recorders.BleakLink
         self.recorder_busy = False
+        self.recorder_usb: dict[str, Any] = {}      # the tests' stand-ins for the camera on USB and ffmpeg
         self._recorder_task: asyncio.Future[None] | None = None
 
         # Settings to apply now, picked up by the main loop:
@@ -402,6 +403,7 @@ class WebServer:
         self.app.router.add_get('/recordings', self._handle_recordings)
         self.app.router.add_get('/scripts/download', self._handle_script_download)
         self.app.router.add_get('/recorder', self._handle_recorder)
+        self.app.router.add_get('/clips/{name}', self._handle_clip)
         self.app.router.add_post('/recorder', self._handle_recorder_save)
         self.app.router.add_post('/recorder/scan', self._handle_recorder_scan)
         self.app.router.add_post('/recorder/pair', self._handle_recorder_pair)
@@ -855,11 +857,23 @@ class WebServer:
 
     # --------------------------------------------------------------- recorder
 
-    def _recorder_log(self, camera: str, event: str) -> None:
+    def _recorder_log(self, camera: str, event: str, t: float | None = None, **more: Any) -> None:
         """What a camera did and when, kept with the recording for syncing its clips."""
         events = self.line_check.events
-        events.append({"t": round(self.line_check.wall(), 3), "camera": camera, "event": event})
+        events.append({"t": round(self.line_check.wall(), 3) if t is None else t, "camera": camera, "event": event, **more})
         del events[:-2000]
+        if event == "clip":
+            self.line_check._save()         # a clip can end by itself (the cable pulled), with no stop to save it
+
+    async def _handle_clip(self, request: web.Request) -> web.StreamResponse:
+        """A clip the Pi recorded from a camera on USB."""
+        name = request.match_info["name"]
+        path = self.line_check.clips_dir / name
+        if not re.fullmatch(r"usb_[0-9_-]+[.]mov", name) or not path.is_file():
+            waiting = (self.line_check.clips_dir / name).with_suffix(".mkv").is_file()
+            return web.Response(status=425 if waiting else 404,
+                                text="Still being finished: try again in a minute" if waiting else "No such clip")
+        return web.FileResponse(path, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     def _recorder_state(self) -> dict[str, Any]:
         return {**self.recorder.state(), "backends": list(recorders.BACKENDS),
@@ -872,7 +886,7 @@ class WebServer:
         """Bring up the recorder the settings ask for, in place of the one running."""
         await self.recorder.close()
         self.recorder = recorders.make(self.recorder_settings, self._recorder_log, self._recorder_changed,
-                                       **({"link": self.recorder_link} if self.recorder_settings.get("backend") == "sony_ble" else {}))
+                                       self.line_check.clips_dir, link=self.recorder_link, **self.recorder_usb)
         cameras = [{"name": c["name"], "address": c["address"]} for c in self.recorder.state()["cameras"]]
         self.line_check.recorder = {"recorder": self.recorder.name, "cameras": cameras} if cameras else {}
         await self.recorder.connect()
@@ -959,7 +973,8 @@ class WebServer:
             taken = {c.get("name") for c in cameras}
             cameras.append({"name": next(n for n in "ABC" if n not in taken) if set("ABC") - taken else "D",
                             "address": address})
-        return await self._recorder_save({**self.recorder_settings, "backend": "sony_ble", "cameras": cameras})
+        backend = "both" if self.recorder_settings.get("backend") in ("usb", "both") else "sony_ble"
+        return await self._recorder_save({**self.recorder_settings, "backend": backend, "cameras": cameras})
 
     async def _handle_recorder_forget(self, request: web.Request) -> web.Response:
         data = await self._recorder_body(request)

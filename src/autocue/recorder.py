@@ -28,8 +28,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import shutil
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any, Protocol
 
 logger = logging.getLogger(__name__)
@@ -42,7 +44,7 @@ STATUS_RECORDING = 0xD5             # 02 D5 20 recording, 02 D5 00 stopped
 MAX_CAMERAS = 3
 ADDRESS = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
 
-Log = Callable[[str, str], None]                    # camera name, event
+Log = Callable[..., None]                           # camera name, event, then anything to keep with it (t=, file=)
 Changed = Callable[[], Awaitable[None]]
 
 
@@ -378,13 +380,328 @@ class SonyBle:
                 "rolling": sum(1 for c in cameras if c["recording"] is True)}
 
 
-BACKENDS = ("off", "sony_ble")
+# ------------------------------------------------------------------ USB capture
+
+USB = "USB"                         # the name of the camera on the cable, in the session and the edit
+MIN_FREE = 2e9                      # bytes of card left below which nothing is recorded
+NOT_CAMERAS = ("bcm2835", "rpi-", "unicam", "pispbe")      # the Pi's own video devices
 
 
-def make(settings: dict[str, Any] | None, log: Log, changed: Changed, **kwargs: Any) -> Recorder:
-    """The recorder the settings ask for (`off` for anything unknown)."""
+def find_capture(sys: Path = Path("/sys/class/video4linux")) -> dict[str, str] | None:
+    """The first camera on USB (one that streams as a webcam): its device, its name and its sound card if it has one."""
+    try:
+        nodes = sorted((n for n in sys.glob("video*") if n.name[5:].isdigit()), key=lambda n: int(n.name[5:]))
+    except OSError:
+        return None
+    for node in nodes:
+        try:
+            name = (node / "name").read_text().strip()
+            if (node / "index").read_text().strip() != "0" or name.lower().startswith(NOT_CAMERAS):
+                continue
+            device = (node / "device").resolve()
+            if "usb" not in str(device):
+                continue
+            cards = sorted(device.parent.glob("*/sound/card*/id"))
+            return {"video": f"/dev/{node.name}", "name": name, "sound": cards[0].read_text().strip() if cards else ""}
+        except OSError:
+            continue
+    return None
+
+
+def capture_command(found: dict[str, str], target: Path, megabits: float) -> list[str]:
+    """ffmpeg: the camera's picture through the Pi's own H.264 encoder, its sound as it comes, into one file."""
+    args = ["ffmpeg", "-hide_banner", "-y", "-stats_period", "0.5",
+            "-thread_queue_size", "1024", "-f", "v4l2", "-input_format", "nv12", "-i", found["video"]]
+    if found.get("sound"):
+        args += ["-thread_queue_size", "1024", "-f", "alsa", "-ac", "2", "-ar", "48000", "-i", f"plughw:CARD={found['sound']}"]
+    args += ["-c:v", "h264_v4l2m2m", "-b:v", f"{megabits:g}M", "-g", "25", "-pix_fmt", "nv12"]
+    if found.get("sound"):
+        args += ["-c:a", "pcm_s16le"]
+    return [*args, "-f", "matroska", str(target)]
+
+
+def wrap_command(raw: Path, target: Path) -> list[str]:
+    """ffmpeg: the finished recording rewrapped as a QuickTime file an editor opens, nothing re-encoded but the sound's byte order."""
+    return ["ffmpeg", "-hide_banner", "-v", "error", "-y", "-i", str(raw), "-c:v", "copy", "-c:a", "pcm_s16be",
+            "-movflags", "+faststart", "-f", "mov", str(target)]
+
+
+async def _spawn(args: list[str]) -> Any:
+    return await asyncio.create_subprocess_exec(
+        *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+
+
+class UsbCapture:
+    """
+    A camera plugged into the Pi as a webcam (USB streaming): the Pi
+    itself records its picture and sound, one clip per roll, into
+    `folder`. The clip's first frame is stamped by the Pi's own clock,
+    so it is in step with the takes without anyone matching anything.
+    """
+    name = "usb"
+
+    def __init__(self, settings: dict[str, Any], log: Log, changed: Changed, folder: Path,
+                 find: Callable[[], dict[str, str] | None] = find_capture,
+                 spawn: Callable[[list[str]], Awaitable[Any]] = _spawn,
+                 free: Callable[[Path], float] = lambda folder: shutil.disk_usage(folder).free) -> None:
+        self.log, self.changed, self.folder = log, changed, Path(folder)
+        self.find, self.spawn, self.free = find, spawn, free
+        try:
+            self.megabits = min(40.0, max(2.0, float(settings.get("megabits") or 12)))
+        except (TypeError, ValueError):
+            self.megabits = 12.0
+        self.confirm = 8.0              # seconds for the first frames to arrive
+        self.watch = 3.0                # seconds between looks for the camera
+        self.found: dict[str, str] | None = None
+        self.recording = False
+        self.error = ""
+        self.problem = ""
+        self.wrapping = 0
+        self._proc: Any = None
+        self._raw: Path | None = None
+        self._started: float | None = None
+        self._frames = 0
+        self._said: list[str] = []
+        self._stopping = False
+        self._reader: asyncio.Future[None] | None = None
+        self._keeper: asyncio.Future[None] | None = None
+        self._wraps: set[asyncio.Future[None]] = set()
+
+    # ---- watching for the camera, and finishing what a power cut left
+
+    async def connect(self) -> None:
+        self.found = self.find()
+        if self._keeper is None:
+            for raw in sorted(self.folder.glob("usb_*.mkv")):
+                self._wrap_soon(raw)
+            self._keeper = asyncio.ensure_future(self._keep())
+
+    async def _keep(self) -> None:
+        while True:
+            await asyncio.sleep(self.watch)
+            found = self.find()
+            if found != self.found and not self.recording:
+                self.found = found
+                await self.changed()
+
+    # ---- one recording
+
+    async def _read(self, proc: Any) -> None:
+        """Follow ffmpeg: when the first frame was taken, that frames are arriving, and what it says if it fails."""
+        text = ""
+        while True:
+            chunk = await proc.stderr.read(2048)
+            if not chunk:
+                break
+            text += chunk.decode("utf-8", "replace").replace("\r", "\n")
+            *lines, text = text.split("\n")
+            for line in lines:
+                progress = re.match(r"frame=\s*(\d+)", line)
+                if progress:
+                    self._frames = int(progress.group(1))
+                    continue
+                start = re.search(r"\bstart: (\d+\.\d+)", line)
+                if start and self._started is None and float(start.group(1)) > 1e9:
+                    self._started = float(start.group(1))      # the first Input is the picture
+                if line.strip():
+                    self._said = (self._said + [line.strip()])[-12:]
+        await proc.wait()
+        if proc is self._proc and self.recording and not self._stopping:
+            # The cable came out, or the camera stopped streaming
+            self.recording = False
+            self.error = "The camera's feed stopped"
+            self.log(USB, "stopped")
+            self._finish()
+            await self.changed()
+
+    def _why(self) -> str:
+        said = " ".join(self._said[-3:]).lower()
+        if "busy" in said:
+            return "The camera's feed is in use by something else"
+        if "no such file" in said or "no such device" in said:
+            return "The camera is not there: is USB Streaming on?"
+        return "No picture came from the camera"
+
+    async def roll(self) -> list[str]:
+        if self.recording:
+            return []
+        self.error = ""
+        self.found = self.find()
+        if self.found is None:
+            self.error = "No camera on USB: plug it in and choose USB Streaming on it"
+        elif self.free(self.folder if self.folder.is_dir() else self.folder.parent) < MIN_FREE:
+            self.error = "The Pi's card is nearly full: download and delete some recordings"
+        if self.error:
+            await self.changed()
+            return [USB]
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self._raw = self.folder / time.strftime("usb_%Y-%m-%d_%H-%M-%S.mkv")
+        self._started, self._frames, self._said, self._stopping = None, 0, [], False
+        self.log(USB, "roll_sent")
+        try:
+            proc = self._proc = await self.spawn(capture_command(self.found, self._raw, self.megabits))
+        except OSError:
+            self.error = "ffmpeg is not installed on the Pi"
+            await self.changed()
+            return [USB]
+        self._reader = asyncio.ensure_future(self._read(proc))
+        end = time.monotonic() + self.confirm
+        while self._frames < 1 and proc.returncode is None and time.monotonic() < end:
+            await asyncio.sleep(0.05)
+        if self._frames < 1:
+            self._stopping = True
+            await self._end(proc, patient=False)
+            await asyncio.wait([self._reader], timeout=1.0)       # hear out what it said before it went
+            self.error = self._why()
+            if self._raw.is_file() and self._raw.stat().st_size < 100_000:
+                self._raw.unlink(missing_ok=True)
+            await self.changed()
+            return [USB]
+        if self._started is None:
+            self._started = time.time()
+        self.recording = True
+        self.log(USB, "recording", t=round(self._started, 3))
+        await self.changed()
+        return []
+
+    async def _end(self, proc: Any, patient: bool = True) -> None:
+        """Have ffmpeg finish its file (q), and make sure it has gone."""
+        if proc.returncode is None:
+            try:
+                proc.stdin.write(b"q")
+                await proc.stdin.drain()
+            except (OSError, ConnectionError):
+                pass
+            try:
+                await asyncio.wait_for(proc.wait(), 10.0 if patient else 3.0)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.wait()
+
+    async def cut(self) -> list[str]:
+        if not self.recording:
+            return []
+        self._stopping = True
+        self.log(USB, "stop_sent")
+        await self._end(self._proc)
+        self.recording = False
+        self.log(USB, "stopped")
+        self._finish()
+        await self.changed()
+        return []
+
+    def _finish(self) -> None:
+        """Say which file the clip will be, and rewrap it in the background (a long clip takes a minute or two)."""
+        raw, started = self._raw, self._started
+        if raw is None or started is None:
+            return
+        self.log(USB, "clip", t=round(started, 3), file=raw.with_suffix(".mov").name,
+                 seconds=round(max(0.0, time.time() - started), 1))
+        self._raw = None
+        self._wrap_soon(raw)
+
+    def _wrap_soon(self, raw: Path) -> None:
+        task = asyncio.ensure_future(self._wrap(raw))
+        self._wraps.add(task)
+        task.add_done_callback(self._wraps.discard)
+
+    async def _wrap(self, raw: Path) -> None:
+        self.wrapping += 1
+        part = raw.with_suffix(".part")
+        try:
+            proc = await self.spawn(wrap_command(raw, part))
+            await proc.wait()
+            if proc.returncode == 0 and part.is_file():
+                part.replace(raw.with_suffix(".mov"))
+                raw.unlink(missing_ok=True)
+                self.problem = ""
+            else:
+                part.unlink(missing_ok=True)
+                self.problem = f"Couldn't finish {raw.name}: it is kept as it is on the Pi"
+        except OSError:
+            self.problem = "ffmpeg is not installed on the Pi"
+        finally:
+            self.wrapping -= 1
+        await self.changed()
+
+    async def close(self) -> None:
+        if self.recording:
+            await self.cut()
+        for task in (self._keeper, self._reader):
+            if task is not None:
+                task.cancel()
+        self._keeper = None
+
+    def state(self) -> dict[str, Any]:
+        found = self.found
+        camera = {"name": USB, "address": "usb", "connected": found is not None, "recording": self.recording,
+                  "error": self.error, "device": found["name"] if found else "", "sound": bool(found and found.get("sound"))}
+        try:
+            free = round(self.free(self.folder if self.folder.is_dir() else self.folder.parent) / 1e9, 1)
+        except OSError:
+            free = None
+        return {"backend": self.name, "cameras": [camera], "problem": self.problem, "recording": self.recording,
+                "rolling": int(self.recording), "wrapping": self.wrapping, "free": free, "megabits": self.megabits}
+
+
+class Both:
+    """The camera rolled over Bluetooth (its own card, full quality) and recorded over USB by the Pi, together."""
+    name = "both"
+
+    def __init__(self, parts: list[Any]) -> None:
+        self.parts = parts
+
+    async def connect(self) -> None:
+        for part in self.parts:
+            await part.connect()
+
+    async def _all(self, what: str) -> list[str]:
+        done = await asyncio.gather(*(getattr(part, what)() for part in self.parts))
+        return [name for missed in done for name in missed]
+
+    async def roll(self) -> list[str]:
+        return await self._all("roll")
+
+    async def cut(self) -> list[str]:
+        return await self._all("cut")
+
+    async def close(self) -> None:
+        for part in self.parts:
+            await part.close()
+
+    def state(self) -> dict[str, Any]:
+        states = [part.state() for part in self.parts]
+        cameras = [c for s in states for c in s["cameras"]]
+        merged: dict[str, Any] = {}
+        for s in states:
+            merged.update(s)
+        return {**merged, "backend": self.name, "cameras": cameras,
+                "problem": next((s["problem"] for s in states if s["problem"]), ""),
+                "recording": bool(cameras) and all(c["recording"] is True for c in cameras),
+                "rolling": sum(1 for c in cameras if c["recording"] is True)}
+
+
+BACKENDS = ("off", "sony_ble", "usb", "both")
+
+
+def make(settings: dict[str, Any] | None, log: Log, changed: Changed, folder: Path | None = None,
+         **kwargs: Any) -> Recorder:
+    """The recorder the settings ask for (`off` for anything unknown). `folder` is where USB clips are kept."""
     settings = settings or {}
-    if settings.get("backend") == "sony_ble":
+    backend = settings.get("backend")
+
+    def sony() -> SonyBle:
         cameras = [c for c in settings.get("cameras") or [] if isinstance(c, dict)]
-        return SonyBle(cameras, log, changed, press=str(settings.get("press") or "pair"), **kwargs)
+        return SonyBle(cameras, log, changed, press=str(settings.get("press") or "pair"),
+                       **{k: v for k, v in kwargs.items() if k == "link"})
+
+    def usb() -> UsbCapture:
+        return UsbCapture(settings.get("usb") if isinstance(settings.get("usb"), dict) else {}, log, changed,
+                          folder or Path("clips"), **{k: v for k, v in kwargs.items() if k in ("find", "spawn", "free")})
+    if backend == "sony_ble":
+        return sony()
+    if backend == "usb":
+        return usb()
+    if backend == "both":
+        return Both([sony(), usb()])
     return Off()

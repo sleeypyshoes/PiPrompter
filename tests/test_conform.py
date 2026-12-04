@@ -282,6 +282,69 @@ class TestConform:
             cli.main([str(tmp_path)])
 
 
+class TestPiClips:
+    """Clips the Pi recorded itself from a camera on USB."""
+
+    def stamped(self, folder, rolled, at=0.6):
+        (folder / "C0001.MP4").rename(folder / "usb_2026-12-04_01-00-00.mov")
+        (folder / "C0001M01.XML").unlink()
+        about = folder / "session_2026-12-04_01-00-00.json"
+        session = json.loads(about.read_text(encoding="utf-8"))
+        session["events"] = [{"t": rolled + at, "camera": "USB", "event": "clip", "file": "usb_2026-12-04_01-00-00.mov"}]
+        about.write_text(json.dumps(session), encoding="utf-8")
+
+    def test_the_clip_is_its_own_camera_and_its_sound_still_settles_it(self, session):
+        folder, rolled, _ = session
+        self.stamped(folder, rolled)
+        assert cli.main([str(folder)]) == 0
+        report = (folder / "Report.txt").read_text(encoding="utf-8")
+        assert "Camera USB, usb_2026-12-04_01-00-00.mov: 4 takes, 4 takes found by sound" in report
+
+    def test_without_sound_to_go_by_the_pis_stamp_places_it(self, session, monkeypatch):
+        folder, rolled, _ = session
+        self.stamped(folder, rolled, at=0.0)
+
+        def silent(clip):
+            raise RuntimeError("no sound in it")
+        monkeypatch.setattr(cli.media, "clip_audio", silent)
+        assert cli.main([str(folder)]) == 0
+        report = (folder / "Report.txt").read_text(encoding="utf-8")
+        assert "4 takes, by the Pi's own clock." in report and "ROUGH" not in report
+        synced = (folder / "Show - Synced.xml").read_text(encoding="utf-8")
+        assert "usb_2026-12-04_01-00-00.mov" in synced
+
+    def test_the_clips_are_fetched_from_the_prompter(self, session, tmp_path_factory, monkeypatch):
+        import io
+        folder, rolled, _ = session
+        self.stamped(folder, rolled)
+        clip = (folder / "usb_2026-12-04_01-00-00.mov").read_bytes()
+        (folder / "usb_2026-12-04_01-00-00.mov").unlink()
+        asked: list[str] = []
+
+        class Reply(io.BytesIO):
+            headers = {"Content-Length": str(len(clip))}
+
+        def urlopen(url, timeout=0):
+            asked.append(url)
+            return Reply(clip)
+        monkeypatch.setattr(cli.urllib.request, "urlopen", urlopen)
+        footage = tmp_path_factory.mktemp("footage")
+        said: list[str] = []
+        session_data = json.loads((folder / "session_2026-12-04_01-00-00.json").read_text(encoding="utf-8"))
+        cli.pull(session_data, footage, "http://pi.test:8000/", said.append)
+        assert asked == ["http://pi.test:8000/clips/usb_2026-12-04_01-00-00.mov"]
+        assert (footage / "usb_2026-12-04_01-00-00.mov").read_bytes() == clip and "fetching" in said[0]
+        cli.pull(session_data, footage, "http://pi.test:8000/", said.append)      # there already: not fetched again
+        assert len(said) == 1
+
+        def gone(url, timeout=0):
+            raise OSError("no route")
+        monkeypatch.setattr(cli.urllib.request, "urlopen", gone)
+        (footage / "usb_2026-12-04_01-00-00.mov").unlink()
+        cli.pull(session_data, footage, "http://pi.test:8000/", said.append)
+        assert "couldn't fetch it" in said[-1]
+
+
 class TestApp:
     """The window over the same job."""
 
