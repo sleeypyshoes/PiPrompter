@@ -167,7 +167,9 @@ DEFAULT_CONFIG: Config = {
         "backend": "off",
         "cameras": [],
         "press": "pair",
-        "usb": {"megabits": 12, "sound": False},     # sound: the camera's own, over USB (see recorder.py)
+        # sound: the camera's own, over USB. delay: seconds the camera takes
+        # to send a picture, taken off each clip's stamp (see recorder.py)
+        "usb": {"megabits": 12, "sound": False, "delay": 0.0},
     },
 
     # PiSugar UPS under the Pi (see ups.py). On battery: warn the screens at

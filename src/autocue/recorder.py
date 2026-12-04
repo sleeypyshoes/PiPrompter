@@ -415,7 +415,9 @@ def capture_command(found: dict[str, str], target: Path, megabits: float) -> lis
     if found.get("sound"):
         args += ["-thread_queue_size", "1024", "-f", "alsa", "-ac", "2", "-ar", "48000", "-i", f"plughw:CARD={found['sound']}"]
     # An even frame rate (a frame repeated or dropped where the camera's timing wanders): editors want no less
-    args += ["-c:v", "h264_v4l2m2m", "-b:v", f"{megabits:g}M", "-g", "25", "-pix_fmt", "nv12", "-fps_mode", "cfr"]
+    # yuv420p, not the camera's own nv12: given nv12, this encoder reads the colour
+    # from the wrong place (the lower half of the picture comes out green)
+    args += ["-c:v", "h264_v4l2m2m", "-b:v", f"{megabits:g}M", "-g", "25", "-pix_fmt", "yuv420p", "-fps_mode", "cfr"]
     if found.get("sound"):
         args += ["-c:a", "pcm_s16le"]
     return [*args, "-f", "matroska", str(target)]
@@ -454,6 +456,12 @@ class UsbCapture:
         # The camera's own sound over USB. Off unless asked for: an A7 IV's arrives
         # on a Pi as noise (half as much again as there should be, mostly zeros)
         self.sound = settings.get("sound") is True
+        # How long the camera takes to get a picture down the cable: the first
+        # frame was taken this long before the Pi saw it (measure it with a clap)
+        try:
+            self.delay = min(1.0, max(0.0, float(settings.get("delay") or 0)))
+        except (TypeError, ValueError):
+            self.delay = 0.0
         self.confirm = 8.0              # seconds for the first frames to arrive
         self.watch = 3.0                # seconds between looks for the camera
         self.found: dict[str, str] | None = None
@@ -510,7 +518,7 @@ class UsbCapture:
                     continue
                 start = re.search(r"\bstart: (\d+\.\d+)", line)
                 if start and self._started is None and float(start.group(1)) > 1e9:
-                    self._started = float(start.group(1))      # the first Input is the picture
+                    self._started = float(start.group(1)) - self.delay     # the first Input is the picture
                 if line.strip():
                     self._said = (self._said + [line.strip()])[-12:]
         await proc.wait()
@@ -566,7 +574,7 @@ class UsbCapture:
             await self.changed()
             return [USB]
         if self._started is None:
-            self._started = time.time()
+            self._started = time.time() - self.delay
         self.recording = True
         self.log(USB, "recording", t=round(self._started, 3))
         await self.changed()

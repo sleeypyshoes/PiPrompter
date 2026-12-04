@@ -403,7 +403,7 @@ class TestUsbCapture:
         assert await rec.roll() == [] and rec.state()["recording"] is True
         args = rec.ran[0].args
         assert args[args.index("-b:v") + 1] == "10M" and "plughw:CARD=ILCE7M4" in args and "h264_v4l2m2m" in args
-        assert args[args.index("-fps_mode") + 1] == "cfr"
+        assert args[args.index("-fps_mode") + 1] == "cfr" and args[args.index("-pix_fmt") + 1] == "yuv420p"
         assert await rec.cut() == [] and rec.ran[0].typed == b"q"
         for _ in range(50):
             await asyncio.sleep(0.01)
@@ -416,6 +416,13 @@ class TestUsbCapture:
         assert [p.name for p in (tmp_path / "clips").iterdir()] == [clip["file"]]     # rewrapped, the raw file gone
         assert rec.state()["cameras"][0] == {"name": "USB", "address": "usb", "connected": True, "recording": False,
                                              "error": "", "device": "ILCE-7M4", "sound": True}
+        await rec.close()
+
+    async def test_the_cameras_delay_comes_off_the_stamp(self, tmp_path):
+        rec = usb(tmp_path)
+        rec.delay = 0.15
+        assert await rec.roll() == []
+        assert [e["t"] for e in rec.log_kept if e["event"] == "recording"] == [1796354762.05]
         await rec.close()
 
     async def test_the_cameras_own_sound_is_left_out_unless_asked_for(self, tmp_path):
