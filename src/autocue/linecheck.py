@@ -75,7 +75,7 @@ DEFAULTS: dict[str, Any] = {
     "auto_tidy": False,     # have Claude tidy each line as its accurate words arrive (needs a key)
     "trim_pauses": 1.5,     # seconds: a silence longer than this inside a take is cut short (0: never)
     "audio_bits": 32,       # each run's whole recording: 32 (float), 24 or 16 bits
-    "audio_mb": 5000,       # most disk the kept sound may use; oldest sessions go first (0: no limit)
+    "audio_mb": 32000,       # most disk the kept sound may use; oldest sessions go first (0: no limit)
 }
 MIN_AUDIO = 0.3     # seconds: a clip shorter than this isn't worth keeping
 PLAY_LEAD = 0.25    # seconds before the first word that playback starts

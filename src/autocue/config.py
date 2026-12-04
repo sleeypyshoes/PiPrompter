@@ -151,7 +151,7 @@ DEFAULT_CONFIG: Config = {
         "auto_tidy": False,     # Claude tidies each line as its accurate words arrive (needs a key)
         "trim_pauses": 1.5,     # seconds: longer silences inside a take are cut short (0: never)
         "audio_bits": 32,       # each run's whole recording: 32 (float), 24 or 16 bits
-        "audio_mb": 5000,       # most disk for it; the oldest sessions' sound goes first
+        "audio_mb": 32000,       # most disk for it; the oldest sessions' sound goes first
     },
 
     # Online transcript (optional, see online.py): each take's audio goes to
