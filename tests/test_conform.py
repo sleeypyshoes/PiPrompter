@@ -358,6 +358,21 @@ class TestForTheEditor:
         assert "gone%20astray.wav" in synced and "down%20loads%20%26amp%3B%20more" not in synced
 
 
+class TestTheBlankProject:
+    def test_a_folder_already_there_is_given_the_project_and_one_there_is_left_alone(self, tmp_path):
+        template, root = tmp_path / "template", tmp_path / "2026-12-04 0100 Show"
+        (template / "Premiere").mkdir(parents=True)
+        (template / "Premiere" / "AutoCue Template.prproj").write_bytes(b"blank")
+        (root / "Footage").mkdir(parents=True)                  # made before there was a template
+        cli.from_template(template, root, "Show")
+        assert (root / "Premiere" / "Show.prproj").read_bytes() == b"blank"
+        assert sorted(p.name for p in root.iterdir()) == ["Footage", "Premiere"]       # its layout is not changed under it
+        (root / "Premiere" / "Show.prproj").write_bytes(b"an edit, hours of it")
+        cli.from_template(template, root, "Show")
+        assert (root / "Premiere" / "Show.prproj").read_bytes() == b"an edit, hours of it"
+        assert len(list(root.rglob("*.prproj"))) == 1
+
+
 class TestAClipThatIsNotTheRecordings:
     def test_one_roll_a_clip_does_not_pair_them_off_when_a_clip_is_a_strangers(self, session, capsys):
         """

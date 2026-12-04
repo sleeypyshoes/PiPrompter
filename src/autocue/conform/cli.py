@@ -74,8 +74,21 @@ def places(root: Path) -> dict[str, Path]:
 
 
 def from_template(template: Path | None, root: Path, name: str) -> None:
-    """Start a session folder as a copy of the template folder, its Premiere project named for the script."""
-    if template is None or not template.is_dir() or root.exists():
+    """
+    Start a session folder as a copy of the template folder, its Premiere
+    project named for the script. A folder that is already there (made
+    before there was a template, or being made again) is given the
+    blank project if it has none: one that is there is never touched,
+    it may hold an edit.
+    """
+    if template is None or not template.is_dir():
+        return
+    if root.exists():
+        blank = next((p for p in sorted(template.rglob("*.prproj")) if "Auto-Save" not in str(p)), None)
+        if blank is not None and not any(root.rglob("*.prproj")):
+            target = root / blank.relative_to(template).parent / f"{name}.prproj"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(blank, target)
         return
     shutil.copytree(template, root, ignore=shutil.ignore_patterns("Adobe Premiere Pro Auto-Save", "*.prlock"))
     for project in root.rglob("*.prproj"):
