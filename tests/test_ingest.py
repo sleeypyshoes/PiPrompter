@@ -92,6 +92,52 @@ class TestChoosing:
         assert [p.name for p, _ in choose(folder, (SHOT, SHOT + 120), proxies=False)] == [
             "C0002.MP4", "C0002M01.XML", "C0003.MP4", "C0003M01.XML"]
 
+    def test_the_cameras_clock_is_worked_out_from_the_card(self):
+        stops = [SHOT + 11, SHOT + 26, SHOT + 257]
+        written = [SHOT - 40000, SHOT + 3647 - 900, SHOT + 3658, SHOT + 3673, SHOT + 3904]     # an hour and 47 s ahead
+        assert ingest.clock_offset(stops, written) == pytest.approx(3647, abs=1)
+        assert ingest.clock_offset(stops, [w - 3647 + 12 for w in written]) == pytest.approx(12, abs=1)
+        assert ingest.clock_offset(stops, []) is None
+        assert ingest.clock_offset(stops, [SHOT + 100000]) is None          # nothing a clock would be out by
+        # One stop, and a clip an hour before as well as the right one: either could be it
+        assert ingest.clock_offset([SHOT], [SHOT + 5, SHOT + 3605]) is None
+
+    def test_with_the_clock_known_only_the_runs_own_clips_are_chosen(self, tmp_path):
+        folder = make_card(tmp_path / "card", {"C0047": SHOT + 3647 - 290, "C0048": SHOT + 3658, "C0049": SHOT + 3673,
+                                               "C0050": SHOT + 3904}, proxies=False)
+        media = tmp_path / "media"
+        media.mkdir()
+        events = []
+        for rolled, stopped in ((SHOT, SHOT + 11), (SHOT + 16, SHOT + 26), (SHOT + 189, SHOT + 257)):
+            events += [{"t": rolled, "camera": "A", "event": "roll_sent"}, {"t": rolled + .05, "camera": "A", "event": "recording"},
+                       {"t": stopped, "camera": "A", "event": "stop_sent"}, {"t": stopped + .03, "camera": "A", "event": "stopped"}]
+        (media / f"session_{STAMP}.json").write_text(json.dumps({"events": events}), encoding="utf-8")
+        (media / f"lines_{STAMP}.jsonl").write_text(
+            json.dumps({"id": 1, "at": SHOT + 227}) + "\n" + json.dumps({"id": 2, "at": SHOT + 252}) + "\n", encoding="utf-8")
+        ran = ingest.runs(media / f"session_{STAMP}.json", media / f"lines_{STAMP}.jsonl")
+        assert ran == [(SHOT + 189, SHOT + 257)]                            # the two short runs have no takes in them
+        footage = Footage(Pipeline(media), media, None, FakeVolumes())
+        footage.pipeline.sync([{"stamp": STAMP, "name": "x"}])
+        assert footage.offset(folder) == pytest.approx(3647, abs=1)
+        wanted = footage.wanted(STAMP, {"mount": str(tmp_path / "card")})
+        assert [p.name for p, _ in wanted] == ["C0050.MP4", "C0050M01.XML"]
+        # The clock put right since: a later recording's clips are found by its own stops
+        later = "2026-12-04_19-00-00"
+        (media / f"session_{later}.json").write_text(json.dumps({"events": [
+            {"t": SHOT + 9000, "camera": "A", "event": "roll_sent"}, {"t": SHOT + 9060, "camera": "A", "event": "stopped"},
+            {"t": SHOT + 9100, "camera": "A", "event": "roll_sent"}, {"t": SHOT + 9160, "camera": "A", "event": "stopped"}]}), encoding="utf-8")
+        (media / f"lines_{later}.jsonl").write_text(json.dumps({"id": 1, "at": SHOT + 9150}) + chr(10), encoding="utf-8")
+        for name, written in (("C0051", SHOT + 9061), ("C0052", SHOT + 9161)):
+            (folder / f"{name}.MP4").write_bytes(b"x")
+            os.utime(folder / f"{name}.MP4", (written, written))
+        footage.pipeline.sync([{"stamp": STAMP, "name": "x"}, {"stamp": later, "name": "y"}])
+        assert footage.offset(folder, later) == pytest.approx(1, abs=1)
+        assert [p.name for p, _ in footage.wanted(later, {"mount": str(tmp_path / "card")})] == ["C0052.MP4"]
+        assert [p.name for p, _ in footage.wanted(STAMP, {"mount": str(tmp_path / "card")})] == ["C0050.MP4", "C0050M01.XML"]
+        # A recording with no camera rolled by the prompter: by the times, loosely, as before
+        (media / f"session_{STAMP}.json").write_text(json.dumps({"events": []}), encoding="utf-8")
+        assert len(footage.wanted(STAMP, {"mount": str(tmp_path / "card")})) == 8
+
     async def test_a_copy_is_read_back_and_keeps_its_time(self, tmp_path):
         source = tmp_path / "a.mp4"
         source.write_bytes(os.urandom(100_000))
