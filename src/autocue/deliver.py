@@ -36,7 +36,10 @@ from .pipeline import Pipeline, Skip, low_priority
 
 logger = logging.getLogger(__name__)
 
-GOOGLE = {"device": "https://oauth2.googleapis.com/device/code", "token": "https://oauth2.googleapis.com/token"}
+GOOGLE = {"device": "https://oauth2.googleapis.com/device/code", "token": "https://oauth2.googleapis.com/token",
+          "files": "https://www.googleapis.com/drive/v3/files"}
+EMAIL = re.compile(r"[^@\s,;<>\"']+@[^@\s,;<>\"']+\.[^@\s,;<>\"']+")
+ROLES = ("reader", "writer")
 SCOPE = "https://www.googleapis.com/auth/drive.file"
 CONFIG = Path.home() / ".autocue-rclone.conf"       # rclone's settings, the sign-in among them
 CLIENT = Path.home() / ".autocue-drive-client"      # the Google client this prompter signs in as
@@ -46,6 +49,11 @@ DEFAULTS: dict[str, Any] = {
     "folder": "Autocue",        # the folder in the Drive that everything goes under
     "by_script": True,          # a folder for each script, its recordings inside
     "auto": True,               # send by itself once the edit is made
+    "clips": True,              # send the camera's clips (the big files)
+    "proxies": True,            # send the camera's proxy files, where there are any
+    "limit": 0.0,               # the most to send, in megabytes a second (0: no limit)
+    "emails": [],               # who each recording's folder is shared with as soon as its edit is up
+    "role": "reader",           # what they may do there: reader (look and download) or writer (add and change)
 }
 
 
@@ -94,8 +102,15 @@ class Delivery:
                 merged[key] = value
             elif key == "folder" and isinstance(value, str) and safe(value) != "Untitled":
                 merged[key] = "/".join(safe(part) for part in value.split("/") if part.strip())
-            elif key in ("by_script", "auto"):
+            elif key in ("by_script", "auto", "clips", "proxies"):
                 merged[key] = bool(value)
+            elif key == "limit" and isinstance(value, (int, float)) and not isinstance(value, bool):
+                merged[key] = min(1000.0, max(0.0, round(float(value), 1)))
+            elif key == "emails":
+                given = EMAIL.findall(value) if isinstance(value, str) else [str(v).strip() for v in value] if isinstance(value, list) else []
+                merged[key] = list(dict.fromkeys(e for e in given if EMAIL.fullmatch(e)))[:10]
+            elif key == "role" and value in ROLES:
+                merged[key] = value
         self.settings = merged
         on = merged["auto"] and merged["destination"] != "none"
         (self.pipeline.auto.add if on else self.pipeline.auto.discard)("deliver")
@@ -232,9 +247,9 @@ class Delivery:
         # The edit first, then the small files, then the big ones: the editor can begin while the rest is on its way
         parts: list[tuple[Path, str, list[str], str]] = [
             (session, remote, ["--exclude", "Session/run_*.wav"], "the edit")]
-        if (footage / "Proxy").is_dir():
+        if self.settings["proxies"] and (footage / "Proxy").is_dir():
             parts.append((footage / "Proxy", f"{remote}/Footage/Proxy", [], "proxies"))
-        if footage.is_dir():
+        if self.settings["clips"] and footage.is_dir():
             parts.append((footage, f"{remote}/Footage", ["--exclude", "Proxy/**"], "footage"))
 
         def size(folder: Path, skip: str) -> int:
@@ -244,6 +259,7 @@ class Delivery:
         sizes = [size(folder, "Session" if what == "the edit" else "Proxy" if what == "footage" else "")
                  for folder, _to, _extra, what in parts]
         total, before = sum(sizes) or 1, 0
+        unshared: list[str] = []
         for (folder, to, extra, what), part in zip(parts, sizes):
             while not await self.online():
                 queue.report(job, "deliver", before / total, "Waiting for internet")
@@ -253,9 +269,56 @@ class Delivery:
             before += part
             queue.report(job, "deliver", before / total)
             if what == "the edit":
-                job["link"] = await self._link(command, remote)
+                found = await self._link(command, remote)
+                job["link"] = f"https://drive.google.com/drive/folders/{found}" if found else ""
                 queue.save()
-        return f"{total / 1e9:.1f} GB in {remote}"
+                if found:
+                    unshared = await self._share(job, found)
+                    queue.save()
+        told = f", shared with {len(job['facts'].get('shared') or [])}" if job["facts"].get("shared") else ""
+        if unshared:
+            told += f", but couldn't share it with {', '.join(unshared)}"
+        return f"{total / 1e9:.1f} GB in {remote}{told}"
+
+    async def _share(self, job: dict[str, Any], folder: str) -> list[str]:
+        """
+        Share a recording's folder in the Drive with the editors (Google
+        emails each of them its address). Returns the ones it could not be
+        shared with: that never stops the sending.
+        """
+        done = job["facts"].setdefault("shared", [])
+        todo = [e for e in self.settings["emails"] if e not in done]
+        if not todo:
+            return []
+        client = self._client()
+        try:
+            kept = re.search(r"^token = (.+)$", self.config.read_text(encoding="utf-8"), re.M)
+            refresh = json.loads(kept.group(1))["refresh_token"] if kept else None
+        except (OSError, ValueError, KeyError):
+            refresh = None
+        if client is None or not refresh:
+            return todo
+        failed = []
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
+                async with http.post(GOOGLE["token"], data={
+                        "client_id": client["id"], "client_secret": client["secret"],
+                        "refresh_token": refresh, "grant_type": "refresh_token"}) as r:
+                    access = (await r.json(content_type=None)).get("access_token")
+                if not access:
+                    return todo
+                for email in todo:
+                    async with http.post(f"{GOOGLE['files']}/{folder}/permissions", params={"sendNotificationEmail": "true"},
+                                         headers={"Authorization": f"Bearer {access}"},
+                                         json={"type": "user", "role": self.settings["role"], "emailAddress": email}) as r:
+                        if r.status < 300:
+                            done.append(email)
+                        else:
+                            failed.append(email)
+                            logger.warning("Couldn't share the folder with %s: HTTP %s", email, r.status)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            return [e for e in todo if e not in done]
+        return failed
 
     async def _copy(self, command: list[str], folder: Path, to: str, extra: list[str],
                     progress: Callable[[int], None], queue: Pipeline) -> None:
@@ -263,6 +326,7 @@ class Delivery:
         process = await asyncio.create_subprocess_exec(
             *command, "--config", str(self.config), "copy", str(folder), f"drive:{to}", *extra,
             "--use-json-log", "--stats", "2s", "--stats-log-level", "NOTICE", "--transfers", "2",
+            *(["--bwlimit", f"{self.settings['limit']:g}M"] if self.settings["limit"] else []),
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             **({} if sys.platform.startswith("win") else {"preexec_fn": low_priority}))
         last, held = "", False
@@ -301,7 +365,7 @@ class Delivery:
             raise RuntimeError(last or f"rclone stopped with code {code}")
 
     async def _link(self, command: list[str], remote: str) -> str:
-        """The address of a folder in the Drive, for whoever it is shared with ("" if it cannot be told)."""
+        """What the Drive calls a folder: its id, which its address ends in ("" if it cannot be told)."""
         parent, _, name = remote.rpartition("/")
         try:
             process = await asyncio.create_subprocess_exec(
@@ -311,4 +375,4 @@ class Delivery:
             found = next((e.get("ID") for e in json.loads(out.decode("utf-8", "replace")) if e.get("Name") == name), "")
         except (OSError, ValueError):
             return ""
-        return f"https://drive.google.com/drive/folders/{found}" if found else ""
+        return str(found or "")

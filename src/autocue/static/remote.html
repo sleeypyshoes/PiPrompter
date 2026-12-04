@@ -691,10 +691,19 @@
                     <label class="switch"><input type="checkbox" id="dl-byscript"><span></span></label></div>
                 <div class="row"><span class="lbl">Send by itself once the edit is made</span>
                     <label class="switch"><input type="checkbox" id="dl-auto"><span></span></label></div>
+                <div class="row"><span class="lbl">Send the camera's clips</span>
+                    <label class="switch"><input type="checkbox" id="dl-clips"><span></span></label></div>
+                <div class="row"><span class="lbl">Send the camera's proxy files</span>
+                    <label class="switch"><input type="checkbox" id="dl-proxies"><span></span></label></div>
+                <div class="row"><span class="lbl">Share each folder with (emails, commas between)</span></div>
+                <div class="row"><input type="text" id="dl-emails" inputmode="email" autocomplete="off" placeholder="editor@example.com" style="flex: 1; min-width: 0;">
+                    <select id="dl-role" style="width: 8.5em;"><option value="reader">Can view</option><option value="writer">Can edit</option></select></div>
+                <div class="row"><span class="lbl">Upload speed limit, MB a second (0: none)</span>
+                    <input type="number" id="dl-limit" min="0" max="1000" step="0.5" style="width: 5em;"></div>
                 <div class="row"><input type="text" id="dl-client-id" placeholder="Google client ID" autocomplete="off" style="flex: 1; min-width: 0;">
                     <input type="password" id="dl-client-secret" placeholder="Client secret" autocomplete="off" style="width: 9em;">
                     <button class="small-btn" id="dl-client-save" type="button">Save</button></div>
-                <div class="note">The edit goes first, then proxies, then the camera's clips, so the editor can begin while the big files are still on their way. Sending waits for the internet, and stops while the prompter is running. The prompter signs in with a Google client of your own (set up once: see the prompter's README), and is only allowed to see the files it puts in your Drive itself. The client's secret and the sign-in stay on the prompter.</div>
+                <div class="note">Each folder is shared with the people listed as soon as its edit is up, and Google emails them its address. The edit goes first, then proxies, then the camera's clips, so the editor can begin while the big files are still on their way. Sending waits for the internet, and stops while the prompter is running. The prompter signs in with a Google client of your own (set up once: see the prompter's README), and is only allowed to see the files it puts in your Drive itself. The client's secret and the sign-in stay on the prompter.</div>
             </div>
 
             <div class="section-title">Storage</div>
@@ -2511,10 +2520,24 @@
             if (s.state === 'running' || (s.state === 'waiting' && s.asked)) return;
             html += `<button class="small-btn" type="button" data-job="${name}" data-stamp="${stamp}">${s.state === 'failed' ? 'Retry' : JOB_ASKS[name]}</button>`;
         });
-        if (job.link) html += `<a class="small-btn" href="${escapeHtml(job.link)}" target="_blank" rel="noopener">Open folder</a>`;
+        if (job.link) html += `<a class="small-btn" href="${escapeHtml(job.link)}" target="_blank" rel="noopener">Open folder</a>` +
+            `<button class="small-btn" type="button" data-copy-link="${escapeHtml(job.link)}">Copy link</button>`;
         return `<div class="job-chips">${html}</div>`;
     }
     async function askJob(e) {
+        const copy = e.target.closest('button[data-copy-link]');
+        if (copy) {
+            const link = copy.dataset.copyLink;
+            try { await navigator.clipboard.writeText(link); flash('Link copied'); }
+            catch (err) {
+                // No clipboard on a plain http page: the old way, through a text box
+                const box = document.createElement('textarea');
+                box.value = link; document.body.appendChild(box); box.select();
+                const ok = document.execCommand('copy'); box.remove();
+                flash(ok ? 'Link copied' : link, ok ? undefined : 'ng', 9000);
+            }
+            return true;
+        }
         const b = e.target.closest('button[data-job]');
         if (!b) return false;
         try {
@@ -2787,6 +2810,11 @@
         if (document.activeElement !== $('dl-folder')) $('dl-folder').value = d.folder;
         $('dl-byscript').checked = !!d.by_script;
         $('dl-auto').checked = !!d.auto;
+        $('dl-clips').checked = d.clips !== false;
+        $('dl-proxies').checked = d.proxies !== false;
+        if (document.activeElement !== $('dl-emails')) $('dl-emails').value = (d.emails || []).join(', ');
+        $('dl-role').value = d.role || 'reader';
+        if (document.activeElement !== $('dl-limit')) $('dl-limit').value = String(d.limit || 0);
         $('dl-signin').hidden = d.signedIn; $('dl-signin').disabled = !d.clientSaved;
         $('dl-signout').hidden = !d.signedIn;
         $('dl-code-row').hidden = !d.signin;
@@ -2810,6 +2838,11 @@
     $('dl-folder').addEventListener('change', e => deliveryPost('/delivery', { folder: e.target.value }));
     $('dl-byscript').addEventListener('change', e => deliveryPost('/delivery', { by_script: e.target.checked }));
     $('dl-auto').addEventListener('change', e => deliveryPost('/delivery', { auto: e.target.checked }));
+    $('dl-clips').addEventListener('change', e => deliveryPost('/delivery', { clips: e.target.checked }));
+    $('dl-proxies').addEventListener('change', e => deliveryPost('/delivery', { proxies: e.target.checked }));
+    $('dl-emails').addEventListener('change', e => deliveryPost('/delivery', { emails: e.target.value }));
+    $('dl-role').addEventListener('change', e => deliveryPost('/delivery', { role: e.target.value }));
+    $('dl-limit').addEventListener('change', e => deliveryPost('/delivery', { limit: parseFloat(e.target.value) || 0 }));
     $('dl-signin').addEventListener('click', () => deliveryPost('/delivery/signin'));
     $('dl-signout').addEventListener('click', () => deliveryPost('/delivery/signout'));
     $('dl-client-save').addEventListener('click', async () => {

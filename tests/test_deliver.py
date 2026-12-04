@@ -174,6 +174,53 @@ class TestSending:
         assert said == "0.0 GB in Autocue/Camera review/2026-12-04 1000 Camera review"
         assert job["stages"]["deliver"]["progress"] == 1.0
 
+    async def test_the_folder_is_shared_with_the_editors_once_the_edit_is_up(self, rig, monkeypatch):
+        delivery, queue, tool, tmp = rig
+        signed_in(delivery)
+        asked = []
+
+        async def token(request):
+            data = await request.post()
+            assert data["grant_type"] == "refresh_token" and data["refresh_token"] == "rt"
+            return web.json_response({"access_token": "fresh"})
+
+        async def permit(request):
+            assert request.headers["Authorization"] == "Bearer fresh" and request.query["sendNotificationEmail"] == "true"
+            body = await request.json()
+            asked.append((request.match_info["id"], body["emailAddress"], body["role"]))
+            return web.json_response({}, status=400 if body["emailAddress"].startswith("bad") else 200)
+        app = web.Application()
+        app.router.add_post("/token", token)
+        app.router.add_post("/files/{id}/permissions", permit)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        monkeypatch.setattr(deliver, "GOOGLE", {"token": f"http://127.0.0.1:{port}/token", "files": f"http://127.0.0.1:{port}/files"})
+        try:
+            delivery.configure({"destination": "drive", "emails": "ed@example.com, bad@example.com; not an email", "role": "writer"})
+            assert delivery.settings["emails"] == ["ed@example.com", "bad@example.com"]
+            said = await self.run(delivery, queue)
+            folder = "id-of-2026-12-04 1000 Camera review"
+            assert asked == [(folder, "ed@example.com", "writer"), (folder, "bad@example.com", "writer")]
+            assert queue.jobs[STAMP]["facts"]["shared"] == ["ed@example.com"]
+            assert said.endswith("shared with 1, but couldn't share it with bad@example.com")
+            await self.run(delivery, queue)                 # sent again: nobody is emailed twice
+            assert [a[1] for a in asked].count("ed@example.com") == 1
+        finally:
+            await runner.cleanup()
+
+    async def test_what_is_sent_and_how_fast_are_choices(self, rig):
+        delivery, queue, tool, tmp = rig
+        signed_in(delivery)
+        delivery.configure({"destination": "drive", "clips": False, "proxies": False, "limit": 2.5})
+        await self.run(delivery, queue)
+        calls = [json.loads(line) for line in (tool / "calls.jsonl").read_text().splitlines()]
+        copies = [c for c in calls if "copy" in c]
+        assert len(copies) == 1 and copies[0][copies[0].index("--bwlimit") + 1] == "2.5M"
+        assert not (tool / "drive" / "Autocue" / "Camera review" / "2026-12-04 1000 Camera review" / "Footage").exists()
+
     async def test_it_says_what_is_missing(self, rig):
         delivery, queue, tool, tmp = rig
         with pytest.raises(RuntimeError, match="Sign in"):

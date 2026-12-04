@@ -771,7 +771,8 @@ class WebServer:
             return web.json_response({"error": "Bad request"}, status=400)
         config = load_config()
         current = {**(config.get("delivery") or {}),
-                   **{k: v for k, v in data.items() if k in ("destination", "folder", "by_script", "auto")}}
+                   **{k: v for k, v in data.items() if k in ("destination", "folder", "by_script", "auto", "clips",
+                                                               "proxies", "limit", "emails", "role")}}
         self.delivery.configure(current)
         config["delivery"] = dict(self.delivery.settings)
         if not save_config(config):
