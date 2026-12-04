@@ -326,15 +326,20 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
     return report
 
 
-def card_clips(window: tuple[float, float], slack: float = 20 * 60) -> list[Path]:
+def cards() -> list[Path]:
+    """The clip folders of the camera cards in this PC (Sony: PRIVATE/M4ROOT/CLIP)."""
+    return [folder for folder in (Path(f"{letter}:/PRIVATE/M4ROOT/CLIP") for letter in string.ascii_uppercase)
+            if folder.is_dir()]
+
+
+def card_clips(window: tuple[float, float], slack: float = 20 * 60, folders: list[Path] | None = None) -> list[Path]:
     """
-    Clips on a camera card in this PC (Sony: PRIVATE/M4ROOT/CLIP) that
+    Clips on a camera card in this PC (or in the folders given) that
     were shot during the session, going by the files' own times, with
     slack for a camera clock that is a little out.
     """
     found = []
-    for letter in string.ascii_uppercase:
-        folder = Path(f"{letter}:/PRIVATE/M4ROOT/CLIP")
+    for folder in (cards() if folders is None else folders):
         try:
             files = sorted(p for p in folder.iterdir() if p.suffix.lower() in media.VIDEO)
         except OSError:
@@ -385,18 +390,66 @@ def unpack(bundle: Path, edits: Path, template: Path | None = None, say=print) -
     return root
 
 
-def gather(root: Path, takes: list[dict[str, Any]], say=print) -> None:
-    """Copy the session's clips from a camera card into Footage/, if there is a card and they are not there yet."""
+def gather(root: Path, takes: list[dict[str, Any]], say=print, folders: list[Path] | None = None) -> None:
+    """Copy the session's clips from a camera card (or the folders given) into the footage folder, if not there yet."""
     times = [t["at"] for t in takes if t.get("at")]
     if not times:
         return
     window = (min(times) - 60, max(times) + 60)
-    for path in card_clips(window):
+    for path in (card_clips(window) if folders is None else card_clips(window, folders=folders)):
         for extra in (path, path.with_name(path.stem + "M01.XML")):
             target = places(root)["footage"] / extra.name
             if extra.is_file() and not (target.is_file() and target.stat().st_size == extra.stat().st_size):
                 say(f"  copying {extra.name} from the card ({extra.stat().st_size / 1e6:.0f} MB)...")
                 shutil.copy2(extra, target)
+
+
+class NoClips(Exception):
+    """The session folder is made, but there are no camera clips for it yet."""
+
+    def __init__(self, root: Path, footage: Path) -> None:
+        super().__init__(f"No camera clips yet. Put the camera's card in this PC and make the edit again, "
+                         f"or copy the clips into {footage}")
+        self.root, self.footage = root, footage
+
+
+def make(source: Path | None = None, pi: str = "http://autocue.local:8000",
+         edits: Path = Path.home() / "Videos" / "Autocue", template: Path | None = None,
+         cameras: list[str] = (), clips_from: Path | None = None, say=print) -> Path:
+    """
+    The whole job: the session (fetched from the prompter, or the zip or
+    folder given) as a folder with its clips, synced, and the edit
+    written. Returns the session folder. Raises NoClips, RuntimeError or
+    SystemExit with words for the person.
+    """
+    if source is None:
+        root = fetch(pi, edits, template, say)
+    elif not source.exists():
+        raise SystemExit(f"{source}: not found")
+    elif source.is_file():
+        root = unpack(source, edits, template, say)
+    else:
+        root = source
+    # Laid out (from a template, or Session/ and Footage/) or, as at first, everything in one folder
+    where = places(root)
+    session_dir = where["session"] if where["session"].is_dir() else root
+    footage = where["footage"] if session_dir is not root else root
+    bundle, session, takes, edit = load(session_dir, session_dir)
+    if footage is not root and not cameras:
+        gather(root, takes, say, [clips_from] if clips_from else None)
+    clips = clips_for(footage, list(cameras))
+    if not clips:
+        raise NoClips(root, footage)
+    say("Syncing the clips with the takes:")
+    placed, wavs = place(session, takes, bundle, clips, say)
+    for line in write(bundle, root, session, takes, placed, wavs, edit):
+        say(line)
+    return root
+
+
+def project_in(root: Path) -> Path | None:
+    """The Premiere project of a session folder, if it has one."""
+    return next(iter(sorted(root.rglob("*.prproj"))), None) if root.is_dir() else None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -412,36 +465,20 @@ def main(argv: list[str] | None = None) -> int:
                         help="a camera's clip, or the folder of its clips (default: camera A is every clip in the footage folder)")
     parser.add_argument("--no-open", action="store_true", help="don't open the folder at the end")
     args = parser.parse_args(argv)
-    if args.bundle is None:
-        root = fetch(args.pi, args.edits, args.template)
-    elif not args.bundle.exists():
-        print(f"{args.bundle}: not found", file=sys.stderr)
-        return 2
-    elif args.bundle.is_file():
-        root = unpack(args.bundle, args.edits, args.template)
-    else:
-        root = args.bundle
-    # Laid out (Session/ and Footage/) or, as before, everything in one folder
-    where = places(root)
-    session_dir = where["session"] if where["session"].is_dir() else root
-    footage = where["footage"] if session_dir is not root else root
-    bundle, session, takes, edit = load(session_dir, session_dir)
-    if footage is not root and not args.camera:
-        gather(root, takes)
-    clips = clips_for(footage, args.camera)
-    if not clips:
-        print(f"\nNo camera clips yet. Put the camera's card in this PC and run this again, or copy the clips into\n"
-              f"  {footage}\nand drag the session folder onto this file.", file=sys.stderr)
-        _open(root, args.no_open)
-        return 2
-    print("Reading the clips:")
     try:
-        placed, wavs = place(session, takes, bundle, clips)
+        root = make(args.bundle, args.pi, args.edits, args.template, args.camera)
+    except NoClips as e:
+        print(f"\n{e}", file=sys.stderr)
+        _open(e.root, args.no_open)
+        return 2
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
         return 1
-    for line in write(bundle, root, session, takes, placed, wavs, edit):
-        print(line)
+    except SystemExit as e:
+        if isinstance(e.code, str) and e.code.endswith(": not found"):
+            print(e.code, file=sys.stderr)
+            return 2
+        raise
     _open(root, args.no_open)
     return 0
 

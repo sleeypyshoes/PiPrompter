@@ -280,3 +280,58 @@ class TestConform:
         (tmp_path / "x.txt").write_text("x")
         with pytest.raises(SystemExit, match="Download the Edit zip again"):
             cli.main([str(tmp_path)])
+
+
+class TestApp:
+    """The window over the same job."""
+
+    def test_settings_are_kept_between_runs(self, tmp_path):
+        from autocue.conform import app
+        path = tmp_path / "x" / "edit.json"
+        assert app.load_settings(path) == app.DEFAULTS
+        app.save_settings({**app.DEFAULTS, "edits": "D:/Edits", "open_project": True}, path)
+        path.write_text(path.read_text(encoding="utf-8").replace("{", '{"junk": 1, "open_folder": "yes",', 1), encoding="utf-8")
+        kept = app.load_settings(path)
+        assert kept["edits"] == "D:/Edits" and kept["open_project"] is True
+        assert kept["open_folder"] is True and "junk" not in kept          # nonsense in the file is passed over
+
+    def test_what_is_on_the_prompter(self, monkeypatch):
+        import io
+        from autocue.conform import app
+        monkeypatch.setattr(app.urllib.request, "urlopen", lambda url, timeout=0: io.BytesIO(json.dumps({"recordings": [
+            {"name": "Old", "takes": 3, "updated": 1}, {"name": "Show", "takes": 12, "updated": 1_796_000_000, "current": True}]}).encode()))
+        assert app.on_prompter("http://pi.test").startswith("Show  ·  12 takes")
+
+        def down(url, timeout=0):
+            raise OSError("no route")
+        monkeypatch.setattr(app.urllib.request, "urlopen", down)
+        assert "Can't reach the prompter" in app.on_prompter("http://pi.test")
+
+    def test_the_window_makes_the_edit(self, session, tmp_path_factory, monkeypatch):
+        """The window opens, runs the job on a session folder and says it is done."""
+        tk = pytest.importorskip("tkinter")
+        from autocue.conform import app
+        folder, _, _ = session
+        monkeypatch.setattr(app, "on_prompter", lambda pi: "Show  ·  4 takes")
+        monkeypatch.setattr(app.os, "startfile", lambda path: opened.append(path), raising=False)
+        opened: list = []
+        try:
+            root = tk.Tk()
+        except tk.TclError:
+            pytest.skip("no display")
+        root.withdraw()
+        window = app.App(root, tmp_path_factory.mktemp("cfg") / "edit.json")
+        window.source.set("file")
+        window.zip.set(str(folder))
+        window.start()
+        for _ in range(200):
+            root.update()
+            window.tick() if False else None
+            if not window.busy:
+                break
+            import time
+            time.sleep(0.05)
+        text = window.log.get("1.0", "end")
+        assert "Done." in text and "4 takes found by sound" in text and window.made == folder
+        assert opened == [folder] and (folder / "Show - Synced.xml").is_file()
+        window.close()
