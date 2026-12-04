@@ -209,3 +209,78 @@ class TestServerList:
         monkeypatch.setattr(server_mod, "input_devices", lambda: devices("Headphones"))
         data = json.loads((await srv._handle_get_audio_devices(None)).text)
         assert data["selected"] is None and data["missing"]
+
+
+class TestLevelMeter:
+    """The mic's level for the remote: measured from the sound read, and the mic opened for it when idle."""
+
+    def chunk(self, peak):
+        import numpy as np
+        return (np.sin(np.arange(1600) / 5.0) * peak * 32767).astype("<i2").tobytes()
+
+    def server(self, tmp_path):
+        from autocue.server import WebServer
+        s = WebServer(takes_dir=str(tmp_path / "takes"))
+        s.audio_idle = lambda: False
+        return s
+
+    async def test_the_level_is_in_decibels_below_full_scale(self, tmp_path):
+        import json
+        s = self.server(tmp_path)
+        assert s.meter_wanted() is False
+        first = json.loads((await s._handle_level(None)).body)
+        assert s.meter_wanted() is True and first["open"] is False and first["now"] == -100.0 and first["missing"] is False
+        s.note_level(self.chunk(0.5))
+        level = s.level()
+        assert level["open"] is True and level["peak"] == pytest.approx(-6.0, abs=0.2)
+        assert level["average"] == pytest.approx(-9.0, abs=0.3) and level["clipping"] is False
+        s.note_level(self.chunk(1.0))
+        assert s.level()["clipping"] is True and s.level()["peak"] == pytest.approx(0.0, abs=0.1)
+
+    async def test_nothing_after_a_while_is_a_missing_mic(self, tmp_path):
+        s = self.server(tmp_path)
+        await s._handle_level(None)
+        s.meter_since -= 5
+        assert s.level()["missing"] is True
+        # Digital silence is a mic that is there and sending nothing: not missing
+        s.note_level(bytes(3200))
+        assert s.level()["missing"] is False and s.level()["peak"] == -100.0 and s.level()["open"] is True
+
+    async def test_the_mic_is_opened_for_the_meter_and_closed_after(self, app):
+        app.transcriber = None                  # not prompting
+        noted = []
+        app.server.listeners = []
+        app.server.note_level = noted.append
+        wanted = [True]
+        app.server.meter_wanted = lambda: wanted[0]
+        FakeCapture.get_chunk = lambda self, timeout=0.05: b"\x01\x00" * 800
+        FakeCapture.sample_rate = 16000
+        try:
+            await app._meter_tick()
+            assert FakeCapture.opened == [1] and app._meter_audio is True and len(noted) == 1
+            assert app.server.sent == []        # opened without a word to the screens
+            capture = app.audio
+            wanted[0] = False
+            await app._meter_tick()
+            assert capture.stopped is True and app.audio is None and app._meter_audio is False
+        finally:
+            del FakeCapture.get_chunk, FakeCapture.sample_rate
+
+    async def test_a_mic_open_for_prompting_is_left_alone(self, app):
+        await app._start_audio()
+        capture = app.audio
+        app.server.meter_wanted = lambda: False
+        await app._meter_tick()                 # prompting (a transcriber is loaded)
+        assert app.audio is capture and capture.stopped is False
+
+    def test_the_remote_has_the_meter_and_the_groups(self):
+        from pathlib import Path
+        page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
+        for needle in ('id="mic-check"', "fetch('/level')", "SET_GROUPS", "'Camera and sound', ['Microphone', 'Cameras', 'Camera']"):
+            assert needle in page
+        # Every section of the settings has a group to go in
+        import re
+        start = page.index('id="tab-settings"')
+        titles = re.findall(r'<div class="section-title">(?:<span>)?([^<]+)', page[start:page.index("</section>", start)])
+        groups = page[page.index("const SET_GROUPS"):page.index("(function groupSettings")]
+        assert titles and all(f"'{t.strip()}'" in groups for t in titles), titles

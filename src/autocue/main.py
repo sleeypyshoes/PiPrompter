@@ -123,6 +123,8 @@ class AutocueApp:
         self._sound_cards: str | None = None
         self._next_audio_check = 0.0
         self._next_mic_retry = 0.0
+        self._meter_audio = False          # the mic is open only for the level meter
+        self._next_meter_try = 0.0
         self.takes_dir: str = takes_dir
         self.media_dir, self.media_problem = media_dir, media_problem
         self.tc_fps: int = tc_fps
@@ -296,9 +298,10 @@ class AutocueApp:
                 check.end_master()
                 self._master_until = None
 
-    async def _start_audio(self, quiet: bool = False) -> bool:
+    async def _start_audio(self, quiet: bool = False, silent: bool = False) -> bool:
         """Open the selected audio input and tell the UI how it went.
-        quiet: a retry while waiting for an unplugged mic; only report success."""
+        quiet: a retry while waiting for an unplugged mic; only report success.
+        silent: opened for the level meter; report nothing."""
         assert self.server is not None, "Server must be initialized"
         if not quiet:
             print("Initializing audio capture...")
@@ -340,11 +343,45 @@ class AutocueApp:
                     "message": f"Could not open audio input: {str(e).splitlines()[0]}"})
             return False
         self._mic_missing = False
+        if silent:
+            return True
         await self.server.broadcast({
             "type": "audio_status", "ok": True,
             "flash": "Mic back" if quiet else None,
             "message": f"Listening: {self.audio.description}"})
         return True
+
+    async def _meter_tick(self) -> None:
+        """
+        The level meter in the remote: while one is being watched and the
+        prompter is not running, the mic is opened just to measure it, and
+        closed again when nobody is looking. (While prompting, the levels
+        come from the sound already being read.)
+        """
+        server = self.server
+        if server is None or self._prompting_active():
+            self._meter_audio = False
+            return
+        if server.meter_wanted():
+            now = time.monotonic()
+            if self.audio is None and now >= self._next_meter_try:
+                self._next_meter_try = now + 2.0
+                missing = self._mic_missing
+                if await self._start_audio(quiet=True, silent=True):
+                    self._meter_audio = True
+                else:
+                    self._mic_missing = missing
+            if self.audio is not None:
+                chunk = await asyncio.get_event_loop().run_in_executor(None, self.audio.get_chunk, 0.05)
+                if chunk:
+                    server.note_level(chunk)
+                    if server.listeners:
+                        server.hear(chunk, self.audio.sample_rate)
+        elif self._meter_audio:
+            if self.audio is not None:
+                self.audio.stop()
+                self.audio = None
+            self._meter_audio = False
 
     async def _check_audio_hotplug(self) -> None:
         """
@@ -767,6 +804,7 @@ class AutocueApp:
                     await self.stop_transcript()
 
             self._master_tick()
+            await self._meter_tick()
 
             # Process audio - only if audio and transcriber are initialized
             if self.audio and self.transcriber and self.tracker:
@@ -779,6 +817,8 @@ class AutocueApp:
                         self.listener.feed(audio_chunk, self.audio.last_chunk_time)
                     if self.server.listeners:
                         self.server.hear(audio_chunk, self.audio.sample_rate)
+                    if self.server.meter_wanted():
+                        self.server.note_level(audio_chunk)
                     if self.server.line_check.wants_audio:
                         # Kept for a few minutes, to cut each take's audio from
                         self.server.online.tape.add(

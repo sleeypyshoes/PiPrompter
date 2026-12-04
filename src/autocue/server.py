@@ -316,6 +316,10 @@ class WebServer:
         self.preview = recorders.Preview()          # what the camera on USB sees, for the remote
         self.listeners: set[asyncio.Queue[bytes]] = set()      # remotes listening to the mic
         self.mic_rate = 16000
+        # The level meter in the remote: wanted while one has asked lately
+        self.meter_until = 0.0
+        self.meter_since = 0.0
+        self._levels: list[tuple[float, float, float]] = []    # (when, peak, mean square) of each chunk lately
         self._recorder_task: asyncio.Future[None] | None = None
 
         # Settings to apply now, picked up by the main loop:
@@ -472,6 +476,7 @@ class WebServer:
         self.app.router.add_get('/clips/{name}', self._handle_clip)
         self.app.router.add_get('/preview.jpg', self._handle_preview)
         self.app.router.add_get('/listen.wav', self._handle_listen)
+        self.app.router.add_get('/level', self._handle_level)
         self.app.router.add_post('/recorder', self._handle_recorder_save)
         self.app.router.add_post('/recorder/scan', self._handle_recorder_scan)
         self.app.router.add_post('/recorder/pair', self._handle_recorder_pair)
@@ -1166,6 +1171,45 @@ class WebServer:
             if queue.full():
                 queue.get_nowait()          # a slow listener loses the oldest, and stays close to now
             queue.put_nowait(chunk)
+
+    def meter_wanted(self) -> bool:
+        return time.monotonic() < self.meter_until
+
+    def note_level(self, chunk: bytes) -> None:
+        """A chunk of the mic's sound (16-bit mono), measured for the meter."""
+        import numpy as np
+        samples = np.frombuffer(chunk[:len(chunk) - len(chunk) % 2], dtype="<i2").astype(np.float32) / 32768.0
+        if not len(samples):
+            return
+        now = time.monotonic()
+        self._levels.append((now, float(np.abs(samples).max()), float(np.mean(samples * samples))))
+        self._levels = [entry for entry in self._levels if now - entry[0] <= 2.0]
+
+    def level(self) -> dict[str, Any]:
+        """What the meter shows: the level now, the highest of the last two seconds, in dB below full scale."""
+        import math
+
+        def db(value: float) -> float:
+            return round(20 * math.log10(value), 1) if value > 1e-5 else -100.0
+        now = time.monotonic()
+        lately = [entry for entry in self._levels if now - entry[0] <= 2.0]
+        fresh = [entry for entry in lately if now - entry[0] <= 0.3]
+        is_open = not self.audio_idle() if callable(getattr(self, "audio_idle", None)) else bool(lately)
+        return {"open": bool(is_open and lately), "prompting": bool(self.is_prompting),
+                "now": db(max((e[1] for e in fresh), default=0.0)),
+                "average": db(math.sqrt(sum(e[2] for e in fresh) / len(fresh))) if fresh else -100.0,
+                "peak": db(max((e[1] for e in lately), default=0.0)),
+                "clipping": any(e[1] >= 0.999 for e in lately),
+                # Asked for a while now and still nothing: the mic is not there
+                "missing": not lately and now - self.meter_since > 4.0}
+
+    async def _handle_level(self, request: web.Request) -> web.Response:
+        """The mic's level, for the meter. Asking keeps the mic open for the next few seconds."""
+        now = time.monotonic()
+        if now >= self.meter_until:
+            self.meter_since = now
+        self.meter_until = now + 3.0
+        return web.json_response(self.level(), headers={"Cache-Control": "no-store"})
 
     async def _handle_listen(self, request: web.Request) -> web.StreamResponse:
         """The prompter's mic, live, as a WAV with no end. Silence while the mic is not open (not prompting)."""

@@ -332,6 +332,16 @@
     .job-chip.running { color: var(--accent); border-color: var(--accent); }
     .job-chip.done { color: var(--fg, inherit); }
     .job-chip.failed { color: #e66; border-color: #e66; }
+    #set-nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px; position: sticky; top: 0; z-index: 3; background: var(--bg, #0b0b0b); border-bottom: 1px solid var(--border); }
+    #set-nav button { flex: 1 1 auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--dim); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+    #set-nav button.on { color: var(--accent); border-color: var(--accent); }
+    .set-group[hidden] { display: none; }
+    #mic-meter { position: relative; height: 18px; margin: 4px 16px 20px; border: 1px solid var(--border); border-radius: 4px;
+        background: linear-gradient(to right, #1d3a1d 0, #1d3a1d 70%, #2f5a22 70%, #2f5a22 90%, #5a4a16 90%, #5a4a16 95%, #5a1a1a 95%); }
+    #mic-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #4caf50; border-radius: 3px 0 0 3px; transition: width .12s linear; }
+    #mic-bar.warm { background: #e0b020; } #mic-bar.hot { background: #e04040; }
+    #mic-peak { position: absolute; top: -2px; bottom: -2px; width: 2px; left: 0; background: #fff; transition: left .12s linear; }
+    #mic-meter span { position: absolute; top: 20px; transform: translateX(-50%); font-size: 10px; color: var(--dim); font-family: var(--mono); }
     #job-bar { padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--panel); }
     #job-bar[hidden] { display: none; }
     .rec-row .rec-meta { font-size: 12px; color: var(--dim); font-family: var(--mono); margin-top: 2px; }
@@ -782,7 +792,15 @@
             <div class="note">Sony cameras, up to three. On the camera: MENU, Network, Bluetooth, then Bluetooth Function On and Bluetooth Rmt Ctrl On. To add one, open Pairing on the camera so it shows its pairing screen, press Find cameras here, then Pair. Start rolls every camera and Stop cuts them: one clip per camera per session. REC shows only once every camera has itself reported that it is recording. The sound of each take is kept while this is on, since the clips are synced by it.</div>
             <div class="note">USB: plug the camera into one of the Pi's blue USB ports and choose USB Streaming on it. The Pi then records the camera's picture itself (1080p, 25 frames a second), a clip each time the prompter runs, stamped by the Pi's clock so it lines up with the takes. The sound is the prompter mic's takes. The clips appear as Video above the script, and Autocue Edit on the PC fetches them with the session. It is webcam quality: for the best picture, choose Both and the camera records to its own card as well. Sony's help guide says a camera switches its Bluetooth off while it streams over USB, so with a single camera Both may only give the USB clip: it is meant for one camera on Bluetooth and another on USB.</div>
 
-            <div class="section-title">Microphone</div>
+            <div class="section-title"><span>Microphone</span>
+                <button class="small-btn" id="mic-check" type="button" title="Show the mic's level, live. It stops by itself after two minutes">Check level</button></div>
+            <div id="mic-meter-box" hidden>
+                <div id="mic-meter" title="The mic's level in decibels below the loudest it can take">
+                    <div id="mic-bar"></div><div id="mic-peak"></div>
+                    <span style="left:0">-60</span><span style="left:40%">-36</span><span style="left:70%">-18</span><span style="left:90%">-6</span><span style="left:100%">0</span>
+                </div>
+                <div class="status-line" id="mic-verdict"></div>
+            </div>
             <div class="row"><span class="lbl">Input</span><select id="audio-device"></select></div>
             <div class="row"><span class="lbl">Channel</span><select id="audio-channel"></select></div>
             <div class="status-line" id="audio-status"></div>
@@ -2464,6 +2482,99 @@
         if (live) $('job-bar').innerHTML = jobChips(open.stamp);
     }
     $('job-bar').addEventListener('click', askJob);
+
+    // ------------------------------------------------- settings, in groups
+    // The settings are many: they are sorted into a few groups, one shown
+    // at a time, what is needed on a shoot first. Each section (a title
+    // and what follows it) is filed by its title.
+    const SET_GROUPS = [
+        ['Camera and sound', ['Microphone', 'Cameras', 'Camera']],
+        ['Recording', ['What was said', 'Tidy with Claude', 'Voice tracking', 'Speech model']],
+        ['After the shoot', ['Footage', 'Delivery', 'Storage']],
+        ['Display', ['Text', 'Layout', 'Glass', 'Colours']],
+        ['System', ['Wi-Fi', 'System']],
+    ];
+    (function groupSettings() {
+        const scroll = document.querySelector('#tab-settings .scroll');
+        const sections = {};
+        let name = null;
+        [...scroll.children].forEach(el => {
+            if (el.classList.contains('section-title')) {
+                name = (el.firstElementChild && el.firstElementChild.tagName === 'SPAN' ? el.firstElementChild.textContent : el.childNodes[0].textContent).trim();
+                sections[name] = [];
+            }
+            if (name) sections[name].push(el);
+        });
+        const nav = document.createElement('div');
+        nav.id = 'set-nav';
+        scroll.prepend(nav);
+        const filed = new Set();
+        const groups = SET_GROUPS.map(([label, names], i) => {
+            const box = document.createElement('div');
+            box.className = 'set-group';
+            const mine = i === SET_GROUPS.length - 1 ? names.concat(Object.keys(sections).filter(n => !SET_GROUPS.some(g => g[1].includes(n)))) : names;
+            mine.forEach(n => { (sections[n] || []).forEach(el => box.appendChild(el)); filed.add(n); });
+            scroll.appendChild(box);
+            const b = document.createElement('button');
+            b.type = 'button'; b.textContent = label;
+            b.addEventListener('click', () => show(i));
+            nav.appendChild(b);
+            return box;
+        });
+        function show(i) {
+            groups.forEach((box, n) => { box.hidden = n !== i; nav.children[n].classList.toggle('on', n === i); });
+            scroll.scrollTop = 0;
+            try { localStorage.setItem('autocue-settings-group', String(i)); } catch (e) {}
+        }
+        let first = 0;
+        try { first = parseInt(localStorage.getItem('autocue-settings-group') || '0', 10) || 0; } catch (e) {}
+        show(Math.min(Math.max(first, 0), groups.length - 1));
+    })();
+
+    // ---------------------------------------------------------- mic level
+    // "Check level" shows the mic's level as the prompter hears it, a few
+    // times a second, for two minutes (the prompter opens the mic just
+    // for this when it is not running).
+    let micTimer = null, micUntil = 0;
+    const micPos = db => Math.min(100, Math.max(0, (db + 60) / 60 * 100));
+    async function micTick() {
+        if (Date.now() > micUntil || $('mic-meter-box').offsetParent === null) { micStop(); return; }
+        try {
+            const r = await fetch('/level');
+            if (r.ok) micShow(await r.json());
+        } catch (e) { $('mic-verdict').textContent = 'The prompter did not answer'; }
+        if (micTimer !== null) micTimer = setTimeout(micTick, 180);
+    }
+    function micShow(l) {
+        const bar = $('mic-bar');
+        bar.style.width = micPos(l.now) + '%';
+        bar.className = l.clipping || l.now > -3 ? 'hot' : l.now > -6 ? 'warm' : '';
+        $('mic-peak').style.left = micPos(l.peak) + '%';
+        const v = $('mic-verdict');
+        const text = l.missing ? "No microphone: it isn't connected, or couldn't be opened"
+            : !l.open ? 'Opening the microphone…'
+            : l.clipping ? 'Clipping: far too loud. Turn the mic or transmitter down'
+            : l.peak < -85 ? 'Silent: the mic is connected but sending nothing. Is the transmitter on and unmuted?'
+            : l.peak < -36 ? `Very quiet (peaks ${Math.round(l.peak)} dB). Speak, or turn the mic up`
+            : l.peak < -24 ? `A little quiet (peaks ${Math.round(l.peak)} dB)`
+            : l.peak <= -6 ? `Good level (peaks ${Math.round(l.peak)} dB)`
+            : `Loud (peaks ${Math.round(l.peak)} dB): turn it down a little, to leave room`;
+        v.textContent = text;
+        v.classList.toggle('ng', !!(l.missing || l.clipping || (l.open && (l.peak < -85 || l.peak > -3))));
+    }
+    function micStop() {
+        clearTimeout(micTimer); micTimer = null;
+        $('mic-meter-box').hidden = true;
+        $('mic-check').textContent = 'Check level';
+    }
+    $('mic-check').addEventListener('click', () => {
+        if (micTimer !== null) { micStop(); return; }
+        $('mic-meter-box').hidden = false;
+        $('mic-check').textContent = 'Hide level';
+        $('mic-verdict').textContent = 'Opening the microphone…';
+        micUntil = Date.now() + 120000;
+        micTimer = setTimeout(micTick, 0);
+    });
 
     // -------------------------------------------------------------- footage
     let footage = null;
