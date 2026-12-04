@@ -147,7 +147,17 @@ class TestConform:
         assert "Camera A, C0001.MP4: 4 takes, 4 takes found by sound." in said
         synced = (folder / "autocue_2026-12-04_01-00-00_synced.xml").read_text(encoding="utf-8")
         # The clip on V1 with both its channels, the Pi's four takes under it, a marker each
-        assert synced.count("<clipitem ") == 3 + 4 and synced.count("<marker>") == 4
+        assert synced.count("<clipitem ") == 3 + 1 and synced.count("<marker>") == 4
+        # The prompter mic is one file the length of the clip, each take at the sample it was found at,
+        # so it cannot sit a fraction of a frame out as the takes' own files would
+        with wave.open(str(folder / "C0001_pi.wav")) as w:
+            assert w.getframerate() == 16000 and abs(w.getnframes() - 40 * 16000) <= 1
+            laid = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
+        with wave.open(str(folder / "take_0002.wav")) as w:
+            own = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
+        at = round((9.52 - 0.2) * 16000)
+        assert max(abs(int(np.argmax(np.correlate(laid[at - 40:at + 4000 + 40].astype(float), own[:4000].astype(float), "valid"))) - 40), 0) <= 2
+        assert not laid[:round(2.7 * 16000)].any()
         assert "C0001.MP4</name><pathurl>file://localhost/" in synced and "<width>3840</width>" in synced
         assert "<name>L1 T1 (good)</name><comment>Line number 1.</comment><in>75</in>" in synced   # 3.0 s at 25 fps
         assert "<string>10:01:30:05</string>" in synced
@@ -157,6 +167,8 @@ class TestConform:
         spans = [tuple(int(x) for x in m) for m in __import__("re").findall(
             r"<start>(\d+)</start><end>(\d+)</end><in>(\d+)</in><out>(\d+)</out>", video)]
         assert spans == [(0, 100, 75, 175), (100, 175, 238, 313), (175, 300, 380, 505), (300, 363, 751, 814)]
+        sound = cutdown[cutdown.index("<audio><numOutputChannels>"):]
+        assert sound.count("<start>100</start><end>175</end><in>238</in><out>313</out>") == 3    # two channels and the mic, as one
         import xml.etree.ElementTree as ET
         for text in (synced, cutdown):
             ET.fromstring(text.split("<!DOCTYPE xmeml>")[1])           # well formed

@@ -168,12 +168,30 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
         return tuple(range(first, first + min(2, channels)))
     mic = len(cameras) * 2 + 1          # the Pi's own recording of each take, under the cameras' sound
 
+    # ---- the Pi's sound, laid out to each clip's length so it stays in step to the sample
+    rate = int(next((t.get("audioRate") for t in takes if t.get("audioRate")), 16000))
+    laid: dict[Path, Source] = {}
+    owner: dict[int, Placed] = {}
+    for item in known:
+        for take_id in item.takes:
+            owner.setdefault(take_id, item)
+    for item in known:
+        mine = [(at, wavs[k]) for k, at in sorted(item.takes.items(), key=lambda x: x[1])
+                if owner[k] is item and cameras.index(item.camera) == 0]
+        if mine:
+            target = out / f"{item.clip.path.stem}_pi.wav"
+            media.lay_takes(target, item.clip.seconds, rate, mine)
+            laid[item.clip.path] = Source(target, item.clip.seconds, item.clip.timecode, channels=1, sample_rate=rate)
+
     # ---- everything, in step
     zero = min(p.started for p in known)
     pieces, markers = [], []
     for item in known:
         pieces.append(Piece(source(item), item.started - zero, 0.0, item.clip.seconds, item.clip.path.name,
                             video=cameras.index(item.camera) + 1, audio=tracks(item.camera, item.clip.channels)))
+        if item.clip.path in laid:
+            pieces.append(Piece(laid[item.clip.path], item.started - zero, 0.0, item.clip.seconds,
+                                "Prompter mic", audio=(mic,)))
     seen: set[int] = set()
     for item in known:
         for take_id, at in sorted(item.takes.items(), key=lambda x: x[1]):
@@ -181,8 +199,6 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
                 continue
             seen.add(take_id)
             take = by_id[take_id]
-            pieces.append(Piece(wav(take_id), item.started - zero + at, 0.0, wav(take_id).seconds,
-                                f"Line {take['sentence'] + 1} take {take['take']}", audio=(mic,)))
             rating = "false start" if take.get("falseStart") else {"good": "good", "ng": "no good"}.get(take.get("rating"), "")
             markers.append((item.started - zero + at + take.get("audioLead", 0.0),
                             f"L{take['sentence'] + 1} T{take['take']}" + (f" ({rating})" if rating else ""),
@@ -194,8 +210,6 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
     pieces, missing = [], []
     for piece in cut:
         take_id = piece["take"]
-        if take_id in wavs:
-            pieces.append(Piece(wav(take_id), piece["at"], piece["start"], piece["seconds"], piece["name"], audio=(mic,)))
         there = False
         for item in known:
             if take_id in item.takes:
@@ -204,8 +218,13 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
                     pieces.append(Piece(source(item), piece["at"], inside, piece["seconds"], piece["name"],
                                         video=cameras.index(item.camera) + 1,
                                         audio=tracks(item.camera, item.clip.channels)))
+                    if item.clip.path in laid and not there:
+                        pieces.append(Piece(laid[item.clip.path], piece["at"], inside, piece["seconds"],
+                                            piece["name"], audio=(mic,)))
                     there = True
         if not there:
+            if take_id in wavs:     # no picture for it: its own sound at least
+                pieces.append(Piece(wav(take_id), piece["at"], piece["start"], piece["seconds"], piece["name"], audio=(mic,)))
             missing.append(piece["name"])
     if cut:
         (out / f"{name}_cutdown.xml").write_text(sequence(f"Cutdown {name}", fps, size, pieces), encoding="utf-8")
@@ -244,7 +263,8 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
     if not edit:
         report.append("No cutdown: the Pi's edit (autocue_*.xml) is not in the folder.")
     report.append(f"Written to {out}: {name}_synced.xml" + (f", {name}_cutdown.xml" if cut else "")
-                  + ", and a .srt beside each clip's name. The cutdown uses the .srt from the zip.")
+                  + ", a .srt for each clip, and <clip>_pi.wav (the prompter mic's takes laid out to the clip, "
+                    "in step with it to the sample). The cutdown uses the .srt from the zip.")
     (out / f"{name}_conform.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
     return report
 

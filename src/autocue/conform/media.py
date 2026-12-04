@@ -171,6 +171,33 @@ def clip_audio(clip: Clip) -> np.ndarray:
     return np.frombuffer(out, dtype="<i2").astype(np.float32)
 
 
+def lay_takes(target: Path, seconds: float, rate: int, takes: list[tuple[float, Path]]) -> None:
+    """
+    One WAV as long as a clip, with each take's sound at the very sample
+    it was found at. An edit can only place things on whole frames: a
+    take's own WAV put beside the clip would sit up to half a frame out,
+    a different amount for every take. This file starts with the clip, so
+    it is in step with it all the way along.
+    """
+    out = np.zeros(max(1, round(seconds * rate)), dtype="<i2")
+    for at, path in takes:
+        with wave.open(str(path), "rb") as w:
+            if w.getframerate() != rate or w.getsampwidth() != 2:
+                continue
+            sound = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").reshape(-1, w.getnchannels())[:, 0]
+        first = round(at * rate)
+        skip = max(0, -first)
+        room = len(out) - max(0, first)
+        if room > 0 and skip < len(sound):
+            piece = sound[skip:skip + room]
+            out[max(0, first):max(0, first) + len(piece)] = piece
+    with wave.open(str(target), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(out.tobytes())
+
+
 def wav_audio(path: Path) -> np.ndarray:
     """A take's WAV, mono at RATE."""
     with wave.open(str(path), "rb") as w:
