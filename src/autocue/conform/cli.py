@@ -51,6 +51,37 @@ def load(bundle: Path, out: Path) -> tuple[Path, dict[str, Any], list[dict[str, 
     return bundle, session, takes, edits[-1].read_text(encoding="utf-8") if edits else ""
 
 
+def places(root: Path) -> dict[str, Path]:
+    """
+    Where things go in a session folder. A folder made from a template
+    keeps the template's own folders (found by name, any case): Video or
+    Footage for the clips, Audio, XML for what is imported into the
+    editor, Misc for the rest. Without them, plain names are used.
+    """
+    def pick(*names: str) -> Path | None:
+        try:
+            return next((d for d in sorted(root.iterdir()) if d.is_dir() and d.name.lower() in names), None)
+        except OSError:
+            return None
+    misc = pick("misc", "other", "data") or root
+    return {"footage": pick("video", "footage", "clips") or root / "Footage",
+            "audio": pick("audio", "sound") or root / "Audio",
+            "xml": pick("xml", "edit") or root,
+            "session": misc / "Session", "subtitles": misc / "Subtitles", "report": misc / "Report.txt"}
+
+
+def from_template(template: Path | None, root: Path, name: str) -> None:
+    """Start a session folder as a copy of the template folder, its Premiere project named for the script."""
+    if template is None or not template.is_dir() or root.exists():
+        return
+    shutil.copytree(template, root, ignore=shutil.ignore_patterns("Adobe Premiere Pro Auto-Save", "*.prlock"))
+    for project in root.rglob("*.prproj"):
+        target = project.with_name(f"{name}.prproj")
+        if not target.exists():
+            project.rename(target)
+        break
+
+
 def title(session: dict[str, Any], bundle: Path) -> str:
     """What the edit's files are called: the script's name."""
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", str(session.get("name") or "")).strip(" .")
@@ -155,7 +186,9 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
           placed: list[Placed], wavs: dict[int, Path], edit: str) -> list[str]:
     """The synced sequence, the cutdown, a subtitle file per clip and the report."""
     out.mkdir(parents=True, exist_ok=True)
-    audio_dir, subs_dir = out / "Audio", out / "Subtitles"
+    where = places(out)
+    audio_dir, subs_dir, xml_dir = where["audio"], where["subtitles"], where["xml"]
+    xml_dir.mkdir(parents=True, exist_ok=True)
     name = title(session, bundle)
     by_id = {t["id"]: t for t in takes}
     report: list[str] = [f"Session {session.get('name') or name}: {len(takes)} takes, {len(wavs)} with sound."]
@@ -217,7 +250,7 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
             markers.append((item.started - zero + at + take.get("audioLead", 0.0),
                             f"L{take['sentence'] + 1} T{take['take']}" + (f" ({rating})" if rating else ""),
                             take.get("heard") or take.get("text") or ""))
-    (out / f"{name} - Synced.xml").write_text(sequence(f"{name} - Synced", fps, size, pieces, markers), encoding="utf-8")
+    (xml_dir / f"{name} - Synced.xml").write_text(sequence(f"{name} - Synced", fps, size, pieces, markers), encoding="utf-8")
 
     # ---- the takes in use, cut together: the Pi's edit, with the cameras' pictures put to it
     _, cut = pi_pieces(edit) if edit else (25.0, [])
@@ -241,10 +274,10 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
                 pieces.append(Piece(wav(take_id), piece["at"], piece["start"], piece["seconds"], piece["name"], audio=(mic,)))
             missing.append(piece["name"])
     if cut:
-        (out / f"{name} - Cutdown.xml").write_text(sequence(f"{name} - Cutdown", fps, size, pieces), encoding="utf-8")
+        (xml_dir / f"{name} - Cutdown.xml").write_text(sequence(f"{name} - Cutdown", fps, size, pieces), encoding="utf-8")
         # Its subtitles are the Pi's own: the cutdown is the Pi's edit, picture added
         for srt in bundle.glob("autocue_*.srt"):
-            shutil.copyfile(srt, out / f"{name} - Cutdown.srt")
+            shutil.copyfile(srt, xml_dir / f"{name} - Cutdown.srt")
 
     # ---- subtitles for each clip, on the clip's own time
     for item in known:
@@ -260,7 +293,7 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
             if n < len(rows):
                 end = min(end, rows[n][0])
             body += f"{n}\n{stamp(start)} --> {stamp(end)}\n{text}\n\n"
-        subs_dir.mkdir(exist_ok=True)
+        subs_dir.mkdir(parents=True, exist_ok=True)
         (subs_dir / f"{item.clip.path.stem}.srt").write_text(body, encoding="utf-8")
 
     # ---- what happened
@@ -280,13 +313,16 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
         report.append("In the cutdown without a picture: " + "; ".join(missing) + ".")
     if not edit:
         report.append("No cutdown: the Pi's edit (autocue_*.xml) is not in the folder.")
+    def short(path: Path) -> str:
+        return str(path.relative_to(out)) if path != out else "."
     report.append(f"In {out}:")
-    report.append(f"  {name} - Synced.xml     every clip in step, a marker on each take")
+    report.append(f"  {short(xml_dir / (name + ' - Synced.xml'))}: every clip in step, a marker on each take")
     if cut:
-        report.append(f"  {name} - Cutdown.xml    the takes in use, cut together, with its .srt beside it")
-    report.append("  Subtitles\\             a .srt for each camera clip, on the clip's own time")
-    report.append("  Audio\\                 the prompter mic's takes, laid out to each clip")
-    (out / "Report.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
+        report.append(f"  {short(xml_dir / (name + ' - Cutdown.xml'))}: the takes in use, cut together, with its .srt beside it")
+    report.append(f"  {short(subs_dir)}: a .srt for each camera clip, on the clip's own time")
+    report.append(f"  {short(audio_dir)}: the prompter mic's takes, laid out to each clip")
+    where["report"].parent.mkdir(parents=True, exist_ok=True)
+    where["report"].write_text("\n".join(report) + "\n", encoding="utf-8")
     return report
 
 
@@ -310,7 +346,7 @@ def card_clips(window: tuple[float, float], slack: float = 20 * 60) -> list[Path
     return found
 
 
-def fetch(pi: str, edits: Path, say=print) -> Path:
+def fetch(pi: str, edits: Path, template: Path | None = None, say=print) -> Path:
     """
     The recording open on the prompter, as a folder ready to edit in:
     Session/ (what the Pi made), Footage/ (the clips, copied from the
@@ -325,10 +361,10 @@ def fetch(pi: str, edits: Path, say=print) -> Path:
         except OSError as e:
             raise SystemExit(f"Couldn't reach the prompter at {pi} ({e}). Is it on, and on this network?\n"
                              "Or download the Edit zip from the remote and drag it onto this file.")
-        return unpack(target, edits, say)
+        return unpack(target, edits, template, say)
 
 
-def unpack(bundle: Path, edits: Path, say=print) -> Path:
+def unpack(bundle: Path, edits: Path, template: Path | None = None, say=print) -> Path:
     """An Edit zip as a session folder under `edits`, named for when it was shot and its script."""
     with zipfile.ZipFile(bundle) as z:
         names = z.namelist()
@@ -339,9 +375,12 @@ def unpack(bundle: Path, edits: Path, say=print) -> Path:
         when = re.search(r"(\d{4}-\d\d-\d\d)_(\d\d)-(\d\d)", about)
         label = f"{when.group(1)} {when.group(2)}{when.group(3)} " if when else ""
         root = edits / (label + title(session, Path("."))).strip() if session.get("name") else edits / Path(about).stem
-        (root / "Session").mkdir(parents=True, exist_ok=True)
-        z.extractall(root / "Session")
-    (root / "Footage").mkdir(exist_ok=True)
+        edits.mkdir(parents=True, exist_ok=True)
+        from_template(template, root, title(session, Path(".")))
+        where = places(root)
+        where["session"].mkdir(parents=True, exist_ok=True)
+        z.extractall(where["session"])
+    where["footage"].mkdir(parents=True, exist_ok=True)
     say(f"Session folder: {root}")
     return root
 
@@ -354,7 +393,7 @@ def gather(root: Path, takes: list[dict[str, Any]], say=print) -> None:
     window = (min(times) - 60, max(times) + 60)
     for path in card_clips(window):
         for extra in (path, path.with_name(path.stem + "M01.XML")):
-            target = root / "Footage" / extra.name
+            target = places(root)["footage"] / extra.name
             if extra.is_file() and not (target.is_file() and target.stat().st_size == extra.stat().st_size):
                 say(f"  copying {extra.name} from the card ({extra.stat().st_size / 1e6:.0f} MB)...")
                 shutil.copy2(extra, target)
@@ -367,22 +406,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pi", default="http://autocue.local:8000", help="where the prompter is")
     parser.add_argument("--edits", type=Path, default=Path.home() / "Videos" / "Autocue",
                         help="where session folders are made")
+    parser.add_argument("--template", type=Path,
+                        help="a folder to start each session folder as a copy of (its Premiere project is renamed for the script)")
     parser.add_argument("--camera", action="append", default=[], metavar="NAME=PATH",
-                        help="a camera's clip, or the folder of its clips (default: camera A is every clip in Footage)")
+                        help="a camera's clip, or the folder of its clips (default: camera A is every clip in the footage folder)")
     parser.add_argument("--no-open", action="store_true", help="don't open the folder at the end")
     args = parser.parse_args(argv)
     if args.bundle is None:
-        root = fetch(args.pi, args.edits)
+        root = fetch(args.pi, args.edits, args.template)
     elif not args.bundle.exists():
         print(f"{args.bundle}: not found", file=sys.stderr)
         return 2
     elif args.bundle.is_file():
-        root = unpack(args.bundle, args.edits)
+        root = unpack(args.bundle, args.edits, args.template)
     else:
         root = args.bundle
     # Laid out (Session/ and Footage/) or, as before, everything in one folder
-    session_dir = root / "Session" if (root / "Session").is_dir() else root
-    footage = root / "Footage" if (root / "Footage").is_dir() else root
+    where = places(root)
+    session_dir = where["session"] if where["session"].is_dir() else root
+    footage = where["footage"] if session_dir is not root else root
     bundle, session, takes, edit = load(session_dir, session_dir)
     if footage is not root and not args.camera:
         gather(root, takes)
@@ -400,12 +442,6 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     for line in write(bundle, root, session, takes, placed, wavs, edit):
         print(line)
-    # A Premiere project to open: a copy of the template kept beside the session folders, if there is one
-    template = root.parent / "Template.prproj"
-    project = root / f"{title(session, bundle)}.prproj"
-    if template.is_file() and not project.exists():
-        shutil.copyfile(template, project)
-        print(f"  {project.name}    a copy of Template.prproj: open it and import the two XMLs")
     _open(root, args.no_open)
     return 0
 

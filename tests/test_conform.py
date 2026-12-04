@@ -192,11 +192,10 @@ class TestConform:
         return bundle, card
 
     def test_a_zip_becomes_a_laid_out_session_folder(self, session, tmp_path_factory, monkeypatch):
-        """Session/, Footage/ (from the card), Audio/, Subtitles/, the two XMLs, and a project from the template."""
+        """Session/, Footage/ (from the card), Audio/, Subtitles/ and the two XMLs."""
         folder, rolled, _ = session
         bundle, card = self.zipped(folder, tmp_path_factory)
         edits = tmp_path_factory.mktemp("edits")
-        (edits / "Template.prproj").write_bytes(b"project")
         # The card: one clip from the session and one from another day
         other = card / "C0009.MP4"
         other.write_bytes(b"x")
@@ -209,13 +208,39 @@ class TestConform:
         root = edits / "2026-12-04 0100 Show"
         assert sorted(p.name for p in root.iterdir()) == [
             "Audio", "Footage", "Report.txt", "Session", "Show - Cutdown.srt", "Show - Cutdown.xml",
-            "Show - Synced.xml", "Show.prproj", "Subtitles"]
+            "Show - Synced.xml", "Subtitles"]
         assert sorted(p.name for p in (root / "Footage").iterdir()) == ["C0001.MP4", "C0001M01.XML"]
         assert (root / "Session" / "take_0001.wav").is_file() and (root / "Subtitles" / "C0001.srt").is_file()
         assert "Footage/C0001.MP4" in (root / "Show - Synced.xml").read_text(encoding="utf-8")
-        # Run again on the folder: nothing is copied twice, the project is left alone
-        (root / "Show.prproj").write_bytes(b"my edit")
-        assert cli.main([str(root)]) == 0 and (root / "Show.prproj").read_bytes() == b"my edit"
+        # Run again on the folder: it is done again in place
+        (root / "Show - Synced.xml").unlink()
+        assert cli.main([str(root)]) == 0 and (root / "Show - Synced.xml").is_file()
+
+    def test_a_session_folder_is_made_from_the_template_folder(self, session, tmp_path_factory, monkeypatch):
+        """The template's own folders are used, whatever their case, and its project is named for the script."""
+        folder, _, _ = session
+        bundle, card = self.zipped(folder, tmp_path_factory)
+        template = tmp_path_factory.mktemp("tpl") / "PROJECT TEMPLATE FOLDER"
+        for name in ("Audio", "MIsc", "Premiere/Adobe Premiere Pro Auto-Save", "VIdeo", "XML"):
+            (template / name).mkdir(parents=True)
+        (template / "Premiere" / "AutoCue Template.prproj").write_bytes(b"project")
+        (template / "Premiere" / "Adobe Premiere Pro Auto-Save" / "old.prproj").write_bytes(b"x")
+        monkeypatch.setattr(cli, "card_clips", lambda window, slack=1200: sorted(card.glob("*.MP4")))
+        edits = tmp_path_factory.mktemp("edits")
+        assert cli.main([str(bundle), "--edits", str(edits), "--template", str(template)]) == 0
+        root = edits / "2026-12-04 0100 Show"
+        files = sorted(str(p.relative_to(root)).replace(chr(92), "/") for p in root.rglob("*")
+                       if p.is_file() and "Session" not in p.parts)
+        assert files == ["Audio/C0001 prompter mic.wav", "MIsc/Report.txt", "MIsc/Subtitles/C0001.srt",
+                         "Premiere/Show.prproj", "VIdeo/C0001.MP4", "VIdeo/C0001M01.XML",
+                         "XML/Show - Cutdown.srt", "XML/Show - Cutdown.xml", "XML/Show - Synced.xml"]
+        assert (root / "MIsc" / "Session" / "take_0001.wav").is_file()
+        assert "VIdeo/C0001.MP4" in (root / "XML" / "Show - Synced.xml").read_text(encoding="utf-8")
+        # Done again, the edit in the project is not touched and nothing is copied over it
+        (root / "Premiere" / "Show.prproj").write_bytes(b"my edit")
+        assert cli.main([str(bundle), "--edits", str(edits), "--template", str(template)]) == 0
+        assert (root / "Premiere" / "Show.prproj").read_bytes() == b"my edit"
+        assert cli.main([str(root)]) == 0
 
     def test_without_clips_it_says_where_to_put_them(self, session, tmp_path_factory, monkeypatch, capsys):
         folder, _, _ = session
