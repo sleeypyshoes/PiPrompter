@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -18,8 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import media, sync
-from .xml import Piece, Source, sequence
+from . import launcher, media, sync
+from .xml import Piece, Source, project, sequence
 
 
 @dataclass
@@ -366,7 +367,15 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
         run = master(take_id)
         if run is not None and run.path not in runs:
             take = by_id[take_id]
-            runs[run.path] = (run, take["at"] - take.get("duration", 0.0) - take.get("audioLead", 0.0)
+            used = run
+            with contextlib.suppress(OSError):
+                # Beside the other runs, where the editor is sent: not left among the prompter's working files
+                audio_dir.mkdir(parents=True, exist_ok=True)
+                target = audio_dir / run.path.name
+                if target.resolve() != run.path.resolve():
+                    shutil.copyfile(run.path, target)
+                    used = Source(target, run.seconds, run.timecode, channels=1, sample_rate=run.sample_rate)
+            runs[run.path] = (used, take["at"] - take.get("duration", 0.0) - take.get("audioLead", 0.0)
                                  - take["masterAt"])
 
     # ---- everything, in step
@@ -402,6 +411,7 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
                             f"L{take['sentence'] + 1} T{take['take']}" + (f" ({rating})" if rating else ""),
                             take.get("heard") or take.get("text") or ""))
     (xml_dir / f"{name} - Synced.xml").write_text(sequence(f"{name} - Synced", fps, size, pieces, markers), encoding="utf-8")
+    timelines = [(f"{name} - Synced", pieces, markers)]
 
     # ---- the takes in use, cut together: the Pi's edit, with the cameras' pictures put to it
     numbers = sorted(bundle.glob("edit_*.json"))
@@ -435,9 +445,14 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
             missing.append(piece["name"])
     if cut:
         (xml_dir / f"{name} - Cutdown.xml").write_text(sequence(f"{name} - Cutdown", fps, size, pieces), encoding="utf-8")
+        timelines.append((f"{name} - Cutdown", pieces, []))
         # Its subtitles are the Pi's own: the cutdown is the Pi's edit, picture added
         for srt in bundle.glob("autocue_*.srt"):
             shutil.copyfile(srt, xml_dir / f"{name} - Cutdown.srt")
+
+    # ---- one file to import that brings in everything, in bins; and what the editor double-clicks
+    (xml_dir / f"{name} - Premiere.xml").write_text(project(name, fps, size, timelines), encoding="utf-8")
+    launcher.write(out)
 
     # ---- subtitles for each clip, on the clip's own time
     for item in known:

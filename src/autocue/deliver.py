@@ -243,14 +243,16 @@ class Delivery:
         if not job.get("facts", {}).get("session") or not session.is_dir():
             raise RuntimeError("Make the edit first")
         remote = self.remote(job, session)
+        from .conform.cli import places
+        clips_in = places(session)["footage"].name          # Footage, or what the project template calls it
         footage = self.footage(job["stamp"])
         # The edit first, then the small files, then the big ones: the editor can begin while the rest is on its way
         parts: list[tuple[Path, str, list[str], str]] = [
             (session, remote, ["--exclude", "Session/run_*.wav"], "the edit")]
         if self.settings["proxies"] and (footage / "Proxy").is_dir():
-            parts.append((footage / "Proxy", f"{remote}/Footage/Proxy", [], "proxies"))
+            parts.append((footage / "Proxy", f"{remote}/{clips_in}/Proxy", [], "proxies"))
         if self.settings["clips"] and footage.is_dir():
-            parts.append((footage, f"{remote}/Footage", ["--exclude", "Proxy/**"], "footage"))
+            parts.append((footage, f"{remote}/{clips_in}", ["--exclude", "Proxy/**"], "footage"))
 
         def size(folder: Path, skip: str) -> int:
             return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file() and not p.name.endswith(".part")

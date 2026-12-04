@@ -195,6 +195,13 @@ READ_ME = """READ ME FIRST
 
 This folder is one recording from the Autocue prompter, ready to edit.
 
+0. The quick way, on Windows with Premiere Pro: double-click
+   "Open in Premiere (Windows).bat". It points the timelines at the media
+   wherever you have put this folder, opens the project, and shows you the
+   one file to import ("... - Premiere.xml"), which brings in the footage,
+   the sound and both timelines in their own bins. The rest of this page is
+   for doing it by hand, or in another editor.
+
 1. In Premiere Pro (or Resolve), import one of the two XML files:
      "... - Synced.xml"   every camera clip whole and in step with the prompter's
                           microphone, with a marker on each take.
@@ -670,7 +677,10 @@ class WebServer:
 
         def work() -> Path:
             try:
+                # A project template folder put beside the takes is what each session folder starts as
+                template = Path(self.takes_dir).parent / "template"
                 return cli.make(bundle, edits=Path(self.media_dir) / "sessions", cameras=[f"A={footage}"],
+                                template=template if template.is_dir() else None,
                                 say=lambda line: said.append(str(line)))
             except SystemExit as e:             # the tool's way of saying what is wrong
                 raise RuntimeError(str(e.code)) from None

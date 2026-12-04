@@ -1,6 +1,7 @@
 """Conform: the takes of a session found in a camera clip's sound, and the edit written from that."""
 
 import json
+import sys
 import re
 import struct
 import wave
@@ -209,8 +210,8 @@ class TestConform:
         assert cli.main([str(bundle), "--edits", str(edits)]) == 0
         root = edits / "2026-12-04 0100 Show"
         assert sorted(p.name for p in root.iterdir()) == [
-            "Audio", "Footage", "Report.txt", "Session", "Show - Cutdown.srt", "Show - Cutdown.xml",
-            "Show - Synced.xml", "Subtitles"]
+            "Audio", "Footage", "Open in Premiere (Windows).bat", "Report.txt", "Session", "Show - Cutdown.srt",
+            "Show - Cutdown.xml", "Show - Premiere.xml", "Show - Synced.xml", "Subtitles"]
         assert sorted(p.name for p in (root / "Footage").iterdir()) == ["C0001.MP4", "C0001M01.XML"]
         assert (root / "Session" / "take_0001.wav").is_file() and (root / "Subtitles" / "C0001.srt").is_file()
         assert "Footage/C0001.MP4" in (root / "Show - Synced.xml").read_text(encoding="utf-8")
@@ -234,8 +235,9 @@ class TestConform:
         files = sorted(str(p.relative_to(root)).replace(chr(92), "/") for p in root.rglob("*")
                        if p.is_file() and "Session" not in p.parts)
         assert files == ["Audio/C0001 prompter mic.wav", "MIsc/Report.txt", "MIsc/Subtitles/C0001.srt",
-                         "Premiere/Show.prproj", "VIdeo/C0001.MP4", "VIdeo/C0001M01.XML",
-                         "XML/Show - Cutdown.srt", "XML/Show - Cutdown.xml", "XML/Show - Synced.xml"]
+                         "Open in Premiere (Windows).bat", "Premiere/Show.prproj", "VIdeo/C0001.MP4", "VIdeo/C0001M01.XML",
+                         "XML/Show - Cutdown.srt", "XML/Show - Cutdown.xml", "XML/Show - Premiere.xml",
+                         "XML/Show - Synced.xml"]
         assert (root / "MIsc" / "Session" / "take_0001.wav").is_file()
         assert "VIdeo/C0001.MP4" in (root / "XML" / "Show - Synced.xml").read_text(encoding="utf-8")
         # Done again, the edit in the project is not touched and nothing is copied over it
@@ -282,6 +284,78 @@ class TestConform:
         (tmp_path / "x.txt").write_text("x")
         with pytest.raises(SystemExit, match="Download the Edit zip again"):
             cli.main([str(tmp_path)])
+
+
+class TestForTheEditor:
+    """One file to import with everything in bins, and a launcher that points it at the media where it now lies."""
+
+    def test_the_project_file_has_bins_and_both_timelines(self, session):
+        import xml.etree.ElementTree as ET
+        folder, rolled, takes = session
+        assert cli.main([str(folder)]) == 0
+        tree = ET.fromstring((folder / "Show - Premiere.xml").read_text(encoding="utf-8").split("<!DOCTYPE xmeml>")[1])
+        bins = {b.findtext("name"): b for b in tree.findall("project/children/bin")}
+        assert list(bins) == ["Footage", "Audio", "Sequences"]
+        assert [c.findtext("name") for c in bins["Footage"].findall("children/clip")] == ["C0001.MP4"]
+        assert [c.findtext("name") for c in bins["Audio"].findall("children/clip")] == ["C0001 prompter mic.wav"]
+        assert [s.findtext("name") for s in bins["Sequences"].findall("children/sequence")] == ["Show - Synced", "Show - Cutdown"]
+        # Each file is described once (in its bin) and referred to after; every piece of a timeline belongs to its clip
+        described = [f.get("id") for f in tree.iter("file") if f.find("pathurl") is not None]
+        assert sorted(described) == sorted(set(described)) and len(described) == 2
+        masters = {c.get("id") for c in tree.iter("clip")}
+        pieces = [i for s in tree.iter("sequence") for i in s.iter("clipitem")]
+        assert pieces and all(i.findtext("masterclipid") in masters for i in pieces)
+        ids = [i.get("id") for i in tree.iter("clipitem")]
+        assert len(ids) == len(set(ids))
+        # The timelines by themselves are still written, as they were
+        assert "<project>" not in (folder / "Show - Synced.xml").read_text(encoding="utf-8")
+
+    def test_the_launcher_is_a_windows_batch_file(self, session):
+        folder, rolled, takes = session
+        assert cli.main([str(folder)]) == 0
+        raw = (folder / "Open in Premiere (Windows).bat").read_bytes()
+        assert raw.startswith(b"@echo off" + bytes([13, 10])) and b"#POWERSHELL#" in raw and raw.count(bytes([10])) == raw.count(bytes([13, 10]))
+        raw.decode("ascii")                 # nothing a Windows code page would garble
+
+    @pytest.mark.skipif(not sys.platform.startswith("win"), reason="the launcher is for Windows")
+    def test_the_launcher_points_the_timelines_at_the_media_where_it_now_lies(self, session, tmp_path_factory, monkeypatch):
+        """Run for real, with opening the project and the folder window stood in for."""
+        import shutil
+        import subprocess
+        import xml.etree.ElementTree as ET
+        from pathlib import Path
+        from urllib.parse import unquote
+        folder, rolled, takes = session
+        assert cli.main([str(folder)]) == 0
+        moved = tmp_path_factory.mktemp("down loads & more") / "Show (1)"
+        (moved / "Footage").mkdir(parents=True)
+        (moved / "Audio").mkdir()
+        (moved / "XML").mkdir()
+        shutil.copy(folder / "C0001.MP4", moved / "Footage" / "C0001.MP4")
+        shutil.copy(folder / "Audio" / "C0001 prompter mic.wav", moved / "Audio" / "C0001 prompter mic.wav")
+        for name in ("Show - Premiere.xml", "Show - Synced.xml"):
+            text = (folder / name).read_text(encoding="utf-8")
+            (moved / "XML" / name).write_text(text.replace("C0001%20prompter%20mic.wav", "gone%20astray.wav")
+                                              if name.endswith("Synced.xml") else text, encoding="utf-8")
+        script = (folder / "Open in Premiere (Windows).bat").read_text(encoding="ascii").split("#POWERSHELL#")[-1]
+        # The same script, with nothing opened on the desktop of whoever runs the tests
+        script = "function Start-Process { }" + chr(10) + script
+        (moved / "run.ps1").write_text(script, encoding="utf-8")
+        monkeypatch.setenv("AUTOCUE_SELF", str(moved / "Open in Premiere (Windows).bat"))
+        done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(moved / "run.ps1")],
+                              capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, done.stderr
+        assert "Media found here: 2 files. Timelines pointed at them: 2." in done.stdout
+        assert "gone astray.wav" in done.stdout and "Show - Premiere.xml" in done.stdout
+        tree = ET.fromstring((moved / "XML" / "Show - Premiere.xml").read_text(encoding="utf-8").split("<!DOCTYPE xmeml>")[1])
+        urls = sorted(u.text for u in tree.iter("pathurl"))
+        assert all(u.startswith("file://localhost/") for u in urls)
+        there = [Path(unquote(u[len("file://localhost/"):])) for u in urls]
+        assert [p.name for p in there] == ["C0001 prompter mic.wav", "C0001.MP4"] and all(p.is_file() for p in there)
+        assert all(moved in p.parents for p in there)
+        # The clip was found; the sound that is not here is left as it was, and said
+        synced = (moved / "XML" / "Show - Synced.xml").read_text(encoding="utf-8")
+        assert "gone%20astray.wav" in synced and "down%20loads%20%26amp%3B%20more" not in synced
 
 
 class TestAClipThatIsNotTheRecordings:

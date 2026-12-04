@@ -287,7 +287,7 @@ class TestInTheServer:
         monkeypatch.setattr(server, "_edit_bundle", bundled)
         seen = {}
 
-        def make(source, edits, cameras, say):
+        def make(source, edits, cameras, say, **more):
             seen.update(source=source, edits=edits, cameras=cameras)
             say("Session First: 5 takes, 5 with sound.")
             say("Camera A, C0001.MP4: 3 takes, 3 takes found by sound.")
