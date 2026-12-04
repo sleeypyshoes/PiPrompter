@@ -156,6 +156,16 @@ DEFAULT_CONFIG: Config = {
         "region": "us",
     },
 
+    # Cameras rolled when prompting starts and cut when it stops (see
+    # recorder.py). backend: off, or sony_ble for Sony cameras over
+    # Bluetooth (up to three, paired from the remote's Settings).
+    # press: "pair" (record pressed and released) or "single".
+    "recorder": {
+        "backend": "off",
+        "cameras": [],
+        "press": "pair",
+    },
+
     # PiSugar UPS under the Pi (see ups.py). On battery: warn the screens at
     # these levels, and shut down cleanly at shutdown_at (0 = never).
     "ups": {

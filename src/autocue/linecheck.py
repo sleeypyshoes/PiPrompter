@@ -376,6 +376,9 @@ class LineCheck:
         self.in_session = False
         self._tidy_task: asyncio.Future[None] | None = None
         self.tidy_wait = 2.0                    # seconds after accurate words arrive before tidying by itself
+        # What the recorder did, for syncing the cameras' clips with the takes
+        self.events: list[dict[str, Any]] = []      # {"t": wall-clock seconds, "camera": name, "event": ...}
+        self.recorder: dict[str, Any] = {}          # backend, cameras and clock, as the server gives them
         self.script_ref: dict[str, str] | None = None   # the script file on screen (set by the server)
         self.script_name = ""                   # and what it is called
         self._text = ""                         # the script the takes in hand are of
@@ -1279,9 +1282,13 @@ class LineCheck:
                 csv.writer(f).writerows(self.cutlist_rows(results))
             if results is self.results and not self.stale:
                 # What it is a recording of, so it can be opened again
-                about = {"name": self.script_name or "Untitled", "script": self.script_ref,
+                about = {"version": 1, "name": self.script_name or "Untitled", "script": self.script_ref,
                          "text": self._text, "updated": self.wall(), "takes": len(results),
-                         "lines": len({r["sentence"] for r in results if r["sentence"] >= 0})}
+                         "lines": len({r["sentence"] for r in results if r["sentence"] >= 0}),
+                         "fps": 25, **self.recorder, "events": self.events,
+                         "files": {"lines": self.file.name if self.file else None,
+                                   "cutlist": self.cutlist.name if self.cutlist else None,
+                                   "audio": self.audio_dir.name + "/" if self.audio_dir else None}}
                 (self.out_dir / f"session_{self.stamp}.json").write_text(
                     json.dumps(about, ensure_ascii=False), encoding="utf-8")
         except OSError as e:
@@ -1334,6 +1341,7 @@ class LineCheck:
         """Put the recording in hand away (it is on disk): nothing is open."""
         heard_to, sent_to = self._cursor, self._clip_from
         self.results = []
+        self.events = []
         self._peaks = {}
         self.file = self.cutlist = self.audio_dir = None
         self.stale = False
@@ -1349,7 +1357,8 @@ class LineCheck:
         it was made of must be set first (read_recording has its text), so
         that the takes sit on their lines.
         """
-        if self.read_recording(stamp) is None:
+        about = self.read_recording(stamp)
+        if about is None:
             return False
         try:
             lines = (self.out_dir / f"lines_{stamp}.jsonl").read_text(encoding="utf-8").splitlines()
@@ -1357,6 +1366,7 @@ class LineCheck:
         except (OSError, ValueError):
             return False
         self.close()
+        self.events = [e for e in about.get("events") or [] if isinstance(e, dict)]
         self.results = [r for r in results if isinstance(r, dict) and "id" in r and "sentence" in r]
         self.file = self.out_dir / f"lines_{stamp}.jsonl"
         self.cutlist = self.out_dir / f"cutlist_{stamp}.csv"

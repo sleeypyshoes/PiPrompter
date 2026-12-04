@@ -540,6 +540,9 @@
         }
 
         /* Status indicator - broadcast style */
+        #rec-badge { margin-left: 12px; letter-spacing: 1px; }
+        #rec-badge.all { color: #ff3b30; }
+        #rec-badge.part { color: #ffb020; }
         #status {
             position: fixed;
             top: 24px;
@@ -1215,6 +1218,7 @@ Ready when you are."></textarea>
             <span class="status-dot listening"></span>
             <span id="status-text">On Air</span>
             <span id="latency-text"></span>
+            <span id="rec-badge" hidden>● REC</span>
         </div>
         <button id="exit-btn" onclick="exitPrompter()">◼ Stop</button>
         <button id="transcript-btn" onclick="toggleTranscript()">
@@ -1501,6 +1505,16 @@ Ready when you are."></textarea>
                     settings = data.settings;
                     applySettings(settings);
                     break;
+
+                // Cameras: REC only once every camera has itself said it is recording
+                case 'recorder_state': {
+                    const badge = document.getElementById('rec-badge');
+                    const rolling = (data.cameras || []).filter(c => c.recording === true).length;
+                    badge.hidden = !rolling;
+                    badge.textContent = data.recording ? '● REC' : `REC ${rolling}/${(data.cameras || []).length}`;
+                    badge.className = data.recording ? 'all' : 'part';
+                    break;
+                }
 
                 // Started or stopped from another screen, e.g. the phone remote
                 case 'prompting_state':

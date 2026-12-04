@@ -51,6 +51,15 @@
     .pill { border: 1px solid var(--border); padding: 3px 8px; color: var(--dim); white-space: nowrap; }
     .pill.live { color: var(--bg); background: var(--red); border-color: var(--red); }
     .pill.paused { color: var(--accent); border-color: var(--accent); }
+    #rec-pill { display: none; }
+    #rec-pill.on { display: inline-block; color: var(--bg); background: var(--red); border-color: var(--red); }
+    #rec-pill.part { display: inline-block; color: var(--accent); border-color: var(--accent); }
+    .cam-row { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+    .cam-row .cam-name { width: 3.2em; font-family: var(--mono); background: transparent; color: inherit; border: 1px solid var(--border); padding: 4px 6px; }
+    .cam-row .cam-info { flex: 1; min-width: 0; font-size: 13px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cam-row .cam-info b { color: var(--fg, inherit); font-weight: normal; }
+    .cam-row .cam-info .rec { color: var(--red); }
+    .cam-row .cam-info .bad { color: var(--red); }
     #ups-pill { display: none; }
     #ups-pill.on { display: inline-block; }
     #ups-pill.low { color: var(--bg); background: var(--red); border-color: var(--red); }
@@ -509,6 +518,7 @@
 <header>
     <span class="dot" id="conn-dot" title="Connection"></span>
     <span class="title" id="script-title">Autocue</span>
+    <span class="pill" id="rec-pill" title="Cameras recording (as each camera itself reports)"></span>
     <span class="pill" id="ups-pill" title="Battery under the Pi"></span>
     <span class="pill" id="state-pill">Idle</span>
 </header>
@@ -691,6 +701,14 @@
                 <label class="switch"><input type="checkbox" id="lc-auto"><span></span></label></div>
             <div class="status-line" id="lc-auto-status"></div>
             <div class="note">Optional, and it needs the internet. With a key saved, "Tidy" above the script has Claude go through the accurate transcript of each line against the script and cut the repeated starts and stumbles, keeping your last go at anything you said twice. Only the words are sent, never the sound. Each line it cut shows ✂: click that to put the words back.</div>
+
+            <div class="section-title"><span>Cameras</span><button class="small-btn" id="cam-scan" type="button">Find cameras</button></div>
+            <div class="row"><span class="lbl">Roll cameras when the prompter starts</span>
+                <select id="cam-backend"><option value="off">Off</option><option value="sony_ble">Sony (Bluetooth)</option></select></div>
+            <div id="cam-list"></div>
+            <div id="cam-found"></div>
+            <div class="status-line" id="cam-status"></div>
+            <div class="note">Sony cameras, up to three. On the camera: MENU, Network, Bluetooth, then Bluetooth Function On and Bluetooth Rmt Ctrl On. To add one, open Pairing on the camera so it shows its pairing screen, press Find cameras here, then Pair. Start rolls every camera and Stop cuts them: one clip per camera per session. REC shows only once every camera has itself reported that it is recording. The sound of each take is kept while this is on, since the clips are synced by it.</div>
 
             <div class="section-title">Microphone</div>
             <div class="row"><span class="lbl">Input</span><select id="audio-device"></select></div>
@@ -1451,6 +1469,70 @@
         await lineCheckRequest('POST', '/line-check', { trim_pauses: parseFloat(e.target.value) });
         scheduleTimeline();
     });
+    // -------------------------------------------------------------- cameras
+    let rec = { backend: 'off', cameras: [] }, camFound = null;
+    function renderRec() {
+        const cams = rec.cameras || [];
+        $('cam-backend').value = rec.backend || 'off';
+        const rolling = cams.filter(c => c.recording === true).length;
+        const pill = $('rec-pill');
+        pill.className = 'pill' + (rec.recording ? ' on' : rolling ? ' part' : '');
+        pill.textContent = rec.recording ? '● REC' : rolling ? `REC ${rolling}/${cams.length}` : '';
+        $('cam-list').innerHTML = cams.map(c => {
+            const what = !c.connected ? `<span class="bad">not connected</span>${c.error && c.error !== 'not connected' ? ' · ' + escapeHtml(c.error) : ''}`
+                : c.recording === true ? '<span class="rec">● recording</span>'
+                : (c.error ? `<span class="bad">${escapeHtml(c.error)}</span>` : '<b>connected</b>' + (c.recording === false ? ' · stopped' : ''));
+            return `<div class="cam-row"><input class="cam-name" value="${escapeHtml(c.name)}" maxlength="12" data-address="${c.address}" title="This camera's name in the session and the edit">` +
+                `<span class="cam-info" title="${c.address}">${what}</span>` +
+                `<button class="small-btn${armedKey === 'cam:' + c.address ? ' armed' : ''}" type="button" data-forget="${c.address}">${armedKey === 'cam:' + c.address ? 'Sure?' : 'Forget'}</button></div>`;
+        }).join('');
+        $('cam-found').innerHTML = camFound === null ? '' : camFound.length
+            ? camFound.filter(c => !c.paired).map(c =>
+                `<div class="cam-row"><span class="cam-info"><b>${escapeHtml(c.name)}</b> · ${c.pairing === false ? 'not showing its pairing screen' : 'ready to pair'}</span>` +
+                `<button class="small-btn" type="button" data-pair="${c.address}">Pair</button></div>`).join('') ||
+              '<div class="note">Every camera in range is already added.</div>'
+            : '<div class="note">No Sony camera found. Check Bluetooth Function is On in its menu and it is close by.</div>';
+        $('cam-status').textContent = rec.problem || (rec.backend === 'sony_ble' && !cams.length ? 'No camera added yet' : '');
+    }
+    async function recRequest(path, body, busy) {
+        if (busy) $('cam-status').textContent = busy;
+        try {
+            const r = await fetch(path, { method: body ? 'POST' : 'GET',
+                headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok) { flash(data.error || 'Could not do that', 'ng', 7000); renderRec(); return null; }
+            return data;
+        } catch (e) { flash('Could not reach the Pi', 'ng'); renderRec(); return null; }
+    }
+    async function fetchRec() { const d = await recRequest('/recorder'); if (d) { rec = d; renderRec(); } }
+    $('cam-backend').addEventListener('change', async e => {
+        const d = await recRequest('/recorder', { backend: e.target.value });
+        if (d) { rec = d; renderRec(); }
+    });
+    $('cam-scan').addEventListener('click', async () => {
+        const d = await recRequest('/recorder/scan', {}, 'Looking for cameras (about 6 seconds)…');
+        if (d) { camFound = d.cameras; renderRec(); }
+    });
+    $('cam-found').addEventListener('click', async e => {
+        const b = e.target.closest('[data-pair]');
+        if (!b) return;
+        b.disabled = true;
+        const d = await recRequest('/recorder/pair', { address: b.dataset.pair }, 'Pairing: confirm on the camera if it asks (up to a minute)…');
+        if (d) { rec = d; camFound = null; renderRec(); flash('Camera added'); }
+    });
+    $('cam-list').addEventListener('click', async e => {
+        const b = e.target.closest('[data-forget]');
+        if (!b || !armed('cam:' + b.dataset.forget, renderRec)) return;
+        const d = await recRequest('/recorder/forget', { address: b.dataset.forget });
+        if (d) { rec = d; renderRec(); flash('Camera forgotten'); }
+    });
+    $('cam-list').addEventListener('change', async e => {
+        const box = e.target.closest('.cam-name');
+        if (!box || !box.value.trim()) return;
+        const d = await recRequest('/recorder', { address: box.dataset.address, name: box.value.trim() });
+        if (d) { rec = d; renderRec(); }
+    });
+
     // ---------------------------------------------------- online transcript
     let online = { enabled: false };
     function renderOnline() {
@@ -3008,6 +3090,13 @@
                 upsertLine(data.line);
                 renderLines(); renderSaid(); scheduleTimeline();
                 break;
+            case 'recorder_state':
+                rec = data;
+                renderRec();
+                break;
+            case 'recorder_warning':
+                flash(data.message, 'ng', 9000);
+                break;
             case 'online_state':
                 online = data;
                 renderOnline();
@@ -3063,7 +3152,7 @@
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const sock = new WebSocket(`${proto}://${location.host}/ws`);
         ws = sock;
-        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchOnline(); fetchUps(); fetchRecordings(); };
+        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); };
         sock.onclose = () => {
             if (ws !== sock) return;  // an older socket
             $('conn-dot').classList.remove('ok');

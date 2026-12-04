@@ -33,6 +33,7 @@ from .linecheck import LineCheck
 from . import online as online_keys
 from .online import Online
 from .power import Power
+from . import recorder as recorders
 from .ups import Board, Ups
 from .remote_access import PinGate, make_gate
 from .wifi import WiFi, WiFiError
@@ -255,6 +256,12 @@ class WebServer:
         self.online: Online = Online(self.broadcast)
         self.online.configure(load_config().get("online"))
         self.line_check.online = self.online
+        # Cameras rolled with the prompter (off unless set up)
+        self.recorder_settings: dict[str, Any] = dict(load_config().get("recorder") or {})
+        self.recorder: recorders.Recorder = recorders.Off()
+        self.recorder_link: Callable[[str], Any] = recorders.BleakLink
+        self.recorder_busy = False
+        self._recorder_task: asyncio.Future[None] | None = None
 
         # Settings to apply now, picked up by the main loop:
         # "audio", "transcription", "tracking", "line_check"
@@ -394,6 +401,11 @@ class WebServer:
         self.app.router.add_get('/line-check/edit.zip', self._handle_edit_zip)
         self.app.router.add_get('/recordings', self._handle_recordings)
         self.app.router.add_get('/scripts/download', self._handle_script_download)
+        self.app.router.add_get('/recorder', self._handle_recorder)
+        self.app.router.add_post('/recorder', self._handle_recorder_save)
+        self.app.router.add_post('/recorder/scan', self._handle_recorder_scan)
+        self.app.router.add_post('/recorder/pair', self._handle_recorder_pair)
+        self.app.router.add_post('/recorder/forget', self._handle_recorder_forget)
         self.app.router.add_get('/online', self._handle_online)
         self.app.router.add_post('/online', self._handle_online_save)
         self.app.router.add_post('/online/key', self._handle_online_key)
@@ -526,6 +538,11 @@ class WebServer:
                     bundle.writestr(filename, text)
                 for path in files:
                     bundle.write(path, path.name)
+                # The session itself (cameras, their start and stop times) and
+                # every take: what a sync with the cameras' clips goes by
+                for path in (check.out_dir / f"session_{check.stamp}.json", check.file):
+                    if path is not None and path.is_file():
+                        bundle.write(path, path.name)
         await asyncio.to_thread(build)
         return web.FileResponse(target, headers={
             "Content-Type": "application/zip", "Cache-Control": "no-store",
@@ -836,6 +853,152 @@ class WebServer:
         # Take numbers start again each session: never serve a stale copy
         return web.FileResponse(path, headers={"Cache-Control": "no-cache"})
 
+    # --------------------------------------------------------------- recorder
+
+    def _recorder_log(self, camera: str, event: str) -> None:
+        """What a camera did and when, kept with the recording for syncing its clips."""
+        events = self.line_check.events
+        events.append({"t": round(self.line_check.wall(), 3), "camera": camera, "event": event})
+        del events[:-2000]
+
+    def _recorder_state(self) -> dict[str, Any]:
+        return {**self.recorder.state(), "backends": list(recorders.BACKENDS),
+                "press": self.recorder_settings.get("press") or "pair", "busy": self.recorder_busy}
+
+    async def _recorder_changed(self) -> None:
+        await self.broadcast({"type": "recorder_state", **self._recorder_state()})
+
+    async def _recorder_restart(self) -> None:
+        """Bring up the recorder the settings ask for, in place of the one running."""
+        await self.recorder.close()
+        self.recorder = recorders.make(self.recorder_settings, self._recorder_log, self._recorder_changed,
+                                       **({"link": self.recorder_link} if self.recorder_settings.get("backend") == "sony_ble" else {}))
+        cameras = [{"name": c["name"], "address": c["address"]} for c in self.recorder.state()["cameras"]]
+        self.line_check.recorder = {"recorder": self.recorder.name, "cameras": cameras} if cameras else {}
+        await self.recorder.connect()
+        await self._recorder_changed()
+
+    async def _recorder_save(self, settings: dict[str, Any]) -> web.Response:
+        if self.is_prompting:
+            return web.json_response({"error": "Stop the prompter first"}, status=409)
+        config = load_config()
+        config["recorder"] = settings
+        if settings.get("backend") != "off":
+            # The takes' own sound is what the clips are synced by
+            takes = dict(config.get("line_check") or {})
+            takes["keep_audio"] = True
+            config["line_check"] = takes
+            self.line_check.configure(takes)
+        if not save_config(config):
+            return web.json_response({"error": "Couldn't save the settings"}, status=500)
+        self.recorder_settings = settings
+        await self._recorder_restart()
+        return web.json_response(self._recorder_state())
+
+    async def _handle_recorder(self, request: web.Request) -> web.Response:
+        return web.json_response(self._recorder_state())
+
+    async def _recorder_body(self, request: web.Request) -> dict[str, Any] | None:
+        try:
+            data = await request.json()
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    async def _handle_recorder_save(self, request: web.Request) -> web.Response:
+        """Choose the backend, how record is pressed, or rename a camera."""
+        data = await self._recorder_body(request)
+        if data is None:
+            return web.json_response({"error": "Bad request"}, status=400)
+        settings = {**self.recorder_settings, "cameras": [dict(c) for c in self.recorder_settings.get("cameras") or []]}
+        if data.get("backend") in recorders.BACKENDS:
+            settings["backend"] = data["backend"]
+        if data.get("press") in ("pair", "single"):
+            settings["press"] = data["press"]
+        if isinstance(data.get("name"), str) and data["name"].strip():
+            for camera in settings["cameras"]:
+                if camera.get("address") == data.get("address"):
+                    camera["name"] = _safe_name(data["name"])[:12]
+        return await self._recorder_save(settings)
+
+    async def _handle_recorder_scan(self, request: web.Request) -> web.Response:
+        """Sony cameras in range, for pairing."""
+        if self.recorder_busy:
+            return web.json_response({"error": "Busy"}, status=409)
+        self.recorder_busy = True
+        try:
+            found = await recorders.scan()
+        except ImportError:
+            return web.json_response({"error": "The bleak package isn't installed on the Pi"}, status=500)
+        except Exception as e:  # noqa: BLE001 - no adapter, Bluetooth off
+            return web.json_response({"error": f"Couldn't scan: {e}"}, status=500)
+        finally:
+            self.recorder_busy = False
+        known = {c.get("address") for c in self.recorder_settings.get("cameras") or []}
+        return web.json_response({"cameras": [{**c, "paired": c["address"] in known} for c in found]})
+
+    async def _handle_recorder_pair(self, request: web.Request) -> web.Response:
+        """Pair a camera showing its pairing screen, and add it as the next of A to C."""
+        data = await self._recorder_body(request)
+        address = str((data or {}).get("address") or "").upper()
+        cameras = [dict(c) for c in self.recorder_settings.get("cameras") or []]
+        if not recorders.ADDRESS.match(address):
+            return web.json_response({"error": "Bad request"}, status=400)
+        if self.is_prompting or self.recorder_busy:
+            return web.json_response({"error": "Stop the prompter first" if self.is_prompting else "Busy"}, status=409)
+        if len(cameras) >= recorders.MAX_CAMERAS and address not in {c.get("address") for c in cameras}:
+            return web.json_response({"error": "Three cameras at most: forget one first"}, status=400)
+        self.recorder_busy = True
+        try:
+            ok, why = await self.recorder_pair(address)
+        finally:
+            self.recorder_busy = False
+        if not ok:
+            return web.json_response({"error": why}, status=502)
+        if address not in {c.get("address") for c in cameras}:
+            taken = {c.get("name") for c in cameras}
+            cameras.append({"name": next(n for n in "ABC" if n not in taken) if set("ABC") - taken else "D",
+                            "address": address})
+        return await self._recorder_save({**self.recorder_settings, "backend": "sony_ble", "cameras": cameras})
+
+    async def _handle_recorder_forget(self, request: web.Request) -> web.Response:
+        data = await self._recorder_body(request)
+        address = str((data or {}).get("address") or "").upper()
+        cameras = [dict(c) for c in self.recorder_settings.get("cameras") or []]
+        if not any(c.get("address") == address for c in cameras):
+            return web.json_response({"error": "No such camera"}, status=404)
+        if self.is_prompting:
+            return web.json_response({"error": "Stop the prompter first"}, status=409)
+        response = await self._recorder_save(
+            {**self.recorder_settings, "cameras": [c for c in cameras if c.get("address") != address]})
+        try:
+            await self.recorder_forget(address)
+        except OSError:
+            pass
+        return response
+
+    recorder_pair = staticmethod(recorders.pair)
+    recorder_forget = staticmethod(recorders.forget)
+
+    async def _roll(self, rolling: bool) -> None:
+        """Start (or stop) the cameras, and say so by name if one does not confirm."""
+        if self.recorder.name == "off":
+            return
+        missed = await (self.recorder.roll() if rolling else self.recorder.cut())
+        for name in missed:
+            await self.broadcast({"type": "recorder_warning", "camera": name, "message":
+                                  f"Camera {name} is not recording" if rolling else f"Camera {name} did not stop: check it"})
+        self.line_check._save()
+
+    def _roll_soon(self, rolling: bool) -> None:
+        before = self._recorder_task
+
+        async def run() -> None:
+            if before is not None:
+                await asyncio.wait([before])     # a stop waits for the start before it, never overtakes
+            await self._roll(rolling)
+        self._recorder_task = asyncio.ensure_future(run())
+
     # ----------------------------------------------------------------- online
 
     async def _handle_online(self, request: web.Request) -> web.Response:
@@ -972,6 +1135,7 @@ class WebServer:
         try:
             # Send current state
             config = load_config()
+            await ws.send_json({"type": "recorder_state", **self._recorder_state()})
             await ws.send_json({
                 "type": "init",
                 "script": self.script_text,
@@ -1458,6 +1622,7 @@ class WebServer:
         if self.take_log.position >= last - 1 and self.redos is None:
             self.take_log.position = 0
         self.line_check.start_session()
+        self._roll_soon(True)
         print(f"[TAKE] Cut list: {self.line_check.cutlist}")
         # The screens clear the last session's lines
         await self.broadcast({"type": "line_check_state", **self.line_check.state()})
@@ -1478,6 +1643,7 @@ class WebServer:
         self.stop_prompting_requested = True
         self.is_prompting = False
         self.is_paused = False
+        self._roll_soon(False)
         if self.redos is not None:
             self.redos = None
             await self.broadcast({"type": "redos", "lines": [], "index": 0, "done": True})
@@ -1870,6 +2036,8 @@ class WebServer:
             public = web.TCPSite(self.runner, "127.0.0.1", self.gate.port)
             await public.start()
             print(f"PIN entrance on http://127.0.0.1:{self.gate.port} (for Tailscale Funnel)")
+
+        await self._recorder_restart()
 
         if self.ups_task is None and (self.power.available or Board.present()):
             self.ups_task = asyncio.create_task(self.ups.run())
