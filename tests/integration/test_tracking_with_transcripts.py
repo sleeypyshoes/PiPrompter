@@ -24,8 +24,7 @@ class TestTranscriptTracking:
     @pytest.fixture
     def number_test_script(self) -> str:
         """Load the number test script."""
-        script_path: Path = Path(__file__).parent.parent.parent / \
-            "samples" / "number_test_script.md"
+        script_path: Path = Path(__file__).parent / "number_test_script.md"
         return script_path.read_text()
 
     @pytest.fixture
