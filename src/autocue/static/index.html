@@ -1506,6 +1506,11 @@ Ready when you are."></textarea>
                 case 'prompting_state':
                     if (data.prompting && !prompterActive() && !waitingForScript && scriptHtml) {
                         activatePrompterMode();
+                        if (data.wordIndex) {
+                            // Starting again carries on from where the reader stopped
+                            currentWordIndex = data.wordIndex;
+                            requestAnimationFrame(() => renderScriptByWordIndex(data.wordIndex, true));
+                        }
                     } else if (!data.prompting && prompterActive()) {
                         leavePrompterView();
                     }

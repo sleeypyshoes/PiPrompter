@@ -143,6 +143,7 @@ DEFAULT_CONFIG: Config = {
     "line_check": {
         "enabled": False,
         "keep_audio": True,     # keep each take's sound, to play back in the remote
+        "trim_pauses": 1.5,     # seconds: longer silences inside a take are cut short (0: never)
         "audio_mb": 5000,       # most disk for it; the oldest sessions' sound goes first
     },
 

@@ -625,10 +625,16 @@ class AutocueApp:
 
                 await self._initialize_audio_and_transcriber()
 
-                # Reset tracker and transcriber to start from the beginning
+                # Carry on from where the reader stopped (the server has
+                # put that back to the top if they had reached the end)
                 if self.tracker:
+                    resume = self.server.take_log.position
                     self.tracker.reset()
-                    print("Tracker reset to beginning")
+                    speakable = self._speakable_index_for_raw(resume) if resume else None
+                    if speakable:
+                        self.tracker.jump_to(speakable)
+                    self._last_sent_word_index = None
+                    print(f"Tracker starts at word {resume}")
 
                 if self.transcriber:
                     self.transcriber.reset()

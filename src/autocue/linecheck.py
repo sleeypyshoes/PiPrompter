@@ -71,10 +71,13 @@ KEPT = 1000         # takes kept in memory and sent to the screens
 DEFAULTS: dict[str, Any] = {
     "enabled": False,   # note what was said (the second recogniser)
     "keep_audio": True,     # keep the sound of each take, to play back in the remote
+    "trim_pauses": 1.5,     # seconds: a silence longer than this inside a take is cut short (0: never)
     "audio_mb": 5000,       # most disk the kept sound may use; oldest sessions go first (0: no limit)
 }
 MIN_AUDIO = 0.3     # seconds: a clip shorter than this isn't worth keeping
 PLAY_LEAD = 0.25    # seconds before the first word that playback starts
+PAUSE_KEEP = 0.7    # seconds left of a silence that was cut short
+QUIET = 0.12        # of a take's speech level: at or under this is silence
 TRIM_PAD = 0.08     # seconds kept either side of the words left after a trim
 PEAK_RATE = 25      # loudness readings a second, for the waveform in the remote
 
@@ -173,32 +176,59 @@ def said_keys(text: str) -> list[str]:
     return [k for k in (re.sub(r"[\W_]+", "", w.lower()) for w in text.split()) if k]
 
 
-def kept_spans(take: dict[str, Any]) -> list[tuple[float, float, list[int]]]:
+def kept_spans(take: dict[str, Any], pause: float = 0.0,
+               silent: Callable[[float, float], bool] | None = None) -> list[tuple[float, float, list[int]]]:
     """
-    The pieces of a take that stay once words have been cut from it (`cut`,
-    word numbers): each (start, end, its words), in seconds from the
-    in-point. With nothing cut it is one piece, the take from in to out.
+    The pieces of a take that stay: each (start, end, its words), in
+    seconds from the in-point. Words cut from it (`cut`, word numbers) go,
+    and with `pause` set so does the middle of any silence between two
+    words longer than that (the reader working out how to go on), leaving
+    PAUSE_KEEP of it; `silent` says whether a stretch really is quiet,
+    where the take's sound is there to ask. A take with nothing to cut is
+    one piece, from in to out.
     """
     words = take.get("words") or []
     cut = set(take.get("cut") or [])
     duration = float(take.get("duration") or 0.0)
-    if not cut or not words:
-        return [(0.0, duration, list(range(len(words))))]
-    spans, i, n = [], 0, len(words)
+    spans: list[tuple[float, float, list[int]]] = []
+    n = len(words)
+
+    def thinking(a: int) -> bool:
+        """A silence too long to be the reader's cadence, after word a?"""
+        if not pause or a + 1 >= n or a + 1 in cut:
+            return False
+        gap_from, gap_to = words[a][2] / 1000, words[a + 1][1] / 1000
+        if gap_to - gap_from <= max(pause, PAUSE_KEEP):
+            return False
+        return silent is None or silent(gap_from + PAUSE_KEEP / 2, gap_to - PAUSE_KEEP / 2)
+
+    i = 0
     while i < n:
         if i in cut:
             i += 1
             continue
         j = i
-        while j + 1 < n and j + 1 not in cut:
+        while j + 1 < n and j + 1 not in cut and not thinking(j):
             j += 1
         start, end = words[i][1] / 1000 - TRIM_PAD, words[j][2] / 1000 + TRIM_PAD
-        # Never into a word that was cut: at most half way across the gap to it
-        start = min(0.0, words[0][1] / 1000) if i == 0 else max(start, (words[i - 1][2] + words[i][1]) / 2000)
-        end = max(duration, end) if j == n - 1 else min(end, (words[j][2] + words[j + 1][1]) / 2000)
+        if i == 0:
+            start = min(0.0, words[0][1] / 1000)
+        elif i - 1 in cut:
+            # Never into a word that was cut: at most half way across the gap to it
+            start = max(start, (words[i - 1][2] + words[i][1]) / 2000)
+        else:
+            start = words[i][1] / 1000 - PAUSE_KEEP / 2     # after a silence cut short
+        if j == n - 1:
+            end = max(duration, end)
+        elif j + 1 in cut:
+            end = min(end, (words[j][2] + words[j + 1][1]) / 2000)
+        else:
+            end = words[j][2] / 1000 + PAUSE_KEEP / 2
         if end > start:
             spans.append((round(start, 3), round(end, 3), list(range(i, j + 1))))
         i = j + 1
+    if not words or (not cut and len(spans) == 1):
+        return [(0.0, duration, list(range(n)))]
     return spans
 
 
@@ -233,12 +263,14 @@ def fit_cut(take: dict[str, Any], text: str, held: list[int] | None = None) -> l
     return sorted(gone)
 
 
-def trimmed(take: dict[str, Any]) -> dict[str, Any]:
+def trimmed(take: dict[str, Any], spans: list[tuple[float, float, list[int]]] | None = None) -> dict[str, Any]:
     """A take as it plays once its cuts are closed up: fewer words, shorter."""
-    if not take.get("cut"):
+    if spans is None:
+        spans = kept_spans(take)
+    if not take.get("cut") and len(spans) == 1:
         return take
     words, at = [], 0.0
-    for start, end, numbers in kept_spans(take):
+    for start, end, numbers in spans:
         for i in numbers:
             text, a, b = take["words"][i]
             words.append([text, round((a / 1000 - start + at) * 1000), round((b / 1000 - start + at) * 1000)])
@@ -526,8 +558,18 @@ class LineCheck:
 
     # --------------------------------------------------------------- sessions
 
-    def start_session(self) -> None:
-        """Prompting started. The files are made when the first take is logged."""
+    def start_session(self, fresh: bool = False) -> None:
+        """
+        Prompting started. It carries on the recording in hand (stopping
+        and starting again is still the same read of the same script);
+        `fresh`, or another script, begins a new one. The files are made
+        when the first take is logged.
+        """
+        if not fresh and self.file is not None and not self.stale:
+            self._clear_progress()
+            self._cursor = self.clock()
+            self.in_session = True
+            return
         self.results = []
         self._peaks = {}
         self.stale = False
@@ -942,6 +984,24 @@ class LineCheck:
             })
         return {"rate": PEAK_RATE, "segments": pieces}
 
+    def _spans(self, take: dict[str, Any]) -> list[tuple[float, float, list[int]]]:
+        """The pieces of a take that stay: its cuts, and long silences cut short."""
+        levels = self._peaks.get(take.get("id"))
+        silent = None
+        if levels:
+            # Quiet next to how loud this take's speech is
+            lead = take.get("audioLead", 0.0)
+            floor = max(2.0, sorted(levels)[int(len(levels) * 0.9)] * QUIET)
+
+            def silent(a: float, b: float) -> bool:
+                part = levels[max(0, int((lead + a) * PEAK_RATE)):int((lead + b) * PEAK_RATE) + 1]
+                return bool(part) and sum(1 for v in part if v <= floor) >= 0.85 * len(part)
+        try:
+            pause = max(0.0, float(self.settings.get("trim_pauses") or 0))
+        except (TypeError, ValueError):
+            pause = 0.0
+        return kept_spans(take, pause, silent)
+
     def _kept_audio(self) -> list[tuple[dict[str, Any], float, float, list[int], int, int]]:
         """
         What plays, in order: for the take to use of each line, each piece
@@ -954,12 +1014,12 @@ class LineCheck:
             if take is None or line["retired"] or not take.get("audio"):
                 continue
             lead, length = take.get("audioLead", 0.0), take.get("audioLength", 0.0)
-            if not take.get("cut"):
+            spans = self._spans(take)
+            if not take.get("cut") and len(spans) == 1:
                 # Whole: from just before the first word to the cut after the line
                 count = len(take["words"])
                 out.append((take, public(take)["audioFrom"], length, list(range(count)), 0, count))
                 continue
-            spans = kept_spans(take)
             total, skip, count = sum(len(s[2]) for s in spans), 0, len(take["words"])
             for start, end, numbers in spans:
                 a, b = max(0.0, lead + start), min(length, lead + end)
@@ -1033,16 +1093,16 @@ class LineCheck:
 
     def _keep_column(self, take: dict[str, Any]) -> str:
         """For a take with words cut out: the timecodes of the pieces to keep."""
-        if not take.get("cut"):
+        spans = self._spans(take)
+        if not take.get("cut") and len(spans) == 1:
             return ""
         began = take.get("at", 0.0) - take["duration"]
-        spans = kept_spans(take)
         return "; ".join(f"{timecode(began + a, self.fps)}-{timecode(began + b, self.fps)}"
                          for a, b, _ in spans) or "NOTHING (all cut)"
 
     def subtitles(self) -> str:
         """SRT for the takes in the cut list, cut back to back in script order."""
-        return subtitles.srt([trimmed(line["best"]) for line in self.lines()
+        return subtitles.srt([trimmed(line["best"], self._spans(line["best"])) for line in self.lines()
                               if line["best"] and not line["retired"]])
 
     def _save(self, results: list[dict[str, Any]] | None = None, file: Path | None = None,

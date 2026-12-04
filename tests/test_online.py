@@ -625,7 +625,7 @@ class TestTakesOnline:
         await rig.settle()
         old_file, old_results = rig.check.file, rig.check.results
         rig.now += 60
-        rig.check.start_session()
+        rig.check.start_session(fresh=True)
         gate.set()
         await rig.online.drain()
         assert old_results[0]["online"] == "done" and rig.check.results == []
@@ -910,6 +910,49 @@ class TestTrimming:
             {"duration": 1.0, "words": [["Three", 0, 400], ["four.", 400, 900]]}])
         first, second = [block.split(chr(10))[1] for block in srt.split(chr(10) + chr(10))]
         assert first.endswith("--> 00:00:01,000") and second.startswith("00:00:01,000 -->")
+
+    def test_a_long_silence_in_a_take_is_cut_short(self):
+        """The reader stops to think mid-line: the middle of that silence goes, a natural pause stays."""
+        take = {"duration": 6.0, "words": [["a", 0, 300], ["b", 400, 700], ["c", 1500, 1800],   # 0.8 s: cadence
+                                           ["d", 4800, 5100], ["e", 5200, 6000]]}           # 3 s: thinking
+        assert kept_spans(take) == [(0.0, 6.0, [0, 1, 2, 3, 4])]            # off unless asked for
+        assert kept_spans(take, 1.5) == [(0.0, 2.15, [0, 1, 2]), (4.45, 6.08, [3, 4])]
+        closed = trimmed(take, kept_spans(take, 1.5))
+        assert closed["duration"] == pytest.approx(6.08 - 2.3) and closed["words"][3] == ["d", 2500, 2800]
+        assert kept_spans(take, 5.0) == [(0.0, 6.0, [0, 1, 2, 3, 4])]       # not long enough to count
+        # Sound in the gap (something the recogniser missed): left alone
+        assert kept_spans(take, 1.5, lambda a, b: False) == [(0.0, 6.0, [0, 1, 2, 3, 4])]
+        asked = []
+        kept_spans(take, 1.5, lambda a, b: asked.append((a, b)) or True)
+        assert asked == [(pytest.approx(2.15), pytest.approx(4.45))]
+        # Next to a word that was cut, the cut decides
+        take["cut"] = [3]
+        assert [s[2] for s in kept_spans(take, 1.5)] == [[0, 1, 2], [4]]
+
+    async def test_silences_are_judged_by_the_takes_own_sound(self, tmp_path):
+        """A gap is only cut where the recording is quiet there, and the setting switches it off."""
+        said = ("Welcome back to the channel.",
+                [("Welcome", 0, 300), ("back", 300, 500), ("to", 3000, 3100), ("the", 3100, 3200),
+                 ("channel.", 3200, 3700)])
+        rig = Rig(tmp_path, FakeClient(said))
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        await rig.online.drain()
+        take = rig.check.results[0]
+        loud = list(rig.check._peaks[take["id"]])
+        lead = take["audioLead"]
+        quiet = [0 if lead + 0.6 < k / 25 < lead + 2.9 else 200 for k in range(len(loud) + 80)]
+        rig.check._peaks[take["id"]] = quiet
+        take["audioLength"] = 6.0           # as if the recording ran on that long
+        first, second = rig.check.timeline()["segments"]
+        assert first["id"] == second["id"] and (first["skip"], second["skip"]) == (0, 2)
+        assert second["from"] - (first["from"] + first["length"]) == pytest.approx(2.5 - 0.7, abs=0.05)
+        assert ";" in rig.check.cutlist_rows()[1][9]
+        rig.check._peaks[take["id"]] = [200] * len(quiet)                # speech all through
+        assert len(rig.check.timeline()["segments"]) == 1
+        rig.check._peaks[take["id"]] = quiet
+        rig.check.configure({"enabled": True, "trim_pauses": 0})
+        assert len(rig.check.timeline()["segments"]) == 1
 
     def test_the_cut_that_makes_a_take_say_a_line(self):
         take = {"words": [[w, 0, 0] for w in "and a major environment- and a major environmental milestone".split()]}

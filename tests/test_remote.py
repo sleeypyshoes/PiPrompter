@@ -77,8 +77,23 @@ class TestPromptingState:
         """Starting prompting broadcasts prompting_state so displays switch over."""
         await server._on_start_prompting_message(None, {})
         assert _of_type(server, "prompting_state") == [
-            {"type": "prompting_state", "prompting": True, "paused": False}]
+            {"type": "prompting_state", "prompting": True, "paused": False, "wordIndex": 0}]
         assert server.is_prompting
+
+    async def test_starting_again_carries_on_from_where_the_reader_stopped(self, server):
+        """Stop, then Start: the same place, not the top. From the top once the end was reached."""
+        server.script_text = "One two three. Four five six. Seven eight nine."
+        await server._render_and_broadcast_script()
+        await server._on_start_prompting_message(None, {})
+        await server._on_jump_to_message(None, {"wordIndex": 4})
+        await server._on_stop_prompting_message(None, {})
+        await server._on_start_prompting_message(None, {})
+        assert server.take_log.position == 4
+        assert _of_type(server, "prompting_state")[-1]["wordIndex"] == 4
+        await server._on_jump_to_message(None, {"wordIndex": 8})        # the last word
+        await server._on_stop_prompting_message(None, {})
+        await server._on_start_prompting_message(None, {})
+        assert _of_type(server, "prompting_state")[-1]["wordIndex"] == 0
 
     async def test_stop_tells_every_screen(self, server):
         """Stopping broadcasts prompting_state false."""

@@ -886,6 +886,23 @@ class TestTakesFollowEdits:
         assert rig.check.stale is False
 
     @pytest.mark.asyncio
+    async def test_stopping_and_starting_carries_on_the_recording(self, tmp_path):
+        """The takes stay, and so do the files; a fresh recording is asked for by name."""
+        rig = Rig(tmp_path)
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        file = rig.check.file
+        await rig.check.end_session(None)
+        rig.now += 30
+        rig.check.start_session()
+        assert rig.check.in_session and len(rig.check.results) == 1 and rig.check.file == file
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        assert [r["take"] for r in rig.check.results] == [1, 2]
+        rig.now += 30
+        rig.check.start_session(fresh=True)
+        assert rig.check.results == [] and rig.check.file != file
+
     async def test_the_screens_hear_when_takes_move(self, server):
         await server._handle_line_check_save(FakeRequest({"enabled": True}))
         server.script_text = SCRIPT

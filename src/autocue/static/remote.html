@@ -616,6 +616,11 @@
             <div class="status-line" id="lc-status"></div>
             <div class="row"><span class="lbl">Keep the sound of each take, to play back</span>
                 <label class="switch"><input type="checkbox" id="lc-audio"><span></span></label></div>
+            <div class="row"><span class="lbl">Cut short a silence in a take longer than</span>
+                <select id="lc-pause" title="A long silence while you work out how to go on is cut down to a natural pause, in playback, the subtitles and the edit. Shorter pauses are left as you spoke them">
+                    <option value="0">Never</option><option value="1">1 second</option>
+                    <option value="1.5">1.5 seconds</option><option value="2">2 seconds</option>
+                    <option value="3">3 seconds</option></select></div>
             <div class="note">Takes log themselves either way: every read of a line is a take of that line, and you say which are good (✓ and ✗ in the Takes tab, G and N on the keyboard, A and B on the controller). With this on, a second recogniser on the Pi writes down roughly what was said on each take, ad-libs included. It needs no internet, and it makes mistakes.</div>
             <div class="row"><span class="lbl">Accurate transcript online (AssemblyAI)</span>
                 <label class="switch"><input type="checkbox" id="on-enabled"><span></span></label></div>
@@ -1404,6 +1409,7 @@
         const lc = lineCheck;
         $('lc-enabled').checked = !!lc.enabled;
         $('lc-audio').checked = lc.keep_audio !== false;
+        $('lc-pause').value = String(lc.trim_pauses == null ? 1.5 : lc.trim_pauses);
         $('lc-key-row').hidden = !lc.keySaved;
         $('lc-status').textContent = lc.enabled
             ? (lc.unavailable || (lc.listening ? 'Listening' : 'Starts with the prompter')) : '';
@@ -1427,6 +1433,10 @@
 
     $('lc-enabled').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { enabled: e.target.checked }));
     $('lc-audio').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { keep_audio: e.target.checked }));
+    $('lc-pause').addEventListener('change', async e => {
+        await lineCheckRequest('POST', '/line-check', { trim_pauses: parseFloat(e.target.value) });
+        scheduleTimeline();
+    });
     // ---------------------------------------------------- online transcript
     let online = { enabled: false };
     function renderOnline() {
@@ -2617,7 +2627,7 @@
             case 'prompting_state':
                 state.prompting = !!data.prompting;
                 state.paused = !!data.paused;
-                if (state.prompting) { state.wordIndex = 0; highlight(0, true); followNow(); }
+                if (state.prompting) { state.wordIndex = data.wordIndex || 0; highlight(state.wordIndex, true); followNow(); }
                 renderState();
                 if (!canPlay()) quiet();
                 renderSaid();

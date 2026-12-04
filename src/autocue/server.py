@@ -572,6 +572,8 @@ class WebServer:
         for name in ("enabled", "keep_audio"):
             if name in data:
                 current[name] = bool(data[name])
+        if isinstance(data.get("trim_pauses"), (int, float)) and not isinstance(data["trim_pauses"], bool):
+            current["trim_pauses"] = min(10.0, max(0.0, float(data["trim_pauses"])))
         config["line_check"] = current
         if not save_config(config):
             return web.json_response({"error": "Couldn't save the settings"}, status=500)
@@ -1094,7 +1096,10 @@ class WebServer:
         """Handle start prompting message."""
         self.start_prompting_requested = True
         self.is_prompting = True
-        self.take_log.position = 0
+        # Carry on from where the reader stopped (from the top once the end was reached)
+        last = len(self.parsed_script.raw_tokens) - 1 if self.parsed_script else 0
+        if self.take_log.position >= last - 1:
+            self.take_log.position = 0
         self.line_check.start_session()
         print(f"[TAKE] Cut list: {self.line_check.cutlist}")
         # The screens clear the last session's lines
@@ -1103,7 +1108,8 @@ class WebServer:
         self.start_transcript_on_script = bool(data.get("saveTranscript", False))
         self.is_paused = False
         # Every screen follows, so the phone can start the prompter display
-        await self.broadcast({"type": "prompting_state", "prompting": True, "paused": False})
+        await self.broadcast({"type": "prompting_state", "prompting": True, "paused": False,
+                              "wordIndex": self.take_log.position})
         logger.info("Start prompting requested")
 
     async def _on_stop_prompting_message(
