@@ -266,7 +266,8 @@ class WebServer:
         self.pipeline: Pipeline = Pipeline(self.media_dir, self._jobs_changed, lambda: bool(self.is_prompting))
         self.line_check.held = self.pipeline.unfinished
         # Footage copied from a camera or card plugged into the prompter: the ingest stage
-        self.footage: Footage = Footage(self.pipeline, self.media_dir, self._footage_changed)
+        self.footage: Footage = Footage(self.pipeline, self.media_dir, self._footage_changed,
+                                        refresh=lambda: self.pipeline.sync(self.line_check.recordings()))
         self.footage.configure(load_config().get("footage"))
         self.line_check.configure(load_config().get("line_check"))
 

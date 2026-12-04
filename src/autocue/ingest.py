@@ -225,8 +225,9 @@ class Footage:
     """
 
     def __init__(self, pipeline: Pipeline, folder: Path | str, changed: Callable[[], Awaitable[None]] | None = None,
-                 volumes: Any = None) -> None:
+                 volumes: Any = None, refresh: Callable[[], Any] | None = None) -> None:
         self.pipeline, self.folder, self.changed = pipeline, Path(folder), changed
+        self.refresh = refresh          # brings the queue's jobs up to date with the recordings there are
         self.volumes = volumes or Volumes()
         self.settings = dict(DEFAULTS)
         self.cards: dict[str, dict[str, Any]] = {}      # dev -> {dev, mount, name, clips, ours, state}
@@ -284,8 +285,12 @@ class Footage:
             name = volume["label"] or volume["model"] or "Card"
             self.cards[dev] = {"dev": dev, "mount": mount, "name": name, "ours": ours, "state": "found",
                                "clips": sum(1 for p in clips.iterdir() if p.suffix.lower() in VIDEO)}
-            if self.settings["auto"]:
-                self.queue(dev)
+        if self.settings["auto"]:
+            # Every look, not only when a card is first seen: a recording made (or a
+            # clip finished) since then is picked up too
+            for dev, card in self.cards.items():
+                if card["state"] in ("found", "safe"):
+                    self.queue(dev)
         if json.dumps(self.state(), sort_keys=True) == before:
             return False
         if self.changed is not None:
@@ -304,10 +309,15 @@ class Footage:
     def queue(self, dev: str) -> list[str]:
         """Ask for the ingest of every recording with clips on a card that are not here yet. Returns their stamps."""
         card, asked = self.cards[dev], []
+        if self.refresh is not None:
+            self.refresh()
         for stamp in sorted(self.pipeline.jobs):
+            stage = self.pipeline.jobs[stamp]["stages"]["ingest"]
+            if stage["state"] == "failed" or (stage["state"] == "waiting" and stage["asked"]):
+                continue                    # a failure waits for Retry; one already queued needs no asking
             if self.wanted(stamp, card) and not self.pipeline.ask(stamp, "ingest"):
                 asked.append(stamp)
-        card["state"] = "queued" if asked else "safe"
+        card["state"] = "queued" if asked else card["state"] if card["state"] == "queued" else "safe"
         return asked
 
     async def eject(self, dev: str) -> str:

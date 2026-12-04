@@ -177,6 +177,34 @@ class TestFootage:
         await footage.scan()
         assert footage.cards["/dev/sda1"]["state"] == "safe" and queue.unfinished() == set()
 
+    async def test_a_recording_made_after_the_card_was_seen_is_picked_up(self, rig):
+        footage, queue, volumes, media, card = rig
+        del queue.jobs[OTHER]                                   # the queue has not heard of this one yet
+        footage.refresh = lambda: queue.sync([{"stamp": STAMP, "name": "Morning"}, {"stamp": OTHER, "name": "Afternoon"}])
+        footage.refresh = None
+        await footage.scan()
+        await settle(lambda: queue.jobs[STAMP]["stages"]["ingest"]["state"] == "done")
+        assert OTHER not in queue.jobs and footage.cards["/dev/sda1"]["state"] == "safe"
+        footage.refresh = lambda: queue.sync([{"stamp": STAMP, "name": "Morning"}, {"stamp": OTHER, "name": "Afternoon"}])
+        await footage.scan()                                    # the same card, still plugged in
+        await settle(lambda: OTHER in queue.jobs and queue.jobs[OTHER]["stages"]["ingest"]["state"] == "done")
+        assert (media / f"footage_{OTHER}" / "C0003.MP4").is_file()
+
+    async def test_a_failed_copy_is_not_tried_again_by_itself(self, rig, monkeypatch):
+        footage, queue, volumes, media, card = rig
+        tries = []
+
+        async def broken(source, target, between):
+            tries.append(source.name)
+            raise OSError("The card went away")
+        monkeypatch.setattr(ingest, "copy_checked", broken)
+        await footage.scan()
+        await settle(lambda: all(queue.jobs[s]["stages"]["ingest"]["state"] == "failed" for s in (STAMP, OTHER)))
+        for _ in range(3):
+            await footage.scan()
+        await asyncio.sleep(0.05)
+        assert len(tries) == 2
+
     async def test_it_waits_to_be_asked_when_not_set_to_begin_by_itself(self, rig):
         footage, queue, volumes, media, card = rig
         footage.configure({"auto": False, "proxies": False})
