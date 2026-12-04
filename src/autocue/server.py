@@ -23,6 +23,7 @@ from aiohttp import web
 
 from . import debug_log
 from . import storage
+from .ingest import Footage
 from .pipeline import Pipeline
 from .audio import device_name, find_input, input_devices, rescan_devices
 from .config import DEFAULT_CONFIG, DisplaySettings, load_config, save_config, update_config_display
@@ -264,6 +265,9 @@ class WebServer:
         # What is done with a recording afterwards (footage in, the edit made, sent on): a queue of jobs
         self.pipeline: Pipeline = Pipeline(self.media_dir, self._jobs_changed, lambda: bool(self.is_prompting))
         self.line_check.held = self.pipeline.unfinished
+        # Footage copied from a camera or card plugged into the prompter: the ingest stage
+        self.footage: Footage = Footage(self.pipeline, self.media_dir, self._footage_changed)
+        self.footage.configure(load_config().get("footage"))
         self.line_check.configure(load_config().get("line_check"))
 
         # Optional: an accurate transcript of each take from a speech service
@@ -420,6 +424,9 @@ class WebServer:
         self.app.router.add_get('/recordings', self._handle_recordings)
         self.app.router.add_get('/jobs', self._handle_jobs)
         self.app.router.add_post('/jobs', self._handle_jobs_ask)
+        self.app.router.add_get('/footage', self._handle_footage)
+        self.app.router.add_post('/footage', self._handle_footage_save)
+        self.app.router.add_post('/footage/eject', self._handle_footage_eject)
         self.app.router.add_get('/media', self._handle_media)
         self.app.router.add_post('/media', self._handle_media_save)
         self.app.router.add_get('/scripts/download', self._handle_script_download)
@@ -608,6 +615,40 @@ class WebServer:
             return web.json_response({"error": problem}, status=409)
         await self._jobs_changed()
         return web.json_response(self.pipeline.state())
+
+    async def _footage_changed(self) -> None:
+        await self.broadcast({"type": "footage", **self.footage.state()})
+        await self._jobs_changed()
+
+    async def _handle_footage(self, request: web.Request) -> web.Response:
+        return web.json_response(self.footage.state(), headers={"Cache-Control": "no-store"})
+
+    async def _handle_footage_save(self, request: web.Request) -> web.Response:
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return web.json_response({"error": "Bad request"}, status=400)
+        config = load_config()
+        current = {**(config.get("footage") or {}),
+                   **{k: bool(v) for k, v in data.items() if k in ("card", "auto", "proxies")}}
+        config["footage"] = current
+        if not save_config(config):
+            return web.json_response({"error": "Couldn't save the settings"}, status=500)
+        self.footage.configure(current)
+        await self._footage_changed()
+        return web.json_response(self.footage.state())
+
+    async def _handle_footage_eject(self, request: web.Request) -> web.Response:
+        try:
+            data = await request.json()
+        except ValueError:
+            data = {}
+        problem = await self.footage.eject(str((data or {}).get("dev") or ""))
+        if problem:
+            return web.json_response({"error": problem}, status=409)
+        return web.json_response(self.footage.state())
 
     def _media_state(self) -> dict[str, Any]:
         wanted = str((load_config().get("media") or {}).get("folder") or "")
@@ -877,6 +918,8 @@ class WebServer:
                                   "message": "That recording still has work queued: wait for it, then delete"})
             return
         if self.line_check.delete_recording(data.get("stamp")):
+            import shutil
+            shutil.rmtree(self.footage.target(str(data.get("stamp"))), ignore_errors=True)   # its footage goes with it
             await self.broadcast({"type": "line_check_state", **self.line_check.state()})
             await self._jobs_changed()
 
@@ -2191,6 +2234,7 @@ class WebServer:
         print(f"[SERVER] Starting web server setup at {start_time}")
 
         self.pipeline.start()
+        self.footage.start()
         self.runner = web.AppRunner(self.app)
         setup_start = time.time()
         await self.runner.setup()
@@ -2231,6 +2275,7 @@ class WebServer:
             with contextlib.suppress(Exception):
                 await ws.close()
         self.websockets.clear()
+        await self.footage.stop()
         await self.pipeline.stop()
 
         if self.ups_task:

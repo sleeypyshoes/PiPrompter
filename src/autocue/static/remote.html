@@ -636,6 +636,17 @@
             <div class="row"><span class="lbl" id="wifi-hotspot-label">Pi's own hotspot</span>
                 <button class="small-btn" id="wifi-hotspot-btn" type="button">Turn on</button></div>
 
+            <div class="section-title">Footage</div>
+            <div class="row"><span class="lbl">Copy footage from a camera or card plugged into the Pi</span>
+                <label class="switch"><input type="checkbox" id="ft-card"><span></span></label></div>
+            <div class="row"><span class="lbl">Begin by itself when it is plugged in</span>
+                <label class="switch"><input type="checkbox" id="ft-auto"><span></span></label></div>
+            <div class="row"><span class="lbl">Bring the camera's proxy files too</span>
+                <label class="switch"><input type="checkbox" id="ft-proxies"><span></span></label></div>
+            <div class="status-line" id="ft-status"></div>
+            <div id="ft-cards"></div>
+            <div class="note">After the shoot, plug the camera into one of the Pi's blue USB ports with its USB connection set to Mass Storage (or put its card in a reader). The clips of each recording are found by their times, copied with their sidecar files, and every copy is read back and checked. The card is only read: nothing on it is changed or removed. Copying waits while the prompter is running.</div>
+
             <div class="section-title">Storage</div>
             <div class="status-line" id="media-status"></div>
             <div class="row"><span class="lbl">Keep recordings on</span>
@@ -2430,6 +2441,46 @@
     }
     $('job-bar').addEventListener('click', askJob);
 
+    // -------------------------------------------------------------- footage
+    let footage = null;
+    const CARD_STATES = { found: 'found', queued: 'waiting to copy', copying: 'copying: leave it plugged in', safe: 'safe to unplug' };
+    async function fetchFootage() {
+        try {
+            const r = await fetch('/footage');
+            if (!r.ok) return;
+            footage = await r.json();
+        } catch (e) { return; }
+        renderFootage();
+    }
+    function renderFootage() {
+        if (!footage) return;
+        $('ft-card').checked = !!footage.card;
+        $('ft-auto').checked = !!footage.auto; $('ft-auto').disabled = !footage.card;
+        $('ft-proxies').checked = !!footage.proxies; $('ft-proxies').disabled = !footage.card;
+        const cards = footage.cards || [];
+        $('ft-status').textContent = footage.problem || (!footage.card ? '' : cards.length ? '' : 'No camera or card plugged in');
+        $('ft-status').classList.toggle('ng', !!footage.problem);
+        $('ft-cards').innerHTML = cards.map(c =>
+            `<div class="rec-row"><div class="rec-info"><div class="rec-name">${escapeHtml(c.name)}</div>` +
+            `<div class="rec-meta">${c.clips} clip${c.clips === 1 ? '' : 's'} · ${CARD_STATES[c.state] || c.state}</div></div>` +
+            (c.state === 'found' || c.state === 'safe' ? `<button class="small-btn" type="button" data-copy="${escapeHtml(c.dev)}" hidden>Copy</button>` : '') +
+            `<button class="small-btn" type="button" data-eject="${escapeHtml(c.dev)}"${c.state === 'copying' ? ' disabled' : ''}>Eject</button></div>`).join('');
+    }
+    async function footagePost(path, body) {
+        try {
+            const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            const d = await r.json();
+            if (!r.ok) { flash(d.error || 'That did not work', 'ng'); return; }
+            footage = d; renderFootage();
+        } catch (err) { flash('The prompter did not answer', 'ng'); }
+    }
+    ['card', 'auto', 'proxies'].forEach(name =>
+        $('ft-' + name).addEventListener('change', e => footagePost('/footage', { [name]: e.target.checked })));
+    $('ft-cards').addEventListener('click', e => {
+        const b = e.target.closest('button[data-eject]');
+        if (b) footagePost('/footage/eject', { dev: b.dataset.eject });
+    });
+
     // -------------------------------------------------------------- storage
     let media = null;
     const gb = n => (n / 1e9).toFixed(n < 1e10 ? 1 : 0) + ' GB';
@@ -3304,6 +3355,10 @@
                 rec = data;
                 renderRec();
                 break;
+            case 'footage':
+                footage = data;
+                renderFootage();
+                break;
             case 'jobs':
                 jobs = data;
                 renderRecordings(); renderJobBar();
@@ -3366,7 +3421,7 @@
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const sock = new WebSocket(`${proto}://${location.host}/ws`);
         ws = sock;
-        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); fetchMedia(); };
+        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); fetchMedia(); fetchFootage(); };
         sock.onclose = () => {
             if (ws !== sock) return;  // an older socket
             $('conn-dot').classList.remove('ok');

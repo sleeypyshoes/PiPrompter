@@ -7,8 +7,10 @@ folder at start-up.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +56,38 @@ def drives(mounts: str | None = None) -> list[dict[str, Any]]:
     return found
 
 
+def mount_drives(run: Any = subprocess.run) -> list[str]:
+    """
+    Mount the USB drives that are plugged in and not mounted (the Pi has
+    no desktop to do it): called at start-up when the folder chosen is
+    on a drive that is not there yet. Returns the devices mounted.
+    """
+    try:
+        listed = run(["lsblk", "-J", "-o", "PATH,FSTYPE,MOUNTPOINT,TRAN"], capture_output=True, text=True, timeout=10)
+        tree = json.loads(listed.stdout).get("blockdevices") or []
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    todo: list[str] = []
+
+    def walk(node: dict[str, Any], usb: bool) -> None:
+        usb = usb or node.get("tran") == "usb"
+        if usb and node.get("fstype") in KINDS and not node.get("mountpoint"):
+            todo.append(node["path"])
+        for child in node.get("children") or []:
+            walk(child, usb)
+    for node in tree:
+        walk(node, False)
+    done = []
+    for dev in todo:
+        try:
+            if run(["udisksctl", "mount", "--no-user-interaction", "-b", dev],
+                   capture_output=True, text=True, timeout=20).returncode == 0:
+                done.append(dev)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return done
+
+
 def choose(wanted: str | None, default: str) -> tuple[str, str]:
     """
     The folder to use at start-up: the one asked for if it is there and
@@ -64,6 +98,8 @@ def choose(wanted: str | None, default: str) -> tuple[str, str]:
         return default, ""
     folder = Path(wanted)
     try:
+        if not folder.parent.is_dir():
+            mount_drives()
         if not folder.parent.is_dir():
             return default, f"The drive for {wanted} is not plugged in: recording to the Pi's own card"
         folder.mkdir(exist_ok=True)

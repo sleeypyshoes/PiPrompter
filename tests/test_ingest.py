@@ -1,0 +1,241 @@
+"""Footage from a camera or card plugged into the prompter."""
+
+import asyncio
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from autocue import ingest
+from autocue.ingest import Footage, card_at, choose, copy_checked, window
+from autocue.pipeline import Pipeline
+
+STAMP, OTHER = "2026-12-04_10-00-00", "2026-12-04_15-00-00"
+SHOT = 1_796_378_400.0              # when the first recording was shot
+
+
+def make_card(root: Path, clips: dict[str, float], proxies: bool = True) -> Path:
+    """A Sony card: clips by name and the time each was written."""
+    folder = root / "PRIVATE" / "M4ROOT" / "CLIP"
+    folder.mkdir(parents=True)
+    (root / "PRIVATE" / "M4ROOT" / "SUB").mkdir()
+    for name, written in clips.items():
+        for path, size in ((folder / f"{name}.MP4", 300_000), (folder / f"{name}M01.XML", 2_000),
+                           (root / "PRIVATE" / "M4ROOT" / "SUB" / f"{name}S03.MP4", 40_000)):
+            if "SUB" in path.parts and not proxies:
+                continue
+            path.write_bytes(os.urandom(size))
+            os.utime(path, (written, written))
+    return folder
+
+
+def make_recording(folder: Path, stamp: str, at: float) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"lines_{stamp}.jsonl").write_text(
+        "".join(json.dumps({"id": n, "at": at + 30 * n}) + "\n" for n in range(1, 5)), encoding="utf-8")
+
+
+class FakeVolumes:
+    def __init__(self, *volumes):
+        self.volumes, self.did = [dict(v) for v in volumes], []
+        self.where: dict[str, str] = {}
+
+    async def list(self):
+        return [dict(v) for v in self.volumes]
+
+    async def mount(self, dev, readonly):
+        self.did.append(("mount", dev, "ro" if readonly else "rw"))
+        volume = next(v for v in self.volumes if v["dev"] == dev)
+        if volume.get("refuse"):
+            raise OSError("Not authorized to perform operation")
+        volume["mount"] = self.where[dev]
+        return self.where[dev]
+
+    async def unmount(self, dev):
+        self.did.append(("unmount", dev))
+        next(v for v in self.volumes if v["dev"] == dev)["mount"] = ""
+
+
+def volume(dev, mount="", label="", model="ILCE-7M4"):
+    return {"dev": dev, "kind": "exfat", "label": label, "mount": mount, "size": 64e9, "model": model}
+
+
+async def settle(check, seconds=3.0):
+    end = asyncio.get_event_loop().time() + seconds
+    while not check():
+        assert asyncio.get_event_loop().time() < end, "it never happened"
+        await asyncio.sleep(0.01)
+
+
+class TestChoosing:
+    def test_a_card_is_known_by_its_folders(self, tmp_path):
+        assert card_at(tmp_path) is None
+        folder = make_card(tmp_path, {})
+        assert card_at(tmp_path) == folder
+
+    def test_when_a_recording_was_shot(self, tmp_path):
+        make_recording(tmp_path, STAMP, SHOT)
+        assert window(tmp_path / f"lines_{STAMP}.jsonl") == (SHOT + 30 - 60, SHOT + 120 + 60)
+        assert window(tmp_path / "lines_none.jsonl") is None
+
+    def test_the_clips_shot_then_with_their_sidecars_and_proxies(self, tmp_path):
+        folder = make_card(tmp_path, {"C0001": SHOT - 86400, "C0002": SHOT + 200, "C0003": SHOT + 3600 + 300,
+                                      "C0004": SHOT + 5 * 3600})
+        found = choose(folder, (SHOT, SHOT + 120))
+        assert [(p.name, sub) for p, sub in found] == [
+            ("C0002.MP4", ""), ("C0002M01.XML", ""), ("C0002S03.MP4", "Proxy"),
+            ("C0003.MP4", ""), ("C0003M01.XML", ""), ("C0003S03.MP4", "Proxy")]      # C0003: a clock an hour ahead
+        assert [p.name for p, _ in choose(folder, (SHOT, SHOT + 120), proxies=False)] == [
+            "C0002.MP4", "C0002M01.XML", "C0003.MP4", "C0003M01.XML"]
+
+    async def test_a_copy_is_read_back_and_keeps_its_time(self, tmp_path):
+        source = tmp_path / "a.mp4"
+        source.write_bytes(os.urandom(100_000))
+        os.utime(source, (SHOT, SHOT))
+        sizes = []
+
+        async def between(n):
+            sizes.append(n)
+        check = await copy_checked(source, tmp_path / "out" / "a.mp4", between)
+        assert (tmp_path / "out" / "a.mp4").read_bytes() == source.read_bytes() and len(check) >= 16
+        assert (tmp_path / "out" / "a.mp4").stat().st_mtime == SHOT and sum(sizes) == 100_000
+        assert not list((tmp_path / "out").glob("*.part"))
+
+    async def test_a_copy_that_differs_is_refused_and_not_kept(self, tmp_path, monkeypatch):
+        source = tmp_path / "a.mp4"
+        source.write_bytes(os.urandom(50_000))
+        real = ingest._read_block
+
+        def flipped(back, digest):
+            n = real(back, digest)
+            digest.update(b"x")             # the disk gives back something else
+            return n
+        monkeypatch.setattr(ingest, "_read_block", flipped)
+
+        async def between(n):
+            pass
+        with pytest.raises(OSError, match="faithfully"):
+            await copy_checked(source, tmp_path / "out" / "a.mp4", between)
+        assert not list((tmp_path / "out").iterdir())
+
+
+class TestFootage:
+    @pytest.fixture
+    async def rig(self, tmp_path):
+        media, card = tmp_path / "media", tmp_path / "card"
+        make_recording(media, STAMP, SHOT)
+        make_recording(media, OTHER, SHOT + 5 * 3600)
+        make_card(card, {"C0001": SHOT - 86400, "C0002": SHOT + 200, "C0003": SHOT + 5 * 3600 + 100})
+        queue = Pipeline(media)
+        queue.poll = 0.01
+        queue.sync([{"stamp": STAMP, "name": "Morning"}, {"stamp": OTHER, "name": "Afternoon"}])
+        volumes = FakeVolumes(volume("/dev/sda1"))
+        volumes.where["/dev/sda1"] = str(card)
+        told = []
+
+        async def changed():
+            told.append(1)
+        footage = Footage(queue, media, changed, volumes)
+        queue.start()
+        yield footage, queue, volumes, media, card
+        await queue.stop()
+
+    async def test_plugging_in_the_camera_copies_each_recordings_clips(self, rig):
+        footage, queue, volumes, media, card = rig
+        assert await footage.scan() is True
+        assert volumes.did == [("mount", "/dev/sda1", "ro")]                    # only ever read
+        assert footage.state()["cards"] == [{"dev": "/dev/sda1", "mount": str(card), "name": "ILCE-7M4",
+                                             "state": "queued", "clips": 3}]
+        await settle(lambda: all(queue.jobs[s]["stages"]["ingest"]["state"] == "done" for s in (STAMP, OTHER)))
+        got = sorted(str(p.relative_to(media)).replace(os.sep, "/") for p in media.rglob("*") if "footage_" in str(p) and p.is_file())
+        assert got == [f"footage_{STAMP}/C0002.MP4", f"footage_{STAMP}/C0002M01.XML", f"footage_{STAMP}/Proxy/C0002S03.MP4",
+                       f"footage_{OTHER}/C0003.MP4", f"footage_{OTHER}/C0003M01.XML", f"footage_{OTHER}/Proxy/C0003S03.MP4"]
+        assert (media / f"footage_{STAMP}" / "C0002.MP4").read_bytes() == (card / "PRIVATE/M4ROOT/CLIP/C0002.MP4").read_bytes()
+        stage = queue.jobs[STAMP]["stages"]["ingest"]
+        assert stage["message"] == "1 clip and 1 proxy, 0.0 GB, all checked"
+        facts = queue.jobs[STAMP]["facts"]["footage"]["C0002.MP4"]
+        assert facts["size"] == 300_000 and facts["from"] == "ILCE-7M4" and len(facts[ingest.CHECK]) >= 16
+        assert footage.cards["/dev/sda1"]["state"] == "safe"
+        # The card is as it was
+        assert sorted(p.name for p in (card / "PRIVATE/M4ROOT/CLIP").iterdir()) == [
+            "C0001.MP4", "C0001M01.XML", "C0002.MP4", "C0002M01.XML", "C0003.MP4", "C0003M01.XML"]
+
+    async def test_plugged_in_again_nothing_is_copied_twice(self, rig):
+        footage, queue, volumes, media, card = rig
+        await footage.scan()
+        await settle(lambda: all(queue.jobs[s]["stages"]["ingest"]["state"] == "done" for s in (STAMP, OTHER)))
+        assert await footage.eject("/dev/sda1") == "" and footage.cards == {} and volumes.did[-1] == ("unmount", "/dev/sda1")
+        await footage.scan()
+        assert footage.cards == {}                              # ejected: left alone until it is pulled out
+        volumes.volumes = []
+        await footage.scan()
+        volumes.volumes = [volume("/dev/sda1")]
+        await footage.scan()
+        assert footage.cards["/dev/sda1"]["state"] == "safe" and queue.unfinished() == set()
+
+    async def test_it_waits_to_be_asked_when_not_set_to_begin_by_itself(self, rig):
+        footage, queue, volumes, media, card = rig
+        footage.configure({"auto": False, "proxies": False})
+        await footage.scan()
+        assert footage.cards["/dev/sda1"]["state"] == "found" and queue.unfinished() == set()
+        assert queue.ask(STAMP, "ingest") == ""
+        await settle(lambda: queue.jobs[STAMP]["stages"]["ingest"]["state"] == "done")
+        assert sorted(p.name for p in (media / f"footage_{STAMP}").iterdir()) == ["C0002.MP4", "C0002M01.XML"]
+        assert queue.jobs[OTHER]["stages"]["ingest"]["state"] == "waiting"
+
+    async def test_asked_with_nothing_plugged_in_it_says_so(self, rig):
+        footage, queue, volumes, media, card = rig
+        volumes.volumes = []
+        queue.ask(STAMP, "ingest")
+        await settle(lambda: queue.jobs[STAMP]["stages"]["ingest"]["state"] == "failed")
+        assert "Plug in the camera" in queue.jobs[STAMP]["stages"]["ingest"]["message"]
+
+    async def test_a_drive_that_is_not_a_card_is_mounted_to_write_to(self, tmp_path):
+        ssd = tmp_path / "ssd"
+        ssd.mkdir()
+        volumes = FakeVolumes(volume("/dev/sdb1", label="T7"), {**volume("/dev/sdc1"), "refuse": True})
+        volumes.where["/dev/sdb1"] = str(ssd)
+        footage = Footage(Pipeline(tmp_path / "media"), tmp_path / "media", None, volumes)
+        await footage.scan()
+        assert volumes.did == [("mount", "/dev/sdb1", "ro"), ("unmount", "/dev/sdb1"), ("mount", "/dev/sdb1", "rw"),
+                               ("mount", "/dev/sdc1", "ro")]
+        assert footage.cards == {} and "Not authorized" in footage.state()["problem"]
+        await footage.scan()
+        assert len(volumes.did) == 4                            # neither is tried again
+
+    async def test_copying_waits_while_the_prompter_runs(self, tmp_path):
+        media, card = tmp_path / "media", tmp_path / "card"
+        make_recording(media, STAMP, SHOT)
+        make_card(card, {"C0002": SHOT + 200})
+        prompting = [False]
+        queue = Pipeline(media, None, lambda: prompting[0])
+        queue.poll = 0.01
+        queue.sync([{"stamp": STAMP, "name": "Morning"}])
+        footage = Footage(queue, media, None, FakeVolumes(volume("/dev/sda1", mount=str(card))))
+        await footage.scan()
+        prompting[0] = True
+        queue.start()
+        await asyncio.sleep(0.1)
+        assert not (media / f"footage_{STAMP}").exists()
+        prompting[0] = False
+        await settle(lambda: queue.jobs[STAMP]["stages"]["ingest"]["state"] == "done")
+        await queue.stop()
+
+    def test_the_drives_are_read_from_lsblk(self):
+        tree = {"blockdevices": [
+            {"path": "/dev/mmcblk0", "tran": "mmc", "children": [{"path": "/dev/mmcblk0p2", "fstype": "ext4", "mountpoint": "/"}]},
+            {"path": "/dev/sda", "tran": "usb", "model": "ILCE-7M4 ", "children": [
+                {"path": "/dev/sda1", "fstype": "exfat", "label": None, "mountpoint": None, "size": 64000000000}]}]}
+
+        class Canned(ingest.Volumes):
+            async def _run(self, *command):
+                return 0, json.dumps(tree)
+        found = asyncio.get_event_loop_policy().new_event_loop().run_until_complete(Canned().list())
+        assert found == [{"dev": "/dev/sda1", "kind": "exfat", "label": "", "mount": "", "size": 64000000000,
+                          "model": "ILCE-7M4"}]
+
+    def test_the_remote_has_the_footage_settings(self):
+        page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
+        for needle in ('id="ft-card"', "case 'footage':", "fetch('/footage'", "/footage/eject", "Mass Storage"):
+            assert needle in page

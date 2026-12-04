@@ -180,6 +180,25 @@ class TestStorage:
         folder, why = storage.choose(str(tmp_path / "gone" / "Autocue"), "takes")
         assert folder == "takes" and "not plugged in" in why and not (tmp_path / "gone").exists()
 
+    def test_a_drive_not_yet_mounted_is_mounted_at_start_up(self):
+        calls = []
+
+        class Ran:
+            def __init__(self, out="", code=0):
+                self.stdout, self.returncode = out, code
+
+        def run(command, **_):
+            calls.append(command)
+            if command[0] == "lsblk":
+                return Ran(json.dumps({"blockdevices": [
+                    {"path": "/dev/mmcblk0", "tran": "mmc", "children": [{"path": "/dev/mmcblk0p2", "fstype": "ext4", "mountpoint": "/"}]},
+                    {"path": "/dev/sda", "tran": "usb", "children": [
+                        {"path": "/dev/sda1", "fstype": "exfat", "mountpoint": None},
+                        {"path": "/dev/sda2", "fstype": "exfat", "mountpoint": "/media/autocue/B"}]}]}))
+            return Ran()
+        assert storage.mount_drives(run) == ["/dev/sda1"]
+        assert calls[1] == ["udisksctl", "mount", "--no-user-interaction", "-b", "/dev/sda1"] and len(calls) == 2
+
     def test_sound_with_work_still_to_do_is_not_cleared_away(self, tmp_path):
         for stamp in ("1", "2", "3"):
             (tmp_path / f"audio_{stamp}").mkdir()
@@ -231,7 +250,7 @@ class TestInTheServer:
         monkeypatch.setattr(server.line_check, "recordings", lambda: RECS)
         state = json.loads((await server._handle_jobs(None)).body)
         assert [j["name"] for j in state["jobs"]] == ["Second", "First"]
-        r = await server._handle_jobs_ask(self.Asked({"stamp": A, "stage": "ingest"}))
+        r = await server._handle_jobs_ask(self.Asked({"stamp": A, "stage": "conform"}))
         assert r.status == 409 and "set up" in json.loads(r.body)["error"]
 
         async def ingest(job, q):

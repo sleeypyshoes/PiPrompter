@@ -1,0 +1,391 @@
+"""
+Footage from the camera to the prompter. A camera plugged in by USB (in
+Mass Storage mode), or its card in a reader, shows up as a drive; a
+Sony card is known by PRIVATE/M4ROOT/CLIP. The clips of a recording are
+chosen by their times against the recording's own, copied with their
+sidecar files (and proxies), and every copy is read back and checked.
+The card is only ever read: it is mounted read-only, and nothing on it
+is changed or removed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import json
+import logging
+import os
+import shutil
+import time
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from .pipeline import Pipeline, Skip
+
+logger = logging.getLogger(__name__)
+
+VIDEO = (".mp4", ".mov", ".mxf")
+CLIPS = Path("PRIVATE") / "M4ROOT" / "CLIP"
+PROXIES = Path("PRIVATE") / "M4ROOT" / "SUB"
+SLACK = 20 * 60                 # a camera's clock may be this far out (and an hour ahead: summer time)
+BLOCK = 8 << 20
+DEFAULTS: dict[str, Any] = {
+    "card": True,               # look for a camera or card plugged into the Pi
+    "auto": True,               # begin by itself when one is plugged in
+    "proxies": True,            # bring the camera's proxy files too
+}
+
+try:                            # much the quicker check, if it is installed
+    import xxhash
+
+    def _hasher() -> Any:
+        return xxhash.xxh64()
+    CHECK = "xxh64"
+except ImportError:
+    def _hasher() -> Any:
+        return hashlib.md5()
+    CHECK = "md5"
+
+
+def card_at(mount: Path | str) -> Path | None:
+    """The clip folder of a camera card mounted there, if it is one."""
+    folder = Path(mount) / CLIPS
+    return folder if folder.is_dir() else None
+
+
+def window(lines: Path) -> tuple[float, float] | None:
+    """When a recording was shot: from its first take to its last, by the Pi's clock."""
+    times = []
+    try:
+        for line in lines.read_text(encoding="utf-8").splitlines():
+            with contextlib.suppress(ValueError):
+                at = json.loads(line).get("at")
+                if isinstance(at, (int, float)):
+                    times.append(float(at))
+    except OSError:
+        return None
+    return (min(times) - 60, max(times) + 60) if times else None
+
+
+def choose(card: Path, shot: tuple[float, float], proxies: bool = True) -> list[tuple[Path, str]]:
+    """
+    The files on a card that belong to a recording, as (file, folder to
+    put it in): each clip written while it was shot (give or take a
+    camera clock that is out), its sidecar, and its proxy.
+    """
+    found: list[tuple[Path, str]] = []
+    try:
+        clips = sorted(p for p in card.iterdir() if p.suffix.lower() in VIDEO)
+    except OSError:
+        return found
+    sub = card.parent / "SUB"
+    for clip in clips:
+        try:
+            written = clip.stat().st_mtime
+        except OSError:
+            continue
+        if not shot[0] - SLACK <= written <= shot[1] + SLACK + 3600:
+            continue
+        found.append((clip, ""))
+        sidecar = clip.with_name(clip.stem + "M01.XML")
+        if sidecar.is_file():
+            found.append((sidecar, ""))
+        if proxies and sub.is_dir():
+            found.extend((p, "Proxy") for p in sorted(sub.glob(clip.stem + "S*")) if p.is_file())
+    return found
+
+
+def _copy_block(source: Any, target: Any, digest: Any) -> int:
+    block = source.read(BLOCK)
+    if block:
+        target.write(block)
+        digest.update(block)
+    return len(block)
+
+
+def _read_block(source: Any, digest: Any) -> int:
+    block = source.read(BLOCK)
+    digest.update(block)
+    return len(block)
+
+
+async def copy_checked(source: Path, target: Path, between: Callable[[int], Awaitable[None]]) -> str:
+    """
+    Copy a file and read the copy back: returns its checksum, or raises
+    OSError if the copy is not the same. `between` is awaited after
+    every block with its size (progress, and the place to wait while
+    the prompter runs). The file keeps its time: clips are found by it.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".part")
+    wrote, read = _hasher(), _hasher()
+    try:
+        with open(source, "rb") as src, open(partial, "wb") as dst:
+            while True:
+                n = await asyncio.to_thread(_copy_block, src, dst, wrote)
+                if not n:
+                    break
+                await between(n)
+            dst.flush()
+            await asyncio.to_thread(os.fsync, dst.fileno())
+        with open(partial, "rb") as back:
+            while await asyncio.to_thread(_read_block, back, read):
+                await between(0)
+        if wrote.hexdigest() != read.hexdigest() or partial.stat().st_size != source.stat().st_size:
+            raise OSError(f"{source.name} did not copy faithfully: try again")
+        stat = source.stat()
+        os.utime(partial, (stat.st_atime, stat.st_mtime))
+        partial.replace(target)
+    finally:
+        with contextlib.suppress(OSError):
+            partial.unlink(missing_ok=True)
+    return str(wrote.hexdigest())
+
+
+class Volumes:
+    """The drives plugged into the Pi, by lsblk and udisks (nothing, on a machine without them)."""
+
+    KINDS = ("exfat", "vfat", "ntfs", "ext4")
+
+    async def _run(self, *command: str) -> tuple[int, str]:
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        except (OSError, NotImplementedError):
+            return 127, ""
+        out, _ = await process.communicate()
+        return process.returncode or 0, out.decode("utf-8", "replace").strip()
+
+    async def list(self) -> list[dict[str, Any]]:
+        """Each filesystem on a plugged-in (USB) drive: {dev, kind, label, mount, size, model}."""
+        code, out = await self._run("lsblk", "-J", "-b", "-o", "PATH,FSTYPE,LABEL,MOUNTPOINT,TRAN,HOTPLUG,SIZE,MODEL")
+        if code:
+            return []
+        try:
+            tree = json.loads(out).get("blockdevices") or []
+        except ValueError:
+            return []
+        found: list[dict[str, Any]] = []
+
+        def walk(node: dict[str, Any], usb: bool, model: str) -> None:
+            usb = usb or node.get("tran") == "usb"
+            model = str(node.get("model") or model or "").strip()
+            if usb and node.get("fstype") in self.KINDS:
+                found.append({"dev": node["path"], "kind": node["fstype"], "label": node.get("label") or "",
+                              "mount": node.get("mountpoint") or "", "size": int(node.get("size") or 0),
+                              "model": model})
+            for child in node.get("children") or []:
+                walk(child, usb, model)
+        for node in tree:
+            walk(node, False, "")
+        return found
+
+    async def mount(self, dev: str, readonly: bool) -> str:
+        """Mount a filesystem; returns where. Raises OSError with the reason."""
+        command = ["udisksctl", "mount", "--no-user-interaction", "-b", dev]
+        if readonly:
+            command += ["-o", "ro"]
+        code, out = await self._run(*command)
+        if code or " at " not in out:
+            raise OSError(out or "udisksctl is not there")
+        return out.split(" at ", 1)[1].strip().rstrip(".")
+
+    async def unmount(self, dev: str) -> None:
+        code, out = await self._run("udisksctl", "unmount", "--no-user-interaction", "-b", dev)
+        if code:
+            raise OSError(out or "udisksctl is not there")
+
+
+class Footage:
+    """
+    Watches for a camera or card, and is the ingest stage of the job
+    queue.
+
+    Args:
+        pipeline: the job queue (this registers itself as its ingest worker)
+        folder: where recordings are kept: footage goes in footage_<stamp>/ there
+        changed: called (and awaited) when what it shows has changed
+    """
+
+    def __init__(self, pipeline: Pipeline, folder: Path | str, changed: Callable[[], Awaitable[None]] | None = None,
+                 volumes: Any = None) -> None:
+        self.pipeline, self.folder, self.changed = pipeline, Path(folder), changed
+        self.volumes = volumes or Volumes()
+        self.settings = dict(DEFAULTS)
+        self.cards: dict[str, dict[str, Any]] = {}      # dev -> {dev, mount, name, clips, ours, state}
+        self.others: set[str] = set()                   # plugged-in drives that are not cards: left alone
+        self.problem = ""
+        self.every = 3.0
+        self._task: asyncio.Future[None] | None = None
+        pipeline.register("ingest", self.work)
+
+    def configure(self, settings: dict[str, Any] | None) -> None:
+        self.settings = {**DEFAULTS, **{k: bool(v) for k, v in (settings or {}).items() if k in DEFAULTS}}
+
+    def state(self) -> dict[str, Any]:
+        return {**self.settings, "problem": self.problem, "check": CHECK,
+                "cards": [{k: v for k, v in card.items() if k != "ours"} for card in self.cards.values()]}
+
+    def target(self, stamp: str) -> Path:
+        return self.folder / f"footage_{stamp}"
+
+    # ------------------------------------------------------------ the cards
+
+    async def scan(self) -> bool:
+        """Look at what is plugged in: mount a new card (read-only) and queue its clips. True if anything changed."""
+        if not self.settings["card"]:
+            return False
+        before = json.dumps(self.state(), sort_keys=True)
+        listed = {v["dev"]: v for v in await self.volumes.list()}
+        for dev in [d for d in self.cards if d not in listed]:
+            del self.cards[dev]                         # unplugged
+        self.others &= set(listed)
+        for dev, volume in listed.items():
+            if dev in self.cards or dev in self.others:
+                continue
+            mount, ours = volume["mount"], False
+            if not mount:
+                try:
+                    mount, ours = await self.volumes.mount(dev, True), True
+                    self.problem = ""
+                except OSError as e:
+                    self.problem = f"Couldn't open {volume['label'] or volume['model'] or dev}: {e}"
+                    self.others.add(dev)
+                    continue
+            clips = card_at(mount)
+            if clips is None:
+                # Not a camera card: a drive to keep things on. Mounted to look, it is mounted again to write to
+                self.others.add(dev)
+                if ours:
+                    with contextlib.suppress(OSError):
+                        await self.volumes.unmount(dev)
+                        await self.volumes.mount(dev, False)
+                continue
+            name = volume["label"] or volume["model"] or "Card"
+            self.cards[dev] = {"dev": dev, "mount": mount, "name": name, "ours": ours, "state": "found",
+                               "clips": sum(1 for p in clips.iterdir() if p.suffix.lower() in VIDEO)}
+            if self.settings["auto"]:
+                self.queue(dev)
+        if json.dumps(self.state(), sort_keys=True) == before:
+            return False
+        if self.changed is not None:
+            await self.changed()
+        return True
+
+    def wanted(self, stamp: str, card: dict[str, Any]) -> list[tuple[Path, str]]:
+        """The files on a card for a recording that are not on the prompter yet."""
+        folder, shot = card_at(card["mount"]), window(self.folder / f"lines_{stamp}.jsonl")
+        if folder is None or shot is None:
+            return []
+        have = (self.pipeline.jobs.get(stamp, {}).get("facts", {}).get("footage") or {})
+        return [(path, sub) for path, sub in choose(folder, shot, self.settings["proxies"])
+                if not (path.name in have and (self.target(stamp) / sub / path.name).is_file())]
+
+    def queue(self, dev: str) -> list[str]:
+        """Ask for the ingest of every recording with clips on a card that are not here yet. Returns their stamps."""
+        card, asked = self.cards[dev], []
+        for stamp in sorted(self.pipeline.jobs):
+            if self.wanted(stamp, card) and not self.pipeline.ask(stamp, "ingest"):
+                asked.append(stamp)
+        card["state"] = "queued" if asked else "safe"
+        return asked
+
+    async def eject(self, dev: str) -> str:
+        """Unmount a card so it can be pulled out. Returns "" or why not."""
+        card = self.cards.get(dev)
+        if card is None:
+            return "That card is not plugged in"
+        if card["state"] == "copying":
+            return "Still copying from it"
+        try:
+            await self.volumes.unmount(dev)
+        except OSError as e:
+            return f"Couldn't eject it: {e}"
+        del self.cards[dev]
+        self.others.add(dev)                # until it is unplugged: not to be mounted again
+        if self.changed is not None:
+            await self.changed()
+        return ""
+
+    # ------------------------------------------------------------- the stage
+
+    async def work(self, job: dict[str, Any], queue: Pipeline) -> str:
+        """The ingest stage: this recording's clips, from every card plugged in."""
+        await self.scan()
+        if not self.cards:
+            raise RuntimeError("Plug in the camera (USB, Mass Storage) or its card, then try again")
+        stamp = job["stamp"]
+        if window(self.folder / f"lines_{stamp}.jsonl") is None:
+            raise Skip("No takes in this recording")
+        have: dict[str, Any] = job.setdefault("facts", {}).setdefault("footage", {})
+        todo = [(card, path, sub) for card in list(self.cards.values()) for path, sub in self.wanted(stamp, card)]
+        if not todo:
+            if have:
+                return self._summary(have)
+            raise Skip("No clips of this recording on the card")
+        total = sum(path.stat().st_size for _card, path, _sub in todo)
+        free = shutil.disk_usage(self.folder).free
+        if total + 1e9 > free:
+            raise RuntimeError(f"Not enough room: the clips are {total / 1e9:.1f} GB and {free / 1e9:.1f} GB is free")
+        done = 0
+        started = time.monotonic()
+        try:
+            for n, (card, path, sub) in enumerate(todo, 1):
+                card["state"] = "copying"
+                label = f"Copying {n} of {len(todo)}, {total / 1e9:.1f} GB"
+
+                async def between(size: int) -> None:
+                    nonlocal done
+                    done += size
+                    queue.report(job, "ingest", done / total if total else 1.0, label)
+                    await queue.clear()         # Start was pressed: wait for Stop
+                check = await copy_checked(path, self.target(stamp) / sub / path.name, between)
+                have[path.name] = {"size": path.stat().st_size, CHECK: check, "from": card["name"],
+                                   "folder": sub, "proxy": sub == "Proxy"}
+                queue.save()
+        finally:
+            for card in self.cards.values():
+                if card["state"] == "copying":
+                    card["state"] = "found"
+        logger.info("Ingest of %s: %d files, %.1f GB in %.0f s", stamp, len(todo), total / 1e9,
+                    time.monotonic() - started)
+        for dev, card in self.cards.items():
+            # Safe to pull out once nothing else on it is waiting
+            card["state"] = "queued" if any(self.wanted(s, card) and s != stamp and s in queue.unfinished()
+                                            for s in queue.jobs) else "safe"
+        if self.changed is not None:
+            await self.changed()
+        return self._summary(have)
+
+    @staticmethod
+    def _summary(have: dict[str, Any]) -> str:
+        clips = sum(1 for name, about in have.items() if not about["proxy"] and Path(name).suffix.lower() in VIDEO)
+        proxies = sum(1 for about in have.values() if about["proxy"])
+        size = sum(about["size"] for about in have.values())
+        return (f"{clips} clip{'' if clips == 1 else 's'}" + (f" and {proxies} prox{'y' if proxies == 1 else 'ies'}" if proxies else "") +
+                f", {size / 1e9:.1f} GB, all checked")
+
+    # ------------------------------------------------------------ the watch
+
+    def start(self) -> None:
+        if self._task is None:
+            self._task = asyncio.ensure_future(self._watch())
+
+    async def stop(self) -> None:
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+    async def _watch(self) -> None:
+        while True:
+            await asyncio.sleep(self.every)
+            if self.pipeline.busy():
+                continue                    # nothing new is looked at while the prompter runs
+            try:
+                await self.scan()
+            except Exception:               # the watch itself must not die
+                logger.exception("Looking for a card failed")

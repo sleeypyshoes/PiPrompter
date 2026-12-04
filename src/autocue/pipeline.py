@@ -68,6 +68,7 @@ class Pipeline:
         self.busy = busy or (lambda: False)
         self.clock = clock
         self.workers: dict[str, Worker] = {}
+        self.auto: set[str] = set()     # stages that begin by themselves once the one before is done
         self.jobs: dict[str, dict[str, Any]] = {}
         self.poll = 0.5                 # seconds between looks at whether the prompter has stopped
         self._task: asyncio.Future[None] | None = None
@@ -241,6 +242,9 @@ class Pipeline:
             try:
                 said = await self.workers[name](job, self)
                 stage.update(state="done", progress=1.0, message=said or "")
+                after = STAGES[STAGES.index(name) + 1:][:1]
+                if after and after[0] in self.auto and after[0] in self.workers:
+                    job["stages"][after[0]].update(state="waiting", asked=True, progress=None, message="")
             except Skip as e:
                 stage.update(state="skipped", progress=None, message=str(e))
             except asyncio.CancelledError:
