@@ -442,6 +442,8 @@ class LineCheck:
             "inSession": self.in_session,
             "stale": self.stale,
             "recording": self.stamp if self.results else None,
+            "unread": [{"sentence": s.index, "firstWord": s.first_raw, "lastWord": s.last_raw}
+                       for s in self.unread_lines()],
             "file": str(self.file) if self.file else None,
             "cutlist": str(self.cutlist) if self.cutlist else None,
         }
@@ -628,11 +630,29 @@ class LineCheck:
         await self.notify({"type": "line_updated", "line": public(record)})
         return record
 
+    def unread_lines(self) -> list[Sentence]:
+        """
+        Lines of the script with no take, above the last line that was
+        read: added to the script since, or passed over. They want reading
+        like any line to redo. (Lines below the last one read are simply
+        not reached yet.) Headings are not lines to read.
+        """
+        if self.stale:
+            return []
+        read = {r["sentence"] for r in self.results if r["sentence"] >= 0}
+        if not read:
+            return []
+        return [s for s in self.sentences[:max(read)] if not s.header and s.slots and s.index not in read]
+
     def redo_lines(self) -> list[int]:
-        """The lines that want another go, in script order: flagged, reworded, or with no good take."""
-        return [line["sentence"] for line in self.lines()
-                if not line["retired"] and 0 <= line["sentence"] < len(self.sentences)
-                and (line["best"] is None or line["retake"] or line["redo"])]
+        """
+        The lines that want reading, in script order: flagged, reworded,
+        with no good take, or never read though the lines after them were.
+        """
+        lines = [line["sentence"] for line in self.lines()
+                 if not line["retired"] and 0 <= line["sentence"] < len(self.sentences)
+                 and (line["best"] is None or line["retake"] or line["redo"])]
+        return sorted(set(lines) | {s.index for s in self.unread_lines()})
 
     async def end_session(self, words: Callable[[float, float | None], list[Heard]] | None) -> None:
         """Log anything still waiting, then close the log."""

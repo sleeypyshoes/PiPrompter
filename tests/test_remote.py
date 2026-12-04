@@ -270,6 +270,34 @@ class TestRedos:
         assert [l["best"]["take"] for l in lines] == [2, 1, 2] and check.redo_lines() == []
         assert [r["sentence"] for r in check.results] == [0, 1, 2, 0, 2]
 
+    async def test_a_line_added_among_read_lines_wants_reading(self, server):
+        """A new sentence written into a script already recorded shows as unread and joins the redo run."""
+        await server._on_script_message(None, {"text": "# Show\n\n" + self.SCRIPT})
+        check = server.line_check
+        await server._on_start_prompting_message(None, {})
+        for line in (1, 2, 3):
+            await self.read(server, line)
+        await server._on_stop_prompting_message(None, {})
+        await check.end_session(None)
+        assert check.unread_lines() == [] and check.state()["unread"] == []
+        server.sent.clear()
+        await server._on_script_message(
+            None, {"text": "# Show\n\nOne two three. Four five six. That means I am done\n\n## Part two\n\nSeven eight nine. Ten eleven."})
+        (new,) = check.unread_lines()
+        assert new.text.startswith("That means") and check.redo_lines() == [new.index]
+        told = _of_type(server, "line_check_state")[-1]["unread"]
+        assert told == [{"sentence": new.index, "firstWord": new.first_raw, "lastWord": new.last_raw}]
+        # Not the heading, nor the line after the last one read: that is just not reached yet
+        assert [s.text for s in check.sentences if s.index > new.index][-1].startswith("Ten")
+        # Read it and it is unread no more
+        await server._on_start_redos_message(None, {})
+        assert server.take_log.position == new.first_raw
+        await self.read(server, new.index)
+        await server._on_stop_prompting_message(None, {})
+        await check.end_session(None)
+        assert check.unread_lines() == [] and check.redo_lines() == []
+        assert "Not read" in (await server._handle_remote(None)).text
+
     async def test_nothing_to_redo_starts_nothing(self, server):
         await server._on_script_message(None, {"text": self.SCRIPT})
         await server._on_start_redos_message(None, {})

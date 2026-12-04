@@ -1398,7 +1398,7 @@
         if (!shown($('tab-takes'))) return;
         requestAnimationFrame(markPlaying);
         const lines = groupLines();
-        const needs = lines.filter(l => !l.best || l.retake || l.redo);
+        const needs = lines.filter(l => !l.best || l.retake || l.redo).concat(lineCheck.stale ? [] : lineCheck.unread || []);
         const tally = lines.length
             ? `${lines.length} line${lines.length === 1 ? '' : 's'} read · ` +
               `${lines.filter(l => l.best && l.best.rating === 'good').length} marked good` +
@@ -1953,7 +1953,8 @@
         $('hint').textContent = view === 'said'
             ? 'Click a line to hear it · double-click to edit, or delete words to cut them'
             : 'Tap a word to move the prompter · double-click to edit';
-        const redoing = lineCheck.stale ? [] : groupLines().filter(l => !l.gone && (!l.best || l.retake || l.redo));
+        const unread = lineCheck.stale ? [] : lineCheck.unread || [];
+        const redoing = (lineCheck.stale ? [] : groupLines().filter(l => !l.gone && (!l.best || l.retake || l.redo))).concat(unread);
         $('redos-btn').hidden = !redoing.length || state.prompting || view !== 'said';
         $('tidy-btn').hidden = state.prompting || view !== 'said' || lineCheck.stale ||
             !(lineCheck.results || []).some(t => t.online === 'done');
@@ -2040,6 +2041,18 @@
             const last = spans[spans.length - 1];
             if (note) last.after(note);
             if (tags) { chip.innerHTML = tags; last.after(chip); }
+        }
+        // A line with no take among lines that have one (added since, or
+        // passed over): red, to be read
+        if (view === 'said') for (const line of unread) {
+            const spans = lineWords(line);
+            if (!spans.length) continue;
+            spans.forEach(el => el.classList.add('redo'));
+            const chip = document.createElement('span');
+            chip.className = 'said chip';
+            chip.contentEditable = 'false';
+            chip.innerHTML = '<span class="tag retake" title="This line has not been read. Redo reads it with the others in red">Not read</span>';
+            spans[spans.length - 1].after(chip);
         }
         markPlaying();
         markHead();

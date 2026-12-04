@@ -1457,8 +1457,9 @@ class WebServer:
             "wordIndex": word_index,
             "loadedScript": self._loaded_script_info(),
         })
-        if takes_moved:
-            # The takes followed their lines through the edit
+        if takes_moved or self.line_check.results:
+            # The takes followed their lines through the edit, and a line
+            # added among them wants reading
             await self.broadcast({"type": "line_check_state", **self.line_check.state()})
 
     async def _handle_script_upload(self, request: web.Request) -> web.Response:
