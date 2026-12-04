@@ -189,6 +189,33 @@ def _script_title(text: str) -> str:
     return _safe_name(found.group(1)) if found else "Untitled"
 
 
+READ_ME = """READ ME FIRST
+
+This folder is one recording from the Autocue prompter, ready to edit.
+
+1. In Premiere Pro (or Resolve), import one of the two XML files:
+     "... - Synced.xml"   every camera clip whole and in step with the prompter's
+                          microphone, with a marker on each take.
+     "... - Cutdown.xml"  the takes the reader chose, cut together in script order.
+   Each has its subtitles beside it or in Subtitles/.
+
+2. The editor will ask once where the media is. Point it at the Footage folder
+   (the camera's clips) and it finds the rest. The sound is in Audio/.
+
+3. Which sound is which:
+     Audio/run_NN_....wav  the prompter's microphone, one file for each run from
+                           Start to Stop. This is the quality sound. The edits cut
+                           into these files, so either end of any cut can be
+                           pulled out for a breath or a fade.
+     The camera clips' own sound is the camera's microphone: a guide only.
+
+4. For more than one camera: select the clips on the Synced timeline, right-click,
+   Multi-Camera, Enable.
+
+Report.txt says which takes were found in which clip, and anything that was not.
+"""
+
+
 class WebServer:
     """
     Serves the autocue web interface and manages WebSocket connections.
@@ -269,6 +296,7 @@ class WebServer:
         self.footage: Footage = Footage(self.pipeline, self.media_dir, self._footage_changed,
                                         refresh=lambda: self.pipeline.sync(self.line_check.recordings()))
         self.footage.configure(load_config().get("footage"))
+        self.pipeline.register("conform", self._conform_work)
         self.line_check.configure(load_config().get("line_check"))
 
         # Optional: an accurate transcript of each take from a speech service
@@ -554,10 +582,23 @@ class WebServer:
         import csv
         import io
         import zipfile
+        target = await self._edit_bundle()
+        if target is None:
+            return web.Response(status=404, text="No takes with sound to make an edit from yet")
+        return web.FileResponse(target, headers={
+            "Content-Type": "application/zip", "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="{target.name}"'})
+
+    async def _edit_bundle(self) -> Path | None:
+        """The open recording's edit as a zip on the disk (None if it has no takes with sound)."""
+        import asyncio
+        import csv
+        import io
+        import zipfile
         check = self.line_check
         files = check.edit_files()
         if not files:
-            return web.Response(status=404, text="No takes with sound to make an edit from yet")
+            return None
         name = check.cutlist.stem.replace("cutlist_", "autocue_") if check.cutlist else "autocue"
         table = io.StringIO()
         csv.writer(table).writerows(check.cutlist_rows())
@@ -580,9 +621,49 @@ class WebServer:
                     if path is not None and path.is_file():
                         bundle.write(path, path.name)
         await asyncio.to_thread(build)
-        return web.FileResponse(target, headers={
-            "Content-Type": "application/zip", "Cache-Control": "no-store",
-            "Content-Disposition": f'attachment; filename="{name}.zip"'})
+        return target
+
+    async def _conform_work(self, job: dict[str, Any], queue: Pipeline) -> str:
+        """
+        The edit stage: the recording's footage synced with its takes by
+        sound, and a session folder made (sessions/<date time script>/)
+        with the XMLs, subtitles, the mic's runs and a report, as the PC's
+        Autocue Edit makes it.
+        """
+        import re
+        from .conform import cli, media
+        from .pipeline import Skip, in_background
+        check, stamp = self.line_check, job["stamp"]
+        footage = self.footage.target(stamp)
+        if not footage.is_dir() or not any(p.suffix.lower() in media.VIDEO for p in footage.iterdir()):
+            raise Skip("No footage to sync yet")
+        if stamp != check.stamp or not check.results:
+            raise RuntimeError("Open this recording (Scripts, Recordings), then press Make edit")
+        queue.report(job, "conform", 0.1, "Gathering the takes")
+        bundle = await self._edit_bundle()
+        if bundle is None:
+            raise Skip("No takes with sound")
+        queue.report(job, "conform", 0.3, "Syncing the clips with the takes")
+        said: list[str] = []
+
+        def work() -> Path:
+            try:
+                return cli.make(bundle, edits=Path(self.media_dir) / "sessions", cameras=[f"A={footage}"],
+                                say=lambda line: said.append(str(line)))
+            except SystemExit as e:             # the tool's way of saying what is wrong
+                raise RuntimeError(str(e.code)) from None
+        try:
+            root = await in_background(work)
+        finally:
+            bundle.unlink(missing_ok=True)
+        (root / "READ ME FIRST.txt").write_text(READ_ME, encoding="utf-8")
+        report = " ".join(said)
+        found = sum(int(n) for n in re.findall(r"(\d+) takes? found by sound", report))
+        takes = re.search(r": (\d+) takes?, ", report)
+        clips = len(re.findall(r"takes? found by sound", report))
+        job.setdefault("facts", {})["session"] = str(root)
+        return (f"{found} of {takes.group(1) if takes else '?'} takes found by sound in "
+                f"{clips} clip{'' if clips == 1 else 's'}")
 
     async def _handle_recordings(self, request: web.Request) -> web.Response:
         """Every recording kept on the prompter, the latest first."""
@@ -633,7 +714,7 @@ class WebServer:
             return web.json_response({"error": "Bad request"}, status=400)
         config = load_config()
         current = {**(config.get("footage") or {}),
-                   **{k: bool(v) for k, v in data.items() if k in ("card", "auto", "proxies")}}
+                   **{k: bool(v) for k, v in data.items() if k in ("card", "auto", "proxies", "edit")}}
         config["footage"] = current
         if not save_config(config):
             return web.json_response({"error": "Couldn't save the settings"}, status=500)

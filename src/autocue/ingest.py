@@ -35,6 +35,7 @@ DEFAULTS: dict[str, Any] = {
     "card": True,               # look for a camera or card plugged into the Pi
     "auto": True,               # begin by itself when one is plugged in
     "proxies": True,            # bring the camera's proxy files too
+    "edit": True,               # make the edit by itself once the footage is in
 }
 
 try:                            # much the quicker check, if it is installed
@@ -114,8 +115,8 @@ async def copy_checked(source: Path, target: Path, between: Callable[[int], Awai
     """
     Copy a file and read the copy back: returns its checksum, or raises
     OSError if the copy is not the same. `between` is awaited after
-    every block with its size (progress, and the place to wait while
-    the prompter runs). The file keeps its time: clips are found by it.
+    every block with its size, on the way in and again on the way back
+    (progress, and the place to wait while the prompter runs). The file keeps its time: clips are found by it.
     """
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(target.name + ".part")
@@ -130,8 +131,11 @@ async def copy_checked(source: Path, target: Path, between: Callable[[int], Awai
             dst.flush()
             await asyncio.to_thread(os.fsync, dst.fileno())
         with open(partial, "rb") as back:
-            while await asyncio.to_thread(_read_block, back, read):
-                await between(0)
+            while True:
+                n = await asyncio.to_thread(_read_block, back, read)
+                if not n:
+                    break
+                await between(n)
         if wrote.hexdigest() != read.hexdigest() or partial.stat().st_size != source.stat().st_size:
             raise OSError(f"{source.name} did not copy faithfully: try again")
         stat = source.stat()
@@ -239,6 +243,7 @@ class Footage:
 
     def configure(self, settings: dict[str, Any] | None) -> None:
         self.settings = {**DEFAULTS, **{k: bool(v) for k, v in (settings or {}).items() if k in DEFAULTS}}
+        (self.pipeline.auto.add if self.settings["edit"] else self.pipeline.auto.discard)("conform")
 
     def state(self) -> dict[str, Any]:
         return {**self.settings, "problem": self.problem, "check": CHECK,
@@ -367,7 +372,8 @@ class Footage:
                 async def between(size: int) -> None:
                     nonlocal done
                     done += size
-                    queue.report(job, "ingest", done / total if total else 1.0, label)
+                    # Each byte is copied, then read back: two passes over the total
+                    queue.report(job, "ingest", done / (2 * total) if total else 1.0, label)
                     await queue.clear()         # Start was pressed: wait for Stop
                 check = await copy_checked(path, self.target(stamp) / sub / path.name, between)
                 have[path.name] = {"size": path.stat().st_size, CHECK: check, "from": card["name"],

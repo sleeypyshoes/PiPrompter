@@ -643,6 +643,8 @@
                 <label class="switch"><input type="checkbox" id="ft-auto"><span></span></label></div>
             <div class="row"><span class="lbl">Bring the camera's proxy files too</span>
                 <label class="switch"><input type="checkbox" id="ft-proxies"><span></span></label></div>
+            <div class="row"><span class="lbl">Make the edit by itself once the footage is in</span>
+                <label class="switch"><input type="checkbox" id="ft-edit"><span></span></label></div>
             <div class="status-line" id="ft-status"></div>
             <div id="ft-cards"></div>
             <div class="note">After the shoot, plug the camera into one of the Pi's blue USB ports with its USB connection set to Mass Storage (or put its card in a reader). The clips of each recording are found by their times, copied with their sidecar files, and every copy is read back and checked. The card is only read: nothing on it is changed or removed. Copying waits while the prompter is running.</div>
@@ -2457,6 +2459,7 @@
         $('ft-card').checked = !!footage.card;
         $('ft-auto').checked = !!footage.auto; $('ft-auto').disabled = !footage.card;
         $('ft-proxies').checked = !!footage.proxies; $('ft-proxies').disabled = !footage.card;
+        $('ft-edit').checked = !!footage.edit;
         const cards = footage.cards || [];
         $('ft-status').textContent = footage.problem || (!footage.card ? '' : cards.length ? '' : 'No camera or card plugged in');
         $('ft-status').classList.toggle('ng', !!footage.problem);
@@ -2474,7 +2477,7 @@
             footage = d; renderFootage();
         } catch (err) { flash('The prompter did not answer', 'ng'); }
     }
-    ['card', 'auto', 'proxies'].forEach(name =>
+    ['card', 'auto', 'proxies', 'edit'].forEach(name =>
         $('ft-' + name).addEventListener('change', e => footagePost('/footage', { [name]: e.target.checked })));
     $('ft-cards').addEventListener('click', e => {
         const b = e.target.closest('button[data-eject]');

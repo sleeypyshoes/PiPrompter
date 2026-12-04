@@ -251,7 +251,7 @@ class TestInTheServer:
         monkeypatch.setattr(server.line_check, "recordings", lambda: RECS)
         state = json.loads((await server._handle_jobs(None)).body)
         assert [j["name"] for j in state["jobs"]] == ["Second", "First"]
-        r = await server._handle_jobs_ask(self.Asked({"stamp": A, "stage": "conform"}))
+        r = await server._handle_jobs_ask(self.Asked({"stamp": A, "stage": "deliver"}))
         assert r.status == 409 and "set up" in json.loads(r.body)["error"]
 
         async def ingest(job, q):
@@ -262,6 +262,52 @@ class TestInTheServer:
         # A recording with work queued is not deleted from under it
         await server._on_delete_recording_message(None, {"stamp": A})
         assert server.sent[-1]["type"] == "recorder_warning"
+
+    async def test_the_edit_is_made_from_the_footage_that_was_brought_in(self, server, tmp_path, monkeypatch):
+        from autocue.conform import cli
+        from autocue.pipeline import Skip
+        job = {"stamp": A, "name": "First", "stages": {s: {"state": "waiting", "asked": False, "progress": None, "message": ""}
+                                                        for s in ("ingest", "conform", "deliver")}, "facts": {}}
+        with pytest.raises(Skip, match="No footage"):
+            await server._conform_work(job, server.pipeline)
+        footage = server.footage.target(A)
+        footage.mkdir(parents=True)
+        (footage / "C0001.MP4").write_bytes(b"x")
+        with pytest.raises(RuntimeError, match="Open this recording"):
+            await server._conform_work(job, server.pipeline)
+        # The recording is the one open: its edit is bundled, synced with the footage, and the bundle cleared away
+        bundle = tmp_path / "ssd" / "autocue_x.zip"
+        bundle.parent.mkdir(parents=True, exist_ok=True)
+        bundle.write_bytes(b"zip")
+        server.line_check.results = [{"id": 1}]
+        monkeypatch.setattr(type(server.line_check), "stamp", property(lambda self: A))
+
+        async def bundled():
+            return bundle
+        monkeypatch.setattr(server, "_edit_bundle", bundled)
+        seen = {}
+
+        def make(source, edits, cameras, say):
+            seen.update(source=source, edits=edits, cameras=cameras)
+            say("Session First: 5 takes, 5 with sound.")
+            say("Camera A, C0001.MP4: 3 takes, 3 takes found by sound.")
+            say("Camera A, C0002.MP4: 1 take, 1 take found by sound.")
+            say("Camera A, C0003.MP4: NOT PLACED. None of the takes was found in its sound.")
+            root = edits / "2026-12-04 1000 First"
+            root.mkdir(parents=True)
+            return root
+        monkeypatch.setattr(cli, "make", make)
+        said = await server._conform_work(job, server.pipeline)
+        assert said == "4 of 5 takes found by sound in 2 clips"
+        assert seen == {"source": bundle, "edits": tmp_path / "ssd" / "sessions", "cameras": [f"A={footage}"]}
+        root = tmp_path / "ssd" / "sessions" / "2026-12-04 1000 First"
+        assert job["facts"]["session"] == str(root) and not bundle.exists()
+        assert "Synced.xml" in (root / "READ ME FIRST.txt").read_text(encoding="utf-8")
+
+    def test_the_edit_follows_the_footage_by_itself_unless_switched_off(self, server):
+        assert server.pipeline.auto == {"conform"} and "conform" in server.pipeline.workers
+        server.footage.configure({"edit": False})
+        assert server.pipeline.auto == set()
 
     def test_the_remote_shows_them(self):
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")

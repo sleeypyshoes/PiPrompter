@@ -102,7 +102,7 @@ class TestChoosing:
             sizes.append(n)
         check = await copy_checked(source, tmp_path / "out" / "a.mp4", between)
         assert (tmp_path / "out" / "a.mp4").read_bytes() == source.read_bytes() and len(check) >= 16
-        assert (tmp_path / "out" / "a.mp4").stat().st_mtime == SHOT and sum(sizes) == 100_000
+        assert (tmp_path / "out" / "a.mp4").stat().st_mtime == SHOT and sum(sizes) == 200_000         # copied, then read back
         assert not list((tmp_path / "out").glob("*.part"))
 
     async def test_a_copy_that_differs_is_refused_and_not_kept(self, tmp_path, monkeypatch):

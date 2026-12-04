@@ -17,6 +17,7 @@ import contextlib
 import json
 import logging
 import os
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -51,6 +52,36 @@ def low_priority() -> None:
         import ctypes
         ctypes.CDLL(None, use_errno=True).syscall(
             {"aarch64": 30, "x86_64": 251, "armv7l": 314}[os.uname().machine], 1, 0, 3 << 13)
+
+
+async def in_background(work: Callable[[], Any]) -> Any:
+    """
+    Run a piece of heavy work in a thread of its own at low priority,
+    out of the prompter's way, and wait for what it returns. (A thread
+    of its own: once lowered, a thread's priority cannot be put back.)
+    """
+    loop = asyncio.get_running_loop()
+    done: asyncio.Future[Any] = loop.create_future()
+
+    def settle(result: Any, error: BaseException | None) -> None:
+        if done.cancelled():
+            return
+        if error is not None:
+            done.set_exception(error)
+        else:
+            done.set_result(result)
+
+    def run() -> None:
+        with contextlib.suppress(OSError, AttributeError):
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 15)
+        try:
+            result = work()
+        except BaseException as e:      # handed to whoever is waiting
+            loop.call_soon_threadsafe(settle, None, e)
+        else:
+            loop.call_soon_threadsafe(settle, result, None)
+    threading.Thread(target=run, name="pipeline-work", daemon=True).start()
+    return await done
 
 
 class Pipeline:
