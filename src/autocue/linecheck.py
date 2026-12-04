@@ -74,6 +74,7 @@ DEFAULTS: dict[str, Any] = {
     "keep_audio": True,     # keep the sound of each take, to play back in the remote
     "auto_tidy": False,     # have Claude tidy each line as its accurate words arrive (needs a key)
     "trim_pauses": 1.5,     # seconds: a silence longer than this inside a take is cut short (0: never)
+    "audio_bits": 32,       # each run's whole recording: 32 (float), 24 or 16 bits
     "audio_mb": 5000,       # most disk the kept sound may use; oldest sessions go first (0: no limit)
 }
 MIN_AUDIO = 0.3     # seconds: a clip shorter than this isn't worth keeping
@@ -898,7 +899,8 @@ class LineCheck:
             return
         started = self._wall(tape.began) if tape.began is not None else None
         self.masters = [m for m in self.masters if m.get("file") != name]
-        self.masters.append({"file": name, "rate": tape.rate, "seconds": round(tape.seconds, 3),
+        self.masters.append({"file": name, "rate": tape.rate, "bits": getattr(tape, "bits", 32),
+                             "seconds": round(tape.seconds, 3),
                              "started": round(started, 3) if started is not None else None})
         self._save()
 
@@ -1198,7 +1200,7 @@ class LineCheck:
                 began = master["started"]
                 first = max(0.0, round((take["masterAt"] + start) * self.fps) / self.fps)
                 piece.update({"file": master["path"].name, "file_seconds": master["seconds"],
-                              "sample_rate": master["rate"], "depth": 32, "start": first, "end": first + end - start})
+                              "sample_rate": master["rate"], "depth": master.get("bits", 32), "start": first, "end": first + end - start})
             clock = datetime.fromtimestamp(began)
             piece["file_tc"] = clock.hour * 3600 + clock.minute * 60 + clock.second + clock.microsecond / 1e6
             pieces.append(piece)

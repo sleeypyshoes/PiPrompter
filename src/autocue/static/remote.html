@@ -686,6 +686,11 @@
             <div class="status-line" id="lc-status"></div>
             <div class="row"><span class="lbl">Keep the sound of each take, to play back</span>
                 <label class="switch"><input type="checkbox" id="lc-audio"><span></span></label></div>
+            <div class="row"><span class="lbl">Recording quality</span>
+                <select id="lc-bits" title="Each run of the microphone is recorded whole, from Start to Stop, at the interface's own sample rate. This is the file the edit uses. A change applies from the next Start">
+                    <option value="32">32-bit float (best, about 690 MB an hour)</option>
+                    <option value="24">24-bit (about 520 MB an hour)</option>
+                    <option value="16">16-bit (about 350 MB an hour)</option></select></div>
             <div class="row"><span class="lbl">Cut short a silence in a take longer than</span>
                 <select id="lc-pause" title="A long silence while you work out how to go on is cut down to a natural pause, in playback, the subtitles and the edit. Shorter pauses are left as you spoke them">
                     <option value="0">Never</option><option value="1">1 second</option>
@@ -1456,6 +1461,8 @@
         const lc = lineCheck;
         $('lc-enabled').checked = !!lc.enabled;
         $('lc-audio').checked = lc.keep_audio !== false;
+        $('lc-bits').value = String(lc.audio_bits || 32);
+        $('lc-bits').disabled = lc.keep_audio === false;
         $('lc-pause').value = String(lc.trim_pauses == null ? 1.5 : lc.trim_pauses);
         $('lc-auto').checked = !!lc.auto_tidy;
         $('lc-auto-status').textContent = !lc.auto_tidy ? ''
@@ -1486,6 +1493,7 @@
     $('lc-enabled').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { enabled: e.target.checked }));
     $('lc-audio').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { keep_audio: e.target.checked }));
     $('lc-auto').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { auto_tidy: e.target.checked }));
+    $('lc-bits').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { audio_bits: parseInt(e.target.value, 10) }));
     $('lc-pause').addEventListener('change', async e => {
         await lineCheckRequest('POST', '/line-check', { trim_pauses: parseFloat(e.target.value) });
         scheduleTimeline();

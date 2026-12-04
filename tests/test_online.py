@@ -1060,6 +1060,47 @@ class TestMaster:
             tape.add(now - before + (n + 1) * 0.1, block.tobytes())
         return tape, now
 
+    @pytest.mark.parametrize("bits, size", [(32, 4), (24, 3), (16, 2)])
+    def test_the_quality_is_a_choice(self, tmp_path, bits, size):
+        import numpy as np
+        from autocue.audio import MasterTape
+        from autocue.wavs import pad_wav, read_wav, wav_header, wav_info
+        tape = MasterTape(tmp_path / "run.wav", 48000, 1, np.float32, None, bits)
+        wave_ = (np.sin(np.arange(48000) / 20.0) * 0.5).astype(np.float32)
+        tape.add(1.0, wave_.tobytes())
+        tape.add(1.1, np.array([2.0, -2.0], dtype=np.float32).tobytes())    # over full scale: kept in float, held at the top otherwise
+        assert tape.close() == pytest.approx(1.0, abs=0.001) and tape.bits == bits
+        raw = (tmp_path / "run.wav").read_bytes()
+        assert len(raw) == len(wav_header(48000, 48002, 1, bits)) + 48002 * size
+        rate, sound = read_wav(tmp_path / "run.wav")
+        assert rate == 48000 and np.abs(sound[:48000] - wave_).max() < (1e-7 if bits != 16 else 2e-5)
+        assert sound[-2] == pytest.approx(2.0 if bits == 32 else 1.0, abs=1e-4)
+        # A copy with silence before it is of the same kind, and the sound the same
+        pad_wav(tmp_path / "run.wav", tmp_path / "padded.wav", 0.01)
+        assert wav_info(tmp_path / "padded.wav")[1] == pytest.approx(48482 / 48000)
+        again = read_wav(tmp_path / "padded.wav")[1]
+        assert not again[:480].any() and np.array_equal(again[480:], sound)
+        assert len((tmp_path / "padded.wav").read_bytes()) == len(raw) + 480 * size
+
+    async def test_the_quality_is_saved_and_shown(self, tmp_path, monkeypatch):
+        import autocue.server as srv
+        saved = {"line_check": {}}
+        monkeypatch.setattr(srv, "load_config", lambda: {"line_check": dict(saved["line_check"])})
+        monkeypatch.setattr(srv, "save_config", lambda c: saved.update(c) or True)
+        server = srv.WebServer(takes_dir=str(tmp_path))
+
+        class Asked:
+            def __init__(self, body): self.body = body
+            async def json(self): return self.body
+        async def quiet(*a, **k): return srv.web.json_response({})
+        monkeypatch.setattr(server, "_line_check_changed", quiet)
+        await server._handle_line_check_save(Asked({"audio_bits": 24}))
+        assert saved["line_check"]["audio_bits"] == 24 and server.line_check.state()["audio_bits"] == 24
+        await server._handle_line_check_save(Asked({"audio_bits": 12}))
+        assert server.line_check.settings["audio_bits"] == 24
+        page = (Path(srv.__file__).parent / "static" / "remote.html").read_text(encoding="utf-8")
+        assert 'id="lc-bits"' in page and "audio_bits" in page
+
     def test_a_master_is_a_float_wav_and_knows_where_a_moment_is(self, tmp_path):
         import numpy as np
         from autocue.audio import MasterTape

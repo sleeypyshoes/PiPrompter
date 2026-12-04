@@ -282,7 +282,7 @@ class AutocueApp:
             self._master_until = None
             if audio.master is None:
                 path = check.master_path()
-                tape = audio.record(path) if path is not None else None
+                tape = audio.record(path, int(check.settings.get("audio_bits") or 32)) if path is not None else None
                 if tape is not None:
                     check.begin_master(tape)
         elif audio.master is not None:

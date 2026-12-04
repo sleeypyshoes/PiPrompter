@@ -1132,6 +1132,8 @@ class WebServer:
         for name in ("enabled", "keep_audio", "auto_tidy"):
             if name in data:
                 current[name] = bool(data[name])
+        if data.get("audio_bits") in (32, 24, 16) and not isinstance(data["audio_bits"], bool):
+            current["audio_bits"] = int(data["audio_bits"])     # the next run is recorded at it
         if isinstance(data.get("trim_pauses"), (int, float)) and not isinstance(data["trim_pauses"], bool):
             current["trim_pauses"] = min(10.0, max(0.0, float(data["trim_pauses"])))
         config["line_check"] = current

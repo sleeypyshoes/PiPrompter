@@ -9,8 +9,17 @@ import numpy as np
 import numpy.typing as npt
 
 
-def wav_header(rate: int, frames: int, channels: int = 1) -> bytes:
-    """The head of a 32-bit float WAV holding `frames` frames."""
+BITS = (32, 24, 16)     # the kinds written: 32 is float, the others whole numbers
+
+
+def wav_header(rate: int, frames: int, channels: int = 1, bits: int = 32) -> bytes:
+    """The head of a WAV holding `frames` frames: 32-bit float, or 24 or 16-bit whole numbers."""
+    if bits != 32:
+        width = bits // 8 * channels
+        data = frames * width
+        return (b"RIFF" + struct.pack("<I", 36 + data) + b"WAVEfmt " +
+                struct.pack("<IHHIIHH", 16, 1, channels, rate, rate * width, width, bits) +
+                b"data" + struct.pack("<I", data))
     data = frames * channels * 4
     return (b"RIFF" + struct.pack("<I", 50 + data) + b"WAVEfmt " +
             struct.pack("<IHHIIHH", 18, 3, channels, rate, rate * channels * 4, channels * 4, 32) + bytes(2) +
@@ -68,20 +77,24 @@ def read_wav(path: Path, start: float = 0.0, seconds: float | None = None) -> tu
 
 
 def pad_wav(source: Path, target: Path, seconds: float) -> None:
-    """A copy of a 32-bit float WAV with that much silence put before it (the sound itself untouched)."""
+    """A copy of a WAV (of a kind written here) with that much silence put before it, the sound itself untouched."""
     with open(source, "rb") as f:
         head = f.read(4096)
         at, data = head.find(b"fmt "), head.find(b"data")
-        if at < 0 or data < 0 or struct.unpack("<H", head[at + 8:at + 10])[0] != 3:
-            raise ValueError(f"{Path(source).name}: not a float WAV")
-        channels, rate = struct.unpack("<HI", head[at + 10:at + 16])
+        if at < 0 or data < 0:
+            raise ValueError(f"{Path(source).name}: not a WAV")
+        kind, channels, rate = struct.unpack("<HHI", head[at + 8:at + 16])
+        bits = struct.unpack("<H", head[at + 22:at + 24])[0]
+        if (kind, bits) not in ((3, 32), (1, 24), (1, 16)):
+            raise ValueError(f"{Path(source).name}: a kind of WAV that is not copied ({kind}, {bits} bits)")
+        width = bits // 8 * channels
         f.seek(0, 2)
-        frames = (f.tell() - data - 8) // (4 * channels)
+        frames = (f.tell() - data - 8) // width
         extra = max(0, round(seconds * rate))
         f.seek(data + 8)
         with open(target, "wb") as out:
-            out.write(wav_header(rate, frames + extra, channels))
-            out.write(bytes(extra * 4 * channels))
+            out.write(wav_header(rate, frames + extra, channels, bits))
+            out.write(bytes(extra * width))
             while True:
                 block = f.read(1 << 20)
                 if not block:

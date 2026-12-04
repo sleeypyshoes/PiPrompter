@@ -176,8 +176,10 @@ class MasterTape:
     writes them, so nothing is dropped when recognition falls behind.
     """
 
-    def __init__(self, path: Path, rate: int, channels: int, dtype: Any, channel: int | None) -> None:
+    def __init__(self, path: Path, rate: int, channels: int, dtype: Any, channel: int | None,
+                 bits: int = 32) -> None:
         self.path, self.rate = Path(path), int(rate)
+        self.bits = bits if bits in (24, 16) else 32        # 32 is float; 24 and 16 are whole numbers
         self.channels, self.dtype, self.channel = int(channels), dtype, channel
         self.frames = 0
         self.failed = ""
@@ -185,7 +187,7 @@ class MasterTape:
         self._blocks: queue.Queue[tuple[float, bytes] | None] = queue.Queue()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._file = open(self.path, "wb")
-        self._file.write(wav_header(self.rate, 0))
+        self._file.write(wav_header(self.rate, 0, 1, self.bits))
         self._thread = threading.Thread(target=self._write, name="master-tape", daemon=True)
         self._thread.start()
 
@@ -211,7 +213,7 @@ class MasterTape:
                     mono = frames.astype(np.float32).mean(axis=1)
                 if self.dtype == np.int16:
                     mono = mono / np.float32(32768.0)
-                self._file.write(mono.astype("<f4").tobytes())
+                self._file.write(self._packed(mono))
                 self.frames += len(mono)
                 self._marks.append((arrived, self.frames))
                 if arrived - headed > 5.0:
@@ -222,11 +224,20 @@ class MasterTape:
                 self.failed = str(e)
                 break
 
+    def _packed(self, mono: Any) -> bytes:
+        """The samples as the file holds them."""
+        if self.bits == 32:
+            return bytes(mono.astype("<f4").tobytes())
+        if self.bits == 16:
+            return bytes(np.clip(np.rint(mono * 32768.0), -32768, 32767).astype("<i2").tobytes())
+        whole = np.clip(np.rint(mono.astype(np.float64) * 8388608.0), -8388608, 8388607).astype("<i4")
+        return bytes(whole.view(np.uint8).reshape(-1, 4)[:, :3].tobytes())
+
     def _head(self) -> None:
         self._file.flush()
         end = self._file.tell()
         self._file.seek(0)
-        self._file.write(wav_header(self.rate, self.frames))
+        self._file.write(wav_header(self.rate, self.frames, 1, self.bits))
         self._file.seek(end)
         self._file.flush()
 
@@ -432,13 +443,13 @@ class AudioCapture:
         raise RuntimeError(
             f"Could not open audio input '{info.get('name', self.device)}'. Tried:\n  {detail}")
 
-    def record(self, path: Path) -> MasterTape | None:
+    def record(self, path: Path, bits: int = 32) -> MasterTape | None:
         """Begin a master recording of everything from now on. None if the device is not open."""
         if not self.running or self.master is not None:
             return self.master
         try:
             self.master = MasterTape(path, self.rate, self.channels, self.dtype,
-                                     self.channel if self.channels > 1 else None)
+                                     self.channel if self.channels > 1 else None, bits)
         except OSError as e:
             logger.error("Couldn't begin the master recording: %s", e)
             return None
