@@ -37,6 +37,7 @@ dev = [
 
 [project.scripts]
 autocue = "autocue.main:main"
+autocue-conform = "autocue.conform.cli:main"
 autocue-debug-transcript = "autocue.debug_transcript:main"
 
 [tool.setuptools.packages.find]

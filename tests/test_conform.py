@@ -1,0 +1,196 @@
+"""Conform: the takes of a session found in a camera clip's sound, and the edit written from that."""
+
+import json
+import struct
+import wave
+import zipfile
+
+import numpy as np
+import pytest
+
+from autocue.conform import cli, media, sync
+from autocue.edl import xmeml
+
+RATE = 48000
+
+
+def box(kind: bytes, body: bytes) -> bytes:
+    return struct.pack(">I4s", len(body) + 8, kind) + body
+
+
+def make_mp4(path, sound: np.ndarray, fps=25, chunk=4800):
+    """A small MP4 as a Sony camera writes it: big-endian PCM stereo ('twos') and a picture track."""
+    stereo = np.repeat(sound.astype(">i2")[:, None], 2, axis=1)
+    data = stereo.tobytes()
+    frames = len(sound)
+    seconds = frames / RATE
+    ftyp = box(b"ftyp", b"XAVC" + bytes(8))
+    first = len(ftyp) + 8
+    offsets = list(range(first, first + len(data), chunk * 4))
+    mvhd = box(b"mvhd", bytes(12) + struct.pack(">II", 1000, int(seconds * 1000)) + bytes(80))
+
+    def trak(kind, scale, stsd, tables):
+        mdhd = box(b"mdhd", bytes(12) + struct.pack(">II", scale, int(seconds * scale)) + bytes(4))
+        hdlr = box(b"hdlr", bytes(8) + kind + bytes(13))
+        return box(b"trak", box(b"mdia", mdhd + hdlr + box(b"minf", box(b"stbl", box(b"stsd", stsd) + tables))))
+    picture = bytes(8) + struct.pack(">I4s", 86, b"avc1") + bytes(24) + struct.pack(">HH", 3840, 2160) + bytes(50)
+    video = trak(b"vide", 25000, picture,
+                 box(b"stts", struct.pack(">IIII", 0, 1, int(seconds * fps), 25000 // fps)))
+    entry = bytes(8) + struct.pack(">I4s", 36, b"twos") + bytes(16) + struct.pack(">HHHHI", 2, 16, 0, 0, RATE << 16)
+    last = frames - chunk * (len(offsets) - 1)
+    stsc = struct.pack(">II", 0, 2 if last != chunk and len(offsets) > 1 else 1) + struct.pack(">III", 1, chunk, 1)
+    if last != chunk and len(offsets) > 1:
+        stsc += struct.pack(">III", len(offsets), last, 1)
+    audio = trak(b"soun", RATE, entry,
+                 box(b"stts", struct.pack(">IIII", 0, 1, frames, 1)) + box(b"stsc", stsc) +
+                 box(b"stsz", struct.pack(">III", 0, 4, frames)) +
+                 box(b"stco", struct.pack(">II", 0, len(offsets)) + b"".join(struct.pack(">I", o) for o in offsets)))
+    path.write_bytes(ftyp + box(b"mdat", data) + box(b"moov", mvhd + video + audio))
+
+
+def write_wav(path, sound: np.ndarray, rate=16000):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(sound.astype("<i2").tobytes())
+
+
+@pytest.fixture
+def session(tmp_path):
+    """Forty seconds of a camera's sound, rolled at a known time, with four takes of speech-like noise in it."""
+    rng = np.random.default_rng(7)
+    rolled = 1_796_000_000.0
+    voice = np.zeros(40 * RATE)
+    # Something like speech: noise in bursts, different all the way along
+    envelope = np.repeat(rng.random(40 * 20) ** 3, RATE // 20)
+    voice = rng.normal(0, 6000, 40 * RATE) * envelope
+    camera = voice + rng.normal(0, 300, len(voice))                 # the camera's own mic: the same sound, its own noise
+    make_mp4(tmp_path / "C0001.MP4", camera)
+    (tmp_path / "C0001M01.XML").write_text(
+        '<NonRealTimeMeta><LtcChangeTable tcFps="25"><LtcChange frameCount="0" value="05300110" status="increment"/>'
+        '</LtcChangeTable><VideoFormat><VideoFrame captureFps="25p" formatFps="25p"/></VideoFormat></NonRealTimeMeta>',
+        encoding="utf-8")
+    takes, pieces = [], []
+    for n, (start, length) in enumerate([(3.0, 4.0), (9.52, 3.0), (15.2, 5.0), (30.04, 2.5)], start=1):
+        lead = 0.2
+        cut = voice[int((start - lead) * RATE):int((start + length) * RATE)]
+        mic = cut[::3] * 0.5 + rng.normal(0, 200, len(cut[::3]))    # the Pi's mic: 16 kHz, quieter, its own noise
+        write_wav(tmp_path / f"take_{n:04d}.wav", mic)
+        takes.append({"id": n, "sentence": n - 1, "take": 1, "at": rolled + start + length, "duration": length,
+                      "audioLead": lead, "audioLength": length + lead, "audioRate": 16000,
+                      "audio": f"audio_x/take_{n:04d}.wav", "heard": f"Line number {n}.", "text": f"Line number {n}.",
+                      "falseStart": False, "rating": "good" if n == 1 else ""})
+        pieces.append({"name": f"Line {n} take 1", "file": f"take_{n:04d}.wav", "file_seconds": length + lead,
+                       "file_tc": 0.0, "sample_rate": 16000, "start": lead, "end": lead + length})
+    (tmp_path / "lines_2026-12-04_01-00-00.jsonl").write_text(
+        "\n".join(json.dumps(t) for t in takes), encoding="utf-8")
+    (tmp_path / "session_2026-12-04_01-00-00.json").write_text(json.dumps({
+        "version": 1, "name": "Show", "cameras": [{"name": "A", "address": "x"}],
+        "events": [{"t": rolled + 0.6, "camera": "A", "event": "recording"}]}), encoding="utf-8")
+    (tmp_path / "autocue_2026-12-04_01-00-00.xml").write_text(xmeml("Show", 25, pieces), encoding="utf-8")
+    return tmp_path, rolled, takes
+
+
+class TestMedia:
+    def test_a_camera_clip_is_read_without_ffmpeg(self, session):
+        """Length, frame rate, picture size, the sidecar's timecode and the PCM sound come from the file."""
+        folder, _, _ = session
+        clip = media.probe(folder / "C0001.MP4")
+        assert abs(clip.seconds - 40) < 0.01 and clip.fps == 25 and (clip.width, clip.height) == (3840, 2160)
+        assert clip.codec == b"twos" and clip.channels == 2 and clip.sample_rate == RATE
+        assert clip.timecode == 10 * 3600 + 1 * 60 + 30 + 5 / 25
+        sound = media.clip_audio(clip)
+        assert abs(len(sound) - 40 * media.RATE) <= 1 and float(np.abs(sound).max()) > 1000
+
+    def test_sound_that_is_not_pcm_wants_ffmpeg(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(media.shutil, "which", lambda _name: None)
+        clip = media.Clip(tmp_path / "x.mp4", codec=b"mp4a")
+        with pytest.raises(RuntimeError, match="ffmpeg"):
+            media.clip_audio(clip)
+
+
+class TestSync:
+    def test_a_take_is_found_to_the_frame(self, session):
+        folder, _, takes = session
+        sound = media.clip_audio(media.probe(folder / "C0001.MP4"))
+        for take, start in zip(takes, (3.0, 9.52, 15.2, 30.04)):
+            match = sync.find(media.wav_audio(folder / f"take_{take['id']:04d}.wav"), sound)
+            assert abs(match.seconds - (start - 0.2)) < 0.02 and match.strength > sync.SURE
+
+    def test_sound_that_is_not_in_the_clip_is_not_believed(self, session):
+        folder, _, _ = session
+        sound = media.clip_audio(media.probe(folder / "C0001.MP4"))
+        other = np.random.default_rng(1).normal(0, 3000, 3 * media.RATE).astype(np.float32)
+        assert sync.find(other, sound).strength < sync.SURE
+        assert sync.find(other[:100], sound) is None                 # too short to go by
+
+    def test_a_take_that_disagrees_goes_by_the_others(self):
+        found = {1: (100.0, sync.Match(10.0, 5.0)), 2: (120.0, sync.Match(30.01, 4.0)),
+                 3: (130.0, sync.Match(7.0, 3.0)), 4: (140.0, sync.Match(50.0, 1.3))}
+        started, own = sync.settle(found)
+        assert abs(started - 90.0) < 0.02 and own == {1: True, 2: True, 3: False, 4: True}     # faint, but it agrees
+        assert sync.settle({1: (100.0, sync.Match(10.0, 1.0))}) == (None, {1: False})
+        # One strong false match does not outweigh two that agree, and a hint of when it rolled rules matches out
+        found = {1: (100.0, sync.Match(10.0, 3.0)), 2: (120.0, sync.Match(30.0, 3.0)), 3: (130.0, sync.Match(7.0, 5.5))}
+        assert abs(sync.settle(found)[0] - 90.0) < 0.01
+        started, own = sync.settle(found, about=124.0)
+        assert started == 123.0 and own == {1: False, 2: False, 3: True}
+        assert sync.settle(found, about=500.0)[0] is None
+
+
+class TestConform:
+    def test_the_folder_becomes_a_synced_edit(self, session, capsys):
+        folder, rolled, takes = session
+        assert cli.main([str(folder)]) == 0
+        said = capsys.readouterr().out
+        assert "Camera A, C0001.MP4: 4 takes, 4 takes found by sound." in said
+        synced = (folder / "autocue_2026-12-04_01-00-00_synced.xml").read_text(encoding="utf-8")
+        # The clip on V1 with both its channels, the Pi's four takes under it, a marker each
+        assert synced.count("<clipitem ") == 3 + 4 and synced.count("<marker>") == 4
+        assert "C0001.MP4</name><pathurl>file://localhost/" in synced and "<width>3840</width>" in synced
+        assert "<name>L1 T1 (good)</name><comment>Line number 1.</comment><in>75</in>" in synced   # 3.0 s at 25 fps
+        assert "<string>10:01:30:05</string>" in synced
+        # The cutdown: each piece of the Pi's edit, with the picture from where the take was found
+        cutdown = (folder / "autocue_2026-12-04_01-00-00_cutdown.xml").read_text(encoding="utf-8")
+        video = cutdown[cutdown.index("</format>"):cutdown.index("<audio><numOutputChannels>")]
+        spans = [tuple(int(x) for x in m) for m in __import__("re").findall(
+            r"<start>(\d+)</start><end>(\d+)</end><in>(\d+)</in><out>(\d+)</out>", video)]
+        assert spans == [(0, 100, 75, 175), (100, 175, 238, 313), (175, 300, 380, 505), (300, 363, 751, 814)]
+        import xml.etree.ElementTree as ET
+        for text in (synced, cutdown):
+            ET.fromstring(text.split("<!DOCTYPE xmeml>")[1])           # well formed
+        assert cutdown.count("<link>") == 4 * 9                       # picture and two channels, linked
+        # Subtitles on the clip's own time
+        srt = (folder / "C0001.srt").read_text(encoding="utf-8")
+        assert "1\n00:00:03,000 --> 00:00:07,000\nLine number 1.\n" in srt.replace(",001", ",000").replace(",999", ",000") or \
+            "00:00:03,0" in srt
+        assert (folder / "autocue_2026-12-04_01-00-00_conform.txt").read_text(encoding="utf-8").startswith("Session Show")
+
+    def test_from_the_zip_with_the_clips_elsewhere(self, session, tmp_path_factory):
+        folder, _, _ = session
+        elsewhere = tmp_path_factory.mktemp("card")
+        for name in ("C0001.MP4", "C0001M01.XML"):
+            (folder / name).rename(elsewhere / name)
+        bundle = tmp_path_factory.mktemp("dl") / "autocue.zip"
+        with zipfile.ZipFile(bundle, "w") as z:
+            for path in folder.iterdir():
+                z.write(path, path.name)
+        out = tmp_path_factory.mktemp("edit")
+        assert cli.main([str(bundle), "--camera", f"A={elsewhere}", "--out", str(out)]) == 0
+        assert (out / "autocue_2026-12-04_01-00-00_cutdown.xml").is_file() and (out / "take_0001.wav").is_file()
+
+    def test_a_take_shot_while_the_camera_was_off_is_reported(self, session, capsys):
+        folder, rolled, takes = session
+        late = dict(takes[0], id=9, at=rolled + 500.0, audio="audio_x/take_0009.wav")
+        write_wav(folder / "take_0009.wav", np.random.default_rng(3).normal(0, 3000, 16000 * 3))
+        with open(folder / "lines_2026-12-04_01-00-00.jsonl", "a", encoding="utf-8") as f:
+            f.write("\n" + json.dumps(late))
+        assert cli.main([str(folder)]) == 0
+        assert "In no clip: take 9" in capsys.readouterr().out
+
+    def test_no_clips_and_old_zips_are_explained(self, tmp_path, capsys):
+        assert cli.main([str(tmp_path / "nothing")]) == 2
+        (tmp_path / "x.txt").write_text("x")
+        with pytest.raises(SystemExit, match="Download the Edit zip again"):
+            cli.main([str(tmp_path)])
