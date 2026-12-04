@@ -30,6 +30,7 @@ of each take are kept with their times, for subtitles (see subtitles.py).
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import json
 import re
@@ -910,6 +911,7 @@ class LineCheck:
             # Cuts were by the number of the rough words: these are other words
             record.pop("cut", None)
             record.pop("cutByHand", None)
+            record.pop("tidied", None)
             # The Pi's own recogniser can miss that a line was begun again.
             # The accurate words show it: keep the last go
             cut = last_go(record["text"], [w[0] for w in record["words"]])
@@ -1137,6 +1139,55 @@ class LineCheck:
         self._save()
         await self.notify({"type": "line_updated", "line": public(record)})
         return record
+
+    async def tidy(self) -> dict[str, Any]:
+        """
+        Have Claude go through the read: for the take to use of each line
+        that was not said as written, the repeated starts and stumbles in
+        its accurate transcript are cut, the last go kept. The cuts are as
+        if made by hand in the transcript (the scissors tag puts them back).
+        Each line is asked about once. Returns what was done.
+        """
+        todo, rough = [], 0
+        for line in self.lines():
+            take = line["best"]
+            if take is None or line["retired"] or self.stale or take.get("tidied") or not take.get("words"):
+                continue
+            if take.get("online") != "done":
+                rough += 1      # only the accurate words are sure enough to cut by
+                continue
+            gone = set(take.get("cut") or [])
+            kept = [(i, str(w[0])) for i, w in enumerate(take["words"]) if i not in gone]
+            if len(kept) < 3 or said_keys(" ".join(w for _, w in kept)) == said_keys(line["text"]):
+                continue        # said as written: nothing to ask
+            todo.append((line["text"], take, kept))
+        done = {"asked": len(todo), "lines": 0, "words": 0, "failed": 0, "rough": rough, "error": ""}
+        if not todo:
+            return done
+        self.director.set_script(self._text)
+        gate = asyncio.Semaphore(4)
+
+        async def ask(text: str, kept: list[tuple[int, str]]) -> list[int] | None:
+            async with gate:
+                return await self.director.tidy(text, [w for _, w in kept])
+        answers = await asyncio.gather(*(ask(text, kept) for text, _take, kept in todo))
+        for (_text, take, kept), answer in zip(todo, answers):
+            if answer is None:
+                done["failed"] += 1
+                done["error"] = done["error"] or self.director.detail
+                continue
+            if not any(take is r for r in self.results):
+                continue        # another recording was opened meanwhile
+            take["tidied"] = True
+            if answer:
+                new = {kept[k][0] for k in answer}
+                take["cutByHand"] = sorted(set(take.get("cutByHand") or []) | new)
+                take["cut"] = sorted(set(take.get("cut") or []) | new)
+                done["lines"] += 1
+                done["words"] += len(new)
+        self._fit_takes()
+        self._save()
+        return done
 
     def _keep_column(self, take: dict[str, Any]) -> str:
         """For a take with words cut out: the timecodes of the pieces to keep."""

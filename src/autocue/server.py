@@ -220,6 +220,7 @@ class WebServer:
         self.redos: list[int] | None = None
         self.redo_at = 0
         self.redo_pause = 0.8
+        self._tidying = False
         self._redo_since = 0.0
         self._redo_task: asyncio.Future[None] | None = None
         # Scripts edited or saved on the prompter itself
@@ -392,6 +393,7 @@ class WebServer:
         self.app.router.add_delete('/online/key', self._handle_online_key)
         self.app.router.add_post('/line-check', self._handle_line_check_save)
         self.app.router.add_post('/line-check/key', self._handle_line_check_key)
+        self.app.router.add_post('/line-check/tidy', self._handle_tidy)
         self.app.router.add_delete('/line-check/key', self._handle_line_check_key)
         self.app.router.add_get('/ws', self._handle_websocket)
         self.app.router.add_post('/script', self._handle_script_upload)
@@ -802,9 +804,8 @@ class WebServer:
 
     async def _handle_line_check_key(self, request: web.Request) -> web.Response:
         """
-        Save or remove the Claude API key. It is never sent back. Nothing
-        uses the key any more (takes are no longer judged); the route stays
-        so a key saved earlier can be removed from the remote.
+        Save or remove the Claude API key. It is never sent back. It is
+        used for tidying a read (cutting repeated starts from the takes).
         """
         try:
             if request.method == "DELETE":
@@ -818,6 +819,21 @@ class WebServer:
         except OSError as e:
             return web.json_response({"error": f"Couldn't store the key: {e}"}, status=500)
         return await self._line_check_changed()
+
+    async def _handle_tidy(self, request: web.Request) -> web.Response:
+        """Have Claude cut the repeated starts and stumbles out of the takes in use."""
+        check = self.line_check
+        if not director_keys.key_saved(check.director.key_file) and check.director._client is None:
+            return web.json_response({"error": "Save a Claude API key in Settings first"}, status=400)
+        if self._tidying:
+            return web.json_response({"error": "Already tidying"}, status=409)
+        self._tidying = True
+        try:
+            done = await check.tidy()
+        finally:
+            self._tidying = False
+        await self.broadcast({"type": "line_check_state", **check.state()})
+        return web.json_response({"tidy": done})
 
     async def _handle_remote(self, request: web.Request) -> web.Response:
         """Serve the phone remote (controls, scripts, editing, settings)."""

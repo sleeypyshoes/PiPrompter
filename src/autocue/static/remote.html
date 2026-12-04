@@ -503,6 +503,7 @@
             <div id="hint">Tap a word to jump · double-click to edit</div>
             <div id="view-bar">
                 <button id="undo-btn" type="button" hidden title="Put the line back as it was">↶ Undo</button>
+                <button id="tidy-btn" type="button" hidden title="Have Claude cut the repeated starts and stumbles out of each line, keeping your last go. Each cut shows as ✂ on the line and can be put back">✂ Tidy</button>
                 <button id="redos-btn" type="button" hidden title="Read every line in red one after the other: the prompter goes from each to the next, then stops. Each new take takes the old one's place"></button>
                 <span id="view-seg">
                     <button id="said-btn" type="button" title="Each line as it was actually said, once it has been read">Said</button>
@@ -662,8 +663,14 @@
             </div>
             <div class="status-line" id="on-status"></div>
             <div class="note">Optional, and it needs the internet. With this on, the sound of each take is sent to AssemblyAI, and a few seconds later its accurate words replace the Pi's rough ones in the Takes tab, the cut list and the subtitles. The recording is deleted from their servers as soon as the words are back. Without the internet everything else carries on as normal.</div>
-            <div class="row" id="lc-key-row" hidden><span class="lbl">A Claude key is saved on the Pi. Nothing uses it now.</span>
-                <button class="small-btn" id="lc-key-remove" type="button">Remove key</button></div>
+            <div class="section-title">Tidy with Claude</div>
+            <div class="wifi-form">
+                <input type="password" id="lc-key" placeholder="Claude (Anthropic) API key" autocomplete="off" autocapitalize="none" spellcheck="false">
+                <div class="btns"><button class="go-btn" id="lc-key-save" type="button">Save key</button>
+                    <button class="small-btn" id="lc-key-remove" type="button" hidden>Remove key</button></div>
+                <div class="warn">The key is stored on the Pi and never shown again.</div>
+            </div>
+            <div class="note">Optional, and it needs the internet. With a key saved, "Tidy" above the script has Claude go through the accurate transcript of each line against the script and cut the repeated starts and stumbles, keeping your last go at anything you said twice. Only the words are sent, never the sound. Each line it cut shows ✂: click that to put the words back.</div>
 
             <div class="section-title">Microphone</div>
             <div class="row"><span class="lbl">Input</span><select id="audio-device"></select></div>
@@ -1439,7 +1446,8 @@
         $('lc-enabled').checked = !!lc.enabled;
         $('lc-audio').checked = lc.keep_audio !== false;
         $('lc-pause').value = String(lc.trim_pauses == null ? 1.5 : lc.trim_pauses);
-        $('lc-key-row').hidden = !lc.keySaved;
+        $('lc-key-remove').hidden = !lc.keySaved;
+        $('lc-key').placeholder = lc.keySaved ? 'Key saved. Paste a new one to replace it' : 'Claude (Anthropic) API key';
         $('lc-status').textContent = lc.enabled
             ? (lc.unavailable || (lc.listening ? 'Listening' : 'Starts with the prompter')) : '';
     }
@@ -1511,6 +1519,14 @@
         if (await onlineRequest('DELETE', '/online/key')) flash('Key removed');
     });
 
+    $('lc-key-save').addEventListener('click', async () => {
+        const key = $('lc-key').value.trim();
+        if (!key) { flash('Paste the key first', 'ng'); return; }
+        if (await lineCheckRequest('POST', '/line-check/key', { key })) {
+            $('lc-key').value = '';
+            flash('Key saved');
+        }
+    });
     $('lc-key-remove').addEventListener('click', async () => {
         if (await lineCheckRequest('DELETE', '/line-check/key')) flash('Key removed');
     });
@@ -1939,6 +1955,8 @@
             : 'Tap a word to move the prompter · double-click to edit';
         const redoing = lineCheck.stale ? [] : groupLines().filter(l => !l.gone && (!l.best || l.retake || l.redo));
         $('redos-btn').hidden = !redoing.length || state.prompting || view !== 'said';
+        $('tidy-btn').hidden = state.prompting || view !== 'said' || lineCheck.stale ||
+            !(lineCheck.results || []).some(t => t.online === 'done');
         $('redos-btn').textContent = `↻ Redo ${redoing.length} line${redoing.length === 1 ? '' : 's'}`;
         if (lineCheck.stale || !wordEls.length) { markHead(); return; }
         for (const line of groupLines()) {
@@ -2027,6 +2045,29 @@
         markHead();
         if (following) scrollToReader(true);
     }
+
+    // Claude goes through the read and cuts what was said twice
+    $('tidy-btn').addEventListener('click', async () => {
+        const btn = $('tidy-btn');
+        if (btn.disabled) return;
+        if (!lineCheck.keySaved) { flash('Save a Claude API key in Settings to use Tidy', 'ng', 5000); return; }
+        btn.disabled = true;
+        btn.textContent = '✂ Tidying…';
+        try {
+            const r = await fetch('/line-check/tidy', { method: 'POST' });
+            const data = await r.json().catch(() => ({}));
+            const t = data.tidy;
+            if (!r.ok || !t) flash(data.error || 'Could not tidy', 'ng', 5000);
+            else if (t.failed && !t.lines) flash(`Could not tidy: ${t.error || 'no answer'}`, 'ng', 6000);
+            else if (!t.asked) flash(t.rough ? 'Nothing to tidy yet: the accurate words are needed' : 'Nothing to tidy: every line is clean or done already', null, 5000);
+            else flash(t.lines ? `Tidied ${t.lines} line${t.lines === 1 ? '' : 's'}: ${t.words} word${t.words === 1 ? '' : 's'} cut` +
+                (t.failed ? ` (${t.failed} could not be checked)` : '') : 'Checked: nothing needed cutting', null, 6000);
+        } catch (e) {
+            flash('Could not reach the Pi', 'ng');
+        }
+        btn.disabled = false;
+        btn.textContent = '✂ Tidy';
+    });
 
     $('redos-btn').addEventListener('click', () => {
         quiet();

@@ -7,6 +7,7 @@ import asyncio
 import csv
 import io
 import json
+from pathlib import Path
 import stat
 import sys
 import wave
@@ -1039,3 +1040,101 @@ class TestTrimming:
         assert record["cut"] == [0]
         await server._on_trim_take_message(None, {"id": "1", "cut": "all"})     # nonsense is ignored
         assert record["cut"] == [0]
+
+
+class TestTidy:
+    """Claude goes through the read and cuts what was said twice, keeping the last go."""
+
+    SAID = ("We're tracking stories on AI. We're tracking stories on artificial intelligence.",
+            [("We're", 0, 200), ("tracking", 200, 500), ("stories", 500, 800), ("on", 800, 900), ("AI.", 900, 1200),
+             ("We're", 1500, 1700), ("tracking", 1700, 2000), ("stories", 2000, 2300), ("on", 2300, 2400),
+             ("artificial", 2400, 2900), ("intelligence.", 2900, 3500)])
+
+    def claude(self, answer=None, error=None):
+        from types import SimpleNamespace
+        from autocue.director import Director
+        asked = []
+
+        class Messages:
+            async def create(self, **kwargs):
+                asked.append(kwargs)
+                if error:
+                    raise error
+                return SimpleNamespace(stop_reason="end_turn", content=[
+                    SimpleNamespace(type="text", text=json.dumps(answer))])
+        return Director(key_file=Path("no-such-key"), client=SimpleNamespace(messages=Messages())), asked
+
+    async def a_read(self, tmp_path, said=None):
+        rig = Rig(tmp_path, FakeClient(said or self.SAID))
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        await rig.online.drain()
+        return rig
+
+    async def test_the_repeated_start_is_cut_and_the_last_go_kept(self, tmp_path):
+        rig = await self.a_read(tmp_path)
+        take = rig.check.results[0]
+        take.pop("cutGoes", None)
+        # Stand the take back up as it came, both goes in it (the rule that trims a restart is not on trial here)
+        take["words"] = [[w, a, b] for w, a, b in self.SAID[1]]
+        take["heard"] = self.SAID[0]
+        rig.check.director, asked = self.claude({"cut": [0, 1, 2, 3, 4], "reason": "first go cut"})
+        done = await rig.check.tidy()
+        assert done == {"asked": 1, "lines": 1, "words": 5, "failed": 0, "rough": 0, "error": ""}
+        assert take["cut"] == [0, 1, 2, 3, 4] == take["cutByHand"] and take["tidied"]
+        assert "artificial intelligence." in rig.check.cutlist_rows()[1][7]
+        assert "AI." not in rig.check.subtitles()
+        # What was asked: the line, the numbered words, the best model, with the script as context
+        (request,) = asked
+        question = json.loads(request["messages"][0]["content"])
+        assert question["line_as_scripted"].lower().startswith("welcome back")
+        assert question["words_said"][4] == {"n": 4, "word": "AI."} and len(question["words_said"]) == 11
+        assert request["model"] == "claude-opus-5-5" and request["thinking"] == {"type": "adaptive"}
+        assert "Welcome back to the channel" in request["system"][1]["text"]
+        # Asked once: a second pass leaves the line be
+        assert (await rig.check.tidy())["asked"] == 0 and len(asked) == 1
+        # And the scissors put the words back, as for a cut made by hand
+        await rig.check.trim(take["id"], [])
+        assert take["cut"] == []
+
+    async def test_a_line_said_as_written_is_not_asked_about(self, tmp_path):
+        rig = await self.a_read(tmp_path, ("Welcome back to the channel.",
+                                           [("Welcome", 0, 300), ("back", 300, 500), ("to", 500, 600),
+                                            ("the", 600, 700), ("channel.", 700, 1200)]))
+        rig.check.director, asked = self.claude({"cut": [], "reason": ""})
+        assert (await rig.check.tidy())["asked"] == 0 and asked == []
+
+    async def test_a_bad_answer_or_no_answer_cuts_nothing(self, tmp_path):
+        rig = await self.a_read(tmp_path)
+        take = rig.check.results[0]
+        take["words"] = [[w, a, b] for w, a, b in self.SAID[1]]
+        take.pop("cut", None)
+        rig.check.director, _ = self.claude({"cut": list(range(11)), "reason": "all of it"})
+        done = await rig.check.tidy()
+        assert (done["lines"], done["failed"]) == (0, 1) and "whole line" in done["error"]
+        assert not take.get("cut") and "tidied" not in take
+        rig.check.director, _ = self.claude(error=ConnectionError("down"))
+        done = await rig.check.tidy()
+        assert done["failed"] == 1 and done["error"] and not take.get("cut")
+        # Numbers that are not words of the line are ignored
+        rig.check.director, _ = self.claude({"cut": [0, 99, -1, True, "2"], "reason": ""})
+        await rig.check.tidy()
+        assert take["cut"] == [0]
+
+    async def test_rough_words_are_not_cut_by(self, tmp_path):
+        rig = Rig(tmp_path, FakeClient(None))            # the online transcript failed
+        rig.say("so um")
+        await rig.read(1, LINE_1)
+        await rig.settle()
+        await rig.online.drain()
+        rig.check.director, asked = self.claude({"cut": [0], "reason": ""})
+        done = await rig.check.tidy()
+        assert (done["asked"], done["rough"]) == (0, 1) and asked == []
+
+    async def test_the_route_wants_a_key(self, server):
+        from autocue.director import Director
+        server.line_check.director = Director(key_file=server.line_check.out_dir / "no-key")
+        response = await server._handle_tidy(FakeRequest())
+        assert response.status == 400 and "key" in json.loads(response.body)["error"]
+        page = (await server._handle_remote(None)).text
+        assert 'id="tidy-btn"' in page and "/line-check/tidy" in page and 'id="lc-key-save"' in page
