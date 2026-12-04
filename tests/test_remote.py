@@ -216,6 +216,68 @@ async def _read_a_line(server):
     await check.tick(None, flush=True)
 
 
+class TestRedos:
+    """Lines flagged in the review are read again in one run, each new take in the old one's place."""
+
+    SCRIPT = "One two three. Four five six. Seven eight nine."
+
+    async def read(self, server, line):
+        check = server.line_check
+        sentence = check.sentences[line]
+        await server.send_position(sentence.first_raw, 0, 0, 1.0, False)
+        await server.send_position(sentence.last_raw, 0, 0, 1.0, False)
+
+    async def test_flagged_lines_are_redone_in_one_run(self, server):
+        server.redo_pause = 0.0
+        await server._on_script_message(None, {"text": self.SCRIPT})
+        check = server.line_check
+        now = [100.0]
+        check.clock = lambda: now[0]
+        await server._on_start_prompting_message(None, {})
+        for line in range(3):
+            await self.read(server, line)
+            now[0] += 5
+        await server._on_stop_prompting_message(None, {})
+        await check.end_session(None)       # as the main loop does on Stop
+        assert [r["sentence"] for r in check.results] == [0, 1, 2] and check.redo_lines() == []
+        # Flag the first and the last
+        await server._on_flag_take_message(None, {"id": check.results[0]["id"]})
+        await server._on_flag_take_message(None, {"id": check.results[2]["id"]})
+        await server._on_flag_take_message(None, {"id": check.results[1]["id"]})
+        await server._on_flag_take_message(None, {"id": check.results[1]["id"], "redo": False})
+        assert check.redo_lines() == [0, 2] and [l["redo"] for l in check.lines()] == [True, False, True]
+        assert check.lines()[0]["best"] is check.results[0]         # still the take to use, for now
+        assert check.cutlist_rows()[1][6] == "FLAGGED FOR REDO"
+        # The run: straight to the first, then the last, then it stops by itself
+        server.sent.clear()
+        await server._on_start_redos_message(None, {})
+        assert server.is_prompting and server.take_log.position == check.sentences[0].first_raw
+        assert _of_type(server, "redos")[-1] == {"type": "redos", "lines": [0, 2], "index": 0, "done": False}
+        now[0] += 5
+        await self.read(server, 0)
+        await server._redo_task
+        await check.tick(None, flush=True)
+        assert _of_type(server, "jump_to")[-1]["wordIndex"] == check.sentences[2].first_raw
+        assert _of_type(server, "redos")[-1]["index"] == 1
+        check._jump_until = 0.0
+        now[0] += 5
+        await self.read(server, 2)
+        await server._redo_task
+        assert not server.is_prompting and server.redos is None and _of_type(server, "redos")[-1]["done"]
+        await check.end_session(None)
+        # The new takes are the ones to use, each in its line's place, and nothing is flagged
+        lines = check.lines()
+        assert [l["best"]["take"] for l in lines] == [2, 1, 2] and check.redo_lines() == []
+        assert [r["sentence"] for r in check.results] == [0, 1, 2, 0, 2]
+
+    async def test_nothing_to_redo_starts_nothing(self, server):
+        await server._on_script_message(None, {"text": self.SCRIPT})
+        await server._on_start_redos_message(None, {})
+        assert not server.is_prompting and server.redos is None
+        page = (await server._handle_remote(None)).text
+        assert 'id="redos-btn"' in page and "type: 'start_redos'" in page and "type: 'flag_take'" in page
+
+
 class TestRecordings:
     """The takes of a script are kept with it, and come back when it does."""
 

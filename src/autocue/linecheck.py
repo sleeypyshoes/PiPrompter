@@ -597,15 +597,45 @@ class LineCheck:
             print(f"[TAKE] Made room: removed the sound of an old session ({folder.name})")
         self.in_session = True
 
-    async def end_session(self, words: Callable[[float, float | None], list[Heard]] | None) -> None:
-        """Log anything still waiting, then close the log."""
+    def finish_line(self) -> None:
+        """
+        The reader is about to be taken off the line in hand (prompting
+        stops, or a redo moves on): it counts as read only if they were on
+        its last word.
+        """
         if (self._active is not None and self._last_raw is not None
                 and self._active < len(self.sentences)):
             sentence = self.sentences[self._active]
-            # Stopped part-way through a sentence: only count it if on its last word
             if self._last_raw >= sentence.last_raw:
                 self._pending.append((self._active, self.clock()))
         self._active = None
+
+    async def flag(self, record_id: object, redo: bool) -> dict[str, Any] | None:
+        """
+        Flag a take for redoing (or take the flag off). It stays the take
+        to use until the line is read again; the new take then takes its
+        place in the script, the playback and the edit.
+        """
+        record = next((r for r in self.results if r["id"] == record_id), None)
+        if record is None:
+            return None
+        if redo:
+            record["redo"] = True
+        else:
+            record.pop("redo", None)
+        self._save()
+        await self.notify({"type": "line_updated", "line": public(record)})
+        return record
+
+    def redo_lines(self) -> list[int]:
+        """The lines that want another go, in script order: flagged, reworded, or with no good take."""
+        return [line["sentence"] for line in self.lines()
+                if not line["retired"] and 0 <= line["sentence"] < len(self.sentences)
+                and (line["best"] is None or line["retake"] or line["redo"])]
+
+    async def end_session(self, words: Callable[[float, float | None], list[Heard]] | None) -> None:
+        """Log anything still waiting, then close the log."""
+        self.finish_line()
         await self.tick(words, flush=True)
         self._pending = []
         self._false = {}
@@ -953,7 +983,9 @@ class LineCheck:
             out.append({"sentence": index, "text": text, "takes": takes, "best": best,
                         "retired": index < 0,
                         # Reworded since it was read: it wants a pickup
-                        "retake": current and index >= 0 and needs_retake(text, best)})
+                        "retake": current and index >= 0 and needs_retake(text, best),
+                        # Flagged in the review, to be read again
+                        "redo": bool(best and best.get("redo"))})
         return out
 
     def cutlist_rows(self, results: list[dict[str, Any]] | None = None) -> list[list[Any]]:
@@ -967,6 +999,8 @@ class LineCheck:
                              "", self.fps])
                 continue
             rating = "GOOD" if best["rating"] == "good" else "not rated"
+            if line["redo"]:
+                rating = "FLAGGED FOR REDO"
             if line["retake"]:
                 rating = "RETAKE: SCRIPT CHANGED"
             rows.append([number, line["text"], len(line["takes"]), best["take"],

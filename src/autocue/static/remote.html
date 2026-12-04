@@ -171,6 +171,12 @@
     #view-seg button:last-child { border-radius: 0 14px 14px 0; border-left: 0; }
     /* A line as it was said, standing in for its script words */
     #preview .said-line { color: #BFE3F0; cursor: pointer; }
+    /* A line flagged to be read again */
+    #preview .said-line.redo, #preview .word.redo { color: var(--red); }
+    #preview .flag { background: none; border: 0; padding: 0 2px; font-size: 13px; color: var(--dim); cursor: pointer; opacity: .45; }
+    #preview .flag:hover { opacity: 1; }
+    #preview .flag.on { color: var(--red); opacity: 1; }
+    #redos-btn { border-color: var(--red) !important; color: var(--red) !important; }
     #preview-wrap.editing #preview .said-line { cursor: text; }
     #preview .word.swapped { display: none; }
     #preview .said.chip {
@@ -497,6 +503,7 @@
             <div id="hint">Tap a word to jump · double-click to edit</div>
             <div id="view-bar">
                 <button id="undo-btn" type="button" hidden title="Put the line back as it was">↶ Undo</button>
+                <button id="redos-btn" type="button" hidden title="Read every line in red one after the other: the prompter goes from each to the next, then stops. Each new take takes the old one's place"></button>
                 <span id="view-seg">
                     <button id="said-btn" type="button" title="Each line as it was actually said, once it has been read">Said</button>
                     <button id="script-btn" type="button" title="The script as written, for reference">Script</button>
@@ -906,6 +913,8 @@
         if (editing) return;
         const use = e.target.closest('.said-use');
         if (use) { useSaid(parseInt(use.dataset.id, 10)); return; }
+        const flag = e.target.closest('.flag');
+        if (flag) { send({ type: 'flag_take', id: parseInt(flag.dataset.id, 10), redo: flag.dataset.on !== '1' }); return; }
         const trim = e.target.closest('.tag.trim[data-id]');
         if (trim) {
             if (send({ type: 'trim_take', id: parseInt(trim.dataset.id, 10), cut: [] })) flash('The cut words are back in the take');
@@ -1319,7 +1328,7 @@
             const now = gone || lineCheck.stale ? '' : lineWords(last).map(el => el.textContent).join(' ');
             // Reworded since it was read: it wants a pickup
             const retake = !!(best && now && needsRetake(now, best));
-            return { sentence, takes, best, gone, retake, text: now || last.text, firstWord: last.firstWord };
+            return { sentence, takes, best, gone, retake, redo: !!(best && best.redo), text: now || last.text, firstWord: last.firstWord };
         });
     }
     // The script's words for a take's line, as they are on the page
@@ -1358,7 +1367,7 @@
 
     function lineRow(line, section) {
         const best = line.best;
-        const stateName = best && !line.retake ? takeState(best) : 'PICKUP';
+        const stateName = best && !line.retake && !line.redo ? takeState(best) : 'PICKUP';
         const count = line.takes.length;
         let meta = best
             ? [count > 1 ? `Use take ${best.take} of ${count}` : 'Take 1', best.startTimecode,
@@ -1366,6 +1375,7 @@
             : (count > 1 ? `${count} takes, no good one yet` : 'No good take yet');
         if (line.gone) meta += ' · no longer in the script';
         if (line.retake) meta += ' · reworded since: retake';
+        if (line.redo) meta += ' · flagged to redo';
         const key = section + ':' + line.sentence;
         return `<div class="line-v ${stateName}${openLines.has(key) ? ' open' : ''}" data-key="${key}">` +
             `<span class="badge">${line.retake ? '↻' : BADGE[stateName] || '?'}</span>` +
@@ -1381,7 +1391,7 @@
         if (!shown($('tab-takes'))) return;
         requestAnimationFrame(markPlaying);
         const lines = groupLines();
-        const needs = lines.filter(l => !l.best || l.retake);
+        const needs = lines.filter(l => !l.best || l.retake || l.redo);
         const tally = lines.length
             ? `${lines.length} line${lines.length === 1 ? '' : 's'} read · ` +
               `${lines.filter(l => l.best && l.best.rating === 'good').length} marked good` +
@@ -1520,6 +1530,13 @@
             case 'n': case 'N': send({ type: 'mark_take', rating: 'ng' }); break;
             case 'r': case 'R': click('top-btn'); break;
             case 'f': case 'F': followNow(); break;
+            case 'x': case 'X': {
+                // Flag the line being played (or parked on) to be read again
+                const piece = headUsed && canPlay() ? tl.segments[head.seg] : null;
+                const take = piece && (lineCheck.results || []).find(t => t.id === piece.id);
+                if (take && send({ type: 'flag_take', id: take.id, redo: !take.redo })) flash(take.redo ? 'Flag off' : 'Flagged to redo');
+                break;
+            }
             default: return;
         }
     });
@@ -1900,6 +1917,7 @@
         preview.querySelectorAll('.said, .said-line').forEach(n => n.remove());
         preview.querySelectorAll('.word.unsaid, .word.swapped, .word.playing, .word.spoken').forEach(el =>
             el.classList.remove('unsaid', 'swapped', 'playing', 'spoken'));
+        preview.querySelectorAll('.word.redo').forEach(el => el.classList.remove('redo'));
         shownLines.forEach(line => line.spans.forEach(el => { el._said = null; el._take = null; }));
         shownLines.clear();
         readingLine = null;
@@ -1919,6 +1937,9 @@
         $('hint').textContent = view === 'said'
             ? 'Click a line to hear it · double-click to edit, or delete words to cut them'
             : 'Tap a word to move the prompter · double-click to edit';
+        const redoing = lineCheck.stale ? [] : groupLines().filter(l => !l.gone && (!l.best || l.retake || l.redo));
+        $('redos-btn').hidden = !redoing.length || state.prompting || view !== 'said';
+        $('redos-btn').textContent = `↻ Redo ${redoing.length} line${redoing.length === 1 ? '' : 's'}`;
         if (lineCheck.stale || !wordEls.length) { markHead(); return; }
         for (const line of groupLines()) {
             if (line.gone) continue;
@@ -1993,6 +2014,11 @@
                     ? `<span class="tag trim" data-id="${take.id}" title="${cuts} word${cuts === 1 ? '' : 's'} cut from this take. Click to put ${cuts === 1 ? 'it' : 'them'} back">✂ ${cuts}</span>`
                     : `<span class="tag trim fixed" title="${cuts} word${cuts === 1 ? '' : 's'} cut from this take, to match the line as it now reads">✂ ${cuts}</span>`;
             }
+            // In red: to be read again. The flag after a line marks it (X does too, for the line being played)
+            if (!line.best || line.retake || line.redo) place.els.forEach(el => el.classList.add('redo'));
+            if (line.best && !line.retake) {
+                tags += `<button class="flag${line.redo ? ' on' : ''}" type="button" data-id="${line.best.id}" data-on="${line.redo ? 1 : 0}" title="${line.redo ? 'Flagged to be read again. Click to take the flag off' : 'Flag this line to be read again'}">⚑</button>`;
+            }
             const last = spans[spans.length - 1];
             if (note) last.after(note);
             if (tags) { chip.innerHTML = tags; last.after(chip); }
@@ -2001,6 +2027,11 @@
         markHead();
         if (following) scrollToReader(true);
     }
+
+    $('redos-btn').addEventListener('click', () => {
+        quiet();
+        send({ type: 'start_redos' });
+    });
 
     // ========================================================= recordings
     // Every script's takes are kept on the prompter as a recording. The one
@@ -2772,6 +2803,10 @@
                 applySettingsToForm(state.settings);
                 break;
 
+            case 'redos':
+                if (data.done) flash('Redos finished');
+                else flash(`Redo ${data.index + 1} of ${data.lines.length}`, null, 4000);
+                break;
             case 'scripts_refreshed':
                 state.samples = data.samples || { samples: [], extras: [] };
                 if ('loadedScript' in data) state.loadedScript = data.loadedScript;

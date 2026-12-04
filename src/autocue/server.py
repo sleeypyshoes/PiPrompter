@@ -216,6 +216,12 @@ class WebServer:
 
         # Extra scripts folder (from config)
         self.scripts_folder: Path | None = Path(scripts_folder) if scripts_folder else None
+        # A run through the lines that want redoing: their sentence numbers, and which one is up
+        self.redos: list[int] | None = None
+        self.redo_at = 0
+        self.redo_pause = 0.8
+        self._redo_since = 0.0
+        self._redo_task: asyncio.Future[None] | None = None
         # Scripts edited or saved on the prompter itself
         self.saved_dir: Path = Path(takes_dir) / "scripts"
 
@@ -904,6 +910,8 @@ class WebServer:
             "redo": self._on_redo_message,
             "mark_take": self._on_mark_take_message,
             "trim_take": self._on_trim_take_message,
+            "flag_take": self._on_flag_take_message,
+            "start_redos": self._on_start_redos_message,
             "open_recording": self._on_open_recording_message,
             "delete_recording": self._on_delete_recording_message,
             "new_recording": self._on_new_recording_message,
@@ -1315,7 +1323,7 @@ class WebServer:
         self.is_prompting = True
         # Carry on from where the reader stopped (from the top once the end was reached)
         last = len(self.parsed_script.raw_tokens) - 1 if self.parsed_script else 0
-        if self.take_log.position >= last - 1:
+        if self.take_log.position >= last - 1 and self.redos is None:
             self.take_log.position = 0
         self.line_check.start_session()
         print(f"[TAKE] Cut list: {self.line_check.cutlist}")
@@ -1338,6 +1346,9 @@ class WebServer:
         self.stop_prompting_requested = True
         self.is_prompting = False
         self.is_paused = False
+        if self.redos is not None:
+            self.redos = None
+            await self.broadcast({"type": "redos", "lines": [], "index": 0, "done": True})
         await self.broadcast({"type": "prompting_state", "prompting": False, "paused": False})
         logger.info("Stop prompting requested")
 
@@ -1546,6 +1557,57 @@ class WebServer:
             return
         await self._on_jump_to_message(ws, {"wordIndex": word_index})
 
+    async def _on_flag_take_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        """Flag a take for redoing, from the script in the remote (or take the flag off)."""
+        await self.line_check.flag(data.get("id"), bool(data.get("redo", True)))
+
+    # ----------------------------------------------------------------- redos
+    # The lines that want another go, read one after the other in one run:
+    # the prompter goes to the first, and as each is finished to the next,
+    # then stops. Each new take replaces the old one in its place.
+
+    async def _on_start_redos_message(self, ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        check = self.line_check
+        lines = check.redo_lines()
+        if not lines or self.is_prompting or check.stale:
+            return
+        self.redos, self.redo_at = lines, 0
+        self._redo_since = time.monotonic()
+        self.take_log.position = check.sentences[lines[0]].first_raw
+        await self._on_start_prompting_message(ws, data)
+        await self.broadcast({"type": "redos", "lines": lines, "index": 0, "done": False})
+
+    def _redo_moved(self, word_index: int) -> None:
+        """The reader reached the end of the line being redone: on to the next."""
+        if self.redos is None or self._redo_task is not None:
+            return
+        sentences = self.line_check.sentences
+        line = self.redos[self.redo_at]
+        if line >= len(sentences) or word_index < sentences[line].last_raw:
+            return
+        if time.monotonic() - self._redo_since < self.redo_pause:
+            return      # only just arrived (a one-word line is on its last word from the start)
+        self._redo_task = asyncio.ensure_future(self._redo_next())
+
+    async def _redo_next(self) -> None:
+        try:
+            await asyncio.sleep(self.redo_pause)    # the last word is still being said
+            if self.redos is None:
+                return
+            check = self.line_check
+            check.finish_line()
+            self.redo_at += 1
+            if self.redo_at >= len(self.redos) or self.redos[self.redo_at] >= len(check.sentences):
+                await asyncio.sleep(self.redo_pause)
+                await self._on_stop_prompting_message(None, {})
+                return
+            await self._on_jump_to_message(
+                None, {"wordIndex": check.sentences[self.redos[self.redo_at]].first_raw})
+            self._redo_since = time.monotonic()
+            await self.broadcast({"type": "redos", "lines": self.redos, "index": self.redo_at, "done": False})
+        finally:
+            self._redo_task = None
+
     async def _on_trim_take_message(self, _ws: web.WebSocketResponse, data: dict[str, object]) -> None:
         """Words were deleted from a take's transcript in the remote: cut them from it."""
         take, cut = data.get("id"), data.get("cut")
@@ -1625,6 +1687,7 @@ class WebServer:
         """Send position update to all clients."""
         self.take_log.on_position(word_index)
         self.line_check.on_position(word_index, is_backtrack)
+        self._redo_moved(word_index)
         if is_backtrack:
             logger.warning(
                 "[SERVER BROADCAST] Sending isBacktrack=True to %d client(s), "
