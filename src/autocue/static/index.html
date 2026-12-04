@@ -2807,6 +2807,20 @@ Ready when you are."></textarea>
                     select.appendChild(samplesGroup);
                 }
 
+                // Scripts edited or saved on the prompter
+                if (samples.saved && samples.saved.length > 0) {
+                    const savedGroup = document.createElement('optgroup');
+                    savedGroup.label = 'Saved on the prompter';
+                    samples.saved.forEach(sample => {
+                        const option = document.createElement('option');
+                        option.value = sample.filename;
+                        option.textContent = sample.name;
+                        option.dataset.source = sample.source;
+                        savedGroup.appendChild(option);
+                    });
+                    select.appendChild(savedGroup);
+                }
+
                 // Add extra scripts group
                 if (samples.extras && samples.extras.length > 0) {
                     const extrasGroup = document.createElement('optgroup');

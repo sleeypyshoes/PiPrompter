@@ -76,6 +76,7 @@ DEFAULTS: dict[str, Any] = {
 }
 MIN_AUDIO = 0.3     # seconds: a clip shorter than this isn't worth keeping
 PLAY_LEAD = 0.25    # seconds before the first word that playback starts
+STAMP = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$")    # a recording's name on disk
 PAUSE_KEEP = 0.7    # seconds left of a silence that was cut short
 QUIET = 0.12        # of a take's speech level: at or under this is silence
 TRIM_PAD = 0.08     # seconds kept either side of the words left after a trim
@@ -371,6 +372,10 @@ class LineCheck:
         self.audio_dir: Path | None = None      # the sound of each take (WAV)
         self._peaks: dict[int, list[int]] = {}  # each kept take's waveform, by take id
         self.in_session = False
+        self.script_ref: dict[str, str] | None = None   # the script file on screen (set by the server)
+        self.script_name = ""                   # and what it is called
+        self._text = ""                         # the script the takes in hand are of
+        self._latest_text = ""                  # the script on screen
         self.online: Online | None = None       # set by the server
         self.terms: list[str] = []              # names in the script, for the online transcript
         self._words: list[str] = []             # the script's words, to follow edits with
@@ -435,6 +440,7 @@ class LineCheck:
             "results": [public(r) for r in self.results[-KEPT:]],
             "inSession": self.in_session,
             "stale": self.stale,
+            "recording": self.stamp if self.results else None,
             "file": str(self.file) if self.file else None,
             "cutlist": str(self.cutlist) if self.cutlist else None,
         }
@@ -447,10 +453,13 @@ class LineCheck:
         logged were affected (the screens then need the list again).
         """
         old_words, old_sentences = self._words, self.sentences
+        self._latest_text = text
         self.sentences = split_sentences(parsed, False) if parsed else []
         self._words = [t.text for t in parsed.raw_tokens] if parsed else []
         self.terms = key_terms(self.sentences)
         if old_words == self._words:
+            if not self.stale:
+                self._text = text
             return False
         matcher = SequenceMatcher(None, [word_key(w) for w in old_words],
                                   [word_key(w) for w in self._words], autojunk=False)
@@ -461,7 +470,10 @@ class LineCheck:
             self._clear_progress()
             self._cursor, self._clip_from = heard_to, sent_to
             self.stale = bool(self.results)
+            if not self.stale:
+                self._text = text
             return self.stale
+        self._text = text
         self._follow_edit(matcher.get_opcodes(), old_sentences)
         if not self.results:
             return False
@@ -573,6 +585,7 @@ class LineCheck:
         self.results = []
         self._peaks = {}
         self.stale = False
+        self._text = self._latest_text
         self._next_id = 1
         self._clear_progress()
         self._cursor = self.clock()
@@ -1119,5 +1132,122 @@ class LineCheck:
                     f.write(json.dumps(record, ensure_ascii=False) + "\n")
             with open(cutlist, "w", encoding="utf-8-sig", newline="") as f:
                 csv.writer(f).writerows(self.cutlist_rows(results))
+            if results is self.results and not self.stale:
+                # What it is a recording of, so it can be opened again
+                about = {"name": self.script_name or "Untitled", "script": self.script_ref,
+                         "text": self._text, "updated": self.wall(), "takes": len(results),
+                         "lines": len({r["sentence"] for r in results if r["sentence"] >= 0})}
+                (self.out_dir / f"session_{self.stamp}.json").write_text(
+                    json.dumps(about, ensure_ascii=False), encoding="utf-8")
         except OSError as e:
             print(f"[TAKE] couldn't write the log: {e}")
+
+    # ------------------------------------------------------------- recordings
+    # A recording is the takes of one script: lines_<stamp>.jsonl, the cut
+    # list, the sound in audio_<stamp>/ and session_<stamp>.json (which
+    # script, and its text). It stays open across Stop and Start, is put
+    # away when another script is loaded and comes back with its script.
+
+    @property
+    def stamp(self) -> str | None:
+        return self.file.stem[len("lines_"):] if self.file else None
+
+    def read_recording(self, stamp: object) -> dict[str, Any] | None:
+        """What a recording is of (with the script's text), or None if there is none."""
+        if not isinstance(stamp, str) or not STAMP.match(stamp):
+            return None
+        try:
+            about = json.loads((self.out_dir / f"session_{stamp}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(about, dict) or not (self.out_dir / f"lines_{stamp}.jsonl").exists():
+            return None
+        return about
+
+    def recordings(self) -> list[dict[str, Any]]:
+        """Every recording that can be opened, the latest first."""
+        out = []
+        for path in self.out_dir.glob("session_*.json"):
+            stamp = path.stem[len("session_"):]
+            about = self.read_recording(stamp)
+            if about is None:
+                continue
+            out.append({"stamp": stamp, "name": str(about.get("name") or "Untitled"),
+                        "script": about.get("script"), "updated": about.get("updated") or 0,
+                        "lines": about.get("lines") or 0, "takes": about.get("takes") or 0,
+                        "sound": (self.out_dir / f"audio_{stamp}").is_dir(),
+                        "current": bool(self.results) and stamp == self.stamp})
+        return sorted(out, key=lambda r: r["updated"], reverse=True)
+
+    def find_recording(self, ref: dict[str, str] | None) -> str | None:
+        """The latest recording of a script file."""
+        if not ref:
+            return None
+        return next((r["stamp"] for r in self.recordings() if r["script"] == ref), None)
+
+    def close(self) -> None:
+        """Put the recording in hand away (it is on disk): nothing is open."""
+        heard_to, sent_to = self._cursor, self._clip_from
+        self.results = []
+        self._peaks = {}
+        self.file = self.cutlist = self.audio_dir = None
+        self.stale = False
+        self.in_session = False
+        self._next_id = 1
+        self._text = self._latest_text
+        self._clear_progress()
+        self._cursor, self._clip_from = heard_to, sent_to
+
+    def adopt(self, stamp: str) -> bool:
+        """
+        Open a recording: its takes become the takes in hand. The script
+        it was made of must be set first (read_recording has its text), so
+        that the takes sit on their lines.
+        """
+        if self.read_recording(stamp) is None:
+            return False
+        try:
+            lines = (self.out_dir / f"lines_{stamp}.jsonl").read_text(encoding="utf-8").splitlines()
+            results = [json.loads(line) for line in lines if line.strip()]
+        except (OSError, ValueError):
+            return False
+        self.close()
+        self.results = [r for r in results if isinstance(r, dict) and "id" in r and "sentence" in r]
+        self.file = self.out_dir / f"lines_{stamp}.jsonl"
+        self.cutlist = self.out_dir / f"cutlist_{stamp}.csv"
+        self.audio_dir = self.out_dir / f"audio_{stamp}"
+        self._next_id = max((r["id"] for r in self.results), default=0) + 1
+        import wave
+        for record in self.results:
+            path = self.audio_file(record["id"])
+            if path is None:
+                continue
+            try:
+                with wave.open(str(path), "rb") as sound:
+                    self._peaks[record["id"]] = peaks(sound.readframes(sound.getnframes()), sound.getframerate())
+            except (OSError, EOFError, wave.Error):
+                pass
+        return True
+
+    def delete_recording(self, stamp: object) -> bool:
+        """Remove a recording from the disk: its takes, cut list and sound."""
+        if self.read_recording(stamp) is None:
+            return False
+        if stamp == self.stamp:
+            self.close()
+        for name in (f"session_{stamp}.json", f"lines_{stamp}.jsonl", f"cutlist_{stamp}.csv",
+                     f"autocue_{stamp}.zip"):
+            (self.out_dir / name).unlink(missing_ok=True)
+        shutil.rmtree(self.out_dir / f"audio_{stamp}", ignore_errors=True)
+        return True
+
+    def rename_ref(self, old: dict[str, str], new: dict[str, str], name: str) -> None:
+        """A script file was renamed: its recordings go with it."""
+        for path in self.out_dir.glob("session_*.json"):
+            try:
+                about = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(about, dict) and about.get("script") == old:
+                    about["script"], about["name"] = new, name
+                    path.write_text(json.dumps(about, ensure_ascii=False), encoding="utf-8")
+            except (OSError, ValueError):
+                continue

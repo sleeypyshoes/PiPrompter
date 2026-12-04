@@ -173,6 +173,18 @@ def render_script_with_word_indices(script_text: str) -> tuple[str, int, ParsedS
     return indexed_html, parsed_script.total_raw_tokens, parsed_script
 
 
+def _safe_name(name: str) -> str:
+    """A name fit for a file: no path, no characters a disk refuses."""
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", name)
+    return re.sub(r"\s+", " ", name).strip(" .")[:60].strip() or "Untitled"
+
+
+def _script_title(text: str) -> str:
+    """A name for a script that has none: its first heading."""
+    found = re.search(r"^#{1,6}\s+(.+?)\s*#*\s*$", text or "", re.MULTILINE)
+    return _safe_name(found.group(1)) if found else "Untitled"
+
+
 class WebServer:
     """
     Serves the autocue web interface and manages WebSocket connections.
@@ -204,6 +216,8 @@ class WebServer:
 
         # Extra scripts folder (from config)
         self.scripts_folder: Path | None = Path(scripts_folder) if scripts_folder else None
+        # Scripts edited or saved on the prompter itself
+        self.saved_dir: Path = Path(takes_dir) / "scripts"
 
         # Current state
         self.script_text: str = ""
@@ -282,9 +296,16 @@ class WebServer:
     def _get_sample_scripts(self) -> dict[str, list[dict[str, str]]]:
         """Get list of available sample scripts, grouped by source."""
         result: dict[str, list[dict[str, str]]] = {
+            "saved": [],
             "samples": [],
             "extras": []
         }
+
+        # Scripts edited or saved here: newest first
+        if self.saved_dir.exists():
+            files = [f for f in self.saved_dir.glob("*.md") if f.is_file()]
+            for f in sorted(files, key=lambda f: f.stat().st_mtime, reverse=True):
+                result["saved"].append({"name": f.stem, "filename": f.name, "source": "saved"})
 
         # Add sample scripts
         if self.samples_dir.exists():
@@ -322,7 +343,9 @@ class WebServer:
             return None
 
         # Determine which directory to load from
-        if source == "extras" and self.scripts_folder:
+        if source == "saved":
+            base_dir = self.saved_dir
+        elif source == "extras" and self.scripts_folder:
             base_dir = self.scripts_folder
         else:
             base_dir = self.samples_dir
@@ -355,6 +378,8 @@ class WebServer:
         self.app.router.add_get('/line-check/audio/{id}', self._handle_take_audio)
         self.app.router.add_get('/line-check/timeline', self._handle_timeline)
         self.app.router.add_get('/line-check/edit.zip', self._handle_edit_zip)
+        self.app.router.add_get('/recordings', self._handle_recordings)
+        self.app.router.add_get('/scripts/download', self._handle_script_download)
         self.app.router.add_get('/online', self._handle_online)
         self.app.router.add_post('/online', self._handle_online_save)
         self.app.router.add_post('/online/key', self._handle_online_key)
@@ -490,6 +515,193 @@ class WebServer:
         return web.FileResponse(target, headers={
             "Content-Type": "application/zip", "Cache-Control": "no-store",
             "Content-Disposition": f'attachment; filename="{name}.zip"'})
+
+    async def _handle_recordings(self, request: web.Request) -> web.Response:
+        """Every recording kept on the prompter, the latest first."""
+        return web.json_response({"recordings": self.line_check.recordings()},
+                                 headers={"Cache-Control": "no-store"})
+
+    async def _handle_script_download(self, request: web.Request) -> web.Response:
+        """A script as a Markdown file: the one named, else the one on screen."""
+        filename = request.query.get("filename", "")
+        if filename:
+            text = self._load_sample_script(filename, request.query.get("source", "samples"))
+            name = Path(filename).stem
+        else:
+            text = self.script_text or None
+            name = self._script_display() or "script"
+        if text is None:
+            return web.Response(status=404, text="No such script")
+        return web.Response(text=text, content_type="text/markdown", charset="utf-8", headers={
+            "Content-Disposition": f'attachment; filename="{_safe_name(name)}.md"',
+            "Cache-Control": "no-store"})
+
+    # ------------------------------------------------- scripts and recordings
+
+    def _script_display(self, filename: str | None = None, source: str | None = None) -> str:
+        """What a script file is called in the lists (the one on screen by default)."""
+        if filename is None:
+            filename, source = self.loaded_script_filename, self.loaded_script_source
+        if not filename:
+            return ""
+        for item in self._get_sample_scripts().get(source or "samples", []):
+            if item["filename"] == filename:
+                return item["name"]
+        return Path(filename).stem
+
+    def _set_loaded(self, filename: str | None, source: str | None) -> None:
+        self.loaded_script_filename = filename
+        self.loaded_script_source = source if filename else None
+        self.line_check.script_ref = self._loaded_script_info()
+        self.line_check.script_name = self._script_display() or _script_title(self.script_text)
+
+    def _new_saved_file(self, name: str) -> Path:
+        """A file in the saved scripts for a name, not one that is there already."""
+        stem = _safe_name(name)
+        target, n = self.saved_dir / f"{stem}.md", 1
+        while target.exists():
+            n += 1
+            target = self.saved_dir / f"{stem} {n}.md"
+        return target
+
+    def _autosave(self, text: str) -> bool:
+        """
+        Keep an edited script: in its own file if it is one saved here,
+        else as a new saved script (a Drive script or a sample is never
+        written over; a pasted script gets its heading as a name). Returns
+        True if the list of scripts changed.
+        """
+        if not text.strip():
+            return False
+        try:
+            self.saved_dir.mkdir(parents=True, exist_ok=True)
+            if self.loaded_script_source == "saved" and self.loaded_script_filename:
+                target = self.saved_dir / Path(self.loaded_script_filename).name
+                fresh = not target.exists()
+            else:
+                target = self._new_saved_file(self._script_display() or _script_title(text))
+                fresh = True
+            target.write_text(text, encoding="utf-8", newline="\n")
+        except OSError as e:
+            logger.warning("Couldn't save the script: %s", e)
+            return False
+        self._set_loaded(target.name, "saved")
+        return fresh
+
+    async def _scripts_changed(self) -> None:
+        await self.broadcast({"type": "scripts_refreshed", "samples": self._get_sample_scripts(),
+                              "loadedScript": self._loaded_script_info()})
+
+    async def _open_script(self, text: str, filename: str | None, source: str | None,
+                           stamp: str | None = None) -> None:
+        """
+        Put a script on screen, and with it its recording: the one asked
+        for, else the latest made of that script file. The recording in
+        hand is put away first (it is all on disk).
+        """
+        check = self.line_check
+        check.close()
+        self.script_text = text
+        self._set_loaded(filename, source)
+        about = check.read_recording(stamp or check.find_recording(check.script_ref))
+        if about is not None:
+            # The takes sit on the lines of the script as it was; from there
+            # they follow it to how it reads now
+            was = str(about.get("text") or "")
+            check.set_script(render_script_with_word_indices(was)[2], was)
+            check.adopt(stamp or check.find_recording(check.script_ref) or "")
+        if not self.is_prompting:
+            self.take_log.position = 0
+        await self._render_and_broadcast_script()
+        if self.is_prompting:
+            check.start_session()
+        await self.broadcast({"type": "line_check_state", **check.state()})
+
+    async def restore_last(self) -> None:
+        """At start-up: back to the script and recording last worked on."""
+        if self.script_text:
+            return
+        latest = next(iter(self.line_check.recordings()), None)
+        if latest is not None:
+            await self._on_open_recording_message(None, {"stamp": latest["stamp"]})
+
+    async def _on_open_recording_message(self, _ws: web.WebSocketResponse | None,
+                                         data: dict[str, object]) -> None:
+        """Open a past recording: its script comes on screen with its takes."""
+        stamp = data.get("stamp")
+        about = self.line_check.read_recording(stamp)
+        if about is None or not isinstance(stamp, str):
+            return
+        ref = about.get("script") if isinstance(about.get("script"), dict) else None
+        text = self._load_sample_script(str(ref.get("filename", "")), str(ref.get("source", ""))) if ref else None
+        if text is None:
+            # Its script file has gone: the script as it was recorded
+            await self._open_script(str(about.get("text") or ""), None, None, stamp)
+        else:
+            await self._open_script(text, str(ref["filename"]), str(ref["source"]), stamp)
+
+    async def _on_delete_recording_message(self, _ws: web.WebSocketResponse | None,
+                                           data: dict[str, object]) -> None:
+        if self.line_check.delete_recording(data.get("stamp")):
+            await self.broadcast({"type": "line_check_state", **self.line_check.state()})
+
+    async def _on_new_recording_message(self, _ws: web.WebSocketResponse | None,
+                                        _data: dict[str, object]) -> None:
+        """Put the recording in hand away and begin another of the same script."""
+        self.line_check.close()
+        if self.is_prompting:
+            self.line_check.start_session(fresh=True)
+        await self.broadcast({"type": "line_check_state", **self.line_check.state()})
+
+    async def _on_save_script_as_message(self, _ws: web.WebSocketResponse | None,
+                                         data: dict[str, object]) -> None:
+        """Save the script on screen as a new saved script, and carry on in that one."""
+        if not self.script_text.strip():
+            return
+        name = str(data.get("name") or "").strip() or (self._script_display() or _script_title(self.script_text)) + " copy"
+        try:
+            self.saved_dir.mkdir(parents=True, exist_ok=True)
+            target = self._new_saved_file(name)
+            target.write_text(self.script_text, encoding="utf-8", newline="\n")
+        except OSError as e:
+            logger.warning("Couldn't save the script: %s", e)
+            return
+        self._set_loaded(target.name, "saved")
+        await self._scripts_changed()
+
+    async def _on_rename_script_message(self, _ws: web.WebSocketResponse | None,
+                                        data: dict[str, object]) -> None:
+        """Rename a saved script (its recordings go with it)."""
+        old = self.saved_dir / Path(str(data.get("filename") or "")).name
+        name = _safe_name(str(data.get("name") or ""))
+        if not old.is_file() or old.suffix != ".md" or name == old.stem:
+            return
+        try:
+            target = self._new_saved_file(name)
+            old.rename(target)
+        except OSError as e:
+            logger.warning("Couldn't rename the script: %s", e)
+            return
+        self.line_check.rename_ref({"filename": old.name, "source": "saved"},
+                                   {"filename": target.name, "source": "saved"}, target.stem)
+        if self.loaded_script_source == "saved" and self.loaded_script_filename == old.name:
+            self._set_loaded(target.name, "saved")
+        await self._scripts_changed()
+
+    async def _on_delete_script_message(self, _ws: web.WebSocketResponse | None,
+                                        data: dict[str, object]) -> None:
+        """Delete a saved script. Its recordings stay: each holds the script as it was read."""
+        target = self.saved_dir / Path(str(data.get("filename") or "")).name
+        if not target.is_file() or target.suffix != ".md":
+            return
+        try:
+            target.unlink()
+        except OSError as e:
+            logger.warning("Couldn't delete the script: %s", e)
+            return
+        if self.loaded_script_source == "saved" and self.loaded_script_filename == target.name:
+            self._set_loaded(None, None)
+        await self._scripts_changed()
 
     async def _handle_timeline(self, request: web.Request) -> web.Response:
         """The takes to use, in script order, for the remote's playback bar."""
@@ -692,6 +904,12 @@ class WebServer:
             "redo": self._on_redo_message,
             "mark_take": self._on_mark_take_message,
             "trim_take": self._on_trim_take_message,
+            "open_recording": self._on_open_recording_message,
+            "delete_recording": self._on_delete_recording_message,
+            "new_recording": self._on_new_recording_message,
+            "save_script_as": self._on_save_script_as_message,
+            "rename_script": self._on_rename_script_message,
+            "delete_script": self._on_delete_script_message,
             "get_takes": self._on_get_takes_message,
         }
 
@@ -710,10 +928,12 @@ class WebServer:
         self.script_text = text
         if "saveTranscript" in data:
             self.start_transcript_on_script = bool(data.get("saveTranscript", False))
-        # Clear loaded file tracking since the user manually edited the script
-        self.loaded_script_filename = None
-        self.loaded_script_source = None
+        # An edit is kept: in the script's own file if it is one saved here,
+        # else as a new saved script (Drive scripts and samples stay as they are)
+        listing = self._autosave(text)
         await self._render_and_broadcast_script()
+        if listing:
+            await self._scripts_changed()
 
     async def _on_settings_message(
         self,
@@ -804,10 +1024,7 @@ class WebServer:
         source: str = str(data.get("source", "samples"))
         content: str | None = self._load_sample_script(filename, source)
         if content is not None:
-            self.script_text = content
-            self.loaded_script_filename = filename
-            self.loaded_script_source = source
-            await self._render_and_broadcast_script()
+            await self._open_script(content, filename, source)
 
     async def _on_reload_script_message(
         self,

@@ -60,6 +60,17 @@ class TestRemotePage:
             assert part in page
         assert "Retake" in page and 'id="lc-audio"' in page
 
+    async def test_scripts_and_recordings_are_managed_in_the_panel(self, server):
+        """Saved scripts can be copied, renamed, downloaded and deleted; recordings opened and deleted."""
+        page = (await server._handle_remote(None)).text
+        for part in ("Saved on the prompter", "type: 'save_script_as'", "type: 'rename_script'",
+                     "type: 'delete_script'", "/scripts/download?", 'id="rec-list"', "/recordings",
+                     "type: 'open_recording'", "type: 'delete_recording'", "type: 'new_recording'",
+                     'id="lc-pause"'):
+            assert part in page
+        paths = {(r.method, r.resource.canonical) for r in server.app.router.routes()}
+        assert {("GET", "/recordings"), ("GET", "/scripts/download")} <= paths
+
     async def test_words_can_be_cut_from_a_take_in_the_transcript(self, server):
         """Deleting words from a said line trims the take; the edit downloads for Premiere or Resolve."""
         page = (await server._handle_remote(None)).text
@@ -144,11 +155,151 @@ class TestLoadedScriptInfo:
         update = _of_type(server, "script_updated")[-1]
         assert update["loadedScript"] == {"filename": "show.md", "source": "extras"}
 
-    async def test_edit_clears_the_file(self, server):
-        """After a live edit the script is no longer the file."""
+    async def test_an_edit_is_kept_as_a_saved_script(self, server):
+        """A Drive script edited here is saved on the prompter as its own script; the Drive file is left be."""
         await server._on_load_sample_message(None, {"filename": "show.md", "source": "extras"})
         await server._on_script_message(None, {"text": "Changed words."})
-        assert _of_type(server, "script_updated")[-1]["loadedScript"] is None
+        assert _of_type(server, "script_updated")[-1]["loadedScript"] == {"filename": "Show.md", "source": "saved"}
+        assert (server.saved_dir / "Show.md").read_text(encoding="utf-8") == "Changed words."
+        assert (server.scripts_folder / "show.md").read_text(encoding="utf-8") == "Hello there everyone."
+        listed = _of_type(server, "scripts_refreshed")
+        assert len(listed) == 1 and listed[0]["samples"]["saved"] == [
+            {"name": "Show", "filename": "Show.md", "source": "saved"}]
+        # Further edits go into the same file
+        await server._on_script_message(None, {"text": "Changed again."})
+        assert (server.saved_dir / "Show.md").read_text(encoding="utf-8") == "Changed again."
+        assert len(list(server.saved_dir.glob("*.md"))) == 1 and len(_of_type(server, "scripts_refreshed")) == 1
+        # Editing the Drive script afresh makes another, not written over the first
+        await server._on_load_sample_message(None, {"filename": "show.md", "source": "extras"})
+        await server._on_script_message(None, {"text": "A different edit."})
+        assert server.loaded_script_filename == "Show 2.md"
+
+    async def test_a_pasted_script_is_named_by_its_heading(self, server):
+        await server._on_script_message(None, {"text": "# Monday: the news?\n\nGood evening."})
+        assert server.loaded_script_filename == "Monday the news.md" and server.loaded_script_source == "saved"
+        server.loaded_script_filename = None
+        await server._on_script_message(None, {"text": "No heading here."})
+        assert server.loaded_script_filename == "Untitled.md"
+        await server._on_script_message(None, {"text": "   "})         # nothing to keep
+        assert len(list(server.saved_dir.glob("*.md"))) == 2
+
+    async def test_saved_scripts_can_be_copied_renamed_downloaded_and_deleted(self, server):
+        class Asked:
+            def __init__(self, **query):
+                self.query = query
+        await server._on_load_sample_message(None, {"filename": "show.md", "source": "extras"})
+        await server._on_save_script_as_message(None, {})
+        assert server.loaded_script_filename == "Show copy.md"
+        await server._on_rename_script_message(None, {"filename": "Show copy.md", "name": "Friday / late show"})
+        assert server.loaded_script_filename == "Friday late show.md"
+        assert [f.name for f in server.saved_dir.glob("*.md")] == ["Friday late show.md"]
+        assert _of_type(server, "scripts_refreshed")[-1]["loadedScript"]["filename"] == "Friday late show.md"
+        # Download: a named script, or the one on screen
+        got = await server._handle_script_download(Asked(filename="Friday late show.md", source="saved"))
+        assert got.text == "Hello there everyone." and "Friday late show.md" in got.headers["Content-Disposition"]
+        assert (await server._handle_script_download(Asked())).text == "Hello there everyone."
+        assert (await server._handle_script_download(Asked(filename="../x.md", source="saved"))).status == 404
+        # Only saved scripts can be renamed or deleted, and never a path outside them
+        await server._on_delete_script_message(None, {"filename": "../scripts/show.md"})
+        await server._on_rename_script_message(None, {"filename": "nope.md", "name": "x"})
+        assert (server.scripts_folder / "show.md").exists()
+        await server._on_delete_script_message(None, {"filename": "Friday late show.md"})
+        assert not list(server.saved_dir.glob("*.md")) and server.loaded_script_filename is None
+        assert server.script_text == "Hello there everyone."        # still on screen
+
+
+async def _read_a_line(server):
+    check = server.line_check
+    line = check.sentences[-1]
+    check.on_position(line.first_raw)
+    check.on_position(line.last_raw + 1)
+    await check.tick(None, flush=True)
+
+
+class TestRecordings:
+    """The takes of a script are kept with it, and come back when it does."""
+
+    async def test_a_scripts_takes_come_back_with_it(self, server):
+        (server.scripts_folder / "other.md").write_text("Something else entirely.", encoding="utf-8")
+        await server._on_load_sample_message(None, {"filename": "show.md", "source": "extras"})
+        await server._on_start_prompting_message(None, {})
+        await _read_a_line(server)
+        await server._on_stop_prompting_message(None, {})
+        check = server.line_check
+        stamp = check.stamp
+        assert len(check.results) == 1 and check.state()["recording"] == stamp
+        (listed,) = (await server._handle_recordings(None)).body and check.recordings()
+        assert listed["name"] == "Show" and listed["current"] and (listed["lines"], listed["takes"]) == (1, 1)
+        # Another script: its own, empty, take list
+        await server._on_load_sample_message(None, {"filename": "other.md", "source": "extras"})
+        assert check.results == [] and check.state()["recording"] is None
+        assert _of_type(server, "line_check_state")[-1]["results"] == []
+        # Back again: the takes are there, and reading on adds to the same recording
+        await server._on_load_sample_message(None, {"filename": "show.md", "source": "extras"})
+        assert [r["take"] for r in check.results] == [1] and check.stamp == stamp
+        await server._on_start_prompting_message(None, {})
+        await _read_a_line(server)
+        await server._on_stop_prompting_message(None, {})
+        assert [r["take"] for r in check.results] == [1, 2] and len(check.recordings()) == 1
+
+    async def test_takes_follow_a_script_that_changed_while_away(self, server):
+        (server.scripts_folder / "show.md").write_text("Good evening all. Hello there everyone.", encoding="utf-8")
+        await server._on_load_sample_message(None, {"filename": "show.md", "source": "extras"})
+        await server._on_start_prompting_message(None, {})
+        await _read_a_line(server)
+        await server._on_stop_prompting_message(None, {})
+        (server.scripts_folder / "other.md").write_text("Something else entirely.", encoding="utf-8")
+        await server._on_load_sample_message(None, {"filename": "other.md", "source": "extras"})
+        (server.scripts_folder / "show.md").write_text(
+            "A new opening line. Good evening all. Hello there everyone.", encoding="utf-8")
+        await server._on_load_sample_message(None, {"filename": "show.md", "source": "extras"})
+        (take,) = server.line_check.results
+        assert take["sentence"] == server.line_check.sentences[-1].index and not server.line_check.stale
+
+    async def test_new_open_and_delete(self, server):
+        await server._on_load_sample_message(None, {"filename": "show.md", "source": "extras"})
+        await server._on_start_prompting_message(None, {})
+        await _read_a_line(server)
+        check = server.line_check
+        first = check.stamp
+        check.wall = lambda: 1_900_000_000.0            # a later day
+        await server._on_new_recording_message(None, {})
+        assert check.results == [] and check.in_session
+        await _read_a_line(server)
+        await server._on_stop_prompting_message(None, {})
+        second = check.stamp
+        assert second != first and [r["stamp"] for r in check.recordings()] == [second, first]
+        # Open the older one
+        await server._on_open_recording_message(None, {"stamp": first})
+        assert check.stamp == first and len(check.results) == 1
+        assert server.loaded_script_filename == "show.md"
+        assert [r["current"] for r in check.recordings()] == [False, True]
+        # Delete it: gone from the disk and from the screen
+        await server._on_delete_recording_message(None, {"stamp": first})
+        assert check.results == [] and [r["stamp"] for r in check.recordings()] == [second]
+        assert not list(check.out_dir.glob(f"*{first}*"))
+        await server._on_delete_recording_message(None, {"stamp": "../../etc"})     # nonsense is ignored
+        await server._on_open_recording_message(None, {"stamp": "2020-01-01_00-00-00"})
+        assert len(check.recordings()) == 1
+
+    async def test_the_last_recording_is_back_after_a_restart(self, server, tmp_path):
+        await server._on_script_message(None, {"text": "# Pilot\n\nHello there everyone."})
+        await server._on_start_prompting_message(None, {})
+        await _read_a_line(server)
+        await server._on_stop_prompting_message(None, {})
+        again = WebServer(samples_dir=str(tmp_path / "samples"), scripts_folder=str(server.scripts_folder),
+                          takes_dir=str(tmp_path / "takes"))
+
+        async def quiet(message):
+            pass
+        again.broadcast = quiet  # type: ignore[method-assign]
+        await again.restore_last()
+        assert again.script_text == "# Pilot\n\nHello there everyone."
+        assert again.loaded_script_filename == "Pilot.md" and len(again.line_check.results) == 1
+        # A renamed script keeps its recordings
+        await again._on_rename_script_message(None, {"filename": "Pilot.md", "name": "Episode one"})
+        assert again.line_check.recordings()[0]["script"] == {"filename": "Episode one.md", "source": "saved"}
+        assert again.line_check.find_recording({"filename": "Episode one.md", "source": "saved"})
 
 
 class TestPositionAfterJump:

@@ -509,6 +509,7 @@ class AutocueApp:
         )
         self.server.audio_idle = lambda: self.audio is None
         await self.server.start()
+        await self.server.restore_last()
         self._start_drive_sync()
 
         # Don't start audio or load transcriber yet - wait for user to click Start

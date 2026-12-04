@@ -273,6 +273,24 @@
         padding: 15px 16px; font-size: 16px;
     }
     .list-item:active { background: var(--panel2); }
+    .script-row { display: flex; align-items: stretch; border-bottom: 1px solid var(--border); }
+    .script-row .list-item { border-bottom: 0; flex: 1; min-width: 0; }
+    .script-row .name { overflow: hidden; text-overflow: ellipsis; }
+    .script-act {
+        background: none; border: 0; color: var(--dim); font-size: 15px; padding: 0 11px; cursor: pointer;
+        display: flex; align-items: center; text-decoration: none; white-space: nowrap;
+    }
+    .script-act:hover { color: var(--accent); }
+    .script-act.armed { color: var(--red); font-size: 12px; font-family: var(--mono); }
+    .rename-in {
+        flex: 1; min-width: 0; margin: 8px 0 8px 12px; padding: 8px 10px; font-size: 16px;
+        background: var(--panel2); color: var(--text); border: 1px solid var(--accent); border-radius: 6px;
+    }
+    .rec-row { display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+    .rec-row .rec-info { flex: 1; min-width: 0; }
+    .rec-row .rec-name { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rec-row.current .rec-name { color: var(--accent); }
+    .rec-row .rec-meta { font-size: 12px; color: var(--dim); font-family: var(--mono); margin-top: 2px; }
     .list-item .name { flex: 1; }
     .list-item .tag { font-size: 12px; color: var(--dim); font-family: var(--mono); }
     .list-item.loaded .name { color: var(--accent); }
@@ -658,6 +676,7 @@
     <section class="tab" id="tab-takes">
         <div class="scroll">
             <div id="lines-list"></div>
+            <div id="rec-list"></div>
         </div>
     </section>
 </main>
@@ -679,7 +698,7 @@
         paused: false,
         wordIndex: 0,
         settings: {},
-        samples: { samples: [], extras: [] },
+        samples: { saved: [], samples: [], extras: [] },
         loadedScript: null,
         takes: { inSession: false, current: null, takes: [] },
         audioDevice: null,
@@ -778,7 +797,7 @@
     function scriptName() {
         const ls = state.loadedScript;
         if (!ls) return null;
-        const all = [...(state.samples.extras || []), ...(state.samples.samples || [])];
+        const all = [...(state.samples.saved || []), ...(state.samples.extras || []), ...(state.samples.samples || [])];
         const found = all.find(s => s.filename === ls.filename && s.source === ls.source);
         return found ? found.name : ls.filename;
     }
@@ -1512,16 +1531,20 @@
     function renderScripts() {
         const list = $('scripts-list');
         const groups = [
-            ['Your scripts', state.samples.extras || []],
+            ['Saved on the prompter', state.samples.saved || []],
+            ['From Google Drive', state.samples.extras || []],
             ['Samples', state.samples.samples || []],
         ];
         let html = '';
         groups.forEach(([title, items], gi) => {
             html += `<div class="section-title"><span>${title}</span>` +
-                (gi === 0 ? '<button class="small-btn" id="refresh-btn" type="button">Refresh</button>' : '') +
+                (gi === 0 && wordEls.length ? '<button class="small-btn" id="copy-btn" type="button" title="Save the script on screen as a new saved script">Save a copy</button>' : '') +
+                (gi === 1 ? '<button class="small-btn" id="refresh-btn" type="button">Refresh</button>' : '') +
                 '</div>';
             if (!items.length) {
                 html += gi === 0
+                    ? '<div class="note">A script you edit here is saved on the prompter by itself, under its own name, and its takes are kept with it.</div>'
+                    : gi === 1
                     ? '<div class="note">No scripts yet. Add Google Docs to the "Autocue Scripts" folder in your Drive and they will appear here.</div>'
                     : '<div class="note">None</div>';
             }
@@ -1531,12 +1554,39 @@
                 const loaded = ls && ls.filename === s.filename && ls.source === s.source;
                 const cls = 'list-item' + (loaded ? ' loaded' : '') + (confirmKey === key ? ' confirm' : '');
                 const tag = confirmKey === key ? 'Tap again to load' : (loaded ? 'On prompter' : '');
-                html += `<button class="${cls}" type="button" data-key="${escapeHtml(key)}"` +
-                    ` data-filename="${escapeHtml(s.filename)}" data-source="${escapeHtml(s.source)}">` +
-                    `<span class="name">${escapeHtml(s.name)}</span><span class="tag">${tag}</span></button>`;
+                const where = `data-filename="${escapeHtml(s.filename)}" data-source="${escapeHtml(s.source)}"`;
+                const link = `/scripts/download?source=${encodeURIComponent(s.source)}&filename=${encodeURIComponent(s.filename)}`;
+                if (renaming === key) {
+                    html += `<div class="script-row"><input class="rename-in" id="rename-in" value="${escapeHtml(s.name)}" maxlength="60" ${where}>` +
+                        `<button class="script-act" type="button" data-act="rename-ok" ${where}>Save</button>` +
+                        `<button class="script-act" type="button" data-act="rename-no">Cancel</button></div>`;
+                    return;
+                }
+                html += `<div class="script-row"><button class="${cls}" type="button" data-key="${escapeHtml(key)}" ${where}>` +
+                    `<span class="name">${escapeHtml(s.name)}</span><span class="tag">${tag}</span></button>` +
+                    `<a class="script-act" href="${link}" download title="Download as a Markdown file">⬇</a>` +
+                    (s.source === 'saved'
+                        ? `<button class="script-act" type="button" data-act="rename" data-key="${escapeHtml(key)}" title="Rename">✎</button>` +
+                          `<button class="script-act${armedKey === 'script:' + key ? ' armed' : ''}" type="button" data-act="delete" data-key="${escapeHtml(key)}" ${where} title="Delete this script (its recordings stay)">${armedKey === 'script:' + key ? 'Delete?' : '✕'}</button>`
+                        : '') +
+                    `</div>`;
             });
         });
         list.innerHTML = html;
+        const copy = $('copy-btn');
+        if (copy) copy.addEventListener('click', () => {
+            if (send({ type: 'save_script_as' })) flash('Saved as a new script: rename it with ✎');
+        });
+        const box = $('rename-in');
+        if (box) {
+            box.focus();
+            box.select();
+            box.addEventListener('keydown', e => {
+                e.stopPropagation();
+                if (e.key === 'Enter') renameTo(box);
+                if (e.key === 'Escape') { renaming = null; renderScripts(); }
+            });
+        }
         const refresh = $('refresh-btn');
         if (refresh) refresh.addEventListener('click', () => {
             send({ type: 'refresh_scripts' });
@@ -1544,7 +1594,35 @@
         });
     }
 
+    // Renaming a saved script in place, and a second tap before anything is deleted
+    let renaming = null, armedKey = null, armedTimer = null;
+    function renameTo(box) {
+        const name = box.value.trim();
+        renaming = null;
+        if (name) send({ type: 'rename_script', filename: box.dataset.filename, name });
+        renderScripts();
+    }
+    function armed(key, redraw) {
+        if (armedKey === key) { armedKey = null; clearTimeout(armedTimer); return true; }
+        armedKey = key;
+        clearTimeout(armedTimer);
+        armedTimer = setTimeout(() => { armedKey = null; redraw(); }, 3000);
+        redraw();
+        return false;
+    }
+
     $('scripts-list').addEventListener('click', e => {
+        const act = e.target.closest('button.script-act');
+        if (act) {
+            const what = act.dataset.act;
+            if (what === 'rename') { renaming = act.dataset.key; renderScripts(); }
+            else if (what === 'rename-no') { renaming = null; renderScripts(); }
+            else if (what === 'rename-ok') renameTo($('rename-in'));
+            else if (what === 'delete' && armed('script:' + act.dataset.key, renderScripts)) {
+                if (send({ type: 'delete_script', filename: act.dataset.filename })) flash('Script deleted');
+            }
+            return;
+        }
         const item = e.target.closest('.list-item');
         if (!item) return;
         const key = item.dataset.key;
@@ -1923,6 +2001,53 @@
         markHead();
         if (following) scrollToReader(true);
     }
+
+    // ========================================================= recordings
+    // Every script's takes are kept on the prompter as a recording. The one
+    // in hand carries on across Stop and Start, and comes back when its
+    // script is loaded again; older ones are opened from this list.
+    let recordings = [], recTimer = null;
+    function scheduleRecordings() {
+        clearTimeout(recTimer);
+        recTimer = setTimeout(fetchRecordings, 400);
+    }
+    async function fetchRecordings() {
+        try {
+            const r = await fetch('/recordings');
+            if (!r.ok) return;
+            recordings = (await r.json()).recordings || [];
+        } catch (e) { return; }
+        renderRecordings();
+    }
+    function renderRecordings() {
+        const box = $('rec-list');
+        if (!recordings.length) { box.innerHTML = ''; return; }
+        const when = t => new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        let html = `<div class="section-title"><span>Recordings</span>` +
+            (lineCheck.recording ? '<button class="small-btn" id="rec-new" type="button" title="Put these takes away and start a fresh recording of this script. They stay in this list">New recording</button>' : '') +
+            `</div>`;
+        recordings.forEach(r => {
+            const key = 'rec:' + r.stamp;
+            html += `<div class="rec-row${r.current ? ' current' : ''}"><div class="rec-info">` +
+                `<div class="rec-name">${escapeHtml(r.name)}${r.current ? ' · open' : ''}</div>` +
+                `<div class="rec-meta">${when(r.updated)} · ${r.lines} line${r.lines === 1 ? '' : 's'} · ${r.takes} take${r.takes === 1 ? '' : 's'}${r.sound ? '' : ' · no sound'}</div></div>` +
+                (r.current ? '' : `<button class="small-btn" type="button" data-act="open" data-stamp="${r.stamp}"${state.prompting ? ' disabled' : ''}>Open</button>`) +
+                `<button class="small-btn${armedKey === key ? ' armed' : ''}" type="button" data-act="delete" data-stamp="${r.stamp}" title="Delete this recording: its takes, cut list and sound">${armedKey === key ? 'Delete?' : '✕'}</button>` +
+                `</div>`;
+        });
+        box.innerHTML = html;
+    }
+    $('rec-list').addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.id === 'rec-new') {
+            if (send({ type: 'new_recording' })) flash('New recording: the last one is in the list below');
+        } else if (b.dataset.act === 'open') {
+            if (send({ type: 'open_recording', stamp: b.dataset.stamp })) flash('Opening…');
+        } else if (b.dataset.act === 'delete' && armed('rec:' + b.dataset.stamp, renderRecordings)) {
+            if (send({ type: 'delete_recording', stamp: b.dataset.stamp })) { flash('Recording deleted'); scheduleRecordings(); }
+        }
+    });
 
     // ================================================ playing the read back
     // The bar under the script plays the take to use of each line, in
@@ -2649,7 +2774,9 @@
 
             case 'scripts_refreshed':
                 state.samples = data.samples || { samples: [], extras: [] };
+                if ('loadedScript' in data) state.loadedScript = data.loadedScript;
                 renderScripts();
+                scheduleRecordings();       // a renamed script's recordings take its name
                 renderTitle();
                 break;
 
@@ -2695,7 +2822,7 @@
                 break;
             case 'line_check_state':
                 lineCheck = { ...lineCheck, ...data };
-                renderLineCheck(); renderLines(); renderSaid(); scheduleTimeline();
+                renderLineCheck(); renderLines(); renderSaid(); scheduleTimeline(); scheduleRecordings();
                 break;
             case 'line_verdict':
                 upsertLine(data.line);
@@ -2760,7 +2887,7 @@
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const sock = new WebSocket(`${proto}://${location.host}/ws`);
         ws = sock;
-        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchOnline(); fetchUps(); };
+        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchOnline(); fetchUps(); fetchRecordings(); };
         sock.onclose = () => {
             if (ws !== sock) return;  // an older socket
             $('conn-dot').classList.remove('ok');
