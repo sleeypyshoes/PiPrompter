@@ -127,7 +127,7 @@ DEFAULT_CONFIG: Config = {
     # Where a finished recording is sent (Google Drive, by rclone), and how it is filed there
     "delivery": {"destination": "none", "folder": "Autocue", "by_script": True, "auto": True, "clips": True,
                  "proxies": True, "limit": 0.0, "emails": [], "role": "reader"},
-    "footage": {"card": True, "auto": True, "proxies": True, "edit": True},
+    "footage": {"ftp": False, "card": True, "auto": True, "proxies": True, "edit": True},
 
     # Scripts folder (optional - set to a folder path to show extra scripts in UI)
     "scripts_folder": None,

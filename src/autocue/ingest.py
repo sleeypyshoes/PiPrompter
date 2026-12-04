@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import time
 from collections.abc import Awaitable, Callable
@@ -37,7 +38,9 @@ DEFAULTS: dict[str, Any] = {
     "auto": True,               # begin by itself when one is plugged in
     "proxies": True,            # bring the camera's proxy files too
     "edit": True,               # make the edit by itself once the footage is in
+    "ftp": False,               # take clips the camera sends over Wi-Fi (FTP)
 }
+INBOX = "wifi"                  # what arrives over Wi-Fi, in the list of cards
 
 try:                            # much the quicker check, if it is installed
     import xxhash
@@ -160,6 +163,20 @@ def choose(card: Path, shot: tuple[float, float], proxies: bool = True,
             found.append((sidecar, ""))
         if proxies and sub.is_dir():
             found.extend((p, "Proxy") for p in sorted(sub.glob(clip.stem + "S*")) if p.is_file())
+    if proxies and sub.is_dir():
+        # A proxy with no clip (a camera sending only its proxies over Wi-Fi): it stands
+        # for the clip until that comes, and is chosen by its own time
+        masters = {clip.stem for clip in clips}
+        for proxy in sorted(p for p in sub.iterdir() if p.suffix.lower() in VIDEO):
+            if re.sub(r"S\d\d$", "", proxy.stem) in masters:
+                continue
+            try:
+                written = proxy.stat().st_mtime
+            except OSError:
+                continue
+            if (any(abs(written - offset - stop) <= NEAR for stop in stops) if offset is not None and stops
+                    else shot[0] - SLACK <= written <= shot[1] + SLACK + 3600):
+                found.append((proxy, ""))
     return found
 
 
@@ -295,10 +312,11 @@ class Footage:
     """
 
     def __init__(self, pipeline: Pipeline, folder: Path | str, changed: Callable[[], Awaitable[None]] | None = None,
-                 volumes: Any = None, refresh: Callable[[], Any] | None = None) -> None:
+                 volumes: Any = None, refresh: Callable[[], Any] | None = None, inbox: Any = None) -> None:
         self.pipeline, self.folder, self.changed = pipeline, Path(folder), changed
         self.refresh = refresh          # brings the queue's jobs up to date with the recordings there are
         self.volumes = volumes or Volumes()
+        self.inbox = inbox              # what the camera sends over Wi-Fi (ftpin.Inbox), if that can be had
         self.settings = dict(DEFAULTS)
         self.cards: dict[str, dict[str, Any]] = {}      # dev -> {dev, mount, name, clips, ours, state}
         self.others: set[str] = set()                   # plugged-in drives that are not cards: left alone
@@ -310,10 +328,28 @@ class Footage:
     def configure(self, settings: dict[str, Any] | None) -> None:
         self.settings = {**DEFAULTS, **{k: bool(v) for k, v in (settings or {}).items() if k in DEFAULTS}}
         (self.pipeline.auto.add if self.settings["edit"] else self.pipeline.auto.discard)("conform")
+        if self.inbox is not None:
+            if self.settings["ftp"]:
+                self.inbox.start()
+            else:
+                self.inbox.stop()
+                self.cards.pop(INBOX, None)
 
     def state(self) -> dict[str, Any]:
         return {**self.settings, "problem": self.problem, "check": CHECK,
+                "wifi": self.inbox.state() if self.inbox is not None else None,
                 "cards": [{k: v for k, v in card.items() if k != "ours"} for card in self.cards.values()]}
+
+    def _look_in_the_inbox(self) -> None:
+        """What has come over Wi-Fi is a card like any other, for as long as receiving is on."""
+        inbox = self.inbox
+        if inbox is None or not self.settings["ftp"] or not inbox.running:
+            self.cards.pop(INBOX, None)
+            return
+        inbox.sweep()
+        card = self.cards.setdefault(INBOX, {"dev": INBOX, "mount": str(inbox.folder), "name": "Over Wi-Fi",
+                                             "ours": False, "state": "found", "inbox": True, "clips": 0})
+        card["clips"] = inbox.waiting()
 
     def target(self, stamp: str) -> Path:
         return self.folder / f"footage_{stamp}"
@@ -322,11 +358,12 @@ class Footage:
 
     async def scan(self) -> bool:
         """Look at what is plugged in: mount a new card (read-only) and queue its clips. True if anything changed."""
-        if not self.settings["card"]:
+        if not self.settings["card"] and not self.settings["ftp"]:
             return False
         before = json.dumps(self.state(), sort_keys=True)
-        listed = {v["dev"]: v for v in await self.volumes.list()}
-        for dev in [d for d in self.cards if d not in listed]:
+        self._look_in_the_inbox()
+        listed = {v["dev"]: v for v in await self.volumes.list()} if self.settings["card"] else {}
+        for dev in [d for d in self.cards if d not in listed and d != INBOX]:
             del self.cards[dev]                         # unplugged
         self.others &= set(listed)
         for dev, volume in listed.items():
@@ -403,6 +440,9 @@ class Footage:
                       and isinstance(e.get("t"), (int, float))]
         try:
             written = [p.stat().st_mtime for p in clips.iterdir() if p.suffix.lower() in VIDEO]
+            if not written and (clips.parent / "SUB").is_dir():
+                # Only proxies (sent over Wi-Fi): they are written when their clips are
+                written = [p.stat().st_mtime for p in (clips.parent / "SUB").iterdir() if p.suffix.lower() in VIDEO]
         except OSError:
             return None
         return clock_offset(stops, written)
@@ -424,7 +464,7 @@ class Footage:
     async def eject(self, dev: str) -> str:
         """Unmount a card so it can be pulled out. Returns "" or why not."""
         card = self.cards.get(dev)
-        if card is None:
+        if card is None or dev == INBOX:
             return "That card is not plugged in"
         if card["state"] == "copying":
             return "Still copying from it"
@@ -445,6 +485,8 @@ class Footage:
         await self.scan()
         if not self.cards:
             raise RuntimeError("Plug in the camera (USB, Mass Storage) or its card, then try again")
+        if set(self.cards) == {INBOX} and not self.cards[INBOX]["clips"] and not job.get("facts", {}).get("footage"):
+            raise RuntimeError("Nothing has arrived from the camera over Wi-Fi yet")
         stamp = job["stamp"]
         if window(self.folder / f"lines_{stamp}.jsonl") is None:
             raise Skip("No takes in this recording")
@@ -474,7 +516,10 @@ class Footage:
                 check = await copy_checked(path, self.target(stamp) / sub / path.name, between)
                 have[path.name] = {"size": path.stat().st_size, CHECK: check, "from": card["name"],
                                    "folder": sub, "proxy": sub == "Proxy"}
+                if card.get("inbox"):
+                    path.unlink(missing_ok=True)        # checked and filed: it need not lie in the inbox too
                 queue.save()
+            self._proxies_aside(stamp, have)
         finally:
             for card in self.cards.values():
                 if card["state"] == "copying":
@@ -488,6 +533,20 @@ class Footage:
         if self.changed is not None:
             await self.changed()
         return self._summary(have)
+
+    def _proxies_aside(self, stamp: str, have: dict[str, Any]) -> None:
+        """A proxy that stood for its clip goes to the Proxy folder once the clip itself is here."""
+        target = self.target(stamp)
+        for name, about in list(have.items()):
+            stem, suffix = Path(name).stem, Path(name).suffix
+            if about.get("folder") or not re.search(r"S\d\d$", stem):
+                continue
+            master = re.sub(r"S\d\d$", "", stem) + suffix
+            if master in have and (target / master).is_file() and (target / name).is_file():
+                (target / "Proxy").mkdir(exist_ok=True)
+                with contextlib.suppress(OSError):
+                    os.replace(target / name, target / "Proxy" / name)
+                    about.update(folder="Proxy", proxy=True)
 
     @staticmethod
     def _summary(have: dict[str, Any]) -> str:
@@ -504,6 +563,8 @@ class Footage:
             self._task = asyncio.ensure_future(self._watch())
 
     async def stop(self) -> None:
+        if self.inbox is not None:
+            self.inbox.stop()
         task, self._task = self._task, None
         if task is not None:
             task.cancel()

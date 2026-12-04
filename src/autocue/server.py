@@ -24,6 +24,7 @@ from aiohttp import web
 from . import debug_log
 from . import storage
 from .deliver import Delivery
+from .ftpin import Inbox
 from .ingest import Footage
 from .pipeline import Pipeline
 from .audio import device_name, find_input, input_devices, rescan_devices
@@ -295,7 +296,8 @@ class WebServer:
         self.line_check.held = self.pipeline.unfinished
         # Footage copied from a camera or card plugged into the prompter: the ingest stage
         self.footage: Footage = Footage(self.pipeline, self.media_dir, self._footage_changed,
-                                        refresh=lambda: self.pipeline.sync(self.line_check.recordings()))
+                                        refresh=lambda: self.pipeline.sync(self.line_check.recordings()),
+                                        inbox=Inbox(Path(self.media_dir) / "ftp_inbox"))
         self.footage.configure(load_config().get("footage"))
         self.pipeline.register("conform", self._conform_work)
         # A finished recording sent on (Google Drive): the deliver stage
@@ -465,6 +467,7 @@ class WebServer:
         self.app.router.add_get('/footage', self._handle_footage)
         self.app.router.add_post('/footage', self._handle_footage_save)
         self.app.router.add_post('/footage/eject', self._handle_footage_eject)
+        self.app.router.add_post('/footage/wifi', self._handle_footage_wifi)
         self.app.router.add_get('/delivery', self._handle_delivery)
         self.app.router.add_post('/delivery', self._handle_delivery_save)
         self.app.router.add_post('/delivery/client', self._handle_delivery_client)
@@ -733,11 +736,32 @@ class WebServer:
             return web.json_response({"error": "Bad request"}, status=400)
         config = load_config()
         current = {**(config.get("footage") or {}),
-                   **{k: bool(v) for k, v in data.items() if k in ("card", "auto", "proxies", "edit")}}
+                   **{k: bool(v) for k, v in data.items() if k in ("card", "auto", "proxies", "edit", "ftp")}}
         config["footage"] = current
         if not save_config(config):
             return web.json_response({"error": "Couldn't save the settings"}, status=500)
         self.footage.configure(current)
+        await self._footage_changed()
+        return web.json_response(self.footage.state())
+
+    async def _handle_footage_wifi(self, request: web.Request) -> web.Response:
+        """The Wi-Fi inbox: {"do": "password"} makes a new password, {"do": "clear"} removes what is not filed."""
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        inbox = self.footage.inbox
+        if not isinstance(data, dict) or inbox is None:
+            return web.json_response({"error": "Bad request"}, status=400)
+        if data.get("do") == "password":
+            inbox.new_password()
+        elif data.get("do") == "clear":
+            if self.is_prompting or any(c["state"] == "copying" for c in self.footage.cards.values()):
+                return web.json_response({"error": "Not while clips are being filed or the prompter is running"}, status=409)
+            await asyncio.get_event_loop().run_in_executor(None, inbox.clear)
+        else:
+            return web.json_response({"error": "Bad request"}, status=400)
+        await self.footage.scan()
         await self._footage_changed()
         return web.json_response(self.footage.state())
 

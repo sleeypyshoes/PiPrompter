@@ -671,6 +671,13 @@
                 <label class="switch"><input type="checkbox" id="ft-proxies"><span></span></label></div>
             <div class="row"><span class="lbl">Make the edit by itself once the footage is in</span>
                 <label class="switch"><input type="checkbox" id="ft-edit"><span></span></label></div>
+            <div class="row"><span class="lbl">Take clips the camera sends over Wi-Fi (FTP)</span>
+                <label class="switch"><input type="checkbox" id="ft-ftp"><span></span></label></div>
+            <div id="ft-wifi" hidden>
+                <div class="status-line" id="ft-wifi-status"></div>
+                <div class="st-place" id="ft-wifi-box"></div>
+                <div class="note">On a Sony camera: MENU, Network, FTP Transfer, Server Setting, Server 1. Type in the host name, port, user and password above; secure protocol off, passive mode on; leave the directory empty. Then turn FTP Function on and choose what to send: each clip by itself as it is shot (Auto FTP Transfer), or pick clips to send afterwards. The camera must be on the same Wi-Fi as the prompter. Sending proxies only is far quicker: the edit is made from them, and the full clips can follow by card. Menu names differ a little between models. FTP sends its password unhidden, which is fine on the prompter's own hotspot or your studio's network, not on a public one. This account can only add files.</div>
+            </div>
             <div class="status-line" id="ft-status"></div>
             <div id="ft-cards"></div>
             <div class="note">After the shoot, plug the camera into one of the Pi's blue USB ports with its USB connection set to Mass Storage (or put its card in a reader). The clips of each recording are found by their times, copied with their sidecar files, and every copy is read back and checked. The card is only read: nothing on it is changed or removed. Copying waits while the prompter is running.</div>
@@ -2768,10 +2775,25 @@
         $('ft-auto').checked = !!footage.auto; $('ft-auto').disabled = !footage.card;
         $('ft-proxies').checked = !!footage.proxies; $('ft-proxies').disabled = !footage.card;
         $('ft-edit').checked = !!footage.edit;
+        const w = footage.wifi;
+        $('ft-ftp').checked = !!footage.ftp; $('ft-ftp').disabled = !w;
+        $('ft-wifi').hidden = !footage.ftp;
+        if (w && footage.ftp) {
+            const wrong = w.problem || (!w.on ? 'Not listening' : !w.addresses.length ? 'The prompter is not on a network the camera can reach' : '');
+            $('ft-wifi-status').textContent = wrong || (w.arriving ? `Receiving ${w.arriving} file${w.arriving === 1 ? '' : 's'}…`
+                : w.waiting ? `${w.waiting} clip${w.waiting === 1 ? '' : 's'} arrived, not filed under a recording yet` : 'Ready for the camera');
+            $('ft-wifi-status').classList.toggle('ng', !!wrong);
+            const line = (k, v) => `<div class="st-file"><span class="nm">${k}</span><b style="font-family: var(--mono); user-select: all;">${escapeHtml(String(v))}</b></div>`;
+            $('ft-wifi-box').hidden = !w.on;
+            $('ft-wifi-box').innerHTML = w.on ? `<div class="st-sub">Type these into the camera</div>` +
+                line('Host name', w.addresses.join(' or ') || '(no network)') + line('Port', w.port) + line('User', w.user) + line('Password', w.password) +
+                `<div class="st-btns"><button class="small-btn${armedKey === 'wifi:password' ? ' armed' : ''}" type="button" data-wifi="password" title="The camera will need the new one typed in">${armedKey === 'wifi:password' ? 'Sure?' : 'New password'}</button>` +
+                (w.waiting ? `<button class="small-btn${armedKey === 'wifi:clear' ? ' armed' : ''}" type="button" data-wifi="clear" title="Remove the clips that arrived and belong to no recording">${armedKey === 'wifi:clear' ? 'Sure?' : 'Clear unfiled clips'}</button>` : '') + `</div>` : '';
+        }
         const cards = footage.cards || [];
-        $('ft-status').textContent = footage.problem || (!footage.card ? '' : cards.length ? '' : 'No camera or card plugged in');
+        $('ft-status').textContent = footage.problem || (!footage.card ? '' : cards.some(c => !c.inbox) ? '' : 'No camera or card plugged in');
         $('ft-status').classList.toggle('ng', !!footage.problem);
-        $('ft-cards').innerHTML = cards.map(c =>
+        $('ft-cards').innerHTML = cards.filter(c => !c.inbox).map(c =>
             `<div class="rec-row"><div class="rec-info"><div class="rec-name">${escapeHtml(c.name)}</div>` +
             `<div class="rec-meta">${c.clips} clip${c.clips === 1 ? '' : 's'} · ${CARD_STATES[c.state] || c.state}</div></div>` +
             (c.state === 'found' || c.state === 'safe' ? `<button class="small-btn" type="button" data-copy="${escapeHtml(c.dev)}" hidden>Copy</button>` : '') +
@@ -2787,6 +2809,11 @@
     }
     ['card', 'auto', 'proxies', 'edit'].forEach(name =>
         $('ft-' + name).addEventListener('change', e => footagePost('/footage', { [name]: e.target.checked })));
+    $('ft-ftp').addEventListener('change', e => footagePost('/footage', { ftp: e.target.checked }));
+    $('ft-wifi-box').addEventListener('click', e => {
+        const b = e.target.closest('[data-wifi]');
+        if (b && armed('wifi:' + b.dataset.wifi, renderFootage)) footagePost('/footage/wifi', { do: b.dataset.wifi });
+    });
     $('ft-cards').addEventListener('click', e => {
         const b = e.target.closest('button[data-eject]');
         if (b) footagePost('/footage/eject', { dev: b.dataset.eject });
