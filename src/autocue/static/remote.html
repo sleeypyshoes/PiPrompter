@@ -326,12 +326,6 @@
     .rec-row { display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
     .rec-row .rec-info { flex: 1; min-width: 0; }
     .rec-row .rec-name { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .rec-row.current .rec-name { color: var(--accent); }
-    .job-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 5px; font-size: 12px; }
-    .job-chip { padding: 2px 8px; border: 1px solid var(--border); border-radius: 10px; color: var(--dim); }
-    .job-chip.running { color: var(--accent); border-color: var(--accent); }
-    .job-chip.done { color: var(--fg, inherit); }
-    .job-chip.failed { color: #e66; border-color: #e66; }
     #set-nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px; position: sticky; top: 0; z-index: 3; background: var(--bg, #0b0b0b); border-bottom: 1px solid var(--border); }
     #set-nav button { flex: 1 1 auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--dim); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
     #set-nav button.on { color: var(--accent); border-color: var(--accent); }
@@ -358,7 +352,48 @@
     .st-file .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .st-file .nm.dir { color: var(--accent); cursor: pointer; }
     .st-file .sz { font-family: var(--mono); font-size: 11px; color: var(--dim); white-space: nowrap; }
-    #job-bar { padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--panel); }
+    #job-bar { border-bottom: 1px solid var(--border); background: var(--panel); }
+    /* A recording, in one line: its name and how far along it is. The rest is in its pop-up */
+    .rec-line { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 16px; border: 0;
+        border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+    #job-bar .rec-line { border-bottom: 0; padding: 9px 14px; }
+    .rec-line:hover, .rec-line:focus-visible { background: var(--panel2); outline: none; }
+    .rec-line .rec-name { flex: 1; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rec-line.current .rec-name { color: var(--accent); }
+    .rec-line .rec-status { font-size: 12px; color: var(--dim); white-space: nowrap; }
+    .rec-line .rec-go { color: var(--dim); }
+    .rec-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--border); }
+    .rec-dot.done { background: #5c5; }
+    .rec-dot.running { background: var(--accent); }
+    .rec-line.running .rec-status { color: var(--accent); }
+    .rec-dot.failed { background: var(--red); }
+    .rec-line.failed .rec-status { color: var(--red); }
+    .rec-earlier { display: block; width: 100%; padding: 10px 16px; border: 0; background: none; color: var(--dim);
+        font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+    #rec-pop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+        background: rgba(0, 0, 0, .7); padding: 16px; }
+    #rec-pop[hidden] { display: none; }
+    .pop-card { width: 100%; max-width: 440px; max-height: 100%; overflow-y: auto; background: var(--panel);
+        border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+    .pop-head { display: flex; align-items: flex-start; gap: 10px; }
+    .pop-head h2 { flex: 1; margin: 0; font-size: 18px; color: var(--accent); overflow-wrap: anywhere; }
+    .pop-meta { font-size: 12px; color: var(--dim); font-family: var(--mono); margin: 4px 0 14px; }
+    .pop-step { display: flex; gap: 10px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 14px; }
+    .pop-step .rec-dot { margin-top: 6px; }
+    .pop-step b { flex: none; width: 64px; font-weight: 600; }
+    .pop-step span { flex: 1; min-width: 0; color: var(--dim); overflow-wrap: anywhere; }
+    .pop-step.done span { color: var(--text); }
+    .pop-step.running span { color: var(--accent); }
+    .pop-step.failed span { color: var(--red); }
+    .pop-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .pop-acts .small-btn { padding: 10px 14px; font-size: 13px; text-decoration: none; }
+    .pop-acts .small-btn.main { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 700; }
+    .pop-more { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 10px; }
+    .pop-more summary { color: var(--dim); font-size: 13px; cursor: pointer; }
+    @media (max-width: 520px) {
+        #rec-pop { padding: 0; align-items: stretch; }
+        .pop-card { max-width: none; border-radius: 0; border: 0; }
+    }
     #job-bar[hidden] { display: none; }
     .rec-row .rec-meta { font-size: 12px; color: var(--dim); font-family: var(--mono); margin-top: 2px; }
     .list-item .name { flex: 1; }
@@ -869,6 +904,7 @@
     <button data-tab="settings" type="button"><span class="ico">⚙</span>Settings</button>
 </nav>
 
+<div id="rec-pop" hidden><div class="pop-card" role="dialog" aria-modal="true" aria-labelledby="pop-title"></div></div>
 <div id="flash"></div>
 
 <script>
@@ -960,6 +996,10 @@
             ? '<span class="ico">▶</span>Resume'
             : '<span class="ico">❚❚</span>Pause';
         $('pause-btn').disabled = !state.prompting;
+        if (window.recReady) {          // a recording's line says "Recording", and the earlier ones are put away
+            if (!state.prompting) earlierShown = false;
+            renderRecordings(); renderJobBar();
+        }
     }
 
     function scriptName() {
@@ -1918,6 +1958,7 @@
             if (!shut.has(f.name)) inside.forEach(s => { html += scriptRow(s, folders); });
         });
         [['From Google Drive', state.samples.extras || []], ['Samples', state.samples.samples || []]].forEach(([title, items], gi) => {
+            if (gi && !items.length) return;        // no samples: no heading for them
             html += `<div class="section-title"><span>${title}</span>` +
                 (gi === 0 ? '<button class="small-btn" id="refresh-btn" type="button">Refresh</button>' : '') + '</div>';
             if (!items.length) {
@@ -2508,29 +2549,90 @@
         } catch (e) { return; }
         renderRecordings(); renderJobBar();
     }
-    function jobChips(stamp) {
-        const job = (jobs.jobs || []).find(j => j.stamp === stamp);
-        if (!job) return '';
-        let html = '';
-        (jobs.stages || []).forEach(name => {
-            const s = job.stages[name];
-            const pct = s.progress == null ? '' : Math.round(s.progress * 100) + '% ';
-            const text = s.state === 'running' ? pct + (s.message || 'working')
-                : s.state === 'failed' ? 'failed: ' + (s.message || 'no reason given')
-                : s.state === 'done' ? (s.message || 'done')
-                : s.state === 'skipped' ? (s.message || 'skipped')
-                : s.asked ? (jobs.paused ? 'waiting for the prompter to stop' : 'queued') : JOB_IDLE[name];
-            html += `<span class="job-chip ${s.state}">${JOB_NAMES[name]}: ${escapeHtml(text)}</span>`;
-        });
-        (jobs.available || []).forEach(name => {
-            const s = job.stages[name];
-            if (s.state === 'running' || (s.state === 'waiting' && s.asked)) return;
-            html += `<button class="small-btn" type="button" data-job="${name}" data-stamp="${stamp}">${s.state === 'failed' ? 'Retry' : JOB_ASKS[name]}</button>`;
-        });
-        if (job.link) html += `<a class="small-btn" href="${escapeHtml(job.link)}" target="_blank" rel="noopener">Open folder</a>` +
-            `<button class="small-btn" type="button" data-copy-link="${escapeHtml(job.link)}">Copy link</button>`;
-        return `<div class="job-chips">${html}</div>`;
+    const jobOf = stamp => (jobs.jobs || []).find(j => j.stamp === stamp);
+    function stageText(name, s) {
+        const pct = s.progress == null ? '' : Math.round(s.progress * 100) + '% ';
+        return s.state === 'running' ? pct + (s.message || 'working')
+            : s.state === 'failed' ? (s.message || 'It failed, with no reason given')
+            : s.state === 'done' ? (s.message || 'done')
+            : s.state === 'skipped' ? (s.message || 'skipped')
+            : s.asked ? (jobs.paused ? 'waiting for the prompter to stop' : 'queued') : JOB_IDLE[name];
     }
+    // A recording in a few words: the one thing worth knowing about it now
+    function recStatus(r) {
+        const job = jobOf(r.stamp), stages = job ? job.stages : {}, names = jobs.stages || [];
+        const failed = names.find(n => stages[n].state === 'failed');
+        if (failed) return { cls: 'failed', text: 'Needs attention' };
+        const running = names.find(n => stages[n].state === 'running');
+        if (running) {
+            const s = stages[running], pct = s.progress == null ? '' : ' ' + Math.round(s.progress * 100) + '%';
+            return { cls: 'running', text: { ingest: 'Bringing footage in', conform: 'Making the edit', deliver: 'Sending' }[running] + pct };
+        }
+        if (names.some(n => stages[n].state === 'waiting' && stages[n].asked))
+            return { cls: 'running', text: jobs.paused ? 'Waiting for you to stop' : 'Queued' };
+        if (r.current && state.prompting) return { cls: 'running', text: 'Recording' };
+        const done = n => stages[n] && stages[n].state === 'done';
+        if (done('deliver')) return { cls: 'done', text: 'Sent' };
+        if (done('conform')) return { cls: 'done', text: 'Edit made' };
+        if (done('ingest')) return { cls: 'done', text: 'Footage in' };
+        return { cls: '', text: job && (jobs.available || []).length ? 'Waiting for footage' : (r.current ? 'Open' : '') };
+    }
+    function recLine(r) {
+        const s = recStatus(r);
+        return `<button class="rec-line ${s.cls}${r.current ? ' current' : ''}" type="button" data-pop="${r.stamp}">` +
+            `<i class="rec-dot ${s.cls}"></i><span class="rec-name">${escapeHtml(r.name)}</span>` +
+            `<span class="rec-status">${escapeHtml(s.text)}</span><span class="rec-go">›</span></button>`;
+    }
+    // Everything about one recording, and what can be done with it: opened from its line
+    let popStamp = null, popMore = false;
+    function renderPop() {
+        const r = recordings.find(x => x.stamp === popStamp);
+        const pop = $('rec-pop');
+        if (!r) { popStamp = null; pop.hidden = true; return; }
+        const job = jobOf(r.stamp), names = job ? (jobs.stages || []) : [], can = job ? (jobs.available || []) : [];
+        const when = new Date(r.updated * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        const busy = n => job.stages[n].state === 'running' || (job.stages[n].state === 'waiting' && job.stages[n].asked);
+        const ask = (n, main, again) => `<button class="small-btn${main ? ' main' : ''}" type="button" data-job="${n}" data-stamp="${r.stamp}">` +
+            `${job.stages[n].state === 'failed' ? 'Try again' : JOB_ASKS[n] + (again ? ' again' : '')}</button>`;
+        // The one thing to press: what failed, else the next stage not yet done
+        const next = can.find(n => job.stages[n].state === 'failed' && !busy(n)) ||
+            (names.some(busy) ? null : can.find(n => !['done', 'skipped'].includes(job.stages[n].state)));
+        let html = `<div class="pop-head"><h2 id="pop-title">${escapeHtml(r.name)}</h2>` +
+            `<button class="small-btn" type="button" data-act="close" aria-label="Close">✕</button></div>` +
+            `<div class="pop-meta">${when} · ${r.lines} line${r.lines === 1 ? '' : 's'} · ${r.takes} take${r.takes === 1 ? '' : 's'}` +
+            `${r.sound ? '' : ' · no sound'}${r.current ? ' · open' : ''}</div>`;
+        names.forEach(n => {
+            const s = job.stages[n], cls = s.state === 'waiting' && s.asked ? 'running' : s.state;
+            html += `<div class="pop-step ${cls}"><i class="rec-dot ${cls}"></i><b>${JOB_NAMES[n]}</b><span>${escapeHtml(stageText(n, s))}</span></div>`;
+        });
+        let acts = next ? ask(next, true) : '';
+        if (job && job.link) acts += `<a class="small-btn${next ? '' : ' main'}" href="${escapeHtml(job.link)}" target="_blank" rel="noopener">Open folder</a>` +
+            `<button class="small-btn" type="button" data-copy-link="${escapeHtml(job.link)}">Copy link</button>`;
+        if (!r.current) acts += `<button class="small-btn" type="button" data-act="open" data-stamp="${r.stamp}"${state.prompting ? ' disabled' : ''}>Open this recording</button>`;
+        if (acts) html += `<div class="pop-acts">${acts}</div>`;
+        const key = 'rec:' + r.stamp;
+        const rest = can.filter(n => n !== next && !busy(n)).map(n => ask(n, false, job.stages[n].state === 'done')).join('');
+        html += `<details class="pop-more"${popMore ? ' open' : ''}><summary>More</summary><div class="pop-acts">${rest}` +
+            `<button class="small-btn${armedKey === key ? ' armed' : ''}" type="button" data-act="delete" data-stamp="${r.stamp}" ` +
+            `title="Delete this recording: its takes, cut list and sound">${armedKey === key ? 'Really delete?' : 'Delete recording'}</button></div></details>`;
+        pop.firstElementChild.innerHTML = html;
+        pop.hidden = false;
+    }
+    function openPop(stamp) { popStamp = stamp; popMore = false; renderPop(); const x = $('rec-pop').querySelector('[data-act="close"]'); if (x) x.focus(); }
+    function closePop() { popStamp = null; $('rec-pop').hidden = true; }
+    $('rec-pop').addEventListener('toggle', e => { if (e.target.classList.contains('pop-more')) popMore = e.target.open; }, true);
+    $('rec-pop').addEventListener('click', e => {
+        if (e.target === $('rec-pop')) { closePop(); return; }
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.dataset.job || b.dataset.copyLink) { askJob(e); return; }
+        if (b.dataset.act === 'close') closePop();
+        else if (b.dataset.act === 'open') { if (send({ type: 'open_recording', stamp: b.dataset.stamp })) { flash('Opening…'); closePop(); } }
+        else if (b.dataset.act === 'delete' && armed('rec:' + b.dataset.stamp, renderPop)) {
+            if (send({ type: 'delete_recording', stamp: b.dataset.stamp })) { flash('Recording deleted'); closePop(); scheduleRecordings(); }
+        }
+    });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && popStamp) { e.stopPropagation(); closePop(); } }, true);
     async function askJob(e) {
         const copy = e.target.closest('button[data-copy-link]');
         if (copy) {
@@ -2552,6 +2654,7 @@
                 body: JSON.stringify({ stamp: b.dataset.stamp, stage: b.dataset.job }) });
             const d = await r.json();
             if (!r.ok) flash(d.error || 'That did not work', 'ng'); else { jobs = d; renderRecordings(); renderJobBar(); }
+            popMore = false;
         } catch (err) { flash('The prompter did not answer', 'ng'); }
         return true;
     }
@@ -2561,9 +2664,9 @@
         const job = open && (jobs.jobs || []).find(j => j.stamp === open.stamp);
         const live = job && ((jobs.available || []).length || Object.values(job.stages).some(s => s.asked || s.state !== 'waiting'));
         $('job-bar').hidden = !live;
-        if (live) $('job-bar').innerHTML = jobChips(open.stamp);
+        if (live) $('job-bar').innerHTML = recLine(open);
     }
-    $('job-bar').addEventListener('click', askJob);
+    $('job-bar').addEventListener('click', e => { const l = e.target.closest('[data-pop]'); if (l) openPop(l.dataset.pop); });
 
     // ------------------------------------------------- settings, in groups
     // The settings are many: they are sorted into a few groups, one shown
@@ -2917,34 +3020,28 @@
         } catch (err) { flash('The prompter did not answer', 'ng'); }
     });
 
+    var earlierShown = false;       // while prompting, the recordings before this one are put away
+    window.recReady = true;
     function renderRecordings() {
         const box = $('rec-list');
+        if (popStamp) renderPop();
         if (!recordings.length) { box.innerHTML = ''; return; }
-        const when = t => new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
         let html = `<div class="section-title"><span>Recordings</span>` +
             (lineCheck.recording ? '<button class="small-btn" id="rec-new" type="button" title="Put these takes away and start a fresh recording of this script. They stay in this list">New recording</button>' : '') +
             `</div>`;
-        recordings.forEach(r => {
-            const key = 'rec:' + r.stamp;
-            html += `<div class="rec-row${r.current ? ' current' : ''}"><div class="rec-info">` +
-                `<div class="rec-name">${escapeHtml(r.name)}${r.current ? ' · open' : ''}</div>` +
-                `<div class="rec-meta">${when(r.updated)} · ${r.lines} line${r.lines === 1 ? '' : 's'} · ${r.takes} take${r.takes === 1 ? '' : 's'}${r.sound ? '' : ' · no sound'}</div>${jobChips(r.stamp)}</div>` +
-                (r.current ? '' : `<button class="small-btn" type="button" data-act="open" data-stamp="${r.stamp}"${state.prompting ? ' disabled' : ''}>Open</button>`) +
-                `<button class="small-btn${armedKey === key ? ' armed' : ''}" type="button" data-act="delete" data-stamp="${r.stamp}" title="Delete this recording: its takes, cut list and sound">${armedKey === key ? 'Delete?' : '✕'}</button>` +
-                `</div>`;
-        });
+        const earlier = recordings.filter(r => !r.current);
+        const away = state.prompting && !earlierShown && earlier.length;
+        recordings.forEach(r => { if (r.current || !away) html += recLine(r); });
+        if (away) html += `<button class="rec-earlier" type="button" id="rec-earlier">Earlier recordings (${earlier.length}) ›</button>`;
         box.innerHTML = html;
     }
     $('rec-list').addEventListener('click', e => {
         const b = e.target.closest('button');
         if (!b) return;
-        if (b.dataset.job) { askJob(e); return; }
-        if (b.id === 'rec-new') {
+        if (b.dataset.pop) openPop(b.dataset.pop);
+        else if (b.id === 'rec-earlier') { earlierShown = true; renderRecordings(); }
+        else if (b.id === 'rec-new') {
             if (send({ type: 'new_recording' })) flash('New recording: the last one is in the list below');
-        } else if (b.dataset.act === 'open') {
-            if (send({ type: 'open_recording', stamp: b.dataset.stamp })) flash('Opening…');
-        } else if (b.dataset.act === 'delete' && armed('rec:' + b.dataset.stamp, renderRecordings)) {
-            if (send({ type: 'delete_recording', stamp: b.dataset.stamp })) { flash('Recording deleted'); scheduleRecordings(); }
         }
     });
 

@@ -311,6 +311,11 @@ class TestInTheServer:
 
     def test_the_remote_shows_them(self):
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
+        # A recording is one line; what was done with it, and what can be, is in its pop-up
+        for needle in ('id="rec-pop"', "function recStatus(r)", "function renderPop()", 'data-pop="${r.stamp}"',
+                       "Needs attention", "Earlier recordings (", "Delete recording"):
+            assert needle in page, needle
+        assert "job-chip" not in page
         for needle in ('id="job-bar"', "case 'jobs':", 'id="media-drive"', "fetch('/media'", "Send to editor"):
             assert needle in page
 
