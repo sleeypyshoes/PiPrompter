@@ -78,7 +78,9 @@ class TestPointingTheTimelines:
             (root / inside).write_bytes(body)
         assert launcher.point(root) == (1, {"gone.wav"})
         urls = re.findall(r"<pathurl>([^<]*)</pathurl>", (root / "XML" / "Show.xml").read_text(encoding="utf-8"))
-        there = [Path(unquote(unescape(u)[len("file://localhost/"):])) for u in urls[:2]]
+        # After the host comes a drive letter on Windows and the root on anything else
+        tails = [unquote(unescape(u)[len("file://localhost/"):]) for u in urls[:2]]
+        there = [Path(t if re.match(r"[A-Za-z]:", t) else "/" + t) for t in tails]
         assert there == [(root / "VIdeo" / "C0003.MP4").resolve(), (root / "Audio" / "run_01 a & b.wav").resolve()]
         assert urls[2].endswith("gone.wav")
         assert launcher.point(root) == (0, {"gone.wav"})       # done again, nothing to change

@@ -432,7 +432,7 @@ class TestSchedule:
 def server(tmp_path):
     folder = tmp_path / "scripts"
     folder.mkdir()
-    srv = WebServer(samples_dir=str(tmp_path / "samples"), scripts_folder=str(folder))
+    srv = WebServer(samples_dir=str(tmp_path / "samples"), scripts_folder=str(folder), takes_dir=str(tmp_path / "takes"))
     sent: list[dict] = []
 
     async def capture(message):

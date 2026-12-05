@@ -336,18 +336,21 @@ class TestOnline:
     async def test_gives_up_after_a_while(self, tmp_path):
         """With the internet gone for good the take keeps its rough words."""
         now = [0.0]
+
+        def clock():
+            # A minute passes every time it is looked at, so it does not depend on how fast the tries go
+            now[0] += 60.0
+            return now[0]
         client = FakeClient(*[Unreachable("down")] * 5)
-        online = make_online(tmp_path, client, max_age=100.0, clock=lambda: now[0])
+        online = make_online(tmp_path, client, max_age=100.0, clock=clock)
         results = []
 
         async def done(result):
             results.append(result)
-            now[0] += 0     # nothing
         online.submit(pcm(1), 16000, [], done)
-        await asyncio.sleep(0.01)
-        now[0] = 500.0
         await online.drain()
         assert results == [None] and online.status == "offline" and online.waiting == 0
+        assert 1 <= len(client.tries) < 5       # it stopped on the clock, not because the failures ran out
 
     async def test_a_refusal_is_not_retried(self, tmp_path):
         client = FakeClient(Refused("the key was refused"))

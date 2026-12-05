@@ -320,19 +320,23 @@ class FakeFfmpeg:
         self.stdin = self
         self.typed = b""
         self._gone = asyncio.Event()
+        # The preview is read from a pipe: there is no file to stand in for
+        piped = str(args[-1]).startswith("pipe:")
         target = Path(args[-1])
         if "matroska" in args:
             self.stderr.feed_data(b"Input #0, video4linux2,v4l2, from '/dev/video0':\n"
                                   b"  Duration: N/A, start: 1796354762.199686, bitrate: 622080 kb/s\n"
                                   b"Input #1, alsa, from 'plughw:CARD=ILCE7M4':\n  Duration: N/A, start: 1796354762.208286\n")
             if picture:
-                target.write_bytes(b"x" * 200_000)
+                if not piped:
+                    target.write_bytes(b"x" * 200_000)
                 self.stderr.feed_data(b"frame=   12 fps=0.0 q=-0.0 size=       0KiB time=00:00:00.48\r")
             else:
                 self.stderr.feed_data(b"/dev/video0: Device or resource busy\n")
                 self.finish(1)
         else:
-            target.write_bytes(b"mov")
+            if not piped:
+                target.write_bytes(b"mov")
             self.finish(0)
 
     def write(self, data):
