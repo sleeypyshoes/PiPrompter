@@ -655,6 +655,15 @@ class TestTheReadyScreen:
         request.url.port = 8000
         assert (await server._handle_remote_qr(request)).status == 404
 
+    def test_it_says_where_the_footage_and_the_edit_have_got_to(self):
+        """The ready screen has the footage and the edit of the open recording, and a pane of things to do about them."""
+        page = self.page()
+        for needle in ('id="sb-foot-val"', 'id="sb-edit-val"', 'id="sb-footage"', "onclick=\"footageDo('copy')\"",
+                       "onclick=\"footageDo('make')\"", "onclick=\"footageDo('send')\"", "onclick=\"footageDo('eject')\"",
+                       "onclick=\"footageDo('auto')\"", "onclick=\"footageDo('autoedit')\"", "setInterval(footageLoad, 3000);",
+                       'mxPost("recordings", "/jobs", { stamp: n.open.stamp, stage: stages[what] })'):
+            assert needle in page, needle
+
     def test_the_controller_lands_on_a_button_that_is_showing(self):
         """The highlight starts on Start (or the loaded script in the list), never on the hidden editor's button; B goes back."""
         page = self.page()

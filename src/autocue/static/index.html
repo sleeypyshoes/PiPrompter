@@ -405,8 +405,13 @@
             display: flex; flex-direction: column; flex: 1; min-width: 0; height: 100vh;
             padding: 5vh 6vw 4vh; box-sizing: border-box; overflow: hidden;
         }
-        #sb-main, #sb-scripts, #sb-review { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-        #sb-main[hidden], #sb-scripts[hidden], #sb-review[hidden] { display: none; }
+        #sb-main, #sb-scripts, #sb-review, #sb-footage { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+        #sb-main[hidden], #sb-scripts[hidden], #sb-review[hidden], #sb-footage[hidden] { display: none; }
+        .sb-ft-name { font-family: 'Bebas Neue', 'Arial Narrow', sans-serif; font-size: 5.5vw; line-height: 1; color: #fff; margin-top: 1vh; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #sb-ft-status { margin: 3vh 0; display: grid; grid-template-columns: auto 1fr; gap: 1.4vh 2vw; align-items: center; font-family: var(--ui-font); font-size: 2.6vw; font-weight: 600; }
+        #sb-ft-actions { display: flex; flex-wrap: wrap; gap: 1.2vw; }
+        #sb-ft-actions .sb-btn { font-size: 2.6vw; }
+        #sb-status { margin-top: 2.5vh; gap: 1.1vh 1.6vw; font-size: 2.4vw; }
         /* The read gone through, once it has stopped: blue is a line as it was
            said (the accurate words), red a line to read again */
         #sb-lines { flex: 1; min-height: 0; overflow-y: auto; margin: 2vh 0; display: flex; flex-direction: column; gap: 0.8vh; }
@@ -1143,12 +1148,15 @@
                     <span class="sb-dot" id="sb-mic-dot"></span><span class="sb-what">Microphone</span><span class="sb-val" id="sb-mic"></span>
                     <span class="sb-dot" id="sb-cam-dot"></span><span class="sb-what">Camera</span><span class="sb-val" id="sb-cam"></span>
                     <span class="sb-dot" id="sb-redo-dot"></span><span class="sb-what">Retakes</span><span class="sb-val" id="sb-redo"></span>
+                    <span class="sb-dot off" id="sb-foot-dot"></span><span class="sb-what">Footage</span><span class="sb-val" id="sb-foot-val"></span>
+                    <span class="sb-dot off" id="sb-edit-dot"></span><span class="sb-what">Edit</span><span class="sb-val" id="sb-edit-val"></span>
                 </div>
                 <div id="sb-foot">
                     <div id="sb-actions">
                         <button class="sb-btn go" id="sb-start" onclick="standbyStart()">&#9654; Start</button>
                         <button class="sb-btn red" id="sb-redos" onclick="standbyRetakes()" hidden>Retakes</button>
                         <button class="sb-btn" id="sb-review-btn" onclick="standbyReview(true)" hidden>Review</button>
+                        <button class="sb-btn" id="sb-footage-btn" onclick="standbyFootage(true)">Footage</button>
                         <button class="sb-btn" onclick="standbyScripts(true)">Scripts</button>
                         <button class="sb-btn" onclick="standbyShow(false)">Settings</button>
                     </div>
@@ -1162,6 +1170,27 @@
                 <div id="sb-actions-review" style="display: flex; gap: 1.4vw;">
                     <button class="sb-btn" id="sb-review-back" onclick="standbyReview(false)">&#9664; Back</button>
                     <button class="sb-btn red" id="sb-review-redos" onclick="standbyRetakes()" hidden>Retakes</button>
+                </div>
+            </div>
+            <div id="sb-footage" hidden>
+                <div class="sb-kicker">Footage</div>
+                <div id="sb-ft-name" class="sb-ft-name"></div>
+                <div id="sb-ft-status">
+                    <span class="sb-what">Footage</span><span class="sb-val" id="sb-ft-footage"></span>
+                    <span class="sb-what">Edit</span><span class="sb-val" id="sb-ft-edit"></span>
+                    <span class="sb-what">Delivery</span><span class="sb-val" id="sb-ft-sent"></span>
+                </div>
+                <div id="sb-ft-actions">
+                    <button class="sb-btn go" id="sb-ft-copy" onclick="footageDo('copy')">Copy footage now</button>
+                    <button class="sb-btn" id="sb-ft-make" onclick="footageDo('make')">Make the edit</button>
+                    <button class="sb-btn" id="sb-ft-send" onclick="footageDo('send')">Send</button>
+                    <button class="sb-btn" id="sb-ft-eject" onclick="footageDo('eject')" hidden>Eject</button>
+                    <button class="sb-btn" id="sb-ft-auto" onclick="footageDo('auto')"></button>
+                    <button class="sb-btn" id="sb-ft-autoedit" onclick="footageDo('autoedit')"></button>
+                </div>
+                <div style="display: flex; gap: 1.4vw; margin-top: auto;">
+                    <button class="sb-btn" id="sb-ft-back" onclick="standbyFootage(false)">&#9664; Back</button>
+                    <button class="sb-btn" id="sb-ft-more" onclick="standbyShow(false); menuGroup('footage');">More footage settings</button>
                 </div>
             </div>
             <div id="sb-scripts" hidden>
@@ -3014,7 +3043,8 @@ Ready when you are."></textarea>
             if (mx.typing) { mx.typing = null; mxRedraw(); return; }
             if (!prompterActive()) {
                 // Out of the script list, or out of the settings, back to the ready screen
-                if (!document.getElementById('sb-review').hidden) standbyReview(false);
+                if (!document.getElementById('sb-footage').hidden) standbyFootage(false);
+                else if (!document.getElementById('sb-review').hidden) standbyReview(false);
                 else if (!document.getElementById('sb-scripts').hidden) standbyScripts(false);
                 else standbyShow(true);
                 return;
@@ -3223,7 +3253,7 @@ Ready when you are."></textarea>
                 const f = d.footage;
                 if (!f) return '';
                 const cards = (f.cards || []).filter(c => !c.inbox);
-                const states = { found: 'found', safe: 'copied', copying: 'copying', waiting: 'waiting' };
+                const states = FT_CARD;
                 let card = mxSwitch('ft-card', 'Copy footage from a camera or card plugged in', f.card) +
                     mxSwitch('ft-auto', 'Begin by itself when it is plugged in', f.auto, !f.card) +
                     mxSwitch('ft-proxies', 'Bring the camera\'s proxy files too', f.proxies, !f.card) +
@@ -3611,12 +3641,99 @@ Ready when you are."></textarea>
             renderReview();
         }
         function standbyReview(open) {
+            document.getElementById('sb-footage').hidden = true;
             document.getElementById('sb-scripts').hidden = true;
             document.getElementById('sb-main').hidden = open;
             document.getElementById('sb-review').hidden = !open;
             renderReview();
         }
+        // The footage of the recording that is open, for the ready screen: where
+        // it has got to, in a few words, and the things to do about it
+        const FT_CARD = { found: "found", queued: "waiting to copy", copying: "copying: leave it plugged in", safe: "safe to unplug" };
+        function footageNow() {
+            const f = mx.data.footage, jobs = (mx.data.jobs || {}).jobs || [];
+            const open = ((mx.data.recordings || {}).recordings || []).find(r => r.current);
+            const job = open ? jobs.find(j => j.stamp === open.stamp) : null;
+            const stage = name => (job && job.stages && job.stages[name]) || { state: "waiting" };
+            const pct = s => (s.progress != null ? " " + Math.round(s.progress * 100) + "%" : "");
+            const cards = f ? (f.cards || []).filter(c => !c.inbox) : [];
+            const ingest = stage("ingest"), conform = stage("conform"), deliver = stage("deliver");
+            const w = f && f.wifi;
+            let footage, bad = false, off = false;
+            if (!f) { footage = "Checking"; off = true; }
+            else if (f.problem) { footage = f.problem; bad = true; }
+            else if (ingest.state === "running") footage = "Copying" + pct(ingest) + ": leave the camera plugged in";
+            else if (ingest.state === "failed") { footage = ingest.message || "The copy failed"; bad = true; }
+            else if (cards.some(c => c.state === "copying")) footage = "Copying from " + cards.find(c => c.state === "copying").name;
+            else if (w && f.ftp && w.arriving) footage = `Receiving ${w.arriving} file${w.arriving === 1 ? "" : "s"} over Wi-Fi`;
+            else if (ingest.state === "done") footage = "In" + (cards.length ? ". " + cards[0].name + ": " + (FT_CARD[cards[0].state] || cards[0].state) : "");
+            else if (cards.length) footage = `${cards[0].name}: ${cards[0].clips} clip${cards[0].clips === 1 ? "" : "s"}, ${FT_CARD[cards[0].state] || cards[0].state}`;
+            else if (ingest.asked) footage = "Waiting for the camera or card";
+            else if (!f.card && !f.ftp) { footage = "Off"; off = true; }
+            else { footage = open ? "Not copied yet: plug the camera in" : "Nothing recorded yet"; off = true; }
+            const word = (s, done, doing) => s.state === "running" ? doing + pct(s) : s.state === "done" ? done
+                : s.state === "failed" ? (s.message || "Failed") : s.state === "skipped" ? "Not set up" : s.asked ? "Waiting its turn" : "Not yet";
+            return { open, job, cards, footage, bad, off, ingest, conform, deliver,
+                edit: word(conform, "Made", "Making"), sent: word(deliver, "Sent", "Sending"),
+                editBad: conform.state === "failed" || deliver.state === "failed",
+                editOff: conform.state === "waiting" && !conform.asked && deliver.state === "waiting" && !deliver.asked,
+                auto: !!(f && f.auto), autoEdit: !!(f && f.edit), reader: !!(f && f.card) };
+        }
+        function renderFootage() {
+            const n = footageNow();
+            const set = (id, text, bad) => { const el = document.getElementById(id); el.textContent = text; el.classList.toggle("bad", !!bad); };
+            const dot = (id, state) => { document.getElementById(id).className = "sb-dot" + (state ? " " + state : ""); };
+            set("sb-foot-val", n.footage, n.bad);
+            dot("sb-foot-dot", n.bad ? "bad" : n.off ? "off" : "");
+            set("sb-edit-val", n.edit + (n.deliver.state !== "waiting" || n.deliver.asked ? "  ·  " + n.sent : ""), n.editBad);
+            dot("sb-edit-dot", n.editBad ? "bad" : n.editOff ? "off" : "");
+            if (document.getElementById("sb-footage").hidden) return;
+            set("sb-ft-name", n.open ? n.open.name : "No recording open");
+            set("sb-ft-footage", n.footage, n.bad);
+            set("sb-ft-edit", n.edit, n.conform.state === "failed");
+            set("sb-ft-sent", n.sent, n.deliver.state === "failed");
+            const can = s => !!n.open && s.state !== "running" && !(s.asked && s.state === "waiting");
+            const btn = (id, label, shown) => { const b = document.getElementById(id); b.hidden = !shown; if (label) b.textContent = label; };
+            btn("sb-ft-copy", n.ingest.state === "done" ? "Copy footage again" : "Copy footage now", can(n.ingest));
+            btn("sb-ft-make", n.conform.state === "done" ? "Make the edit again" : "Make the edit", can(n.conform));
+            btn("sb-ft-send", n.deliver.state === "done" ? "Send again" : "Send", can(n.deliver));
+            const card = n.cards.find(c => c.state !== "copying");
+            const eject = document.getElementById("sb-ft-eject");
+            eject.hidden = !card;
+            if (card) { eject.textContent = "Eject " + card.name; eject.dataset.dev = card.dev; }
+            btn("sb-ft-auto", "Copy by itself when plugged in: " + (n.auto ? "On" : "Off"), n.reader);
+            btn("sb-ft-autoedit", "Make the edit by itself: " + (n.autoEdit ? "On" : "Off"), true);
+        }
+        async function footageDo(what) {
+            const n = footageNow();
+            const stages = { copy: "ingest", make: "conform", send: "deliver" };
+            if (stages[what]) { if (n.open) await mxPost("recordings", "/jobs", { stamp: n.open.stamp, stage: stages[what] }); }
+            else if (what === "eject") await mxPost("footage", "/footage/eject", { dev: document.getElementById("sb-ft-eject").dataset.dev });
+            else if (what === "auto") await mxPost("footage", "/footage", { auto: !n.auto });
+            else if (what === "autoedit") await mxPost("footage", "/footage", { edit: !n.autoEdit });
+            await mxLoad("footage");
+            await mxLoad("recordings");
+            renderFootage();
+        }
+        function standbyFootage(open) {
+            document.getElementById("sb-scripts").hidden = true;
+            document.getElementById("sb-review").hidden = true;
+            document.getElementById("sb-main").hidden = open;
+            document.getElementById("sb-footage").hidden = !open;
+            renderFootage();
+        }
+        // Kept fresh while the ready screen is the one showing
+        async function footageLoad() {
+            if (!document.getElementById("standby").getClientRects().length) return;
+            await mxLoad("footage");
+            await mxLoad("recordings");
+            renderFootage();
+        }
+        setInterval(footageLoad, 3000);
+        footageLoad();
+
         function standbyScripts(open) {
+            document.getElementById('sb-footage').hidden = true;
             document.getElementById('sb-review').hidden = true;
             document.getElementById('sb-main').hidden = open;
             document.getElementById('sb-scripts').hidden = !open;
