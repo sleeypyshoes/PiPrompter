@@ -29,6 +29,7 @@ import aiohttp
 logger = logging.getLogger(__name__)
 
 HOTSPOT = "autocue-hotspot"
+LINK = "autocue-link"     # the Pi's own network on a second Wi-Fi adapter, if one is fitted
 IFACE = "wlan0"
 KNOWN_PRIORITY = "10"     # saved networks win over the hotspot (-10)
 CONNECT_WAIT = 30         # seconds nmcli waits for a connection
@@ -139,11 +140,27 @@ class WiFi:
             "address": address,
             "hotspot": hotspot,
             "hotspotSsid": await self._hotspot_ssid(),
+            "link": await self.link(),
             "internet": False if hotspot or not connection else await self.internet(),
             "saved": await self.saved(),
             "busy": self.busy,
             "lastResult": self.last_result,
         }
+
+    async def link(self) -> dict[str, str] | None:
+        """
+        The Pi's own network on a second adapter, while it is up: its
+        name and the Pi's address on it. With it, phones and cameras
+        reach the Pi directly and the first radio never has to leave
+        the studio's Wi-Fi to be a hotspot.
+        """
+        code, out, _ = await self.run("-t", "-f", "NAME,DEVICE", "connection", "show", "--active")
+        if code != 0 or not any(split_terse(line)[:1] == [LINK] and split_terse(line)[1:2] not in ([], [""], [IFACE])
+                                for line in out.splitlines()):
+            return None
+        _, ssid, _ = await self.run("-g", "802-11-wireless.ssid", "connection", "show", LINK)
+        _, address, _ = await self.run("-g", "IP4.ADDRESS", "connection", "show", LINK)
+        return {"ssid": ssid.strip() or "Autocue", "address": address.strip().split("/")[0].split("|")[0].strip()}
 
     async def _hotspot_ssid(self) -> str:
         code, out, _ = await self.run("-g", "802-11-wireless.ssid", "connection", "show", HOTSPOT)
@@ -251,6 +268,11 @@ class WiFi:
         if not self.available:
             raise WiFiError("Wi-Fi settings only work on the Pi")
         if on:
+            own = await self.link()
+            if own is not None:
+                # It would take this radio off the studio's Wi-Fi for nothing: the Pi has its own network already
+                raise WiFiError(f"The Pi already has its own network, \"{own['ssid']}\", on its second antenna. "
+                                f"Join that and open http://{own['address']}:8000/remote. This one stays on your Wi-Fi.")
             await self._ok("connection", "modify", HOTSPOT, "connection.autoconnect-priority", "100")
             # Answer first: the phone may be on the network this ends
             asyncio.get_running_loop().call_later(

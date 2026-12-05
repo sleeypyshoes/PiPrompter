@@ -3591,10 +3591,15 @@
                 `<button class="small-btn" data-forget="${escapeHtml(name)}" type="button">` +
                 `${forgetConfirm === name ? 'Tap again to forget' : 'Forget'}</button></div>`).join('')
             : '';
-        $('wifi-hotspot-label').textContent = w.hotspot
-            ? `Hotspot "${w.hotspotSsid || 'Autocue'}" is on`
-            : `Pi's own hotspot "${w.hotspotSsid || 'Autocue'}"`;
+        // With a second antenna the Pi has its own network all the time: there is nothing to turn on,
+        // and turning the first radio into a hotspot would only take the Pi off the studio's Wi-Fi
+        $('wifi-hotspot-label').innerHTML = w.hotspot
+            ? `Hotspot "${escapeHtml(w.hotspotSsid || 'Autocue')}" is on`
+            : w.link ? `Pi's own network <b>${escapeHtml(w.link.ssid)}</b> is on, on the second antenna<br>` +
+                `<span class="sub">Join it and open http://${escapeHtml(w.link.address)}:8000/remote. Cameras send to ${escapeHtml(w.link.address)}. The Pi stays on your Wi-Fi as well.</span>`
+            : `Pi's own hotspot "${escapeHtml(w.hotspotSsid || 'Autocue')}"`;
         $('wifi-hotspot-btn').textContent = w.hotspot ? 'Back to automatic' : 'Turn on';
+        $('wifi-hotspot-btn').hidden = !w.hotspot && !!w.link;
     }
 
     function joinForm(ssid, secure, other) {

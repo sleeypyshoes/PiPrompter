@@ -18,6 +18,8 @@ class FakeNM:
         self.connection = "Home"
         self.fail_connect = ""
 
+    link = ""          # "autocue-link:wlan1" when a second adapter runs the Pi's own network
+
     async def __call__(self, *args):
         self.calls.append(args)
         a = list(args)
@@ -25,6 +27,12 @@ class FakeNM:
             lines = [n.replace(":", "\\:") + ":802-11-wireless" for n in self.saved]
             lines += [f"{HOTSPOT}:802-11-wireless", "Wired:802-3-ethernet"]
             return 0, "\n".join(lines), ""
+        if "NAME,DEVICE" in a:
+            return 0, f"Home:wlan0\n{self.link}\n", ""
+        if a[:2] == ["-g", "IP4.ADDRESS"]:
+            return 0, "10.43.0.1/24\n", ""
+        if a[:2] == ["-g", "802-11-wireless.ssid"] and a[-1] == "autocue-link":
+            return 0, "Autocue-5G\n", ""
         if "GENERAL.CONNECTION,IP4.ADDRESS" in a:
             return 0, f"GENERAL.CONNECTION:{self.connection}\nIP4.ADDRESS[1]:192.168.1.50/24\n", ""
         if a[:2] == ["-g", "802-11-wireless.ssid"]:
@@ -70,6 +78,32 @@ class TestParsing:
         assert _nm_error("Error: Connection activation failed: Secrets were required") == "wrong password?"
         assert "isn't allowed" in _nm_error("Error: Not authorized to control networking.")
         assert _nm_error("Error: No network with SSID 'x' found.") == "network not found"
+
+
+class TestASecondAntenna:
+    """With a second adapter running the Pi's own network, the first radio is never taken off the studio's Wi-Fi."""
+
+    async def test_its_network_is_shown_and_the_hotspot_switch_is_refused(self, nm):
+        nm.link = "autocue-link:wlan1"
+        wifi = make(nm)
+        st = await wifi.status()
+        assert st["link"] == {"ssid": "Autocue-5G", "address": "10.43.0.1"} and not st["hotspot"]
+        nm.calls.clear()
+        with pytest.raises(WiFiError, match="Autocue-5G.*10.43.0.1:8000/remote"):
+            await wifi.hotspot(True)
+        assert not has_call(nm, "connection", "modify") and not has_call(nm, "connection", "up")
+        await wifi.hotspot(False)           # back to automatic is always allowed
+        assert has_call(nm, "connection", "modify", "-10")
+
+    async def test_without_one_the_hotspot_works_as_before(self, nm):
+        wifi = make(nm)
+        assert (await wifi.status())["link"] is None
+        await wifi.hotspot(True)
+        assert has_call(nm, "connection", "modify", "100")
+
+    async def test_a_link_profile_that_is_not_up_does_not_count(self, nm):
+        nm.link = "autocue-link:"
+        assert await make(nm).link() is None
 
 
 class TestStatus:
