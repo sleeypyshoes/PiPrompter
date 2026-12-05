@@ -637,6 +637,7 @@ class TestApp:
         from autocue.conform import app
         folder, _, _ = session
         monkeypatch.setattr(app, "on_prompter", lambda pi: "Show  ·  4 takes")
+        monkeypatch.setattr(app.pull, "find", lambda known=(), look=True: None)     # no prompter, and no looking round the network
         monkeypatch.setattr(app.os, "startfile", lambda path: opened.append(path), raising=False)
         opened: list = []
         try:

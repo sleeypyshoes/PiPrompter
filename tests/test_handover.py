@@ -245,3 +245,45 @@ class TestWhoItIsSentTo:
         for needle in ('<div class="section-title">Send to computer</div>', 'id="ho-on"', 'id="ho-to"', "fetch('/handover/settings'",
                        "'Send to computer': { sw: 'ho-on'", ".row[hidden] { display: none; }"):
             assert needle in page, needle
+
+
+class TestFindingThePrompter:
+    """The computer finds the prompter by itself: a name that does not resolve on this PC is no longer the end of it."""
+
+    def test_what_is_typed_becomes_a_whole_address(self):
+        assert pull.address("") == ""
+        assert pull.address(" 192.168.1.20 ") == "http://192.168.1.20:8000"
+        assert pull.address("autocue.local:8000/") == "http://autocue.local:8000"
+        assert pull.address("http://10.43.0.1:9000") == "http://10.43.0.1:9000"
+
+    async def test_an_address_that_answers_is_used_and_one_that_does_not_is_passed_over(self, prompter, monkeypatch):
+        pi, *_ = prompter
+        monkeypatch.setattr(pull, "USUAL", ())
+        assert await off_thread(pull.answers, pi) is True
+        assert await off_thread(pull.answers, "http://127.0.0.1:9") is False
+        assert await off_thread(lambda: pull.find(["", "http://127.0.0.1:9", pi], look=False)) == pi
+        assert await off_thread(lambda: pull.find(["http://127.0.0.1:9"], look=False)) is None
+
+    async def test_with_no_address_known_it_is_found_by_looking_round_the_network(self, prompter, monkeypatch):
+        pi, *_ = prompter
+        port = int(pi.rsplit(":", 1)[1])
+        monkeypatch.setattr(pull, "USUAL", ())
+        monkeypatch.setattr(pull, "PORT", port)
+        monkeypatch.setattr(pull, "own_addresses", lambda: ["127.0.0.77"])
+        assert await off_thread(pull.find) == f"http://127.0.0.1:{port}"
+
+    async def test_the_window_is_told_how_far_a_fetch_has_got(self, prompter, tmp_path):
+        pi, *_ = prompter
+        steps = []
+        await off_thread(lambda: pull.pull(pi, tmp_path / "Videos", say=lambda line: None,
+                                           progress=lambda done, total, rate: steps.append((done, total))))
+        assert steps and steps[-1][0] == steps[-1][1] > 100_000 and all(a[0] <= b[0] for a, b in zip(steps, steps[1:]))
+
+    async def test_the_window_says_what_is_ready(self, prompter, tmp_path):
+        from autocue.conform import app
+        pi, *_ = prompter
+        name, line, ready = await off_thread(app.newest, pi, tmp_path / "Videos")
+        assert (name, ready) == ("Show", True) and "ready to fetch" in line
+        await off_thread(lambda: pull.pull(pi, tmp_path / "Videos", say=lambda line: None))
+        assert "already on this PC" in (await off_thread(app.newest, pi, tmp_path / "Videos"))[1]
+        assert (await off_thread(app.newest, "http://127.0.0.1:9", tmp_path))[2] is False

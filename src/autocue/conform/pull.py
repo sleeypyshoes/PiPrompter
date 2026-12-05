@@ -17,12 +17,14 @@ from __future__ import annotations
 import argparse
 import json
 import platform
+import socket
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from . import launcher
 
@@ -30,8 +32,76 @@ CHUNK = 1 << 20
 NAME = platform.node() or "A computer"      # what this computer is called, in the prompter's settings
 
 
+PORT = 8000
+USUAL = (f"http://autocue.local:{PORT}", f"http://10.43.0.1:{PORT}", f"http://10.42.0.1:{PORT}")   # by name, and its own two networks
+
+
 class NothingReady(Exception):
     """The prompter has no finished session to give."""
+
+
+def address(typed: str) -> str:
+    """What was typed for the prompter (a name, a number, with or without http and the port) as a whole address."""
+    typed = typed.strip().rstrip("/")
+    if not typed:
+        return ""
+    if "://" not in typed:
+        typed = "http://" + typed
+    return typed if typed.count(":") > 1 else f"{typed}:{PORT}"
+
+
+def answers(url: str, timeout: float = 2.0) -> bool:
+    """Whether a prompter answers at this address."""
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/handover", timeout=timeout) as r:
+            said = json.loads(r.read().decode("utf-8"))
+            return isinstance(said, dict) and "sessions" in said
+    except (OSError, ValueError):
+        return False
+
+
+def own_addresses() -> list[str]:
+    """This computer's addresses on the networks it has joined."""
+    found: set[str] = set()
+    try:
+        found.update(socket.gethostbyname_ex(socket.gethostname())[2])
+    except OSError:
+        pass
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))        # nothing is sent: it only says which address would be used
+            found.add(s.getsockname()[0])
+    except OSError:
+        pass
+    return sorted(a for a in found if not a.startswith("127.") and a.count(".") == 3)
+
+
+def knock(ip: str) -> str | None:
+    """The prompter's address, if this machine on the network is one."""
+    try:
+        with socket.create_connection((ip, PORT), timeout=0.6):
+            pass
+    except OSError:
+        return None
+    url = f"http://{ip}:{PORT}"
+    return url if answers(url) else None
+
+
+def find(known: Iterable[str] = (), look: bool = True) -> str | None:
+    """
+    Where the prompter is: the first of the addresses known that answers
+    (then its usual ones), or else whichever machine on this computer's
+    own networks turns out to be it. None when it is nowhere to be found.
+    """
+    tried = list(dict.fromkeys(u for u in (*known, *USUAL) if u))
+    near = [f"{own.rsplit('.', 1)[0]}.{n}" for own in own_addresses() for n in range(1, 255)] if look else []
+    pool = ThreadPoolExecutor(200)
+    try:        # all asked at once, and the first to answer is it: a name that will not resolve holds nothing up
+        asking = {pool.submit(lambda u=url: u if answers(u) else None) for url in tried}
+        asking |= {pool.submit(knock, ip) for ip in near}
+        return next((url for url in (done.result() for done in as_completed(asking)) if url), None)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def asked(pi: str, timeout: float = 6.0) -> dict[str, Any]:
@@ -95,8 +165,12 @@ def fetch_file(url: str, target: Path, size: int, moved: Callable[[int], None] =
 
 
 def pull(pi: str, edits: Path, stamp: str | None = None, say: Callable[[str], None] = print,
-         found: list[dict[str, Any]] | None = None) -> Path:
-    """A finished session (the newest, or the one named) as a folder under `edits`. Returns the folder."""
+         found: list[dict[str, Any]] | None = None,
+         progress: Callable[[int, int, float], None] = lambda done, total, rate: None) -> Path:
+    """
+    A finished session (the newest, or the one named) as a folder under `edits`. Returns the folder.
+    `progress` is told the bytes here so far, the bytes in all and the bytes a second, as it goes.
+    """
     why = ""
     if found is None:
         said = asked(pi)
@@ -124,6 +198,7 @@ def pull(pi: str, edits: Path, stamp: str | None = None, say: Callable[[str], No
             nonlocal got, current, told
             got, current = got + n, current + n
             now = time.monotonic()
+            progress(done + current, total, got / max(now - began, 0.001))
             if now - told >= 2.0:
                 told = now
                 say(f"  {name}: {megabytes(done + current)} of {megabytes(total)} in all, "
@@ -140,6 +215,7 @@ def pull(pi: str, edits: Path, stamp: str | None = None, say: Callable[[str], No
                 time.sleep(2)
         done += f["size"]
     took = max(time.monotonic() - began, 0.001)
+    progress(total, total, got / took)
     if got:
         say(f"Fetched {megabytes(got)} in {took:.0f} s ({got / took / 1e6:.1f} MB/s).")
     else:
