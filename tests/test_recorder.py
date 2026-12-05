@@ -594,3 +594,20 @@ class TestPreview:
         for n in range(3):
             server.hear(bytes([n]) * 4, 16000)
         assert [queue.get_nowait(), queue.get_nowait()] == [b"\x01" * 4, b"\x02" * 4]      # the oldest was dropped
+
+
+class TestACameraThatIsAlreadyLinked:
+    """An A7 III links itself to the Pi again once paired, and is then not found by looking: it is reached by its place in BlueZ."""
+
+    def test_where_the_pis_bluetooth_keeps_it(self):
+        from autocue import recorder
+        assert recorder.bluez_path("02:00:00:00:00:13") == "/org/bluez/hci0/dev_02_00_00_00_00_13"
+
+    def test_it_is_only_tried_on_the_pi(self, monkeypatch):
+        from autocue import recorder
+        monkeypatch.setattr(recorder.sys, "platform", "win32")
+        assert recorder.bluez_device("02:00:00:00:00:13") is None
+        pytest.importorskip("bleak")            # the Bluetooth library is only on the Pi
+        monkeypatch.setattr(recorder.sys, "platform", "linux")
+        known = recorder.bluez_device("02:00:00:00:00:13")
+        assert known.address == "02:00:00:00:00:13" and known.details["path"].endswith("dev_02_00_00_00_00_13")

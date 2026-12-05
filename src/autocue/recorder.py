@@ -26,6 +26,7 @@ shown as recording until the camera says so.
 from __future__ import annotations
 
 import asyncio
+import sys
 import logging
 import re
 import shutil
@@ -106,6 +107,19 @@ def parse_advert(data: bytes) -> dict[str, Any] | None:
     return {"model": model, "pairing": pairing}
 
 
+def bluez_path(address: str, adapter: str = "hci0") -> str:
+    """Where the Pi's Bluetooth (BlueZ) keeps a device it knows."""
+    return f"/org/bluez/{adapter}/dev_{address.upper().replace(':', '_')}"
+
+
+def bluez_device(address: str) -> Any:
+    """A camera as the Pi's Bluetooth already knows it, to connect to without looking for it. None off the Pi."""
+    if not sys.platform.startswith("linux"):
+        return None
+    from bleak.backends.device import BLEDevice
+    return BLEDevice(address, None, {"path": bluez_path(address), "props": {}})
+
+
 class Link(Protocol):
     """One camera's Bluetooth connection (BleakLink for real, a fake in the tests)."""
 
@@ -125,8 +139,19 @@ class BleakLink:
 
     async def connect(self, on_status: Callable[[bytes], None], on_drop: Callable[[], None]) -> None:
         from bleak import BleakClient      # only needed once a camera is in use
+        from bleak.exc import BleakDeviceNotFoundError
         self.client = BleakClient(self.address, disconnected_callback=lambda _c: on_drop())
-        await self.client.connect(timeout=12.0)
+        try:
+            await self.client.connect(timeout=12.0)
+        except BleakDeviceNotFoundError:
+            # Some cameras (the A7 III) link themselves to the Pi again as soon as they are paired, and a
+            # camera that is linked no longer announces itself: looked for, it is "not found". The link
+            # that is there is used, by the name the Pi's Bluetooth knows the camera by.
+            known = bluez_device(self.address)
+            if known is None:
+                raise
+            self.client = BleakClient(known, disconnected_callback=lambda _c: on_drop())
+            await self.client.connect(timeout=12.0)
         service = self.client.services.get_service(SERVICE)
         if service is None:
             raise RuntimeError("no remote control service: switch on Bluetooth Rmt Ctrl in the camera's menu")
