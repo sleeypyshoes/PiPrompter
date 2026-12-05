@@ -53,6 +53,32 @@ def _boxes(f, start: int, end: int, path: tuple[bytes, ...] = ()):
         pos += size
 
 
+DEVICE = re.compile(rb'<Device\b[^>]*\bmodelName="([^"]+)"')
+
+
+def device(path: Path, reach: int = 4 << 20) -> str:
+    """
+    The camera a clip came from, by its model (Sony writes it into the
+    clip, and into the sidecar beside it on the card): "ILCE-7M4". Empty
+    if the clip does not say. What tells two cameras' clips apart once
+    they lie in one folder.
+    """
+    sidecar = path.with_name(path.stem + "M01.XML")
+    try:
+        if sidecar.is_file():
+            found = DEVICE.search(sidecar.read_bytes())
+            if found:
+                return found.group(1).decode("utf-8", "replace")
+        with open(path, "rb") as f:         # the clip's own note of it, near one end or the other
+            head = f.read(reach)
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - reach))
+            found = DEVICE.search(head) or DEVICE.search(f.read(reach))
+    except OSError:
+        return ""
+    return found.group(1).decode("utf-8", "replace") if found else ""
+
+
 def probe(path: Path) -> Clip:
     """What a clip is, read from the file itself (MP4 or MOV) and its Sony sidecar if there is one."""
     clip = Clip(Path(path))

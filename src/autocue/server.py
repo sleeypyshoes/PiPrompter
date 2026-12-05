@@ -677,12 +677,16 @@ class WebServer:
             raise Skip("No takes with sound")
         queue.report(job, "conform", 0.3, "Syncing the clips with the takes")
         said: list[str] = []
+        which: dict[str, str] = {}
 
         def work() -> Path:
             try:
                 # A project template folder put beside the takes is what each session folder starts as
                 template = Path(self.takes_dir).parent / "template"
-                return cli.make(bundle, edits=Path(self.media_dir) / "sessions", cameras=[f"A={footage}"],
+                # Two cameras' clips lie in the one folder: each camera gets its own track
+                cameras, models = cli.by_camera(footage)
+                which.update(models)
+                return cli.make(bundle, edits=Path(self.media_dir) / "sessions", cameras=cameras,
                                 template=template if template.is_dir() else None,
                                 say=lambda line: said.append(str(line)))
             except SystemExit as e:             # the tool's way of saying what is wrong
@@ -691,14 +695,20 @@ class WebServer:
             root = await in_background(work)
         finally:
             bundle.unlink(missing_ok=True)
-        (root / "READ ME FIRST.txt").write_text(READ_ME, encoding="utf-8")
+        cams = ("\nTHE CAMERAS\n\n" + "".join(f"Camera {letter} is the {model}.\n" for letter, model in sorted(which.items())) +
+                "Each has its own video track (A on V1) and its own pair of audio tracks.\n") if which else ""
+        (root / "READ ME FIRST.txt").write_text(READ_ME + cams, encoding="utf-8")
         report = " ".join(said)
-        found = sum(int(n) for n in re.findall(r"(\d+) takes? found by sound", report))
+        # Each camera found its own share of the takes: the most any one found is how many were found
+        each: dict[str, int] = {}
+        for camera, n in re.findall(r"Camera (\S+), [^:]*: \d+ takes?, (\d+) takes? found by sound", report):
+            each[camera] = each.get(camera, 0) + int(n)
+        found = max(each.values(), default=0)
         takes = re.search(r": (\d+) takes?, ", report)
         clips = len(re.findall(r"takes? found by sound", report))
         job.setdefault("facts", {})["session"] = str(root)
         return (f"{found} of {takes.group(1) if takes else '?'} takes found by sound in "
-                f"{clips} clip{'' if clips == 1 else 's'}")
+                f"{clips} clip{'' if clips == 1 else 's'}" + (f" from {len(each)} cameras" if len(each) > 1 else ""))
 
     async def _handle_recordings(self, request: web.Request) -> web.Response:
         """Every recording kept on the prompter, the latest first."""

@@ -302,6 +302,30 @@ class TestInTheServer:
         assert seen == {"source": bundle, "edits": tmp_path / "ssd" / "sessions", "cameras": [f"A={footage}"]}
         root = tmp_path / "ssd" / "sessions" / "2026-12-04 1000 First"
         assert job["facts"]["session"] == str(root) and not bundle.exists()
+        assert "THE CAMERAS" not in (root / "READ ME FIRST.txt").read_text(encoding="utf-8")
+
+        # Two cameras: each clip goes to its own camera, and a take both found is counted once
+        bundle.write_bytes(b"zip")
+        import shutil
+        shutil.rmtree(root)
+        note = b'<Device manufacturer="Sony" modelName="%s" serialNo="1"/>'
+        (footage / "C0001.MP4").write_bytes(bytes(9000) + note % b"ILCE-7M4")
+        (footage / "C0051.MP4").write_bytes(bytes(100) + note % b"ILCE-7M3")
+
+        def two(source, edits, cameras, say, **more):
+            seen.update(cameras=cameras)
+            say("Session First: 2 takes, 2 with sound.")
+            say("Camera A, C0001.MP4: 2 takes, 2 takes found by sound.")
+            say("Camera B, C0051.MP4: 1 takes, 1 take found by sound.")
+            made = edits / "2026-12-04 1000 First"
+            made.mkdir(parents=True)
+            return made
+        monkeypatch.setattr(cli, "make", two)
+        said = await server._conform_work(job, server.pipeline)
+        assert said == "2 of 2 takes found by sound in 2 clips from 2 cameras"
+        assert seen["cameras"] == [f"A={footage / 'C0001.MP4'}", f"B={footage / 'C0051.MP4'}"]
+        read_me = (root / "READ ME FIRST.txt").read_text(encoding="utf-8")
+        assert "Camera A is the ILCE-7M4." in read_me and "Camera B is the ILCE-7M3." in read_me
         assert "Synced.xml" in (root / "READ ME FIRST.txt").read_text(encoding="utf-8")
 
     def test_the_edit_follows_the_footage_by_itself_unless_switched_off(self, server):

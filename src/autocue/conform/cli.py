@@ -120,6 +120,26 @@ def clips_for(bundle: Path, cameras: list[str]) -> dict[str, list[Path]]:
     return found
 
 
+def by_camera(footage: Path) -> tuple[list[str], dict[str, str]]:
+    """
+    A recording's footage, sorted into cameras by the model each clip
+    says it came from: (what to give `make` as its cameras, and which
+    model each letter is). The camera with the most footage is A. One
+    model, or clips that do not say, and it is all camera A as before.
+    Two bodies of one model cannot be told apart this way.
+    """
+    files = sorted(p for p in footage.iterdir() if p.suffix.lower() in media.VIDEO)
+    models: dict[str, list[Path]] = {}
+    for path in files:
+        models.setdefault(media.device(path), []).append(path)
+    if len(models) < 2:
+        return [f"A={footage}"], {}
+    ranked = sorted(models, key=lambda m: (-sum(p.stat().st_size for p in models[m]), m))
+    letters = {model: string.ascii_uppercase[n] for n, model in enumerate(ranked[:26])}
+    return ([f"{letters[model]}={path}" for model in ranked[:26] for path in models[model]],
+            {letter: model or "not said" for model, letter in letters.items()})
+
+
 def in_master(take: dict[str, Any], path: Path | None) -> bool:
     """Is this the run's long recording the take is a place in (not the take's own small file)?"""
     return bool(path is not None and take.get("master") and take.get("masterAt") is not None

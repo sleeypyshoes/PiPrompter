@@ -358,6 +358,42 @@ class TestForTheEditor:
         assert "gone%20astray.wav" in synced and "down%20loads%20%26amp%3B%20more" not in synced
 
 
+class TestTwoCameras:
+    """Two cameras' clips lie in one footage folder on the prompter: each clip says which model shot it."""
+
+    def clip(self, path, model="", size=1000, embedded=True):
+        note = f'<NonRealTimeMeta><Device manufacturer="Sony" modelName="{model}" serialNo="1"/></NonRealTimeMeta>'.encode() if model else b""
+        path.write_bytes(bytes(size) + (note if embedded else b"") + bytes(200))
+        if model and not embedded:
+            path.with_name(path.stem + "M01.XML").write_bytes(note)
+        return path
+
+    def test_a_clip_says_which_camera_it_came_from(self, tmp_path):
+        from autocue.conform import media
+        assert media.device(self.clip(tmp_path / "C20261205_0013.MP4", "ILCE-7M4")) == "ILCE-7M4"      # written in the clip
+        assert media.device(self.clip(tmp_path / "C0051.MP4", "ILCE-7M3", embedded=False)) == "ILCE-7M3"   # in its sidecar
+        assert media.device(self.clip(tmp_path / "plain.MP4")) == "" and media.device(tmp_path / "gone.MP4") == ""
+
+    def test_each_model_is_a_camera_and_the_one_with_most_footage_is_a(self, tmp_path):
+        big = self.clip(tmp_path / "C20261205_0013.MP4", "ILCE-7M4", size=9000)
+        small = self.clip(tmp_path / "C0051.MP4", "ILCE-7M3", size=3000)
+        also = self.clip(tmp_path / "C0052.MP4", "ILCE-7M3", size=3000)
+        (tmp_path / "Proxy").mkdir()
+        cameras, models = cli.by_camera(tmp_path)
+        assert cameras == [f"A={big}", f"B={small}", f"B={also}"]
+        assert models == {"A": "ILCE-7M4", "B": "ILCE-7M3"}
+        assert list(cli.clips_for(tmp_path, cameras)) == ["A", "B"]
+
+    def test_one_model_or_none_said_is_all_camera_a_as_before(self, tmp_path):
+        self.clip(tmp_path / "C0001.MP4", "ILCE-7M4")
+        self.clip(tmp_path / "C0002.MP4", "ILCE-7M4")
+        assert cli.by_camera(tmp_path) == ([f"A={tmp_path}"], {})
+        plain = tmp_path / "plain"
+        plain.mkdir()
+        self.clip(plain / "C0001.MP4")
+        assert cli.by_camera(plain) == ([f"A={plain}"], {})
+
+
 class TestTheBlankProject:
     def test_a_folder_already_there_is_given_the_project_and_one_there_is_left_alone(self, tmp_path):
         template, root = tmp_path / "template", tmp_path / "2026-12-04 0100 Show"
