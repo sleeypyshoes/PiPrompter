@@ -4044,6 +4044,9 @@
                 if (data.success && data.config) state.transcriptionConfig = data.config;
                 $('model-status').textContent = data.success ? (data.message || 'Model saved') : (data.error || 'Could not change model');
                 break;
+            case 'error':
+                if (data.message) flash(data.message, 'ng');
+                break;
             case 'model_loading_status':
                 if (data.status === 'loading') flash('Loading speech model…');
                 else if (data.status === 'error') flash('Speech model failed to load', 'ng');

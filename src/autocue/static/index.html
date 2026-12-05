@@ -1999,6 +1999,11 @@ Ready when you are."></textarea>
                     handleModelLoadingStatus(data);
                     break;
 
+                // Something went wrong on the prompter: said plainly, on whichever screen is showing
+                case 'error':
+                    if (data.message) notice(data.message, 8000);
+                    break;
+
                 case 'scripts_refreshed':
                     populateSamples(data.samples || []);
                     break;

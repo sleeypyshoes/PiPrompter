@@ -14,6 +14,7 @@ import logging
 import re
 import signal
 import time
+import traceback
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -123,6 +124,8 @@ class AutocueApp:
         self._sound_cards: str | None = None
         self._next_audio_check = 0.0
         self._next_mic_retry = 0.0
+        # The last fault in the main loop, so a repeating one is not logged every time
+        self._loop_fault, self._loop_fault_at, self._loop_fault_count = "", 0.0, 0
         self._meter_audio = False          # the mic is open only for the level meter
         self._next_meter_try = 0.0
         self.takes_dir: str = takes_dir
@@ -211,8 +214,12 @@ class AutocueApp:
         self.transcript_file = None
         await self.server.send_transcript_status(False)
 
-    async def _initialize_audio_and_transcriber(self) -> None:
-        """Initialize audio capture and transcriber (called when prompting starts)."""
+    async def _initialize_audio_and_transcriber(self) -> bool:
+        """
+        Initialize audio capture and transcriber (called when prompting
+        starts). False when the speech model could not be loaded: the
+        screens are told and prompting is stopped, and the server stays up.
+        """
         assert self.server is not None, "Server must be initialized"
 
         if self.audio is None:
@@ -228,14 +235,24 @@ class AutocueApp:
 
             # Run model loading in executor to avoid blocking
             loop = asyncio.get_event_loop()
-            self.transcriber = await loop.run_in_executor(
-                None,
-                lambda: Transcriber(
-                    provider=provider,
-                    model_id=model_id,
-                    model_path=self.transcription_config.get("model_path"),
+            try:
+                self.transcriber = await loop.run_in_executor(
+                    None,
+                    lambda: Transcriber(
+                        provider=provider,
+                        model_id=model_id,
+                        model_path=self.transcription_config.get("model_path"),
+                    )
                 )
-            )
+            except Exception as e:  # noqa: BLE001 - say so and go back to the ready screen
+                print(f"[MODEL] Could not load {provider} / {model_id}: {e}")
+                traceback.print_exception(type(e), e, e.__traceback__)
+                await self.server.send_model_loading_status("error", provider, model_id)
+                await self.server.broadcast({
+                    "type": "error",
+                    "message": f"The speech model could not be loaded: {e}"})
+                await self.server.stop_prompting()
+                return False
 
             self._apply_vocabulary()
 
@@ -243,6 +260,7 @@ class AutocueApp:
             await self.server.send_model_loading_status("ready", provider, model_id)
             print(f"Transcription model loaded: {provider} / {model_id}")
         self._sync_listener()
+        return True
 
     def _sync_listener(self, restart: bool = False) -> None:
         """
@@ -622,6 +640,29 @@ class AutocueApp:
         except asyncio.CancelledError:
             print("[DEBUG] Process task cancelled")
 
+    async def _loop_failed(self, exc: Exception) -> None:
+        """
+        Something in the main loop raised. It is written to the log with
+        where it came from, the screens are told, and the loop carries on:
+        a fault in one part must not end the read. The same fault over and
+        over is waited out a little longer each time and logged only now
+        and again.
+        """
+        what = f"{type(exc).__name__}: {exc}"
+        now = time.monotonic()
+        again = what == self._loop_fault and now - self._loop_fault_at < 30.0
+        self._loop_fault_count = self._loop_fault_count + 1 if again else 0
+        self._loop_fault, self._loop_fault_at = what, now
+        if self._loop_fault_count == 0 or self._loop_fault_count % 50 == 0:
+            print(f"[LOOP] {what}" + (f" (and {self._loop_fault_count} more like it)" if self._loop_fault_count else ""))
+            traceback.print_exception(type(exc), exc, exc.__traceback__)
+            if self.server is not None:
+                with contextlib.suppress(Exception):
+                    await self.server.broadcast({
+                        "type": "error",
+                        "message": f"Something went wrong ({what}). The prompter is still running."})
+        await asyncio.sleep(min(2.0, 0.05 * 2 ** min(self._loop_fault_count, 6)))
+
     async def _process_loop(self) -> None:
         """Main loop that processes audio and updates position."""
         assert self.server is not None, "Server must be initialized"
@@ -645,268 +686,274 @@ class AutocueApp:
         iteration = 0
 
         while self.running:
-            iteration += 1
-            if iteration == 1:
-                print(
-                    f"[DEBUG] First loop iteration starting at {time.time()}, {time.time() - loop_start:.3f}s after loop entry")
+            try:
+                iteration += 1
+                if iteration == 1:
+                    print(
+                        f"[DEBUG] First loop iteration starting at {time.time()}, {time.time() - loop_start:.3f}s after loop entry")
 
-            # Settings changed in the UI: apply now, no restart needed
-            if self.server.apply_requested:
-                requested = self.server.apply_requested
-                self.server.apply_requested = set()
-                config = load_config()
-                if "audio" in requested:
-                    file_audio = (config.get("audio_device"), config.get("audio_channel"))
-                    await self._switch_audio_input(*file_audio, config.get("audio_device_name"))
-                if "transcription" in requested:
+                # Settings changed in the UI: apply now, no restart needed
+                if self.server.apply_requested:
+                    requested = self.server.apply_requested
+                    self.server.apply_requested = set()
+                    config = load_config()
+                    if "audio" in requested:
+                        file_audio = (config.get("audio_device"), config.get("audio_channel"))
+                        await self._switch_audio_input(*file_audio, config.get("audio_device_name"))
+                    if "transcription" in requested:
+                        new_config = config.get("transcription", DEFAULT_CONFIG["transcription"])
+                        file_transcription_config = dict(new_config)
+                        if _model_key(new_config) != _model_key(current_transcription_config):
+                            self.transcription_config = new_config
+                            current_transcription_config = dict(new_config)  # type: ignore[assignment]
+                            await self._reload_transcriber()
+                    if "tracking" in requested:
+                        self.tracking_settings = get_tracking_settings(config)
+                        if self.tracker and current_script:
+                            self._build_tracker(current_script, self._current_raw_position())
+                        self._apply_vocabulary()
+                    if "line_check" in requested:
+                        self._sync_listener()
+
+                await self._check_audio_hotplug()
+
+                # Check for start prompting request
+                if self.server.start_prompting_requested:
+                    self.server.start_prompting_requested = False
+                    # Check if model configuration has changed
+                    config = load_config()
                     new_config = config.get("transcription", DEFAULT_CONFIG["transcription"])
-                    file_transcription_config = dict(new_config)
-                    if _model_key(new_config) != _model_key(current_transcription_config):
+
+                    file_changed = _model_key(new_config) != _model_key(file_transcription_config)
+                    if file_changed:
+                        file_transcription_config = dict(new_config)
+                    if file_changed and _model_key(new_config) != _model_key(current_transcription_config):
+                        # Model changed in settings - reload transcriber
+                        if self.transcriber:
+                            self.transcriber = None
+                            self._sync_listener()
+                            print("Transcription model changed, reloading...")
                         self.transcription_config = new_config
                         current_transcription_config = dict(new_config)  # type: ignore[assignment]
-                        await self._reload_transcriber()
-                if "tracking" in requested:
-                    self.tracking_settings = get_tracking_settings(config)
-                    if self.tracker and current_script:
-                        self._build_tracker(current_script, self._current_raw_position())
-                    self._apply_vocabulary()
-                if "line_check" in requested:
-                    self._sync_listener()
 
-            await self._check_audio_hotplug()
+                    # Also update the audio input, but only if it was changed in
+                    # settings since startup. Previously a config file with no
+                    # device saved switched back to the Windows default input.
+                    new_file_audio = (config.get("audio_device"), config.get("audio_channel"))
+                    new_audio_device, new_audio_channel = self.audio_device, self.audio_channel
+                    if new_file_audio != file_audio:
+                        if new_file_audio[0] != file_audio[0]:
+                            new_audio_device = new_file_audio[0]
+                            self.audio_device_name = config.get("audio_device_name")
+                        if new_file_audio[1] != file_audio[1]:
+                            new_audio_channel = new_file_audio[1]
+                        file_audio = new_file_audio
+                    if (new_audio_device != self.audio_device
+                            or new_audio_channel != self.audio_channel):
+                        if self.audio:
+                            self.audio.stop()
+                            self.audio = None
+                        self.audio_device = new_audio_device
+                        self.audio_channel = new_audio_channel
+                        print(f"Audio input changed to device {self.audio_device}, "
+                              f"channel {self.audio_channel or 'mix'}")
 
-            # Check for start prompting request
-            if self.server.start_prompting_requested:
-                self.server.start_prompting_requested = False
-                # Check if model configuration has changed
-                config = load_config()
-                new_config = config.get("transcription", DEFAULT_CONFIG["transcription"])
+                    if not await self._initialize_audio_and_transcriber():
+                        continue    # the screens have been told why, and are back at the ready screen
 
-                file_changed = _model_key(new_config) != _model_key(file_transcription_config)
-                if file_changed:
-                    file_transcription_config = dict(new_config)
-                if file_changed and _model_key(new_config) != _model_key(current_transcription_config):
-                    # Model changed in settings - reload transcriber
+                    # Carry on from where the reader stopped (the server has
+                    # put that back to the top if they had reached the end)
+                    if self.tracker:
+                        resume = self.server.take_log.position
+                        self.tracker.reset()
+                        speakable = self._speakable_index_for_raw(resume) if resume else None
+                        if speakable:
+                            self.tracker.jump_to(speakable)
+                        self._last_sent_word_index = None
+                        print(f"Tracker starts at word {resume}")
+
                     if self.transcriber:
-                        self.transcriber = None
-                        self._sync_listener()
-                        print("Transcription model changed, reloading...")
-                    self.transcription_config = new_config
-                    current_transcription_config = dict(new_config)  # type: ignore[assignment]
+                        self.transcriber.reset()
+                        print("Transcriber reset")
 
-                # Also update the audio input, but only if it was changed in
-                # settings since startup. Previously a config file with no
-                # device saved switched back to the Windows default input.
-                new_file_audio = (config.get("audio_device"), config.get("audio_channel"))
-                new_audio_device, new_audio_channel = self.audio_device, self.audio_channel
-                if new_file_audio != file_audio:
-                    if new_file_audio[0] != file_audio[0]:
-                        new_audio_device = new_file_audio[0]
-                        self.audio_device_name = config.get("audio_device_name")
-                    if new_file_audio[1] != file_audio[1]:
-                        new_audio_channel = new_file_audio[1]
-                    file_audio = new_file_audio
-                if (new_audio_device != self.audio_device
-                        or new_audio_channel != self.audio_channel):
-                    if self.audio:
-                        self.audio.stop()
-                        self.audio = None
-                    self.audio_device = new_audio_device
-                    self.audio_channel = new_audio_channel
-                    print(f"Audio input changed to device {self.audio_device}, "
-                          f"channel {self.audio_channel or 'mix'}")
+                    print("Prompting started")
 
-                await self._initialize_audio_and_transcriber()
+                # Check for stop prompting request
+                if self.server.stop_prompting_requested:
+                    self.server.stop_prompting_requested = False
+                    await self.server.line_check.end_session(
+                        self.listener.words if self.listener else None)
+                    await self._cleanup_audio_and_transcriber()
+                    # Stop transcript if running
+                    if self.save_transcript:
+                        await self.stop_transcript()
+                    print("Prompting stopped")
 
-                # Carry on from where the reader stopped (the server has
-                # put that back to the top if they had reached the end)
-                if self.tracker:
-                    resume = self.server.take_log.position
-                    self.tracker.reset()
-                    speakable = self._speakable_index_for_raw(resume) if resume else None
-                    if speakable:
-                        self.tracker.jump_to(speakable)
-                    self._last_sent_word_index = None
-                    print(f"Tracker starts at word {resume}")
+                # Check if script has changed
+                if self.server.script_text and self.server.script_text != current_script:
+                    current_script = self.server.script_text
+                    # A live edit while prompting carries on from the mapped word
+                    # instead of jumping back to the top
+                    live_edit = self.tracker is not None and self.server.script_position_hint is not None
+                    hint = self.server.script_position_hint if live_edit else None
+                    self.server.script_position_hint = None
+                    self._build_tracker(current_script, hint)
+                    self._apply_vocabulary()
+                    if live_edit:
+                        print(f"Script edited live: continuing from word {hint}")
+                        continue
+                    print(f"Script loaded: {len(self.tracker.words) if self.tracker else 0} words")
+                    print(
+                        f"Prompter started using transcription model: "
+                        f"{self.transcription_config['model_id']} "
+                        f"(provider: {self.transcription_config['provider']})"
+                    )
+                    # Clear debug logs for new session
+                    debug_log.clear_logs()
+                    # Start transcript if preference was set (via UI checkbox or CLI flag)
+                    if self.server.start_transcript_on_script or self.save_transcript:
+                        self.server.start_transcript_on_script = False  # Reset flag
+                        if not self.transcript_file:  # Don't restart if already recording
+                            await self.start_transcript()
 
-                if self.transcriber:
-                    self.transcriber.reset()
-                    print("Transcriber reset")
+                # Check for reset request
+                if self.server.reset_requested:
+                    self.server.reset_requested = False
+                    if self.tracker:
+                        self.tracker.reset()
+                        print("Position reset to beginning")
+                        # Reset last sent position to force update
+                        self._last_sent_word_index = None
+                        self._last_sent_line_index = None
+                        self._last_sent_word_offset = None
 
-                print("Prompting started")
+                # Check for jump request
+                if self.server.jump_requested is not None:
+                    raw_token_index: int = self.server.jump_requested
+                    self.server.jump_requested = None
+                    if self.tracker and self.server.parsed_script:
+                        # Convert raw token index to speakable index
+                        # When a raw token maps to multiple speakable words (e.g., "2^3" → [2, ^, 3]),
+                        # jump to the first speakable word from that raw token
+                        speakable_indices = self.server.parsed_script.raw_to_speakable.get(
+                            raw_token_index, [])
+                        if speakable_indices:
+                            speakable_index = speakable_indices[0]
+                            self.tracker.jump_to(speakable_index)
+                            print(
+                                f"Jumped to raw token {raw_token_index} (speakable word {speakable_index})")
+                        else:
+                            # No speakable words for this raw token (shouldn't happen)
+                            print(
+                                f"Warning: No speakable words for raw token {raw_token_index}")
+                        # Reset last sent position to force update
+                        self._last_sent_word_index = None
+                        self._last_sent_line_index = None
+                        self._last_sent_word_offset = None
 
-            # Check for stop prompting request
-            if self.server.stop_prompting_requested:
-                self.server.stop_prompting_requested = False
-                await self.server.line_check.end_session(
-                    self.listener.words if self.listener else None)
-                await self._cleanup_audio_and_transcriber()
-                # Stop transcript if running
-                if self.save_transcript:
-                    await self.stop_transcript()
-                print("Prompting stopped")
-
-            # Check if script has changed
-            if self.server.script_text and self.server.script_text != current_script:
-                current_script = self.server.script_text
-                # A live edit while prompting carries on from the mapped word
-                # instead of jumping back to the top
-                live_edit = self.tracker is not None and self.server.script_position_hint is not None
-                hint = self.server.script_position_hint if live_edit else None
-                self.server.script_position_hint = None
-                self._build_tracker(current_script, hint)
-                self._apply_vocabulary()
-                if live_edit:
-                    print(f"Script edited live: continuing from word {hint}")
-                    continue
-                print(f"Script loaded: {len(self.tracker.words) if self.tracker else 0} words")
-                print(
-                    f"Prompter started using transcription model: "
-                    f"{self.transcription_config['model_id']} "
-                    f"(provider: {self.transcription_config['provider']})"
-                )
-                # Clear debug logs for new session
-                debug_log.clear_logs()
-                # Start transcript if preference was set (via UI checkbox or CLI flag)
-                if self.server.start_transcript_on_script or self.save_transcript:
-                    self.server.start_transcript_on_script = False  # Reset flag
-                    if not self.transcript_file:  # Don't restart if already recording
+                # Check for transcript toggle request
+                if self.server.transcript_toggle_requested is not None:
+                    enable: bool = self.server.transcript_toggle_requested
+                    self.server.transcript_toggle_requested = None
+                    if enable:
                         await self.start_transcript()
-
-            # Check for reset request
-            if self.server.reset_requested:
-                self.server.reset_requested = False
-                if self.tracker:
-                    self.tracker.reset()
-                    print("Position reset to beginning")
-                    # Reset last sent position to force update
-                    self._last_sent_word_index = None
-                    self._last_sent_line_index = None
-                    self._last_sent_word_offset = None
-
-            # Check for jump request
-            if self.server.jump_requested is not None:
-                raw_token_index: int = self.server.jump_requested
-                self.server.jump_requested = None
-                if self.tracker and self.server.parsed_script:
-                    # Convert raw token index to speakable index
-                    # When a raw token maps to multiple speakable words (e.g., "2^3" → [2, ^, 3]),
-                    # jump to the first speakable word from that raw token
-                    speakable_indices = self.server.parsed_script.raw_to_speakable.get(
-                        raw_token_index, [])
-                    if speakable_indices:
-                        speakable_index = speakable_indices[0]
-                        self.tracker.jump_to(speakable_index)
-                        print(
-                            f"Jumped to raw token {raw_token_index} (speakable word {speakable_index})")
                     else:
-                        # No speakable words for this raw token (shouldn't happen)
-                        print(
-                            f"Warning: No speakable words for raw token {raw_token_index}")
-                    # Reset last sent position to force update
-                    self._last_sent_word_index = None
-                    self._last_sent_line_index = None
-                    self._last_sent_word_offset = None
+                        await self.stop_transcript()
 
-            # Check for transcript toggle request
-            if self.server.transcript_toggle_requested is not None:
-                enable: bool = self.server.transcript_toggle_requested
-                self.server.transcript_toggle_requested = None
-                if enable:
-                    await self.start_transcript()
-                else:
-                    await self.stop_transcript()
+                self._master_tick()
+                await self._meter_tick()
 
-            self._master_tick()
-            await self._meter_tick()
-
-            # Process audio - only if audio and transcriber are initialized
-            if self.audio and self.transcriber and self.tracker:
-                loop: asyncio.AbstractEventLoop = asyncio.get_event_loop()
-                audio_chunk: bytes | None = await loop.run_in_executor(
-                    None, self.audio.get_chunk, 0.05
-                )
-                if audio_chunk:
-                    if self.listener:
-                        self.listener.feed(audio_chunk, self.audio.last_chunk_time)
-                    if self.server.listeners:
-                        self.server.hear(audio_chunk, self.audio.sample_rate)
-                    if self.server.meter_wanted():
-                        self.server.note_level(audio_chunk)
-                    if self.server.line_check.wants_audio:
-                        # Kept for a few minutes, to cut each take's audio from
-                        self.server.online.tape.add(
-                            audio_chunk, self.audio.last_chunk_time, self.audio.sample_rate)
-                    # Run blocking Vosk transcription in thread pool
-                    result = await loop.run_in_executor(
-                        None, self.transcriber.process_audio, audio_chunk
+                # Process audio - only if audio and transcriber are initialized
+                if self.audio and self.transcriber and self.tracker:
+                    loop: asyncio.AbstractEventLoop = asyncio.get_event_loop()
+                    audio_chunk: bytes | None = await loop.run_in_executor(
+                        None, self.audio.get_chunk, 0.05
                     )
-
-                    if result and result.text:
-                        # Save transcript if enabled
-                        self.write_transcript(result.text, result.is_partial)
-
-                        # Log what was heard against the current take
-                        if not result.is_partial:
-                            self.server.take_log.on_heard(result.text)
-
-                        # Cache latest transcript for UI display
-                        self._latest_transcript = result.text
-
-                        # Submit transcription to tracker (non-blocking)
-                        # Phase 3: This no longer blocks!
-                        self.tracker.submit_transcription(
-                            result.text,
-                            is_partial=result.is_partial
-                        )
-                        self._last_submitted_audio_time = self.audio.last_chunk_time
-
-            # Poll for tracking results (independent of audio processing)
-            if self.tracker:
-                tracking_result = self.tracker.get_latest_result(timeout=0)
-                if tracking_result:
-                    position = tracking_result.position
-                    word_offset = tracking_result.word_offset
-
-                    # Only send update if position has actually changed
-                    position_changed: bool = (
-                        position.word_index != self._last_sent_word_index or
-                        position.line_index != self._last_sent_line_index or
-                        word_offset != self._last_sent_word_offset
-                    )
-
-                    # Send update only when position changes
-                    if position_changed:
-                        # Speech-to-screen delay: from when the audio arrived
-                        # to now, smoothed. Only meaningful right after speech.
-                        latency_ms: int | None = None
-                        if self._last_submitted_audio_time:
-                            lag = time.monotonic() - self._last_submitted_audio_time
-                            if lag < 2.0:
-                                self._latency_ema = lag if self._latency_ema is None else (
-                                    0.7 * self._latency_ema + 0.3 * lag)
-                                latency_ms = round(self._latency_ema * 1000)
-                        # Send update to clients
-                        await self.server.send_position(
-                            word_index=position.word_index,
-                            line_index=position.line_index,
-                            word_offset=word_offset,
-                            confidence=position.confidence,
-                            is_backtrack=position.is_jump,
-                            transcript=self._latest_transcript,
-                            latency_ms=latency_ms,
+                    if audio_chunk:
+                        if self.listener:
+                            self.listener.feed(audio_chunk, self.audio.last_chunk_time)
+                        if self.server.listeners:
+                            self.server.hear(audio_chunk, self.audio.sample_rate)
+                        if self.server.meter_wanted():
+                            self.server.note_level(audio_chunk)
+                        if self.server.line_check.wants_audio:
+                            # Kept for a few minutes, to cut each take's audio from
+                            self.server.online.tape.add(
+                                audio_chunk, self.audio.last_chunk_time, self.audio.sample_rate)
+                        # Run blocking Vosk transcription in thread pool
+                        result = await loop.run_in_executor(
+                            None, self.transcriber.process_audio, audio_chunk
                         )
 
-                        # Update last sent position
-                        self._last_sent_word_index = position.word_index
-                        self._last_sent_line_index = position.line_index
-                        self._last_sent_word_offset = word_offset
+                        if result and result.text:
+                            # Save transcript if enabled
+                            self.write_transcript(result.text, result.is_partial)
 
-            # Takes are logged with or without the second recogniser
-            await self.server.line_check.tick(self.listener.words if self.listener else None)
+                            # Log what was heard against the current take
+                            if not result.is_partial:
+                                self.server.take_log.on_heard(result.text)
 
-            # Small sleep to prevent CPU spinning
-            await asyncio.sleep(0.01)
+                            # Cache latest transcript for UI display
+                            self._latest_transcript = result.text
+
+                            # Submit transcription to tracker (non-blocking)
+                            # Phase 3: This no longer blocks!
+                            self.tracker.submit_transcription(
+                                result.text,
+                                is_partial=result.is_partial
+                            )
+                            self._last_submitted_audio_time = self.audio.last_chunk_time
+
+                # Poll for tracking results (independent of audio processing)
+                if self.tracker:
+                    tracking_result = self.tracker.get_latest_result(timeout=0)
+                    if tracking_result:
+                        position = tracking_result.position
+                        word_offset = tracking_result.word_offset
+
+                        # Only send update if position has actually changed
+                        position_changed: bool = (
+                            position.word_index != self._last_sent_word_index or
+                            position.line_index != self._last_sent_line_index or
+                            word_offset != self._last_sent_word_offset
+                        )
+
+                        # Send update only when position changes
+                        if position_changed:
+                            # Speech-to-screen delay: from when the audio arrived
+                            # to now, smoothed. Only meaningful right after speech.
+                            latency_ms: int | None = None
+                            if self._last_submitted_audio_time:
+                                lag = time.monotonic() - self._last_submitted_audio_time
+                                if lag < 2.0:
+                                    self._latency_ema = lag if self._latency_ema is None else (
+                                        0.7 * self._latency_ema + 0.3 * lag)
+                                    latency_ms = round(self._latency_ema * 1000)
+                            # Send update to clients
+                            await self.server.send_position(
+                                word_index=position.word_index,
+                                line_index=position.line_index,
+                                word_offset=word_offset,
+                                confidence=position.confidence,
+                                is_backtrack=position.is_jump,
+                                transcript=self._latest_transcript,
+                                latency_ms=latency_ms,
+                            )
+
+                            # Update last sent position
+                            self._last_sent_word_index = position.word_index
+                            self._last_sent_line_index = position.line_index
+                            self._last_sent_word_offset = word_offset
+
+                # Takes are logged with or without the second recogniser
+                await self.server.line_check.tick(self.listener.words if self.listener else None)
+
+                # Small sleep to prevent CPU spinning
+                await asyncio.sleep(0.01)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - nothing in here may end the read
+                await self._loop_failed(exc)
 
     def _start_drive_sync(self) -> None:
         """Mirror the configured Google Drive folder into scripts_folder."""

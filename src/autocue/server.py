@@ -2348,6 +2348,10 @@ class WebServer:
         await self.broadcast({"type": "prompting_state", "prompting": False, "paused": False})
         logger.info("Stop prompting requested")
 
+    async def stop_prompting(self) -> None:
+        """Stop as the Stop button does, for the app itself (the speech model would not load)."""
+        await self._on_stop_prompting_message(None, {})  # type: ignore[arg-type]
+
     async def _on_pause_message(
         self,
         _ws: web.WebSocketResponse,
