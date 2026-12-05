@@ -37,6 +37,9 @@ class DisplaySettings(TypedDict):
     # Mirror the menus too, to use them through the glass with a controller
     mirrorMenus: bool
     eyeLine: int  # Reading line position, percent of screen height from top
+    # Clear space each side of the text, percent of the picture's width. The
+    # picture is wider than the glass, so some of each side is never seen.
+    sideMargin: int
     showEyeLine: bool
 
 
@@ -213,6 +216,7 @@ DEFAULT_CONFIG: Config = {
         "mirrorVertical": False,
         "mirrorMenus": False,
         "eyeLine": 35,
+        "sideMargin": 10,
         "showEyeLine": True,
     },
 

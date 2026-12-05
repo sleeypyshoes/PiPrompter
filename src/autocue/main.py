@@ -777,6 +777,7 @@ class AutocueApp:
                         print("Transcriber reset")
 
                     print("Prompting started")
+                    await self.server.listening_started()
 
                 # Check for stop prompting request
                 if self.server.stop_prompting_requested:

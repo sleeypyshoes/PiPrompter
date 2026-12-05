@@ -9,6 +9,7 @@ Serves the HTML UI and handles WebSocket connections for real-time updates.
 
 import asyncio
 import contextlib
+import gzip
 from html import escape as html_escape
 import json
 import logging
@@ -479,6 +480,10 @@ class WebServer:
 
         # Prompting state control
         self.start_prompting_requested: bool = False
+        # True from the moment a read can be heard (the speech model loaded) until Stop
+        self.is_listening: bool = False
+        # The pages as sent: name -> (when the file was changed, its bytes, the same gzipped)
+        self._pages: dict[str, tuple[int, bytes, bytes]] = {}
         self.stop_prompting_requested: bool = False
         self.is_prompting: bool = False
         # Display frozen (shared by every screen and the phone remote)
@@ -660,8 +665,27 @@ class WebServer:
 
     async def _handle_index(self, request: web.Request) -> web.Response:
         """Serve the main HTML page."""
-        html = self._get_html()
-        return web.Response(text=html, content_type='text/html')
+        return self._page(request, "index.html")
+
+    def _page(self, request: web.Request | None, name: str) -> web.Response:
+        """
+        One of the two big pages, gzipped for a browser that takes it: about
+        a quarter of the size, which a phone on the hotspot feels. Squeezed
+        once and kept until the file changes.
+        """
+        path = Path(__file__).parent / "static" / name
+        changed = path.stat().st_mtime_ns
+        kept = self._pages.get(name)
+        if kept is None or kept[0] != changed:
+            raw = path.read_bytes()
+            kept = (changed, raw, gzip.compress(raw, 6))
+            self._pages[name] = kept
+        headers = {"Vary": "Accept-Encoding"}
+        body = kept[1]
+        if request is not None and "gzip" in request.headers.get("Accept-Encoding", "").lower():
+            headers["Content-Encoding"] = "gzip"
+            body = kept[2]
+        return web.Response(body=body, content_type="text/html", charset="utf-8", headers=headers)
 
     # ------------------------------------------------------------------- wifi
 
@@ -1941,8 +1965,7 @@ class WebServer:
 
     async def _handle_remote(self, request: web.Request) -> web.Response:
         """Serve the phone remote (controls, scripts, editing, settings)."""
-        html = (Path(__file__).parent / "static" / "remote.html").read_text(encoding="utf-8")
-        return web.Response(text=html, content_type='text/html')
+        return self._page(request, "remote.html")
 
     async def _handle_editor(self, request: web.Request) -> web.Response:
         """Serve the live script editor (for a phone or laptop)."""
@@ -1981,6 +2004,8 @@ class WebServer:
                 "takes": self.take_log.state(),
                 # So a screen or phone joining mid-take shows the right thing
                 "prompting": self.is_prompting,
+                "listening": self.is_listening,
+                "microphone": not self.audio_idle(),
                 "paused": self.is_paused,
                 "wordIndex": self.take_log.position,
                 "loadedScript": self._loaded_script_info(),
@@ -2493,6 +2518,7 @@ class WebServer:
         """Handle stop prompting message."""
         self.stop_prompting_requested = True
         self.is_prompting = False
+        self.is_listening = False
         self.is_paused = False
         self._roll_soon(False)
         if self.redos is not None:
@@ -2500,6 +2526,14 @@ class WebServer:
             await self.broadcast({"type": "redos", "lines": [], "index": 0, "done": True})
         await self.broadcast({"type": "prompting_state", "prompting": False, "paused": False})
         logger.info("Stop prompting requested")
+
+    async def listening_started(self) -> None:
+        """
+        The speech model is loaded and the read can be heard: the screens
+        show ON AIR and start their clocks now, not at the press of Start.
+        """
+        self.is_listening = True
+        await self.broadcast({"type": "listening", "microphone": not self.audio_idle()})
 
     async def stop_prompting(self) -> None:
         """Stop as the Stop button does, for the app itself (the speech model would not load)."""

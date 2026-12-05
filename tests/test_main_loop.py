@@ -86,6 +86,33 @@ class TestTheSpeechModelWillNotLoad:
         assert running.server.is_prompting and isinstance(running.transcriber, Model)
         assert of_type(running, "model_loading_status")[-1]["status"] == "ready"
 
+    async def test_the_screens_are_told_it_is_listening_only_once_the_model_is_loaded(self, running, monkeypatch):
+        """The clock and ON AIR started at the press of Start, seconds before anything could be heard."""
+        class Model:
+            def reset(self):
+                pass
+        monkeypatch.setattr(main_mod, "Transcriber", lambda **kwargs: Model())
+        monkeypatch.setattr(AutocueApp, "_apply_vocabulary", lambda self: None)
+        await running.server._on_start_prompting_message(None, {})
+        assert not running.server.is_listening and of_type(running, "listening") == []
+        await asyncio.sleep(0.3)
+        kinds = [m["type"] for m in running.sent]
+        ready = max(i for i, m in enumerate(running.sent) if m.get("status") == "ready")
+        assert kinds.index("prompting_state") < ready < kinds.index("listening")
+        # No microphone here (none could be opened): said, so the screens can say so
+        assert of_type(running, "listening") == [{"type": "listening", "microphone": False}]
+        assert running.server.is_listening
+        await running.server._on_stop_prompting_message(None, {})
+        assert not running.server.is_listening
+
+    async def test_a_model_that_will_not_load_is_never_called_listening(self, running, monkeypatch):
+        def missing(**kwargs):
+            raise FileNotFoundError("no model")
+        monkeypatch.setattr(main_mod, "Transcriber", missing)
+        await running.server._on_start_prompting_message(None, {})
+        await asyncio.sleep(0.3)
+        assert of_type(running, "listening") == [] and not running.server.is_listening
+
 
 class TestAFaultInTheLoop:
     async def test_it_is_told_to_the_screens_and_the_loop_carries_on(self, running, monkeypatch, capsys):

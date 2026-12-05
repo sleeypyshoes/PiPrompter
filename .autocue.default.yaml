@@ -5,7 +5,7 @@
 # Transcription settings
 transcription:
   provider: vosk # or "sherpa"
-  model_id: vosk-en-us-small # See available models with: autocue --list-models
+  model_id: vosk-en-gb-small # See available models with: autocue --list-models
   model_path: null # Optional custom model path
 
 # Legacy settings (deprecated, will be migrated automatically)
@@ -34,6 +34,7 @@ display:
   textColor: "#FFFFFF"
   dimColor: "#666666"
   backgroundColor: "#1a1a1a"
+  sideMargin: 10 # clear space each side of the text, % of the picture's width
 tracking:
   window_size: 8
   match_threshold: 85.0

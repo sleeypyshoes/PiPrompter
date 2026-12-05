@@ -136,7 +136,7 @@
     }
     #preview-wrap.editing #edit-bar { display: flex; }
     #preview-wrap.editing #hint, #preview-wrap.editing #eye,
-    #preview-wrap.editing #follow-btn, #preview-wrap.editing #view-bar { display: none; }
+    #preview-wrap.editing #follow-btn, #preview-wrap.editing #over-bar { display: none; }
     #edit-bar button {
         min-width: 40px; height: 36px; padding: 0 10px; border-radius: 6px;
         border: 1px solid var(--border); background: var(--panel2); color: var(--text);
@@ -148,7 +148,13 @@
     #preview-wrap.editing #preview { padding-top: 56px; outline: none; cursor: text; caret-color: var(--accent); }
     #preview-wrap.editing #preview .word.past,
     #preview-wrap.editing #preview .word.current { background: none; color: inherit; }
-    #view-bar { position: absolute; right: 10px; top: 6px; display: flex; gap: 6px; z-index: 2; }
+    /* The hint and the view buttons share one row across the top of the
+       script: the hint has what is left and is cut short before the buttons */
+    #over-bar {
+        position: absolute; left: 12px; right: 10px; top: 6px; z-index: 2;
+        display: flex; align-items: flex-start; gap: 12px; pointer-events: none;
+    }
+    #view-bar { flex: none; margin-left: auto; display: flex; gap: 6px; pointer-events: auto; }
     #view-bar button {
         background: var(--bg); border: 1px solid var(--border); color: var(--dim);
         font-size: 12px; padding: 4px 10px; border-radius: 14px; cursor: pointer;
@@ -258,7 +264,8 @@
     }
     #follow-btn.show { display: block; }
     #hint {
-        position: absolute; left: 12px; top: 8px;
+        flex: 1; min-width: 0; padding-top: 2px;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         font-family: var(--mono); font-size: 11px; color: var(--dim);
         letter-spacing: 1px; text-transform: uppercase; pointer-events: none;
     }
@@ -554,6 +561,22 @@
     /* Side panel switcher and key help: laptop layout only */
     .side-tabs, .keys { display: none; }
 
+    /* ======================================================== phone layout
+       Everything narrower than the laptop layout: fingers, not a mouse. */
+    @media (max-width: 999px) {
+        /* Big enough to press: 44 px is the least a finger wants */
+        #view-bar { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
+        #view-bar button { min-height: 44px; padding: 0 14px; font-size: 13px; border-radius: 22px; }
+        #view-seg button:first-child { border-radius: 22px 0 0 22px; }
+        #view-seg button:last-child { border-radius: 0 22px 22px 0; }
+        #set-nav button { min-height: 44px; }
+        /* A dropdown goes under its label at the full width, so a long choice is not cut off */
+        .row { flex-wrap: wrap; }
+        .row > select:not([style]) { flex: 1 1 100%; min-width: 0; max-width: 100%; }
+        /* The script starts at the top, just under the view buttons, not a third of the way down */
+        #preview::before { height: 56px; }
+    }
+
     /* ======================================================= laptop layout
        Scripts | live preview and controls | edit, settings or takes,
        all on screen at once. */
@@ -627,6 +650,7 @@
         <div id="preview-wrap">
             <div id="preview"><p class="empty">No script loaded. Choose one in Scripts.</p></div>
             <div id="eye"></div>
+            <div id="over-bar">
             <div id="hint">Tap a word to jump · double-click to edit</div>
             <div id="view-bar">
                 <button id="undo-btn" type="button" hidden title="Put the line back as it was">↶ Undo</button>
@@ -638,6 +662,7 @@
                 </span>
                 <button id="plain-btn" type="button" title="Edit the script as plain text (Markdown)">Plain text</button>
                 <button id="edit-btn" type="button">✎ Edit text</button>
+            </div>
             </div>
             <div id="edit-bar">
                 <button type="button" data-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>
@@ -677,12 +702,12 @@
             <button class="ctl" id="pause-btn" type="button"><span class="ico">❚❚</span>Pause</button>
             <button class="ctl" id="top-btn" type="button"><span class="ico">⤒</span>Top</button>
 
-            <button class="ctl" id="prev-btn" type="button"><span class="ico">▲</span>Sentence</button>
-            <button class="ctl" id="next-btn" type="button"><span class="ico">▼</span>Sentence</button>
+            <button class="ctl" id="prev-btn" type="button"><span class="ico">▲</span>Back a line</button>
+            <button class="ctl" id="next-btn" type="button"><span class="ico">▼</span>Next line</button>
             <button class="ctl wide" id="redo-btn" type="button"><span class="ico">↺</span>Read again</button>
         </div>
         <div class="keys">
-            <b>Space</b> pause · <b>↑</b><b>↓</b> sentence · <b>B</b> read the line again ·
+            <b>Space</b> pause · <b>↑</b><b>↓</b> back a line, next line · <b>B</b> read the line again ·
             <b>G</b> good · <b>N</b> no good (the line just read) · <b>R</b> top · <b>F</b> follow
         </div>
     </section>
@@ -808,6 +833,8 @@
                 <input type="range" data-setting="fontSize" min="24" max="120" step="2"></div>
             <div class="row slider"><span class="lbl">Line spacing</span><span class="val" id="v-lineHeight"></span>
                 <input type="range" data-setting="lineHeight" min="1" max="3" step="0.1"></div>
+            <div class="row slider"><span class="lbl">Side margin</span><span class="val" id="v-sideMargin"></span>
+                <input type="range" data-setting="sideMargin" min="0" max="30" step="1"></div>
             <div class="row"><span class="lbl">Font</span>
                 <select data-setting="fontFamily">
                     <option value='"Merriweather", Georgia, serif'>Merriweather</option>
@@ -3493,7 +3520,7 @@
     });
 
     // ============================================================ settings
-    const sliderUnits = { eyeLine: '%', fontSize: 'px' };
+    const sliderUnits = { eyeLine: '%', fontSize: 'px', sideMargin: '%' };
     let settingsTimer = null, pendingSettings = {};
 
     function sendSettingSoon(key, value) {
