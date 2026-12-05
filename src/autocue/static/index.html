@@ -2949,12 +2949,59 @@ Ready when you are."></textarea>
             padMove(scope, dir);
         }
 
+        // In the menu the highlight never gets stuck. Down the left side, up
+        // and down walk the groups, each showing as it is reached, and right
+        // goes into the one showing. Inside a group, up and down walk every
+        // control in order, top to bottom, whatever columns they sit in; left
+        // and right go to a control beside it, and left from the first column
+        // goes back to the groups.
+        function padMenuMove(items, cur, dir) {
+            const side = document.getElementById('menu-nav');
+            if (!side || !items.some(el => side.contains(el))) return false;
+            const tabs = items.filter(el => side.contains(el));
+            const body = items.filter(el => !side.contains(el));
+            const step = dir === 'down' || dir === 'right' ? 1 : -1;
+            if (side.contains(cur)) {
+                if (dir === 'up' || dir === 'down') {
+                    const next = tabs[tabs.indexOf(cur) + step];
+                    if (next) {
+                        if (next.dataset.menu) menuGroup(next.dataset.menu);
+                        padFocus(next);
+                    }
+                } else if (dir === 'right') {
+                    const first = padItems(menuScope()).find(el => !side.contains(el));
+                    if (first) { document.getElementById('menu-body').scrollTop = 0; padFocus(first); }
+                }
+                return true;
+            }
+            if (dir === 'up' || dir === 'down') {
+                const next = body[body.indexOf(cur) + step];
+                if (next) padFocus(next);
+                if (next === body[0]) document.getElementById('menu-body').scrollTop = 0;
+                return true;
+            }
+            // Left and right: the nearest control on the same row, if there is one
+            const a = cur.getBoundingClientRect();
+            let best = null, gap = Infinity;
+            body.forEach(el => {
+                if (el === cur) return;
+                const r = el.getBoundingClientRect();
+                if (Math.min(a.bottom, r.bottom) - Math.max(a.top, r.top) < Math.min(a.height, r.height) / 2) return;
+                const along = dir === 'right' ? r.left - a.right : a.left - r.right;
+                if (along > -2 && along < gap) { gap = along; best = el; }
+            });
+            if (best) padFocus(best);
+            else if (dir === 'left') padFocus(tabs.find(el => el.classList.contains('on')) || tabs[0]);
+            return true;
+        }
+
         // Move the highlight to the nearest control in that direction
         function padMove(scope, dir) {
             const items = padItems(scope);
             if (!items.length) return;
             const cur = padNav.el;
             if (!cur || !items.includes(cur)) { padFocus(padDefault(scope, items)); return; }
+            if (padMenuMove(items, cur, dir)) return;
             const a = cur.getBoundingClientRect();
             const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
             let best = null, bestScore = Infinity;

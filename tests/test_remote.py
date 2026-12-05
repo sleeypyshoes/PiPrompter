@@ -811,3 +811,12 @@ class TestThePromptersMenu:
         """The hotspot and joining a network take the prompter off its network: each needs a second press."""
         page = self.page()
         assert "if (mxArmed('wifi-hotspot:' + arg, 'network'))" in page and "if (mxArmed('wifi-join:' + arg, 'network'))" in page
+
+    def test_the_highlight_never_gets_stuck_in_the_menu(self):
+        """Up and down walk the controls in order, the groups show as they are reached, and left goes back to them."""
+        page = self.page()
+        assert "if (padMenuMove(items, cur, dir)) return;" in page
+        move = page[page.index("function padMenuMove(items, cur, dir) {"):page.index("// Move the highlight to the nearest control in that direction")]
+        assert "const next = body[body.indexOf(cur) + step];" in move          # in order, not by where they sit
+        assert "if (next.dataset.menu) menuGroup(next.dataset.menu);" in move   # the group shows as its tab is reached
+        assert "else if (dir === 'left') padFocus(tabs.find(el => el.classList.contains('on')) || tabs[0]);" in move
