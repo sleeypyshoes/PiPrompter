@@ -15,12 +15,12 @@ import tempfile
 import time
 import urllib.request
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from . import launcher, media, sync
-from .xml import Piece, Source, project, sequence
+from .xml import Nest, Piece, Source, project, sequence
 
 
 @dataclass
@@ -473,6 +473,7 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
                             take.get("heard") or take.get("text") or ""))
     (xml_dir / f"{name} - Synced.xml").write_text(sequence(f"{name} - Synced", fps, size, pieces, markers), encoding="utf-8")
     timelines = [(f"{name} - Synced", pieces, markers)]
+    synced_for = max((p.at + p.seconds for p in pieces), default=0.0)
 
     # ---- the takes in use, cut together: the Pi's edit, with the cameras' pictures put to it
     numbers = sorted(bundle.glob("edit_*.json"))
@@ -480,7 +481,11 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
         cut = json.loads(numbers[-1].read_text(encoding="utf-8")).get("pieces") or []
     else:
         _, cut = pi_pieces(edit) if edit else (25.0, [])
-    pieces, missing = [], []
+    # With two cameras the angles lie one above the other, and cut up like that the cuts are hard to see and
+    # no use for a multi-camera clip. So in the one-import project each cut is of the whole synced timeline,
+    # nested: one clip on one track, both angles inside it, with the prompter mic's sound under it.
+    nest = Nest(1, f"{name} - Synced", synced_for)
+    pieces, missing, nested = [], [], []
     for piece in cut:
         take_id = piece["take"]
         there = False
@@ -488,6 +493,9 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
             if take_id in item.takes:
                 inside = item.takes[take_id] + piece["start"]
                 if 0 <= inside and inside + piece["seconds"] <= item.clip.seconds + 0.05:
+                    if not there:
+                        nested.append(Piece(nest, piece["at"], item.started - zero + inside, piece["seconds"],
+                                            piece["name"], video=1))
                     pieces.append(Piece(source(item), piece["at"], inside, piece["seconds"], piece["name"],
                                         video=cameras.index(item.camera) + 1,
                                         audio=tracks(item.camera, item.clip.channels)))
@@ -506,7 +514,11 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
             missing.append(piece["name"])
     if cut:
         (xml_dir / f"{name} - Cutdown.xml").write_text(sequence(f"{name} - Cutdown", fps, size, pieces), encoding="utf-8")
-        timelines.append((f"{name} - Cutdown", pieces, []))
+        if len(cameras) > 1:
+            sound = [replace(p, audio=(1,)) for p in pieces if not p.video and p.audio == (mic,)]
+            timelines.append((f"{name} - Cutdown", nested + sound, []))
+        else:
+            timelines.append((f"{name} - Cutdown", pieces, []))
         # Its subtitles are the Pi's own: the cutdown is the Pi's edit, picture added
         for srt in bundle.glob("autocue_*.srt"):
             shutil.copyfile(srt, xml_dir / f"{name} - Cutdown.srt")

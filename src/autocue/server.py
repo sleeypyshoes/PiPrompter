@@ -696,7 +696,10 @@ class WebServer:
         finally:
             bundle.unlink(missing_ok=True)
         cams = ("\nTHE CAMERAS\n\n" + "".join(f"Camera {letter} is the {model}.\n" for letter, model in sorted(which.items())) +
-                "Each has its own video track (A on V1) and its own pair of audio tracks.\n") if which else ""
+                "In the Synced timeline each has its own video track (A on V1) and its own pair of audio tracks.\n"
+                "The Cutdown (in the one-import Premiere file) is cut from that Synced timeline as a nested clip:\n"
+                "each take is one clip on one track with both angles inside it, and the prompter mic's sound\n"
+                "under it. To cut between the angles, select its clips and choose Multi-Camera, Enable.\n") if which else ""
         (root / "READ ME FIRST.txt").write_text(READ_ME + cams, encoding="utf-8")
         report = " ".join(said)
         # Each camera found its own share of the takes: the most any one found is how many were found

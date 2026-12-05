@@ -682,3 +682,60 @@ class TestMadeApart:
         from pathlib import Path
         source = (Path(__file__).parent.parent / "src" / "autocue" / "server.py").read_text(encoding="utf-8")
         assert "await apart.make(bundle" in source and "in_background(work)" not in source
+
+
+class TestTwoCamerasCutAsOneNestedClip:
+    """
+    With two cameras the angles lie one above the other. Cut up like that
+    the cuts are hard to see, and no use for a multi-camera clip: so each
+    cut is of the whole synced timeline, nested, one clip on one track.
+    """
+
+    def tree(self, folder):
+        import xml.etree.ElementTree as ET
+        text = (folder / "Show - Premiere.xml").read_text(encoding="utf-8")
+        found = {s.findtext("name"): s for s in ET.fromstring(text.split("<!DOCTYPE xmeml>")[1]).iter("sequence") if s.find("media") is not None}
+        return found["Show - Synced"], found["Show - Cutdown"]
+
+    def test_each_cut_is_the_synced_timeline_nested_with_the_mic_under_it(self, session):
+        folder, _, takes = session
+        import shutil
+        shutil.copyfile(folder / "C0001.MP4", folder / "C0051.MP4")      # the second camera heard the same room
+        cli.make(folder, cameras=[f"A={folder / 'C0001.MP4'}", f"B={folder / 'C0051.MP4'}"], say=lambda line: None)
+        synced, cutdown = self.tree(folder)
+        # The synced timeline is as before: an angle on each of two video tracks
+        assert [len(t.findall("clipitem")) for t in synced.findall("media/video/track")] == [1, 1]
+        # The cutdown: one video track, every clip on it the synced timeline by its id, no file of its own
+        tracks = cutdown.findall("media/video/track")
+        assert len(tracks) == 1
+        cuts = tracks[0].findall("clipitem")
+        assert len(cuts) == 4 and all(c.find("file") is None and c.find("sequence").get("id") == synced.get("id") for c in cuts)
+        assert [c.findtext("name") for c in cuts] == [f"Line {n} take 1" for n in (1, 2, 3, 4)]
+        # Each begins in the synced timeline where its take lies there (its marker is at the same frame, give or take one)
+        marks = sorted(int(m.findtext("in")) for m in synced.findall("marker"))
+        assert all(abs(int(c.findtext("in")) - mark) <= 1 for c, mark in zip(cuts, marks))
+        assert all(int(c.findtext("out")) - int(c.findtext("in")) == int(c.findtext("end")) - int(c.findtext("start")) for c in cuts)
+        # Its sound is the prompter mic's alone, on the first audio track, cut at the same places
+        sound = cutdown.findall("media/audio/track")
+        assert len(sound) == 1 and len(sound[0].findall("clipitem")) == 4
+        assert [c.findtext("start") for c in sound[0].findall("clipitem")] == [c.findtext("start") for c in cuts]
+        # The cutdown as a file of its own cannot name another timeline: it stays as it was, the angles one above the other
+        flat = (folder / "Show - Cutdown.xml").read_text(encoding="utf-8")
+        assert "<sequence id=" in flat and flat.count("<sequence") == 1 and "C0051.MP4" in flat
+
+    def test_one_camera_is_cut_as_it_always_was(self, session):
+        folder, _, _ = session
+        cli.make(folder, say=lambda line: None)
+        _, cutdown = self.tree(folder)
+        cuts = cutdown.findall("media/video/track")[0].findall("clipitem")
+        assert len(cuts) == 4 and all(c.find("file") is not None and c.find("sequence") is None for c in cuts)
+
+    def test_a_nested_timeline_is_named_by_its_id_and_is_no_clip_in_a_bin(self):
+        from pathlib import Path
+        from autocue.conform.xml import Nest, Piece, Source, project
+        a = Source(Path("/f/C0001.MP4"), 30.0, 0.0, (3840, 2160), 2, 48000)
+        whole = [Piece(a, 0.0, 0.0, 30.0, "a", video=1, audio=(1, 2))]
+        cut = [Piece(Nest(1, "Show - Synced", 30.0), 0.0, 12.0, 4.0, "Line 1 take 1", video=1)]
+        text = project("Show", 25, (3840, 2160), [("Show - Synced", whole, []), ("Show - Cutdown", cut, [])])
+        assert text.count('<sequence id="sequence-1">') == 1 and text.count('<sequence id="sequence-1"/>') == 1
+        assert "<in>300</in><out>400</out><sequence id=\"sequence-1\"/>" in text and text.count("<clip id=") == 1

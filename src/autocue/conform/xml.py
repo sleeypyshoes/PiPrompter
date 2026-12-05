@@ -22,9 +22,22 @@ class Source:
 
 
 @dataclass
+class Nest:
+    """
+    A whole timeline used as one clip in another (a nested sequence):
+    with two cameras, the synced timeline with both angles in it, so a
+    cut of it is one clip on one track and can be made a multi-camera
+    clip. number: which of the project's timelines it is, from 1.
+    """
+    number: int
+    name: str
+    seconds: float
+
+
+@dataclass
 class Piece:
-    """A stretch of a source on the timeline, all in seconds."""
-    source: Source
+    """A stretch of a source (a file, or a nested timeline) on the timeline, all in seconds."""
+    source: Source | Nest
     at: float                   # where on the timeline
     start: float                # where in the source
     seconds: float
@@ -111,15 +124,19 @@ class _Doc:
             links = "".join(f'<link><linkclipref>{i}</linkclipref><mediatype>{kind}</mediatype>'
                             f'<trackindex>{track}</trackindex><clipindex>{index}</clipindex></link>'
                             for i, kind, track, index, _ in spots) if len(spots) > 1 else ""
-            owner = self.masters.get(piece.source.path)
+            nest = isinstance(piece.source, Nest)
+            owner = None if nest else self.masters.get(piece.source.path)
             belongs = f'<masterclipid>{owner}</masterclipid>' if owner else ""
+            label = piece.name or (piece.source.name if nest else piece.source.path.name)
             for item, kind, track, _index, channel in spots:
                 source = (f'<sourcetrack><mediatype>audio</mediatype><trackindex>{channel}</trackindex></sourcetrack>'
                           if kind == "audio" else "")
-                text = (f'<clipitem id="{item}">{belongs}<name>{escape(piece.name or piece.source.path.name)}</name>'
+                # A nested timeline is named by its id: it is written out in full where it stands by itself
+                what = f'<sequence id="sequence-{piece.source.number}"/>' if nest else self.file_xml(piece.source)
+                text = (f'<clipitem id="{item}">{belongs}<name>{escape(label)}</name>'
                         f'<duration>{frames(piece.source.seconds)}</duration>{rate}'
                         f'<start>{first}</start><end>{first + length}</end><in>{inside}</in><out>{inside + length}</out>'
-                        f'{self.file_xml(piece.source)}{source}{links}</clipitem>')
+                        f'{what}{source}{links}</clipitem>')
                 (video if kind == "video" else audio)[track].append(text)
 
         def tracks(found: dict[int, list[str]]) -> str:
@@ -162,7 +179,8 @@ def project(name: str, fps: float, size: tuple[int, int],
     sound: dict[Path, Source] = {}
     for _name, pieces, _markers in timelines:
         for piece in pieces:
-            (footage if piece.source.video else sound).setdefault(piece.source.path, piece.source)
+            if not isinstance(piece.source, Nest):
+                (footage if piece.source.video else sound).setdefault(piece.source.path, piece.source)
 
     def bin_xml(title: str, inside: str) -> str:
         return f'<bin><name>{escape(title)}</name><children>{inside}</children></bin>'
