@@ -29,6 +29,10 @@ director = [
 recorder = [
     "bleak>=0.22",
 ]
+# Receiving the camera's clips over Wi-Fi (ftpin.py)
+ftp = [
+    "pyftpdlib>=2.0",
+]
 dev = [
     "pytest>=7.0.0",
     "pytest-asyncio>=0.23.0",
