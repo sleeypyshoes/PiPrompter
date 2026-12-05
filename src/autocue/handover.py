@@ -20,8 +20,9 @@ def files(session: Path, footage: Path | None = None) -> list[tuple[str, Path]]:
     have arrived. The prompter's own working sound (Session/run_*.wav)
     is left out, as it is from Drive: the edit uses the copies in Audio.
     """
-    from .conform.cli import places
+    from .conform.cli import camera_folders, places
     found: dict[str, Path] = {}
+    cameras = camera_folders(footage) if footage is not None and footage.is_dir() else {}
 
     def add(folder: Path, under: str, skip_proxy: bool = False) -> None:
         if not folder.is_dir():
@@ -33,11 +34,23 @@ def files(session: Path, footage: Path | None = None) -> list[tuple[str, Path]]:
             if not under and inside.parts[:-1][-1:] == ("Session",) and path.name.startswith("run_"):
                 continue
             found.setdefault("/".join(([under] if under else []) + list(inside.parts)), path)
+
+    def sorted_in(folder: Path, under: str, tail: str = "") -> None:
+        """A camera's folder for each file that has one: Footage/Camera A (model)/[Proxy/]clip."""
+        if not folder.is_dir():
+            return
+        for path in sorted(p for p in folder.iterdir() if p.is_file() and not p.name.endswith(".part")):
+            camera = cameras.get(path.name)
+            found.setdefault("/".join([under] + ([camera] if camera else []) + ([tail] if tail else []) + [path.name]), path)
     add(session, "")
     if footage is not None:
         clips_in = places(session)["footage"].relative_to(session).as_posix()
-        add(footage / "Proxy", f"{clips_in}/Proxy")
-        add(footage, clips_in, skip_proxy=True)
+        if cameras:
+            sorted_in(footage / "Proxy", clips_in, "Proxy")
+            sorted_in(footage, clips_in)
+        else:
+            add(footage / "Proxy", f"{clips_in}/Proxy")
+            add(footage, clips_in, skip_proxy=True)
     return list(found.items())
 
 

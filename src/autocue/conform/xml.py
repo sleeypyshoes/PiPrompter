@@ -147,12 +147,15 @@ def sequence(name: str, fps: float, size: tuple[int, int], pieces: list[Piece],
 
 
 def project(name: str, fps: float, size: tuple[int, int],
-            timelines: list[tuple[str, list[Piece], list[tuple[float, str, str]]]]) -> str:
+            timelines: list[tuple[str, list[Piece], list[tuple[float, str, str]]]],
+            cameras: dict[Path, str] | None = None) -> str:
     """
     Everything for the editor in one import: the clips in a Footage bin,
     the sound in an Audio bin, and the timelines in a Sequences bin,
     their pieces belonging to those clips (so nothing is brought in
-    twice). timelines: (name, pieces, markers) for each.
+    twice). timelines: (name, pieces, markers) for each. cameras: which
+    camera's bin each clip goes in, inside Footage, when there are
+    several cameras.
     """
     doc = _Doc(fps)
     footage: dict[Path, Source] = {}
@@ -164,7 +167,13 @@ def project(name: str, fps: float, size: tuple[int, int],
     def bin_xml(title: str, inside: str) -> str:
         return f'<bin><name>{escape(title)}</name><children>{inside}</children></bin>'
     bins = ""
-    if footage:
+    if footage and cameras and len(set(cameras.values())) > 1:
+        inside = ""
+        for camera in sorted(set(cameras.values())):
+            inside += bin_xml(camera, "".join(doc.master(s) for p, s in sorted(footage.items()) if cameras.get(p) == camera))
+        inside += "".join(doc.master(s) for p, s in sorted(footage.items()) if p not in cameras)
+        bins += bin_xml("Footage", inside)
+    elif footage:
         bins += bin_xml("Footage", "".join(doc.master(s) for _p, s in sorted(footage.items())))
     if sound:
         bins += bin_xml("Audio", "".join(doc.master(s) for _p, s in sorted(sound.items())))

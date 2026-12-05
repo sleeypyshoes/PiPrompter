@@ -384,6 +384,26 @@ class TestTwoCameras:
         assert models == {"A": "ILCE-7M4", "B": "ILCE-7M3"}
         assert list(cli.clips_for(tmp_path, cameras)) == ["A", "B"]
 
+    def test_each_camera_has_its_own_bin_inside_footage(self):
+        import xml.etree.ElementTree as ET
+        from pathlib import Path
+        from autocue.conform.xml import Piece, Source, project
+        a = Source(Path("/f/C20261205_0013.MP4"), 30.0, 0.0, (3840, 2160), 2, 48000)
+        b = Source(Path("/f/C0051.MP4"), 30.0, 0.0, (1920, 1080), 2, 48000)
+        mic = Source(Path("/f/run_01.wav"), 30.0, 0.0, None, 1, 48000)
+        pieces = [Piece(a, 0.0, 0.0, 30.0, "a", video=1, audio=(1, 2)), Piece(b, 0.0, 0.0, 30.0, "b", video=2, audio=(3, 4)),
+                  Piece(mic, 0.0, 0.0, 30.0, "mic", audio=(5,))]
+        cameras = {a.path: "Camera A (ILCE-7M4)", b.path: "Camera B (ILCE-7M3)"}
+        tree = ET.fromstring(project("Show", 25, (3840, 2160), [("Show - Synced", pieces, [])], cameras).split("<!DOCTYPE xmeml>")[1])
+        footage = next(x for x in tree.findall("project/children/bin") if x.findtext("name") == "Footage")
+        inside = {x.findtext("name"): [c.findtext("name") for c in x.findall("children/clip")] for x in footage.findall("children/bin")}
+        assert inside == {"Camera A (ILCE-7M4)": ["C20261205_0013.MP4"], "Camera B (ILCE-7M3)": ["C0051.MP4"]}
+        assert footage.findall("children/clip") == []
+        # One camera, or none named: the clips lie in Footage itself, as before
+        tree = ET.fromstring(project("Show", 25, (3840, 2160), [("Show - Synced", pieces, [])]).split("<!DOCTYPE xmeml>")[1])
+        footage = next(x for x in tree.findall("project/children/bin") if x.findtext("name") == "Footage")
+        assert len(footage.findall("children/clip")) == 2 and footage.findall("children/bin") == []
+
     def test_one_model_or_none_said_is_all_camera_a_as_before(self, tmp_path):
         self.clip(tmp_path / "C0001.MP4", "ILCE-7M4")
         self.clip(tmp_path / "C0002.MP4", "ILCE-7M4")

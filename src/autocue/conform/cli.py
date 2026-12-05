@@ -140,6 +140,34 @@ def by_camera(footage: Path) -> tuple[list[str], dict[str, str]]:
             {letter: model or "not said" for model, letter in letters.items()})
 
 
+def camera_name(letter: str, model: str = "") -> str:
+    """What a camera's folder and bin are called."""
+    return f"Camera {letter} ({model})" if model else f"Camera {letter}"
+
+
+def camera_folders(footage: Path) -> dict[str, str]:
+    """
+    Which camera's folder each file of a recording's footage goes in,
+    by the file's name: a clip by the model it says, its sidecar and
+    its proxy with it. Empty when there is one camera: nothing is
+    sorted, and the footage stays as it was.
+    """
+    cameras, models = by_camera(footage)
+    if not models:
+        return {}
+    clips = {Path(spec.partition("=")[2]).stem: camera_name(spec.partition("=")[0], models.get(spec.partition("=")[0], ""))
+             for spec in cameras}
+    folders: dict[str, str] = {}
+    listed = [p for p in footage.iterdir() if p.is_file()]
+    if (footage / "Proxy").is_dir():
+        listed += [p for p in (footage / "Proxy").iterdir() if p.is_file()]
+    for path in listed:
+        own = max((stem for stem in clips if path.stem.startswith(stem)), key=len, default=None)
+        if own is not None:
+            folders[path.name] = clips[own]
+    return folders
+
+
 def in_master(take: dict[str, Any], path: Path | None) -> bool:
     """Is this the run's long recording the take is a place in (not the take's own small file)?"""
     return bool(path is not None and take.get("master") and take.get("masterAt") is not None
@@ -484,7 +512,10 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
             shutil.copyfile(srt, xml_dir / f"{name} - Cutdown.srt")
 
     # ---- one file to import that brings in everything, in bins; and what the editor double-clicks
-    (xml_dir / f"{name} - Premiere.xml").write_text(project(name, fps, size, timelines), encoding="utf-8")
+    # With more than one camera, each has its own bin inside Footage, named as its folder is
+    bins = ({item.clip.path: camera_name(item.camera, media.device(item.clip.path)) for item in known}
+            if len(cameras) > 1 else None)
+    (xml_dir / f"{name} - Premiere.xml").write_text(project(name, fps, size, timelines, bins), encoding="utf-8")
     launcher.write(out)
 
     # ---- subtitles for each clip, on the clip's own time

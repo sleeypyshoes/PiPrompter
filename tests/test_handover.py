@@ -46,6 +46,18 @@ class TestWhatASessionIsMadeOf:
         assert "MIsc/Session/run_01.wav" not in listed and "MIsc/Session/lines.jsonl" in listed
         assert not any(inside.endswith(".part") for inside in listed)
 
+    def test_with_two_cameras_each_has_its_own_folder_and_its_proxies_with_it(self, tmp_path):
+        session, footage = on_the_prompter(tmp_path)
+        note = b'<Device manufacturer="Sony" modelName="%s" serialNo="1"/>'
+        (footage / "C0003.MP4").write_bytes(bytes(9000) + note % b"ILCE-7M4")
+        (footage / "C0051.MP4").write_bytes(bytes(500) + note % b"ILCE-7M3")
+        listed = dict(handover.files(session, footage))
+        assert listed["VIdeo/Camera A (ILCE-7M4)/C0003.MP4"] == footage / "C0003.MP4"
+        assert listed["VIdeo/Camera A (ILCE-7M4)/C0003M01.XML"] == footage / "C0003M01.XML"
+        assert listed["VIdeo/Camera A (ILCE-7M4)/Proxy/C0003S03.MP4"] == footage / "Proxy" / "C0003S03.MP4"
+        assert listed["VIdeo/Camera B (ILCE-7M3)/C0051.MP4"] == footage / "C0051.MP4"
+        assert not any(inside.startswith("VIdeo/C0") or inside.endswith(".part") for inside in listed)
+
     def test_only_a_listed_file_is_ever_found(self, tmp_path):
         session, footage = on_the_prompter(tmp_path)
         (tmp_path / "secret.txt").write_text("no")

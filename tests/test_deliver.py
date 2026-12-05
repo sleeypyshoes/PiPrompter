@@ -34,10 +34,13 @@ if "lsjson" in args:
     sys.exit(0)
 source, target = Path(args[args.index("copy") + 1]), here / "drive" / args[args.index("copy") + 2].split(":", 1)[1]
 skip = [args[i + 1] for i, a in enumerate(args) if a == "--exclude"]
+only = [args[i + 1] for i, a in enumerate(args) if a == "--include"]     # as rclone has it: named from the top, and nothing else
 done = 0
 for path in sorted(source.rglob("*")):
     rel = path.relative_to(source).as_posix()
     if path.is_dir() or any(fnmatch.fnmatch(rel, s) or (s.endswith("/**") and rel.startswith(s[:-2])) for s in skip):
+        continue
+    if only and "/" + rel not in only:
         continue
     (target / rel).parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(path, target / rel)
@@ -173,6 +176,23 @@ class TestSending:
         assert job["link"] == "https://drive.google.com/drive/folders/id-of-2026-12-04 1000 Camera review"
         assert said == "0.0 GB in Autocue/Camera review/2026-12-04 1000 Camera review"
         assert job["stages"]["deliver"]["progress"] == 1.0
+
+    async def test_with_two_cameras_each_has_its_own_folder(self, rig):
+        delivery, queue, tool, tmp = rig
+        signed_in(delivery)
+        footage = delivery.footage(STAMP)
+        note = b'<Device manufacturer="Sony" modelName="%s" serialNo="1"/>'
+        (footage / "C0050.MP4").write_bytes(bytes(50_000) + note % b"ILCE-7M4")
+        (footage / "C0007.MP4").write_bytes(bytes(9_000) + note % b"ILCE-7M3")
+        (footage / "C0007M01.XML").write_bytes(note % b"ILCE-7M3")
+        (footage / "notes.txt").write_bytes(b"no camera's")
+        await self.run(delivery, queue)
+        root = tool / "drive" / "Autocue" / "Camera review" / "2026-12-04 1000 Camera review" / "Footage"
+        sent = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+        assert sent == ["Camera A (ILCE-7M4)/C0050.MP4", "Camera A (ILCE-7M4)/C0050M01.XML",
+                        "Camera A (ILCE-7M4)/Proxy/C0050S03.MP4",
+                        "Camera B (ILCE-7M3)/C0007.MP4", "Camera B (ILCE-7M3)/C0007M01.XML", "notes.txt"]
+        assert queue.jobs[STAMP]["stages"]["deliver"]["progress"] == 1.0
 
     async def test_the_folder_is_shared_with_the_editors_once_the_edit_is_up(self, rig, monkeypatch):
         delivery, queue, tool, tmp = rig
