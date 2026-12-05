@@ -442,6 +442,17 @@
         #sb-list .sb-btn { text-align: left; font-size: 3.4vw; }
         #sb-list .sb-btn.now { border-color: var(--highlight-color); color: var(--highlight-color); }
 
+        .sb-btn.pad-focus { outline-width: 0.5vw !important; outline-offset: 0.4vw; }
+
+        /* Everything else on the screen was drawn for a small desk screen. It
+           is scaled up as one, by how wide this screen is (--ui, set in the
+           script: 1 at 960 wide, 2 at 1920), so it reads from a distance. */
+        #exit-btn, #transcript-btn, #fullscreen-btn, #timer-display, #take-display, #prompter-settings-btn,
+        #status, #take-flash, #takes-panel, #pad-hints, #notice, #transcript,
+        #editor-panel, #settings-panel { zoom: var(--ui, 1); }
+        #settings-panel.overlay { height: calc(100vh / var(--ui, 1)) !important; }
+        #takes-panel { max-height: calc(70vh / var(--ui, 1)) !important; width: min(560px, calc(90vw / var(--ui, 1))) !important; }
+
         #editor-container.hidden {
             display: none;
         }
@@ -2639,7 +2650,9 @@ Ready when you are."></textarea>
 
         function padDefault(scope, items) {
             if (scope.id === 'editor-container') {
-                return scope.querySelector('.btn-primary') || items[0];
+                // Whichever of its screens is showing: the script loaded in the list, else Start
+                return items.find(el => el.matches('#sb-list .now'))
+                    || items.find(el => el.matches('#sb-start, .btn-primary')) || items[0];
             }
             return scope.querySelector('#overlay-actions button') || items[0];
         }
@@ -2840,7 +2853,12 @@ Ready when you are."></textarea>
 
         function padBack() {
             if (padNav.editing) { padEndEdit(false); return; }
-            if (!prompterActive()) return;
+            if (!prompterActive()) {
+                // Out of the script list, or out of the settings, back to the ready screen
+                if (!document.getElementById('sb-scripts').hidden) standbyScripts(false);
+                else standbyShow(true);
+                return;
+            }
             const takes = document.getElementById('takes-panel');
             if (takes.classList.contains('open')) {
                 const fromMenu = takesFromMenu;
@@ -2920,6 +2938,13 @@ Ready when you are."></textarea>
             clearTimeout(noticeTimer);
             noticeTimer = setTimeout(() => el.classList.remove('show'), ms);
         }
+
+        // How much the small controls are scaled up by on this screen
+        function sizeUi() {
+            document.documentElement.style.setProperty('--ui', Math.max(1, window.innerWidth / 960).toFixed(3));
+        }
+        sizeUi();
+        window.addEventListener('resize', sizeUi);
 
         // ---------------------------------------------------- the ready screen
         // What shows before the prompter starts: the script's name, whether the

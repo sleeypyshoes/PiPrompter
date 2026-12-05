@@ -620,3 +620,19 @@ class TestTheReadyScreen:
         request = MagicMock()
         request.url.port = 8000
         assert (await server._handle_remote_qr(request)).status == 404
+
+    def test_the_controller_lands_on_a_button_that_is_showing(self):
+        """The highlight starts on Start (or the loaded script in the list), never on the hidden editor's button; B goes back."""
+        page = self.page()
+        assert "items.find(el => el.matches('#sb-start, .btn-primary'))" in page
+        assert "items.find(el => el.matches('#sb-list .now'))" in page
+        assert "else standbyShow(true);" in page
+
+    def test_the_small_controls_are_scaled_up_with_the_screen(self):
+        """The prompter's toolbar, menus and notices grow with the screen's width instead of staying desk-sized."""
+        page = self.page()
+        assert "window.innerWidth / 960" in page
+        rule = page[page.index("#exit-btn, #transcript-btn, #fullscreen-btn, #timer-display, #take-display"):]
+        rule = rule[:rule.index("}")]
+        for part in ("#settings-panel", "#takes-panel", "#status", "#pad-hints", "#notice", "zoom: var(--ui, 1)"):
+            assert part in rule, part
