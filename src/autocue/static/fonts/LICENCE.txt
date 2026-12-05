@@ -1,0 +1,23 @@
+The reading fonts offered in the prompter's Text settings, kept here so the
+prompter needs no internet to show them. Regular (400) and bold (700), Latin
+characters only, in WOFF2.
+
+Each is licensed under the SIL Open Font License, Version 1.1. The full text
+of the licence is at https://openfontlicense.org and in each project's own
+repository, below.
+
+Merriweather
+    The Merriweather Project Authors
+    https://github.com/SorkinType/Merriweather
+
+Crimson Pro
+    The Crimson Pro Project Authors
+    https://github.com/Fonthausen/CrimsonPro
+
+Playfair Display
+    The Playfair Display Project Authors
+    https://github.com/clauseggers/Playfair
+
+The files were taken on 5 December 2026 from the Fontsource project's
+packaging of these fonts (https://fontsource.org), served by
+cdn.jsdelivr.net, and are unchanged.

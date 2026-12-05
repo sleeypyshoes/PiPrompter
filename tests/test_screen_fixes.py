@@ -280,6 +280,67 @@ class TestThePagesAreSentSqueezed:
         assert len(calls) == 2
 
 
+class TestTheReadingFonts:
+    """Prompter 5: kept on the prompter itself. It is often on a hotspot with no internet."""
+
+    FONTS = STATIC / "fonts"
+
+    @staticmethod
+    def offered(html: str, marker: str) -> list[str]:
+        """The font choices of one settings screen, as their CSS values."""
+        menu = html[html.index(marker):]
+        menu = menu[:menu.index("</select>")]
+        return re.findall(r"<option value='([^']+)'", menu)
+
+    def test_nothing_is_fetched_from_the_internet(self):
+        for name in ("index.html", "remote.html", "edit.html"):
+            html = page(name)
+            assert "fonts.googleapis.com" not in html and "fonts.gstatic.com" not in html, name
+
+    def test_both_settings_screens_offer_the_same_fonts(self):
+        on_prompter = self.offered(page("index.html"), 'id="setting-fontFamily"')
+        on_remote = self.offered(page("remote.html"), 'data-setting="fontFamily"')
+        assert on_prompter == on_remote and len(on_prompter) >= 4
+
+    def test_every_named_font_offered_is_on_the_prompter(self):
+        """Crimson Pro and Playfair Display were offered and never loaded."""
+        index = page("index.html")
+        named = [re.match(r'"([^"]+)"', choice).group(1)
+                 for choice in self.offered(index, 'id="setting-fontFamily"') if choice.startswith('"')]
+        assert named == ["Merriweather", "Crimson Pro", "Playfair Display"]
+        for family in named:
+            for weight in (400, 700):
+                file = f"{family.lower().replace(' ', '-')}-{weight}.woff2"
+                face = (f'@font-face {{ font-family: "{family}"; font-weight: {weight}; font-display: swap; '
+                        f'src: url("/fonts/{file}") format("woff2"); }}')
+                assert face in index, face
+                assert (self.FONTS / file).read_bytes()[:4] == b"wOF2", file
+
+    def test_the_fonts_say_where_they_came_from(self):
+        note = (self.FONTS / "LICENCE.txt").read_text(encoding="utf-8")
+        for family in ("Merriweather", "Crimson Pro", "Playfair Display"):
+            assert family in note
+        assert "SIL Open Font License" in note
+
+    def test_the_chosen_font_is_fetched_before_the_text_comes_up(self):
+        """Otherwise the first lines are laid out in the stand-in font and jump when the real one arrives."""
+        apply = between(page("index.html"), "function applySettings(s) {", "function clampEyeLine(value) {")
+        assert "document.fonts.load('1em ' + s.fontFamily)" in apply and "document.fonts.load('700 1em ' + s.fontFamily)" in apply
+
+    async def test_the_server_hands_them_out(self, site):
+        server, base, session = site
+        async with session.get(base + "/fonts/merriweather-400.woff2") as r:
+            assert r.status == 200 and r.headers["Content-Type"] == "font/woff2"
+            assert "max-age" in r.headers["Cache-Control"]
+            assert await r.read() == (self.FONTS / "merriweather-400.woff2").read_bytes()
+
+    @pytest.mark.parametrize("name", ["nothing-400.woff2", "LICENCE.txt", "..%2Fremote.html", "%2e%2e%2fserver.py"])
+    async def test_and_nothing_else_from_that_folder_or_outside_it(self, site, name):
+        server, base, session = site
+        async with session.get(base + "/fonts/" + name) as r:
+            assert r.status == 404
+
+
 class TestTheShippedSettings:
     def test_the_speech_model_is_the_british_one(self):
         """Server 12: the file still named the American model."""

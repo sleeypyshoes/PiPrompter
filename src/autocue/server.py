@@ -51,6 +51,9 @@ from .wifi import WiFi, WiFiError
 
 logger = logging.getLogger(__name__)
 
+# The reading fonts' file names: nothing with a slash or a dot-dot gets through
+FONT_NAME = re.compile(r"[a-z0-9-]+[.]woff2")
+
 
 class WordIndexingHTMLParser(HTMLParser):
     """HTML parser that wraps text words with span elements containing raw token indices.
@@ -599,6 +602,7 @@ class WebServer:
         self.app.router.add_get('/', self._handle_index)
         self.app.router.add_get('/edit', self._handle_editor)
         self.app.router.add_get('/remote', self._handle_remote)
+        self.app.router.add_get('/fonts/{name}', self._handle_font)
         self.app.router.add_get('/wifi', self._handle_wifi_status)
         self.app.router.add_post('/wifi/scan', self._handle_wifi_scan)
         self.app.router.add_post('/wifi/connect', self._handle_wifi_connect)
@@ -666,6 +670,16 @@ class WebServer:
     async def _handle_index(self, request: web.Request) -> web.Response:
         """Serve the main HTML page."""
         return self._page(request, "index.html")
+
+    async def _handle_font(self, request: web.Request) -> web.StreamResponse:
+        """One of the reading fonts kept in static/fonts, and nothing else from there."""
+        name = request.match_info["name"]
+        path = Path(__file__).parent / "static" / "fonts" / name
+        if not FONT_NAME.fullmatch(name) or not path.is_file():
+            raise web.HTTPNotFound()
+        # A font never changes under its name: the browser may keep it
+        return web.FileResponse(path, headers={
+            "Content-Type": "font/woff2", "Cache-Control": "public, max-age=604800"})
 
     def _page(self, request: web.Request | None, name: str) -> web.Response:
         """

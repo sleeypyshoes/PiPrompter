@@ -5,12 +5,17 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Autocue</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <!-- Loaded without blocking first paint, so an offline kiosk does not
-         stall on the font request. Fonts fall back to local serif/sans. -->
-    <link href="https://fonts.googleapis.com/css2?family=Merriweather:wght@400;700&family=Oswald:wght@400;600;700&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
     <style>
+        /* The reading fonts are kept on the prompter itself (static/fonts):
+           it is often on a hotspot with no internet, and the Pi has none of
+           them installed. Each is fetched only when it is the one chosen. */
+        @font-face { font-family: "Merriweather"; font-weight: 400; font-display: swap; src: url("/fonts/merriweather-400.woff2") format("woff2"); }
+        @font-face { font-family: "Merriweather"; font-weight: 700; font-display: swap; src: url("/fonts/merriweather-700.woff2") format("woff2"); }
+        @font-face { font-family: "Crimson Pro"; font-weight: 400; font-display: swap; src: url("/fonts/crimson-pro-400.woff2") format("woff2"); }
+        @font-face { font-family: "Crimson Pro"; font-weight: 700; font-display: swap; src: url("/fonts/crimson-pro-700.woff2") format("woff2"); }
+        @font-face { font-family: "Playfair Display"; font-weight: 400; font-display: swap; src: url("/fonts/playfair-display-400.woff2") format("woff2"); }
+        @font-face { font-family: "Playfair Display"; font-weight: 700; font-display: swap; src: url("/fonts/playfair-display-700.woff2") format("woff2"); }
+
         * {
             margin: 0;
             padding: 0;
@@ -2140,6 +2145,11 @@ Ready when you are."></textarea>
             const root = document.documentElement;
             root.style.setProperty('--font-size', s.fontSize + 'px');
             root.style.setProperty('--font-family', s.fontFamily);
+            // Fetched now, so the text is laid out in it from the first line
+            if (document.fonts && s.fontFamily) {
+                document.fonts.load('1em ' + s.fontFamily).catch(() => {});
+                document.fonts.load('700 1em ' + s.fontFamily).catch(() => {});
+            }
             root.style.setProperty('--line-height', s.lineHeight);
             root.style.setProperty('--side-margin', clampMargin(s.sideMargin) + 'vw');
             root.style.setProperty('--highlight-color', s.highlightColor);
