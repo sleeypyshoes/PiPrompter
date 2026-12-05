@@ -12,7 +12,6 @@ import logging
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
-import markdown
 from rapidfuzz import fuzz
 
 from .expansion_matcher import ExpansionMatcher
@@ -22,6 +21,7 @@ from .script_parser import (
     get_speakable_word_list,
     normalize_word,
     parse_script,
+    render_markdown,
     speakable_to_raw_index,
     strip_frontmatter,
 )
@@ -161,10 +161,7 @@ class ScriptTracker:
         script_text = strip_frontmatter(script_text)
 
         # Render markdown to HTML first
-        rendered_html: str = markdown.markdown(
-            script_text,
-            extensions=['nl2br', 'sane_lists']
-        )
+        rendered_html: str = render_markdown(script_text)
 
         # Parse script using three-version parser with rendered HTML
         self.parsed_script: ParsedScript = parse_script(

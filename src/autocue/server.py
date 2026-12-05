@@ -9,6 +9,7 @@ Serves the HTML UI and handles WebSocket connections for real-time updates.
 
 import asyncio
 import contextlib
+from html import escape as html_escape
 import json
 import logging
 import re
@@ -22,7 +23,6 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
-import markdown
 from aiohttp import web
 
 from . import debug_log
@@ -36,7 +36,7 @@ from .audio import device_name, find_input, input_devices, rescan_devices
 from .config import DEFAULT_CONFIG, DisplaySettings, load_config, save_config, update_config_display
 from .providers import download_model_with_progress, get_all_available_models, is_model_downloaded
 from .script_diff import remap_index
-from .script_parser import ParsedScript, RawToken, parse_script, strip_frontmatter
+from .script_parser import ParsedScript, RawToken, parse_script, render_markdown, strip_frontmatter
 from .takes import TakeLog
 from . import director as director_keys
 from .linecheck import LineCheck
@@ -84,9 +84,30 @@ class WordIndexingHTMLParser(HTMLParser):
         # Compare normalized versions
         return self.current_raw_token.text.lower() == text.lower()
 
+    @staticmethod
+    def _attrs(attrs: list[tuple[str, str | None]]) -> str:
+        """
+        A tag's attributes, written back out so that nothing in them can
+        run: values are escaped (a quote in a link's title cannot end the
+        attribute), handlers are left out, and a link or picture that is
+        not an ordinary address goes nowhere.
+        """
+        out = []
+        for key, value in attrs:
+            key = key.lower()
+            if key.startswith("on") or not re.fullmatch(r"[a-z][a-z0-9-]*", key):
+                continue
+            if value is None:
+                out.append(f" {key}")
+                continue
+            if key in ("href", "src") and re.match(r"\s*(javascript|data|vbscript)\s*:", value, re.IGNORECASE):
+                value = "#"
+            out.append(f' {key}="{html_escape(value, quote=True)}"')
+        return "".join(out)
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Handle opening HTML tags."""
-        attrs_str: str = ''.join(f' {k}="{v}"' for k, v in attrs)
+        attrs_str: str = self._attrs(attrs)
         self.output.append(f'<{tag}{attrs_str}>')
         self.tag_stack.append(tag)
 
@@ -98,7 +119,7 @@ class WordIndexingHTMLParser(HTMLParser):
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Handle self-closing HTML tags."""
-        attrs_str: str = ''.join(f' {k}="{v}"' for k, v in attrs)
+        attrs_str: str = self._attrs(attrs)
         self.output.append(f'<{tag}{attrs_str}/>')
 
     def handle_data(self, data: str) -> None:
@@ -167,10 +188,7 @@ def render_script_with_word_indices(script_text: str) -> tuple[str, int, ParsedS
     script_text = strip_frontmatter(script_text)
 
     # Step 1: Render markdown to HTML
-    raw_html = markdown.markdown(
-        script_text,
-        extensions=['nl2br', 'sane_lists']
-    )
+    raw_html = render_markdown(script_text)
 
     # Step 2: Parse script using three-version parser with rendered HTML
     # This extracts tokens from what actually appears in the HTML
@@ -228,6 +246,37 @@ This folder is one recording from the Autocue prompter, ready to edit.
 
 Report.txt says which takes were found in which clip, and anything that was not.
 """
+
+
+def _site(value: str, scheme: str = "") -> str:
+    """A host and port to compare by: lower case, without the port a scheme implies."""
+    value = value.strip().lower()
+    for implied, port in (("http", ":80"), ("https", ":443")):
+        if value.endswith(port) and scheme in ("", implied):
+            value = value[:-len(port)]
+    return value
+
+
+@web.middleware
+async def same_site_only(request: web.Request, handler: Any) -> web.StreamResponse:
+    """
+    A page on some other site, open in a browser on this network, could
+    otherwise post to the prompter or open its socket. A browser says
+    where a request comes from (Origin): if that is not this prompter
+    (the Host asked for, or the one a proxy in front says was asked for)
+    anything that changes something is refused. No Origin at all (curl,
+    the computer's Autocue Edit window) is let through as before.
+    """
+    origin = request.headers.get("Origin")
+    changes = (request.method not in ("GET", "HEAD", "OPTIONS")
+               or request.headers.get("Upgrade", "").lower() == "websocket")
+    if origin is not None and changes:
+        scheme, _, where = origin.partition("://")
+        asked = {_site(request.headers.get(name, "")) for name in ("Host", "X-Forwarded-Host")} - {""}
+        if not where or _site(where, scheme.lower()) not in asked:
+            print(f"[SERVER] Refused {request.method} {request.path} from another site: {origin[:100]}")
+            return web.json_response({"error": "This request came from another site"}, status=403)
+    return await handler(request)
 
 
 class Screen(web.WebSocketResponse):
@@ -461,6 +510,7 @@ class WebServer:
         # PIN-protected entrance for the internet (Tailscale Funnel)
         self.gate: PinGate | None = make_gate(
             remote_access, Path.home() / ".autocue-session-key")
+        self.app.middlewares.append(same_site_only)
         if self.gate:
             self.app.middlewares.append(self.gate.middleware)
 

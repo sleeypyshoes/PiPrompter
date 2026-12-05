@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from html.parser import HTMLParser
 
+import markdown
+
 from .number_expander import get_number_expansions, is_number_token
 
 # Regex to match YAML frontmatter: starts at beginning of string with ---,
@@ -442,6 +444,19 @@ class HTMLTextExtractor(HTMLParser):
             if word.strip():
                 self.tokens.append(word)
                 self.is_header_tokens.append(self.in_header)
+
+
+def render_markdown(text: str) -> str:
+    """
+    A script as HTML. Markdown's formatting works; HTML typed into the
+    script does not: "<Enter>" is shown as typed and read as a word, and a
+    tag in a script cannot run anything on the screens. (A script comes
+    from a file, a paste or Drive, and is shown on every screen.)
+    """
+    md = markdown.Markdown(extensions=['nl2br', 'sane_lists'])
+    md.preprocessors.deregister('html_block')
+    md.inlinePatterns.deregister('html')
+    return md.convert(text)
 
 
 def parse_script(text: str, rendered_html: str | None = None) -> ParsedScript:
