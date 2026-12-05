@@ -330,6 +330,7 @@
     #set-nav button { min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 9px 2px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--dim); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
     #set-nav button.on { color: var(--accent); border-color: var(--accent); }
     .set-group[hidden] { display: none; }
+    .row[hidden] { display: none; }
     /* Each section of the settings is a line that opens: its name, how it stands, and its switch if it has one */
     .set-sec { border-bottom: 1px solid var(--border); }
     .sec-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px; cursor: pointer; user-select: none; }
@@ -766,6 +767,19 @@
                     <button class="small-btn" id="dl-client-save" type="button">Save</button></div>
                 <div class="note">Each folder is shared with the people listed as soon as its edit is up, and Google emails them its address. The edit goes first, then proxies, then the camera's clips, so the editor can begin while the big files are still on their way. Sending waits for the internet, and stops while the prompter is running. The prompter signs in with a Google client of your own (set up once: see the prompter's README), and is only allowed to see the files it puts in your Drive itself. The client's secret and the sign-in stay on the prompter.</div>
             </div>
+
+            <div class="section-title">Send to computer</div>
+            <div class="row"><span class="lbl">Let a computer on this network fetch finished recordings</span>
+                <label class="switch"><input type="checkbox" id="ho-on"><span></span></label></div>
+            <div class="status-line" id="ho-status"></div>
+            <div class="row"><span class="lbl">Send to</span>
+                <select id="ho-to"><option value="">Any computer that asks</option></select></div>
+            <div class="row"><span class="lbl">Send the camera's clips</span>
+                <label class="switch"><input type="checkbox" id="ho-clips"><span></span></label></div>
+            <div class="row"><span class="lbl">Send the camera's proxy files</span>
+                <label class="switch"><input type="checkbox" id="ho-proxies"><span></span></label></div>
+            <div id="ho-computers"></div>
+            <div class="note">For a quick turnaround with no internet. On the computer, open Autocue Edit, choose "The finished edit from the prompter" and tick "Fetch each new edit by itself": each recording arrives in Videos, Autocue as soon as its edit is made, with the Premiere project ready to open. A computer is listed here once it has asked. This is apart from Delivery: a recording can go to Google Drive, to a computer, or both.</div>
 
             <div class="section-title">Storage</div>
             <div class="status-line" id="media-status"></div>
@@ -2694,7 +2708,7 @@
     const SET_GROUPS = [
         ['Capture', ['Microphone', 'Camera Control', 'USB Webcam']],
         ['Voice', ['Voice tracking', 'Speech model', 'What was said', 'Tidy with Claude']],
-        ['Post', ['Card reader', 'Camera Wi-Fi', 'The edit', 'Delivery', 'Storage']],
+        ['Post', ['Card reader', 'Camera Wi-Fi', 'The edit', 'Delivery', 'Send to computer', 'Storage']],
         ['Display', ['Text', 'Layout', 'Glass', 'Colours']],
         ['System', ['Wi-Fi', 'System']],
     ];
@@ -2706,6 +2720,7 @@
         'Card reader': { sw: 'ft-card', sum: 'ft-status' }, 'Camera Wi-Fi': { sw: 'ft-ftp', sum: 'ft-wifi-status' },
         'The edit': { sw: 'ft-edit', on: 'Made by itself', off: 'When asked' },
         'Delivery': { sel: 'dl-dest', none: 'none', sum: 'dl-status', off: 'Kept on the prompter' },
+        'Send to computer': { sw: 'ho-on', sum: 'ho-status' },
         'Storage': { sum: 'media-status' }, 'Wi-Fi': { sum: 'wifi-status' }, 'System': { sum: 'ups-line' },
     };
     (function groupSettings() {
@@ -2791,6 +2806,50 @@
         try { first = parseInt(localStorage.getItem('autocue-settings-group') || '0', 10) || 0; } catch (e) {}
         show(Math.min(Math.max(first, 0), groups.length - 1));
     })();
+
+    // ------------------------------------------------- send to a computer
+    // A computer on the network (Autocue Edit) fetches each finished
+    // recording: whether it may, which computer, and what goes
+    let handoverState = null;
+    const hoSize = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB';
+    const hoAgo = s => s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago';
+    function renderHandover() {
+        const h = handoverState;
+        if (!h) return;
+        $('ho-on').checked = h.on; $('ho-clips').checked = h.clips; $('ho-proxies').checked = h.proxies;
+        const names = [...new Set([h.to, ...h.computers.map(c => c.name)].filter(Boolean))];
+        const to = $('ho-to');
+        if (document.activeElement !== to) {
+            to.innerHTML = '<option value="">Any computer that asks</option>' +
+                names.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+            to.value = h.to;
+        }
+        const first = h.computers[0];
+        $('ho-status').textContent = !first ? 'No computer has asked yet'
+            : first.fetching ? `${first.name} is fetching now`
+            : `${first.name} · ${first.fetched.length ? 'fetched ' + first.fetched[0].name : 'nothing fetched yet'} · asked ${hoAgo(first.ago)}`;
+        $('ho-computers').innerHTML = h.computers.map(c => `<div class="st-place"><b>${escapeHtml(c.name)}</b>` +
+            `<span class="sub"> ${escapeHtml(c.address)} · asked ${hoAgo(c.ago)}${h.to && h.to !== c.name ? ' · not sent to' : ''}</span>` +
+            c.fetched.map(f => `<div class="sub">${escapeHtml(f.name)}: ${hoSize(f.bytes)} fetched</div>`).join('') + '</div>').join('');
+    }
+    async function fetchHandover() {
+        try {
+            const r = await fetch('/handover/settings');
+            if (r.ok) { handoverState = await r.json(); renderHandover(); }
+        } catch (e) {}
+    }
+    async function saveHandover(body) {
+        try {
+            const r = await fetch('/handover/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            const d = await r.json();
+            if (!r.ok) flash(d.error || 'That did not work', 'ng'); else { handoverState = d; renderHandover(); }
+        } catch (e) { flash('The prompter did not answer', 'ng'); }
+    }
+    ['on', 'clips', 'proxies'].forEach(k => $('ho-' + k).addEventListener('change', e => saveHandover({ [k]: e.target.checked })));
+    $('ho-to').addEventListener('change', e => saveHandover({ to: e.target.value }));
+    fetchHandover();
+    // Kept fresh while the settings are in view: a computer appears in the list when it first asks
+    setInterval(() => { if ($('ho-status').closest('.set-group') && !$('ho-status').closest('.set-group').hidden && $('tab-settings').offsetParent !== null) fetchHandover(); }, 5000);
 
     // ---------------------------------------------------------- mic level
     // "Check level" shows the mic's level as the prompter hears it, a few

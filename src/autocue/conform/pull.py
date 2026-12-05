@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import platform
 import time
 import urllib.error
 import urllib.parse
@@ -26,19 +27,27 @@ from typing import Any, Callable
 from . import launcher
 
 CHUNK = 1 << 20
+NAME = platform.node() or "A computer"      # what this computer is called, in the prompter's settings
 
 
 class NothingReady(Exception):
     """The prompter has no finished session to give."""
 
 
-def sessions(pi: str, timeout: float = 6.0) -> list[dict[str, Any]]:
-    """The finished sessions on the prompter, newest first."""
+def asked(pi: str, timeout: float = 6.0) -> dict[str, Any]:
+    """What the prompter says to this computer: its finished sessions, or why it is giving none ("why")."""
     try:
-        with urllib.request.urlopen(pi.rstrip("/") + "/handover", timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8")).get("sessions") or []
+        query = urllib.parse.urlencode({"name": NAME})
+        with urllib.request.urlopen(f"{pi.rstrip('/')}/handover?{query}", timeout=timeout) as r:
+            said = json.loads(r.read().decode("utf-8"))
+            return said if isinstance(said, dict) else {}
     except (OSError, ValueError) as e:
         raise SystemExit(f"Couldn't reach the prompter at {pi} ({e}). Is it on, and on this network?") from None
+
+
+def sessions(pi: str, timeout: float = 6.0) -> list[dict[str, Any]]:
+    """The finished sessions on the prompter, newest first."""
+    return asked(pi, timeout).get("sessions") or []
 
 
 MARK = ".autocue-fetched.json"
@@ -88,10 +97,13 @@ def fetch_file(url: str, target: Path, size: int, moved: Callable[[int], None] =
 def pull(pi: str, edits: Path, stamp: str | None = None, say: Callable[[str], None] = print,
          found: list[dict[str, Any]] | None = None) -> Path:
     """A finished session (the newest, or the one named) as a folder under `edits`. Returns the folder."""
-    found = sessions(pi) if found is None else found
+    why = ""
+    if found is None:
+        said = asked(pi)
+        found, why = said.get("sessions") or [], str(said.get("why") or "")
     session = next((s for s in found if stamp in (None, s["stamp"])), None)
     if session is None:
-        raise NothingReady("No finished edit on the prompter yet. It is listed once Footage and Edit are done.")
+        raise NothingReady(why or "No finished edit on the prompter yet. It is listed once Footage and Edit are done.")
     root = edits / session["folder"]
     total = sum(f["size"] for f in session["files"])
     say(f"Fetching {session['name']} from the prompter: {len(session['files'])} files, {megabytes(total)}, into {root}")
@@ -116,7 +128,7 @@ def pull(pi: str, edits: Path, stamp: str | None = None, say: Callable[[str], No
                 told = now
                 say(f"  {name}: {megabytes(done + current)} of {megabytes(total)} in all, "
                     f"{got / max(now - began, 0.001) / 1e6:.1f} MB/s")
-        query = urllib.parse.urlencode({"stamp": session["stamp"], "path": f["path"]})
+        query = urllib.parse.urlencode({"stamp": session["stamp"], "path": f["path"], "name": NAME})
         for attempt in range(4):
             try:
                 fetch_file(f"{pi.rstrip('/')}/handover/file?{query}", target, f["size"], moved)

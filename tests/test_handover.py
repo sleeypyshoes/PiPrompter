@@ -104,6 +104,8 @@ async def prompter(tmp_path, monkeypatch):
     app = web.Application()
     app.router.add_get("/handover", server._handle_handover)
     app.router.add_get("/handover/file", server._handle_handover_file)
+    app.router.add_get("/handover/settings", server._handle_handover_settings)
+    app.router.add_post("/handover/settings", server._handle_handover_save)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -188,3 +190,58 @@ class TestFetchedOverTheNetwork:
         server.pipeline.jobs[STAMP]["stages"]["conform"]["state"] = "running"
         with pytest.raises(pull.NothingReady, match="No finished edit"):
             await off_thread(lambda: pull.pull(pi, tmp_path / "Videos", say=lambda line: None))
+
+
+class TestWhoItIsSentTo:
+    """Sending to a computer is switched on and off on the prompter, which can name the one computer it goes to."""
+
+    class Asked:
+        def __init__(self, body):
+            self.body = body
+
+        async def json(self):
+            return self.body
+
+    async def test_switched_off_nothing_is_offered_and_the_computer_is_told_why(self, prompter, tmp_path):
+        pi, server, session, footage = prompter
+        state = json.loads((await server._handle_handover_save(self.Asked({"on": False}))).body)
+        assert state["on"] is False
+        said = await off_thread(pull.asked, pi)
+        assert said["sessions"] == [] and "not sending to computers" in said["why"]
+        with pytest.raises(pull.NothingReady, match="not sending to computers"):
+            await off_thread(lambda: pull.pull(pi, tmp_path / "Videos", say=lambda line: None))
+        import urllib.error
+        import urllib.request
+        with pytest.raises(urllib.error.HTTPError):
+            await off_thread(urllib.request.urlopen, f"{pi}/handover/file?stamp={STAMP}&path=VIdeo/C0003.MP4")
+        await server._handle_handover_save(self.Asked({"on": True}))
+        assert len(await off_thread(pull.sessions, pi)) == 1
+
+    async def test_only_the_computer_named_is_given_it(self, prompter, monkeypatch):
+        pi, server, *_ = prompter
+        monkeypatch.setattr(pull, "NAME", "EDIT-PC")
+        assert len(await off_thread(pull.sessions, pi)) == 1
+        await server._handle_handover_save(self.Asked({"to": "LAPTOP"}))
+        said = await off_thread(pull.asked, pi)
+        assert said["sessions"] == [] and "sends to LAPTOP" in said["why"]
+        monkeypatch.setattr(pull, "NAME", "LAPTOP")
+        assert len(await off_thread(pull.sessions, pi)) == 1
+        # Both have asked, so both can be chosen in the remote
+        state = json.loads((await server._handle_handover_settings(None)).body)
+        assert sorted(c["name"] for c in state["computers"]) == ["EDIT-PC", "LAPTOP"] and state["to"] == "LAPTOP"
+
+    async def test_what_goes_can_be_cut_down_and_what_was_fetched_is_shown(self, prompter, tmp_path, monkeypatch):
+        pi, server, session, footage = prompter
+        monkeypatch.setattr(pull, "NAME", "EDIT-PC")
+        await server._handle_handover_save(self.Asked({"clips": False}))
+        root = await off_thread(lambda: pull.pull(pi, tmp_path / "Videos", say=lambda line: None))
+        assert (root / "VIdeo" / "Proxy" / "C0003S03.MP4").is_file() and not (root / "VIdeo" / "C0003.MP4").exists()
+        state = json.loads((await server._handle_handover_settings(None)).body)
+        fetched = state["computers"][0]["fetched"]
+        assert state["computers"][0]["name"] == "EDIT-PC" and fetched[0]["name"] == "Show" and fetched[0]["bytes"] > 100_000
+
+    def test_the_remote_has_the_section(self):
+        page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
+        for needle in ('<div class="section-title">Send to computer</div>', 'id="ho-on"', 'id="ho-to"', "fetch('/handover/settings'",
+                       "'Send to computer': { sw: 'ho-on'", ".row[hidden] { display: none; }"):
+            assert needle in page, needle

@@ -68,11 +68,12 @@ def on_prompter(pi: str) -> str:
 def finished(pi: str, edits: Path) -> str:
     """One line on the newest finished edit on the prompter, and whether it is on this PC yet."""
     try:
-        found = pull.sessions(pi, timeout=4)
+        said = pull.asked(pi, timeout=4)
     except SystemExit:
         return "Can't reach the prompter. Is it on, and on this network?"
+    found = said.get("sessions") or []
     if not found:
-        return "No finished edit on the prompter yet."
+        return str(said.get("why") or "No finished edit on the prompter yet.")
     newest = found[0]
     where = "already on this PC" if pull.settled(newest, edits) else "not on this PC yet"
     return f"{newest['name']}  ·  {len(newest['files'])} files, {pull.megabytes(newest['bytes'])}  ·  {where}"

@@ -128,6 +128,9 @@ DEFAULT_CONFIG: Config = {
     "delivery": {"destination": "none", "folder": "Autocue", "by_script": True, "auto": True, "clips": True,
                  "proxies": True, "limit": 0.0, "emails": [], "role": "reader"},
     "footage": {"ftp": False, "card": True, "auto": True, "proxies": True, "edit": True},
+    # Finished recordings fetched by a computer on the same network (Autocue Edit): on or off,
+    # the one computer they go to ("" for any that asks), and what goes
+    "handover": {"on": True, "to": "", "clips": True, "proxies": True},
 
     # Scripts folder (optional - set to a folder path to show extra scripts in UI)
     "scripts_folder": None,

@@ -13,7 +13,17 @@ from __future__ import annotations
 from pathlib import Path
 
 
-def files(session: Path, footage: Path | None = None) -> list[tuple[str, Path]]:
+DEFAULTS: dict[str, object] = {"on": True, "to": "", "clips": True, "proxies": True}
+
+
+def settings(saved: object) -> dict[str, object]:
+    """What is saved, made whole and of the right kinds."""
+    saved = saved if isinstance(saved, dict) else {}
+    return {"on": bool(saved.get("on", True)), "to": str(saved.get("to") or "")[:80],
+            "clips": bool(saved.get("clips", True)), "proxies": bool(saved.get("proxies", True))}
+
+
+def files(session: Path, footage: Path | None = None, clips: bool = True, proxies: bool = True) -> list[tuple[str, Path]]:
     """
     Every file of a session as (where it goes in the folder, where it is
     here): the small ones first, so an editor can begin before the clips
@@ -46,14 +56,18 @@ def files(session: Path, footage: Path | None = None) -> list[tuple[str, Path]]:
     if footage is not None:
         clips_in = places(session)["footage"].relative_to(session).as_posix()
         if cameras:
-            sorted_in(footage / "Proxy", clips_in, "Proxy")
-            sorted_in(footage, clips_in)
+            if proxies:
+                sorted_in(footage / "Proxy", clips_in, "Proxy")
+            if clips:
+                sorted_in(footage, clips_in)
         else:
-            add(footage / "Proxy", f"{clips_in}/Proxy")
-            add(footage, clips_in, skip_proxy=True)
+            if proxies:
+                add(footage / "Proxy", f"{clips_in}/Proxy")
+            if clips:
+                add(footage, clips_in, skip_proxy=True)
     return list(found.items())
 
 
-def find(session: Path, footage: Path | None, wanted: str) -> Path | None:
+def find(session: Path, footage: Path | None, wanted: str, clips: bool = True, proxies: bool = True) -> Path | None:
     """The file a computer asked for by its place in the folder: only ever one that is listed."""
-    return next((path for inside, path in files(session, footage) if inside == wanted), None)
+    return next((path for inside, path in files(session, footage, clips, proxies) if inside == wanted), None)

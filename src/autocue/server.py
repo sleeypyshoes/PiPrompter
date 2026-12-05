@@ -483,6 +483,8 @@ class WebServer:
         self.app.router.add_post('/delivery/signout', self._handle_delivery_signout)
         self.app.router.add_get('/media', self._handle_media)
         self.app.router.add_get('/handover', self._handle_handover)
+        self.app.router.add_get('/handover/settings', self._handle_handover_settings)
+        self.app.router.add_post('/handover/settings', self._handle_handover_save)
         self.app.router.add_get('/handover/file', self._handle_handover_file)
         self.app.router.add_get('/storage', self._handle_storage)
         self.app.router.add_post('/storage/clear', self._handle_storage_clear)
@@ -969,15 +971,79 @@ class WebServer:
             return None
         return session, Path(self.media_dir) / f"footage_{stamp}"
 
+    @property
+    def handover_settings(self) -> dict[str, Any]:
+        if getattr(self, "_handover", None) is None:
+            self._handover = handover.settings(load_config().get("handover"))
+        return self._handover
+
+    def _computer(self, request: web.Request) -> dict[str, Any] | None:
+        """Note the computer that is asking (by the name it gives), and when."""
+        name = str(request.query.get("name") or "").strip()[:80]
+        if not name:
+            return None
+        computers = self.__dict__.setdefault("computers", {})
+        seen = computers.setdefault(name, {"name": name, "fetched": {}, "busy": 0.0})
+        seen.update(seen=time.time(), address=request.remote or "")
+        return seen
+
+    def _handover_refused(self, request: web.Request) -> dict[str, Any] | None:
+        """Why this computer is given nothing, if it is not."""
+        wanted, name = self.handover_settings, str(request.query.get("name") or "").strip()
+        if not wanted["on"]:
+            return {"off": True, "why": "The prompter is not sending to computers (Settings, Post, Send to computer)."}
+        if wanted["to"] and name and name != wanted["to"]:
+            return {"other": wanted["to"], "why": f"The prompter sends to {wanted['to']}, not this computer "
+                                                  "(Settings, Post, Send to computer)."}
+        return None
+
+    def _handover_state(self) -> dict[str, Any]:
+        now = time.time()
+        computers = sorted(self.__dict__.get("computers", {}).values(), key=lambda c: -c.get("seen", 0))
+        jobs = self.pipeline.jobs
+        return {**self.handover_settings,
+                "computers": [{"name": c["name"], "address": c.get("address", ""), "ago": round(now - c.get("seen", now)),
+                               "fetching": now - c.get("busy", 0.0) < 6,
+                               "fetched": [{"name": (jobs.get(stamp) or {}).get("name") or stamp, "bytes": n}
+                                           for stamp, n in sorted(c["fetched"].items(), reverse=True)]}
+                              for c in computers]}
+
+    async def _handle_handover_settings(self, request: web.Request) -> web.Response:
+        return web.json_response(self._handover_state(), headers={"Cache-Control": "no-store"})
+
+    async def _handle_handover_save(self, request: web.Request) -> web.Response:
+        """{on, to, clips, proxies}: any of them."""
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return web.json_response({"error": "Bad request"}, status=400)
+        config = load_config()
+        current = handover.settings({**(config.get("handover") or {}),
+                                     **{k: v for k, v in data.items() if k in handover.DEFAULTS}})
+        config["handover"] = current
+        if not save_config(config):
+            return web.json_response({"error": "Couldn't save the settings"}, status=500)
+        self._handover = current
+        return web.json_response(self._handover_state())
+
     async def _handle_handover(self, request: web.Request) -> web.Response:
         """The finished sessions, newest first, each with its files: for a computer on the network to fetch."""
+        self._computer(request)
+        refused = self._handover_refused(request)
+        if refused is not None:
+            return web.json_response({"sessions": [], **refused}, headers={"Cache-Control": "no-store"})
+        what = self.handover_settings
+
         def look() -> list[dict[str, Any]]:
             found = []
             for stamp in sorted(self.pipeline.jobs, reverse=True):
                 folders = self._handover_folders(stamp)
                 if folders is None:
                     continue
-                listed = [{"path": inside, "size": path.stat().st_size} for inside, path in handover.files(*folders)]
+                listed = [{"path": inside, "size": path.stat().st_size}
+                          for inside, path in handover.files(*folders, what["clips"], what["proxies"])]
                 found.append({"stamp": stamp, "name": self.pipeline.jobs[stamp].get("name") or "", "folder": folders[0].name,
                               "bytes": sum(f["size"] for f in listed), "files": listed})
             return found
@@ -986,12 +1052,19 @@ class WebServer:
 
     async def _handle_handover_file(self, request: web.Request) -> web.StreamResponse:
         """One file of a finished session: ?stamp=&path= (a path the list gave, and nothing else)."""
-        folders = self._handover_folders(request.query.get("stamp", ""))
-        wanted = request.query.get("path", "")
+        stamp = request.query.get("stamp", "")
+        folders = self._handover_folders(stamp) if self._handover_refused(request) is None else None
+        wanted, what = request.query.get("path", ""), self.handover_settings
         path = await asyncio.get_event_loop().run_in_executor(
-            None, lambda: handover.find(*folders, wanted)) if folders else None
+            None, lambda: handover.find(*folders, wanted, what["clips"], what["proxies"])) if folders else None
         if path is None:
             return web.json_response({"error": "That file is not part of a finished session"}, status=404)
+        computer = self._computer(request)
+        if computer is not None:        # what it has taken of each recording, for the remote to show
+            begun = re.match(r"bytes=(\d+)-", request.headers.get("Range", ""))
+            sent = max(0, path.stat().st_size - (int(begun.group(1)) if begun else 0))
+            computer["fetched"][stamp] = computer["fetched"].get(stamp, 0) + sent
+            computer["busy"] = time.time()
         return web.FileResponse(path, chunk_size=1 << 20)
 
     async def _handle_storage_browse(self, request: web.Request) -> web.Response:
