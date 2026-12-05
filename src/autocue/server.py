@@ -15,6 +15,8 @@ import re
 import shutil
 import socket
 import time
+import traceback
+from collections import deque
 from collections.abc import Callable, Iterator
 from html.parser import HTMLParser
 from pathlib import Path
@@ -226,6 +228,89 @@ This folder is one recording from the Autocue prompter, ready to edit.
 
 Report.txt says which takes were found in which clip, and anything that was not.
 """
+
+
+class Screen(web.WebSocketResponse):
+    """
+    One screen's socket. Everything sent to it waits in its own short line
+    and is sent by its own task, so a phone that has stopped reading holds
+    up nobody else: not the prompter, not the main loop. A send that takes
+    longer than SEND_TIMEOUT, or a line longer than MAX_WAITING, means the
+    screen is gone; its connection is cut and it joins again when it can.
+    The order of messages to one screen is kept. A position that is still
+    waiting when a newer one comes is replaced by it: only where the reader
+    is now matters.
+    """
+
+    SEND_TIMEOUT = 2.0      # seconds one message may take to leave
+    MAX_WAITING = 500       # messages; more than this and the screen is not coming back
+    HEARTBEAT = 10.0        # a ping this often; no answer within half of it and the screen is dropped
+
+    def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault("heartbeat", self.HEARTBEAT)
+        super().__init__(**kwargs)
+        self._line: deque[object] = deque()
+        self._line_wake = asyncio.Event()
+        self._line_task: asyncio.Task[None] | None = None
+        self._line_transport: asyncio.BaseTransport | None = None
+        self.dropped = ""       # why it was cut off, once it has been
+
+    async def prepare(self, request: web.BaseRequest) -> Any:
+        writer = await super().prepare(request)
+        self._line_transport = request.transport
+        self._line_task = asyncio.create_task(self._send_all())
+        return writer
+
+    async def send_json(self, data: Any, *args: Any, **kwargs: Any) -> None:
+        """Put a message in the line. It never waits on the screen."""
+        if self.dropped or self.closed:
+            raise ConnectionResetError(self.dropped or "the screen has gone")
+        if isinstance(data, dict) and data.get("type") == "position":
+            for i, waiting in enumerate(self._line):
+                if isinstance(waiting, dict) and waiting.get("type") == "position":
+                    self._line[i] = data
+                    return
+        if len(self._line) >= self.MAX_WAITING:
+            self._drop(f"{len(self._line)} messages behind")
+            raise ConnectionResetError(self.dropped)
+        self._line.append(data)
+        self._line_wake.set()
+
+    async def _send_all(self) -> None:
+        try:
+            while not self.closed and not self.dropped:
+                if not self._line:
+                    self._line_wake.clear()
+                    await self._line_wake.wait()
+                    continue
+                message = self._line.popleft()
+                try:
+                    text = json.dumps(message)
+                except (TypeError, ValueError) as e:
+                    print(f"[WS] A message could not be sent ({e}): {str(message)[:200]}")
+                    continue
+                await asyncio.wait_for(self.send_str(text), self.SEND_TIMEOUT)
+        except asyncio.TimeoutError:
+            self._drop(f"took more than {self.SEND_TIMEOUT:g} s to take a message")
+        except (ConnectionError, RuntimeError) as e:
+            self._drop(str(e) or type(e).__name__)
+
+    def _drop(self, why: str) -> None:
+        """Cut the connection without waiting on it: a polite close could wait for ever too."""
+        if self.dropped:
+            return
+        self.dropped = why
+        self._line.clear()
+        self._line_wake.set()
+        print(f"[WS] Screen dropped: {why}")
+        if self._line_transport is not None:
+            with contextlib.suppress(Exception):
+                self._line_transport.abort()  # type: ignore[attr-defined]
+
+    def done(self) -> None:
+        """The connection has ended: stop its sender."""
+        if self._line_task is not None and self._line_task is not asyncio.current_task():
+            self._line_task.cancel()
 
 
 class WebServer:
@@ -1818,7 +1903,7 @@ class WebServer:
         start_time = time.time()
         print(f"[WS] Connection attempt received at {start_time}")
 
-        ws = web.WebSocketResponse()
+        ws = Screen()
         prepare_start = time.time()
         await ws.prepare(request)
         print(f"[WS] prepare() took {time.time() - prepare_start:.3f}s")
@@ -1854,11 +1939,28 @@ class WebServer:
 
             async for msg in ws:
                 if msg.type == web.WSMsgType.TEXT:
-                    data = json.loads(msg.data)
-                    await self._handle_ws_message(ws, data)
+                    # One bad message, or one handler that raises, must not cost the screen its connection
+                    try:
+                        data = json.loads(msg.data)
+                    except ValueError as e:
+                        print(f"[WS] Not a message ({e}): {str(msg.data)[:200]}")
+                        continue
+                    if not isinstance(data, dict):
+                        print(f"[WS] Not a message: {str(msg.data)[:200]}")
+                        continue
+                    try:
+                        await self._handle_ws_message(ws, data)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as e:  # noqa: BLE001 - logged, and the screen stays connected
+                        print(f"[WS] '{data.get('type')}' failed: {type(e).__name__}: {e}")
+                        traceback.print_exception(type(e), e, e.__traceback__)
                 elif msg.type == web.WSMsgType.ERROR:
                     print(f"WebSocket error: {ws.exception()}")
+        except (ConnectionError, RuntimeError) as e:
+            print(f"[WS] Connection lost: {e or type(e).__name__}")
         finally:
+            ws.done()
             self.websockets.discard(ws)
             print(f"WebSocket disconnected. Total: {len(self.websockets)}")
 
@@ -2712,8 +2814,11 @@ class WebServer:
         if not self.websockets:
             return
 
+        # A copy: screens join and leave while this runs. Sending only puts
+        # the message in each screen's own line (see Screen), so no screen
+        # can hold this up.
         dead: set[web.WebSocketResponse] = set()
-        for ws in self.websockets:
+        for ws in list(self.websockets):
             try:
                 await ws.send_json(message)
             except (ConnectionError, ConnectionResetError, RuntimeError) as e:
