@@ -585,6 +585,12 @@
         #takes-panel .takes-empty { font-size: 16px; color: #CCC; padding: 16px; }
         #topbar > * { text-transform: uppercase; }
         #pad-hints, #notice { font-weight: 700; }
+        #conn-lost {
+            display: none; position: fixed; left: 0; right: 0; bottom: 1.2vh; margin: 0 auto; width: fit-content; z-index: 400;
+            padding: 0.5vw 1.4vw; border-radius: 0.6vw; background: #B00020; color: #FFF; pointer-events: none;
+            font-family: var(--ui-font); font-size: 1.8vw; font-weight: 800;
+        }
+        #conn-lost.show { display: block; }
 
         #editor-container.hidden {
             display: none;
@@ -1558,6 +1564,7 @@ Ready when you are."></textarea>
     <!-- Controller hints and notices -->
     <div id="pad-hints"></div>
     <div id="notice"></div>
+    <div id="conn-lost">No connection to the prompter, reconnecting</div>
 
     <!-- Loading Overlay -->
     <div id="loading-overlay">
@@ -1758,9 +1765,10 @@ Ready when you are."></textarea>
             const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
             ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
 
-            ws.onopen = () => console.log('WebSocket connected');
+            ws.onopen = () => { console.log('WebSocket connected'); connLost(false); };
             ws.onclose = () => {
                 console.log('WebSocket disconnected, reconnecting...');
+                if (!connLostTimer && !document.getElementById('conn-lost').classList.contains('show')) connLost(true);
                 setTimeout(connect, 1000);
             };
             ws.onerror = (e) => console.error('WebSocket error:', e);
@@ -1769,6 +1777,36 @@ Ready when you are."></textarea>
                 const data = JSON.parse(event.data);
                 handleMessage(data);
             };
+        }
+
+        // The prompter is not reading: whatever this page was showing of a
+        // read (the text, the loading screen, the running clock) is put away
+        function serverIdle() {
+            waitingForModelLoad = false;
+            waitingForScript = false;
+            document.getElementById('loading-overlay').classList.remove('visible');
+            if (prompterActive()) leavePrompterView();
+            else stopTimer();
+        }
+
+        // Said when the connection to the prompter is lost, and until it is
+        // back. Small and at the foot of the screen, so it never covers the
+        // text; turned the same way round as whatever is showing.
+        let connLostTimer = null;
+        function connLost(lost) {
+            clearTimeout(connLostTimer);
+            connLostTimer = null;
+            const el = document.getElementById('conn-lost');
+            if (!lost) { el.classList.remove('show'); return; }
+            // Not for a blink: only once it has been gone a moment
+            connLostTimer = setTimeout(() => {
+                const reading = document.getElementById('prompter-container');
+                const body = document.body.classList;
+                const h = prompterActive() ? reading.classList.contains('mirror-h') : body.contains('menus-mirror-h');
+                const v = prompterActive() ? reading.classList.contains('mirror-v') : body.contains('menus-mirror-v');
+                el.style.transform = `scale(${h ? -1 : 1}, ${v ? -1 : 1})`;
+                el.classList.add('show');
+            }, 1200);
         }
 
         function handleMessage(data) {
@@ -1806,6 +1844,8 @@ Ready when you are."></textarea>
                             requestAnimationFrame(() => renderScriptByWordIndex(data.wordIndex, true));
                         }
                     }
+                    // The prompter may have restarted while this page stayed open
+                    if (!data.prompting) serverIdle();
                     setPaused(!!data.paused);
                     break;
                 case 'line_check_state':
@@ -1874,10 +1914,8 @@ Ready when you are."></textarea>
                             currentWordIndex = data.wordIndex;
                             requestAnimationFrame(() => renderScriptByWordIndex(data.wordIndex, true));
                         }
-                    } else if (!data.prompting && prompterActive()) {
-                        leavePrompterView();
                     }
-                    if (!data.prompting) waitingForScript = false;
+                    if (!data.prompting) serverIdle();
                     setPaused(!!data.paused);
                     break;
 

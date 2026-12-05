@@ -826,3 +826,44 @@ class TestThePromptersMenu:
         page = self.page()
         assert "#menu-body { overflow-y: auto; padding: 20px 24px; display: grid; grid-template-columns: minmax(0, 1fr);" in page
         assert ".mx-btns { display: flex; flex-direction: column;" in page
+
+
+class TestThePagesFollowTheServer:
+    """After a restart the pages must not go on showing a read, and a lost connection is said."""
+
+    @staticmethod
+    def page(name):
+        from pathlib import Path
+        return (Path(__file__).parent.parent / "src" / "autocue" / "static" / name).read_text(encoding="utf-8")
+
+    def test_the_prompter_page_leaves_the_read_when_the_server_is_idle(self):
+        page = self.page("index.html")
+        idle = page[page.index("function serverIdle() {"):page.index("// Said when the connection to the prompter is lost")]
+        for needle in ("waitingForModelLoad = false;", "getElementById('loading-overlay').classList.remove('visible');",
+                       "if (prompterActive()) leavePrompterView();", "else stopTimer();"):
+            assert needle in idle, needle
+        init = page[page.index("case 'init':"):page.index("case 'line_check_state':")]
+        assert "if (!data.prompting) serverIdle();" in init
+        state = page[page.index("case 'prompting_state':"):page.index("case 'paused':")]
+        assert "if (!data.prompting) serverIdle();" in state
+
+    def test_the_prompter_page_says_when_the_connection_is_lost(self):
+        page = self.page("index.html")
+        assert '<div id="conn-lost">No connection to the prompter, reconnecting</div>' in page
+        assert "ws.onopen = () => { console.log('WebSocket connected'); connLost(false); };" in page
+        close = page[page.index("ws.onclose = () => {"):page.index("ws.onerror")]
+        assert "connLost(true);" in close
+        lost = page[page.index("function connLost(lost) {"):page.index("function handleMessage(data) {")]
+        assert "reading.classList.contains('mirror-h')" in lost and "body.contains('menus-mirror-h')" in lost   # turned as the text is
+        css = page[page.index("#conn-lost {"):page.index("#conn-lost.show")]
+        assert "bottom: 1.2vh" in css and "pointer-events: none" in css        # at the foot, never over the text
+
+    def test_the_remote_says_reconnecting_and_does_not_show_on_air_from_old_news(self):
+        page = self.page("remote.html")
+        assert '<div id="conn-bar" role="status">Reconnecting to the prompter</div>' in page
+        assert "body.offline .ctl { opacity: .35; pointer-events: none; }" in page
+        close = page[page.index("sock.onclose = () => {"):page.index("sock.onmessage")]
+        assert "document.body.classList.add('offline');" in close and "renderState();" in close
+        assert "document.body.classList.remove('offline'); renderState();" in page
+        render = page[page.index("function renderState() {"):page.index("const start = $('start-btn');")]
+        assert render.index("contains('offline')") < render.index("'On air'")

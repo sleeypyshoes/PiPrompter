@@ -48,6 +48,10 @@
     header .title { color: var(--accent); font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--red); flex: none; }
     .dot.ok { background: var(--green); }
+    /* No connection: said across the page, and the transport cannot be pressed into thin air */
+    #conn-bar { display: none; background: var(--red); color: #FFF; text-align: center; font-weight: 700; padding: 8px 12px; }
+    body.offline #conn-bar { display: block; }
+    body.offline .ctl { opacity: .35; pointer-events: none; }
     .pill { border: 1px solid var(--border); padding: 3px 8px; color: var(--dim); white-space: nowrap; }
     .pill.live { color: var(--bg); background: var(--red); border-color: var(--red); }
     .pill.paused { color: var(--accent); border-color: var(--accent); }
@@ -608,6 +612,7 @@
     <span class="pill" id="ups-pill" title="Battery under the Pi"></span>
     <span class="pill" id="state-pill">Idle</span>
 </header>
+<div id="conn-bar" role="status">Reconnecting to the prompter</div>
 
 <main>
     <!-- ============================================================ LIVE -->
@@ -1011,7 +1016,9 @@
     function renderState() {
         const pill = $('state-pill');
         pill.className = 'pill';
-        if (state.prompting && state.paused) {
+        if (document.body.classList.contains('offline')) {
+            pill.textContent = 'No connection';     // what it last heard may no longer be so
+        } else if (state.prompting && state.paused) {
             pill.textContent = 'Paused';
             pill.classList.add('paused');
         } else if (state.prompting) {
@@ -4070,10 +4077,12 @@
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const sock = new WebSocket(`${proto}://${location.host}/ws`);
         ws = sock;
-        sock.onopen = () => { $('conn-dot').classList.add('ok'); here(); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); fetchMedia(); fetchStorage(); fetchFootage(); fetchDelivery(); };
+        sock.onopen = () => { $('conn-dot').classList.add('ok'); document.body.classList.remove('offline'); renderState(); here(); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); fetchMedia(); fetchStorage(); fetchFootage(); fetchDelivery(); };
         sock.onclose = () => {
             if (ws !== sock) return;  // an older socket
             $('conn-dot').classList.remove('ok');
+            document.body.classList.add('offline');
+            renderState();
             if (!retryTimer) retryTimer = setTimeout(connect, 1500);
         };
         sock.onmessage = event => { if (ws === sock) handleMessage(JSON.parse(event.data)); };
