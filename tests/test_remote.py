@@ -709,11 +709,11 @@ class TestThePromptersMenu:
         page = self.page()
         for control in ("cam-backend", "ft-card", "ft-auto", "ft-proxies", "ft-ftp", "ft-edit", "dl-dest", "dl-byscript",
                         "dl-auto", "dl-clips", "dl-proxies", "dl-role", "dl-limit", "dl-folder", "dl-emails", "ho-on",
-                        "ho-to", "ho-clips", "ho-proxies", "media-drive", "wifi-hotspot", "lc-enabled", "lc-audio",
+                        "ho-to", "ho-clips", "ho-proxies", "media-drive", "lc-enabled", "lc-audio",
                         "lc-auto", "lc-pause", "on-enabled", "on-region"):
             assert f"'{control}': v => [" in page, control
         for press in ("cam-scan", "cam-pair", "cam-forget", "ft-eject", "dl-signin", "dl-signout", "rec-open",
-                      "job-ingest", "job-conform", "job-deliver", "wifi-scan", "wifi-join", "on-phone", "type-here"):
+                      "job-ingest", "job-conform", "job-deliver", "wifi-scan", "wifi-join", "wifi-hotspot", "on-phone", "type-here"):
             assert f"'{press}': " in page, press
 
     def test_keys_are_never_typed_or_shown_on_the_screen(self):
@@ -758,3 +758,8 @@ class TestThePromptersMenu:
         assert (await server._handle_remote_qr(request)).status == 400
         request.query = {}
         assert (await server._handle_remote_qr(request)).status == 200 and asked[-1] == "http://10.0.0.5:8000/remote"
+
+    def test_changing_network_is_asked_twice(self):
+        """The hotspot and joining a network take the prompter off its network: each needs a second press."""
+        page = self.page()
+        assert "if (mxArmed('wifi-hotspot:' + arg, 'network'))" in page and "if (mxArmed('wifi-join:' + arg, 'network'))" in page

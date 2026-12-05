@@ -3307,7 +3307,8 @@ Ready when you are."></textarea>
                     mxFact('Address', w.address || 'None') + mxFact('Internet', w.internet ? 'Yes' : 'No', !w.internet) +
                     (w.link ? mxFact('Camera link', typeof w.link === 'string' ? w.link : (w.link.ssid || 'On')) : '') +
                     mxSay(w.busy ? 'Changing network' : (w.lastResult && w.lastResult.message) || mx.busy, w.lastResult && w.lastResult.ok === false) +
-                    mxSwitch('wifi-hotspot', 'The Pi\'s own hotspot', w.hotspot);
+                    mxFact('The Pi\'s own hotspot', w.hotspot ? 'On' : 'Off') +
+                    mxBtns(mxBtn('wifi-hotspot', w.hotspot ? 'Turn the hotspot off' : 'Turn the hotspot on', w.hotspot ? 'off' : 'on'));
                 let nets = mxBtns(mxBtn('wifi-scan', 'Look for networks'));
                 if (mx.nets) {
                     const saved = w.saved || [];
@@ -3388,7 +3389,6 @@ Ready when you are."></textarea>
             'ho-on': v => ['delivery', '/handover/settings', { on: v }], 'ho-to': v => ['delivery', '/handover/settings', { to: v }],
             'ho-clips': v => ['delivery', '/handover/settings', { clips: v }], 'ho-proxies': v => ['delivery', '/handover/settings', { proxies: v }],
             'media-drive': v => ['storage', '/media', { path: v }],
-            'wifi-hotspot': v => ['network', '/wifi/hotspot', { on: v }],
             'lc-enabled': v => ['words', '/line-check', { enabled: v }], 'lc-audio': v => ['words', '/line-check', { keep_audio: v }],
             'lc-auto': v => ['words', '/line-check', { auto_tidy: v }], 'lc-pause': v => ['words', '/line-check', { trim_pauses: parseFloat(v) }],
             'on-enabled': v => ['words', '/online', { enabled: v }], 'on-region': v => ['words', '/online', { region: v }],
@@ -3406,6 +3406,8 @@ Ready when you are."></textarea>
             'job-deliver': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'deliver' }),
             'wifi-scan': async () => { const d = await mxPost('network', '/wifi/scan', {}, 'Looking for networks'); mx.nets = d ? (d.networks || []) : []; mx.html.network = undefined; mxRender('network'); },
             'wifi-join': arg => { if (mxArmed('wifi-join:' + arg, 'network')) mxPost('network', '/wifi/connect', { ssid: arg, password: '', hidden: false }, 'Joining ' + arg); },
+            // It takes the prompter off the network it is on: asked twice
+            'wifi-hotspot': arg => { if (mxArmed('wifi-hotspot:' + arg, 'network')) mxPost('network', '/wifi/hotspot', { on: arg === 'on' }, 'Changing network'); },
             'on-phone': arg => phoneShow(arg),
             'type-here': arg => { mx.typing = arg; mxRedraw(); },
             'typed-cancel': () => { mx.typing = null; mxRedraw(); },
