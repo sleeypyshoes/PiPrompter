@@ -540,7 +540,8 @@
         #menu-nav button.on { background: var(--highlight-color); color: #000; }
         #menu-nav #settings-close-btn { display: block !important; width: auto !important; margin: 0 0 6px !important; border-color: #444; color: #FFF; }
         #settings-panel:not(.overlay) [data-menu="reading"], #settings-panel.overlay #scriptbox-section { display: none !important; }
-        #menu-body { overflow-y: auto; padding: 20px 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-content: start; }
+        /* One column: every card the full width, one thing per row */
+        #menu-body { overflow-y: auto; padding: 20px 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
         #menu-body { padding-bottom: 90px; scroll-padding-bottom: 90px; }
         #menu-body .settings-section { display: none; margin: 0; padding: 18px; border-radius: 10px; background: #181818; border-color: #333; }
         #menu-body .settings-section.shown { display: block; }
@@ -558,8 +559,8 @@
         .mx-say { font-size: 15px; font-weight: 600; color: #BDBDBD; margin: 6px 0 10px; line-height: 1.35; }
         .mx-say.bad, .mx-val.bad { color: #FF6B6B; }
         .mx-val { font-size: 17px; font-weight: 700; color: #FFF; text-align: right; overflow-wrap: anywhere; user-select: all; }
-        .mx-btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
-        .mx-btns .btn { flex: 1 1 auto; }
+        .mx-btns { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 12px; }
+        .mx-btns .btn { width: 100%; text-align: left; }
         .mx-input { flex: 1 1 100%; width: 100%; text-align: left; padding: 10px 12px; }
         #menu-body select.setting-select { max-width: 60%; }
         #phone-pop {

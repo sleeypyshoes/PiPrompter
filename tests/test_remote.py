@@ -820,3 +820,9 @@ class TestThePromptersMenu:
         assert "const next = body[body.indexOf(cur) + step];" in move          # in order, not by where they sit
         assert "if (next.dataset.menu) menuGroup(next.dataset.menu);" in move   # the group shows as its tab is reached
         assert "else if (dir === 'left') padFocus(tabs.find(el => el.classList.contains('on')) || tabs[0]);" in move
+
+    def test_the_menu_is_one_column(self):
+        """Cards run the full width, one under the other, and their buttons are stacked."""
+        page = self.page()
+        assert "#menu-body { overflow-y: auto; padding: 20px 24px; display: grid; grid-template-columns: minmax(0, 1fr);" in page
+        assert ".mx-btns { display: flex; flex-direction: column;" in page
