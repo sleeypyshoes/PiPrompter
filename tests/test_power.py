@@ -37,6 +37,20 @@ class TestPower:
         assert run.cmds == [["sudo", "-n", "systemctl", "restart", "autocue"]]
         assert sent[0]["type"] == "system_action" and sent[0]["action"] == "restart"
 
+    async def test_restart_stopping_its_own_command_is_not_a_failure(self, sent):
+        """The restart command is stopped (signal 15) with the autocue it restarts: the screens are not told it failed."""
+        p = make(sent, Recorder(-15, ""))
+        p.request("restart")
+        await p.task
+        assert not any(m.get("failed") for m in sent)
+
+    async def test_restart_refused_is_still_told(self, sent):
+        """A real refusal (sudo saying no) is still shown."""
+        p = make(sent, Recorder(1, "sudo: a password is required"))
+        p.request("restart")
+        await p.task
+        assert sent[-1]["failed"]
+
     @pytest.mark.parametrize("action", ["reboot", "shutdown"])
     async def test_reboot_and_shutdown(self, sent, action):
         run = Recorder()

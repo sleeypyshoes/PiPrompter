@@ -78,6 +78,9 @@ class Power:
         await asyncio.sleep(self.delay)
         logger.info("System: %s", action)
         code, out = await self.run(COMMANDS[action])
+        if action == "restart" and code < 0:
+            # The command is stopped along with the autocue it is restarting: that is it working
+            return
         if code != 0:
             low = out.lower()
             if "interactive authentication" in low or "access denied" in low \

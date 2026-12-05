@@ -599,7 +599,7 @@ class TestTheReadyScreen:
         """Nothing on it is in fixed small type: every size is a share of the screen's width."""
         import re
         page = self.page()
-        css = page[page.index("#standby { display: none; }"):page.index("#editor-container.hidden {")]
+        css = page[page.index("#standby { display: none; }"):page.index(".sb-btn.pad-focus")]
         sizes = re.findall(r"font-size: ([^;]+);", css)
         assert sizes and all(s.endswith("vw") and float(s[:-2]) >= 1.6 for s in sizes), sizes
 
@@ -636,3 +636,53 @@ class TestTheReadyScreen:
         rule = rule[:rule.index("}")]
         for part in ("#settings-panel", "#takes-panel", "#status", "#pad-hints", "#notice", "zoom: var(--ui, 1)"):
             assert part in rule, part
+
+
+class TestThePromptersMenu:
+    """The menu on the prompter's own screen: the whole screen, in groups, in heavy clear type."""
+
+    def page(self):
+        from pathlib import Path
+        return (Path(__file__).parent.parent / "src" / "autocue" / "static" / "index.html").read_text(encoding="utf-8")
+
+    def test_every_setting_is_in_a_group_with_a_tab(self):
+        """Each block of settings belongs to a group, and every group has its button down the side."""
+        import re
+        page = self.page()
+        panel = page[page.index('<div id="settings-panel">'):page.index("<!-- Prompter Mode -->")]
+        assert '<div class="settings-section">' not in panel
+        groups = set(re.findall(r'class="settings-section" data-group="([a-z]+)"', panel))
+        tabs = set(re.findall(r'data-menu="([a-z]+)"', panel))
+        assert groups == tabs == {"reading", "text", "glass", "sound", "help", "system"}
+
+    def test_it_covers_the_whole_screen(self):
+        """No script beside it: the menu is as wide and as tall as the screen."""
+        page = self.page()
+        assert "width: calc(100vw / var(--ui, 1)) !important; height: calc(100vh / var(--ui, 1)) !important;" in page
+        assert "menuGroup('reading');" in page and 'onclick="menuBack()"' in page
+
+    def test_the_controls_it_had_are_all_still_there(self):
+        """Regrouping lost nothing the page's script reads or writes."""
+        page = self.page()
+        for name in ("setting-fontSize", "setting-fontFamily", "setting-lineHeight", "setting-pastLines", "setting-futureLines",
+                     "setting-mirrorHorizontal", "setting-mirrorVertical", "setting-mirrorMenus", "setting-eyeLine",
+                     "setting-showEyeLine", "setting-skipHeaders", "setting-restrictVocabulary", "setting-saveTranscript",
+                     "audio-device-select", "audio-channel-select", "transcription-provider-select",
+                     "transcription-model-select", "setting-highlightColor", "setting-textColor", "setting-dimColor",
+                     "setting-backgroundColor", "save-config-btn", "overlay-actions", "settings-close-btn"):
+            assert page.count(f'id="{name}"') == 1, name
+        assert page.count("data-power=") >= 3
+
+    def test_the_toolbar_is_one_row(self):
+        """Stop, the timer, the count and Menu sit in one row sized by their contents, not at fixed places."""
+        page = self.page()
+        bar = page[page.index('<div id="topbar">'):page.index('<div id="take-flash">')]
+        for name in ("exit-btn", "transcript-btn", "fullscreen-btn", "timer-display", "take-display", "prompter-settings-btn"):
+            assert f'id="{name}"' in bar, name
+        assert "position: static !important" in page
+
+    def test_one_clear_typeface(self):
+        """Menus and controls use the heavy sans, not the thin typewriter face."""
+        page = self.page()
+        assert '--ui-font: "Inter", "Segoe UI", "DejaVu Sans"' in page
+        assert "font-family: var(--ui-font) !important;" in page

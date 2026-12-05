@@ -453,6 +453,67 @@
         #settings-panel.overlay { height: calc(100vh / var(--ui, 1)) !important; }
         #takes-panel { max-height: calc(70vh / var(--ui, 1)) !important; width: min(560px, calc(90vw / var(--ui, 1))) !important; }
 
+        /* ---- One clear, heavy typeface for every menu and control */
+        :root { --ui-font: "Inter", "Segoe UI", "DejaVu Sans", "Noto Sans", Arial, sans-serif; }
+        #settings-panel, #settings-panel *, #takes-panel, #takes-panel *, #pad-hints, #notice, #status, #status *,
+        #topbar > *, #topbar > * *, #take-flash, #transcript, #sb-sub, #sb-status, #sb-remote, #editor-panel .btn, #editor-panel select {
+            font-family: var(--ui-font) !important;
+        }
+        #sb-sub, #sb-status, #sb-remote { font-weight: 600; }
+
+        /* ---- The prompter's toolbar: one row, laid out by its contents */
+        #topbar { position: fixed; top: 24px; left: 24px; display: flex; gap: 12px; align-items: stretch; z-index: 10; zoom: var(--ui, 1); }
+        #topbar > * {
+            position: static !important; zoom: 1 !important; font-size: 15px !important; font-weight: 700 !important;
+            letter-spacing: 0.5px !important; color: #EEE; padding: 10px 16px !important; min-width: 0 !important;
+            display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; border-radius: 6px !important;
+        }
+        #topbar #timer-display { color: var(--highlight-color); font-size: 18px !important; }
+        #topbar #take-display { font-size: 18px !important; }
+        #status { font-size: 15px !important; font-weight: 700 !important; border-radius: 6px !important; }
+        #take-flash { font-weight: 800 !important; }
+
+        /* ---- The menu: the whole screen, groups down the left, one group showing */
+        #settings-panel {
+            width: calc(100vw / var(--ui, 1)) !important; height: calc(100vh / var(--ui, 1)) !important;
+            display: grid; grid-template-columns: 220px 1fr; padding: 0 !important; overflow: hidden !important;
+            background: #0E0E0E !important; border: 0 !important; box-shadow: none !important; flex: none;
+        }
+        #settings-panel.overlay { top: 0; left: 0; right: auto; }
+        #menu-nav { display: flex; flex-direction: column; gap: 6px; padding: 18px 14px; background: #171717; border-right: 1px solid #333; overflow-y: auto; }
+        #menu-nav button {
+            font-size: 18px; font-weight: 700; text-align: left; padding: 12px 14px; border: 2px solid transparent;
+            border-radius: 8px; background: none; color: #DDD; cursor: pointer;
+        }
+        #menu-nav button.on { background: var(--highlight-color); color: #000; }
+        #menu-nav #settings-close-btn { display: block !important; width: auto !important; margin: 0 0 12px !important; border-color: #444; color: #FFF; }
+        #settings-panel:not(.overlay) [data-menu="reading"], #settings-panel.overlay #scriptbox-section { display: none !important; }
+        #menu-body { overflow-y: auto; padding: 20px 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-content: start; }
+        #menu-body .settings-section { display: none; margin: 0; padding: 18px; border-radius: 10px; background: #181818; border-color: #333; }
+        #menu-body .settings-section.shown { display: block; }
+        #menu-body .settings-section::before { display: none; }
+        #menu-body .settings-title { font-size: 15px; font-weight: 800; letter-spacing: 1px; color: var(--highlight-color); border-bottom-color: #333; }
+        #menu-body .setting-label { font-size: 17px; font-weight: 600; color: #F2F2F2; }
+        #menu-body .setting-input, #menu-body .setting-select { font-size: 17px; font-weight: 700; }
+        #menu-body .btn { font-size: 16px; font-weight: 700; letter-spacing: 0.5px; text-transform: none; padding: 12px 16px; border-radius: 8px; color: #FFF; }
+        #menu-body input[type="checkbox"] { width: 26px !important; height: 26px !important; flex: none; }
+        #menu-body [style*="font-size: 10px"], #menu-body [style*="font-size: 11px"] { font-size: 14px !important; font-weight: 600; color: #AAA !important; }
+        #menu-body #overlay-actions { display: grid !important; gap: 10px; margin: 0; }
+        #menu-body #overlay-actions .btn { font-size: 20px; padding: 16px; }
+        /* Away from the prompter the script box is one button away, in place of the menu */
+        #editor-container:not(.scriptbox) > #editor-panel, #editor-container.scriptbox > #settings-panel { display: none !important; }
+
+        /* ---- Lines to read again: over the whole screen too */
+        #takes-panel {
+            left: 24px; right: 24px; top: 80px; width: auto !important; max-height: calc(100vh / var(--ui, 1) - 110px) !important;
+            background: #0E0E0E; border-radius: 10px; font-size: 16px; font-weight: 600; color: #EEE;
+        }
+        #takes-panel .take-note, #takes-panel .line-why { font-size: 14px; color: #AAA; }
+        #takes-panel .takes-head { font-size: 17px; font-weight: 800; padding: 14px 16px; }
+        #takes-panel .takes-empty { font-size: 16px; color: #CCC; padding: 16px; }
+        #topbar > * { text-transform: uppercase; }
+        #pad-hints, #notice { font-weight: 700; }
+
         #editor-container.hidden {
             display: none;
         }
@@ -1083,14 +1144,30 @@ Ready when you are."></textarea>
         </div>
 
         <div id="settings-panel">
-            <button class="btn btn-secondary" id="settings-close-btn" onclick="toggleSettingsOverlay()">✕ Close settings (S)</button>
-            <div id="overlay-actions">
-                <button class="btn btn-secondary" onclick="togglePause()">⏯ Pause / resume</button>
-                <button class="btn btn-secondary" onclick="toggleSettingsOverlay(); toggleTakesPanel(); takesFromMenu = true;">☰ Lines to read again</button>
-                <button class="btn btn-secondary" onclick="toggleSettingsOverlay(); exitPrompter();">◼ Stop, back to scripts</button>
+            <div id="menu-nav">
+                <button id="settings-close-btn" type="button" onclick="menuBack()">&#9664; Back</button>
+                <button type="button" data-menu="reading">Reading</button>
+                <button type="button" data-menu="text">Text</button>
+                <button type="button" data-menu="glass">Glass</button>
+                <button type="button" data-menu="sound">Microphone</button>
+                <button type="button" data-menu="help">Buttons and keys</button>
+                <button type="button" data-menu="system">System</button>
             </div>
-            <div class="settings-section">
-                <div class="settings-title">⚡ Typography</div>
+            <div id="menu-body">
+            <div class="settings-section" data-group="reading">
+                <div class="settings-title">While reading</div>
+                <div id="overlay-actions">
+                    <button class="btn btn-secondary" onclick="togglePause()">Pause / resume</button>
+                    <button class="btn btn-secondary" onclick="toggleSettingsOverlay(); toggleTakesPanel(); takesFromMenu = true;">Lines to read again</button>
+                    <button class="btn btn-secondary" onclick="toggleSettingsOverlay(); exitPrompter();">Stop, back to the ready screen</button>
+                </div>
+            </div>
+            <div class="settings-section" data-group="system" id="scriptbox-section">
+                <div class="settings-title">Script</div>
+                <button class="btn btn-secondary" type="button" style="width: 100%;" onclick="document.getElementById('editor-container').classList.add('scriptbox')">Paste or type a script here</button>
+            </div>
+            <div class="settings-section" data-group="text">
+                <div class="settings-title">Text size and font</div>
                 <div class="setting-row">
                     <span class="setting-label">Font Size</span>
                     <input type="number" class="setting-input" id="setting-fontSize" value="48" min="24" max="120">
@@ -1111,8 +1188,8 @@ Ready when you are."></textarea>
                 </div>
             </div>
 
-            <div class="settings-section">
-                <div class="settings-title">⚡ Display</div>
+            <div class="settings-section" data-group="text">
+                <div class="settings-title">Lines on screen</div>
                 <div class="setting-row">
                     <span class="setting-label">Past Lines</span>
                     <input type="number" class="setting-input" id="setting-pastLines" value="1" min="0" max="5">
@@ -1123,8 +1200,8 @@ Ready when you are."></textarea>
                 </div>
             </div>
 
-            <div class="settings-section">
-                <div class="settings-title">⚡ Prompter Glass</div>
+            <div class="settings-section" data-group="glass">
+                <div class="settings-title">Glass and eye-line</div>
                 <div class="setting-row">
                     <span class="setting-label">Mirror Horizontal</span>
                     <input type="checkbox" id="setting-mirrorHorizontal" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--highlight-color);">
@@ -1147,8 +1224,8 @@ Ready when you are."></textarea>
                 </div>
             </div>
 
-            <div class="settings-section">
-                <div class="settings-title">⚡ Tracking</div>
+            <div class="settings-section" data-group="sound">
+                <div class="settings-title">Following the voice</div>
                 <div class="setting-row">
                     <span class="setting-label">Skip Headers</span>
                     <input type="checkbox" id="setting-skipHeaders" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--highlight-color);">
@@ -1159,16 +1236,16 @@ Ready when you are."></textarea>
                 </div>
             </div>
 
-            <div class="settings-section">
-                <div class="settings-title">⚡ Recording</div>
+            <div class="settings-section" data-group="sound">
+                <div class="settings-title">Transcript</div>
                 <div class="setting-row">
                     <span class="setting-label">Save Transcript</span>
                     <input type="checkbox" id="setting-saveTranscript" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--highlight-color);">
                 </div>
             </div>
 
-            <div class="settings-section">
-                <div class="settings-title">⚡ Audio Device</div>
+            <div class="settings-section" data-group="sound">
+                <div class="settings-title">Microphone</div>
                 <div class="setting-row" style="flex-direction: column; align-items: flex-start; gap: 10px;">
                     <span class="setting-label">Input Device</span>
                     <select class="setting-select" id="audio-device-select" style="width: 100%;">
@@ -1182,8 +1259,8 @@ Ready when you are."></textarea>
                 </div>
             </div>
 
-            <div class="settings-section">
-                <div class="settings-title">⚡ Transcription</div>
+            <div class="settings-section" data-group="sound">
+                <div class="settings-title">Speech recognition</div>
                 <div class="setting-row" style="flex-direction: column; align-items: flex-start; gap: 10px;">
                     <span class="setting-label">Provider</span>
                     <select class="setting-select" id="transcription-provider-select" style="width: 100%;">
@@ -1209,8 +1286,8 @@ Ready when you are."></textarea>
                 </div>
             </div>
 
-            <div class="settings-section">
-                <div class="settings-title">⚡ Colors</div>
+            <div class="settings-section" data-group="text">
+                <div class="settings-title">Colours</div>
                 <div class="setting-row">
                     <span class="setting-label">Highlight</span>
                     <input type="color" class="color-input" id="setting-highlightColor" value="#FF8C42">
@@ -1229,8 +1306,8 @@ Ready when you are."></textarea>
                 </div>
             </div>
 
-            <div class="settings-section">
-                <div class="settings-title">⚡ Keyboard Shortcuts</div>
+            <div class="settings-section" data-group="help">
+                <div class="settings-title">Keyboard</div>
                 <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[ESC]</span>
                     <span class="setting-label">Exit prompter</span>
@@ -1269,8 +1346,8 @@ Ready when you are."></textarea>
                 </div>
             </div>
 
-            <div class="settings-section">
-                <div class="settings-title">🎮 Controller</div>
+            <div class="settings-section" data-group="help">
+                <div class="settings-title">Controller</div>
                 <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">A / B</span>
                     <span class="setting-label">Mark the line just read good / no good</span>
@@ -1297,26 +1374,27 @@ Ready when you are."></textarea>
                 </div>
             </div>
 
-            <div class="settings-section">
-                <div class="settings-title">✎ Live Script Editor</div>
+            <div class="settings-section" data-group="system">
+                <div class="settings-title">Edit the script from another device</div>
                 <div class="setting-row" style="flex-direction: column; align-items: flex-start; gap: 6px;">
                     <span class="setting-label">Edit the script while prompting, from this or another device on the network:</span>
                     <a id="editor-link" href="/edit" target="_blank" style="color: var(--highlight-color); font-family: 'Courier Prime', monospace;">/edit</a>
                 </div>
             </div>
 
-            <div class="settings-section">
-                <button class="btn btn-secondary" id="save-config-btn" onclick="saveConfig()" style="width: 100%;">💾 Save as Default</button>
+            <div class="settings-section" data-group="system">
+                <button class="btn btn-secondary" id="save-config-btn" onclick="saveConfig()" style="width: 100%;">Save these settings as the default</button>
                 <div id="save-status" style="font-family: 'Courier Prime', monospace; font-size: 11px; color: #666; margin-top: 12px; text-align: center;"></div>
             </div>
 
-            <div class="settings-section">
-                <div class="settings-title">⏻ System</div>
+            <div class="settings-section" data-group="system">
+                <div class="settings-title">Power</div>
                 <div class="power-buttons">
                     <button class="btn btn-secondary" data-power="restart" type="button">Restart autocue</button>
                     <button class="btn btn-secondary" data-power="reboot" type="button">Reboot Pi</button>
                     <button class="btn btn-secondary" data-power="shutdown" type="button">Shut down Pi</button>
                 </div>
+            </div>
             </div>
         </div>
     </div>
@@ -1333,6 +1411,7 @@ Ready when you are."></textarea>
             <span id="latency-text"></span>
             <span id="rec-badge" hidden>● REC</span>
         </div>
+        <div id="topbar">
         <button id="exit-btn" onclick="exitPrompter()">◼ Stop</button>
         <button id="transcript-btn" onclick="toggleTranscript()">
             <span class="record-dot"></span>
@@ -1341,7 +1420,8 @@ Ready when you are."></textarea>
         <button id="fullscreen-btn" onclick="toggleFullscreen()">⛶ Full</button>
         <div id="timer-display">00:00</div>
         <div id="take-display" class="idle" onclick="toggleTakesPanel()" title="Lines to read again (L)">Takes</div>
-        <button id="prompter-settings-btn" onclick="toggleSettingsOverlay()" title="Settings (S)">⚙</button>
+        <button id="prompter-settings-btn" onclick="toggleSettingsOverlay()" title="Settings (S)">Menu</button>
+        </div>
         <div id="take-flash"></div>
         <div id="takes-panel"></div>
         <div id="transcript"></div>
@@ -2654,7 +2734,7 @@ Ready when you are."></textarea>
                 return items.find(el => el.matches('#sb-list .now'))
                     || items.find(el => el.matches('#sb-start, .btn-primary')) || items[0];
             }
-            return scope.querySelector('#overlay-actions button') || items[0];
+            return items.find(el => el.matches('#overlay-actions button')) || items.find(el => el.matches('#menu-nav .on')) || items[0];
         }
 
         function padKeyOf(el) {
@@ -3004,9 +3084,23 @@ Ready when you are."></textarea>
             set('sb-kicker', kicker, kicker !== 'Ready');
         }
         function standbyShow(on) {
-            document.getElementById('editor-container').classList.toggle('standby', on);
-            if (on) { standbyScripts(false); renderStandby(); }
+            const home = document.getElementById('editor-container');
+            home.classList.toggle('standby', on);
+            home.classList.remove('scriptbox');
+            if (on) { standbyScripts(false); renderStandby(); } else menuGroup('text');
         }
+        // The menu shows one group of settings at a time, chosen down its left side
+        function menuGroup(group) {
+            document.querySelectorAll('#menu-nav [data-menu]').forEach(b => b.classList.toggle('on', b.dataset.menu === group));
+            document.querySelectorAll('#menu-body .settings-section').forEach(s => s.classList.toggle('shown', s.dataset.group === group));
+            document.getElementById('menu-body').scrollTop = 0;
+        }
+        function menuBack() {
+            if (document.getElementById('settings-panel').classList.contains('overlay')) toggleSettingsOverlay();
+            else standbyShow(true);
+        }
+        document.querySelectorAll('#menu-nav [data-menu]').forEach(b => b.addEventListener('click', () => menuGroup(b.dataset.menu)));
+        menuGroup('text');
         function standbyStart() {
             // The script is on the prompter already: started as the remote starts it
             if (ws && ws.readyState === WebSocket.OPEN) {
@@ -3490,9 +3584,11 @@ Ready when you are."></textarea>
                 panel.classList.remove('overlay');
                 const home = document.getElementById('editor-container');
                 home.appendChild(panel);
+                menuGroup('text');
             } else {
                 panel.classList.add('overlay');
                 document.body.appendChild(panel);
+                menuGroup('reading');
                 fetchAudioDevices();
             }
         }
