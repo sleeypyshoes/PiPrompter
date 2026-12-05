@@ -480,13 +480,13 @@
             background: #0E0E0E !important; border: 0 !important; box-shadow: none !important; flex: none;
         }
         #settings-panel.overlay { top: 0; left: 0; right: auto; }
-        #menu-nav { display: flex; flex-direction: column; gap: 6px; padding: 18px 14px; background: #171717; border-right: 1px solid #333; overflow-y: auto; }
+        #menu-nav { display: flex; flex-direction: column; gap: 3px; padding: 12px 12px; background: #171717; border-right: 1px solid #333; overflow-y: auto; }
         #menu-nav button {
-            font-size: 18px; font-weight: 700; text-align: left; padding: 12px 14px; border: 2px solid transparent;
+            font-size: 16px; font-weight: 700; text-align: left; padding: 6px 12px; border: 2px solid transparent; flex: none;
             border-radius: 8px; background: none; color: #DDD; cursor: pointer;
         }
         #menu-nav button.on { background: var(--highlight-color); color: #000; }
-        #menu-nav #settings-close-btn { display: block !important; width: auto !important; margin: 0 0 12px !important; border-color: #444; color: #FFF; }
+        #menu-nav #settings-close-btn { display: block !important; width: auto !important; margin: 0 0 6px !important; border-color: #444; color: #FFF; }
         #settings-panel:not(.overlay) [data-menu="reading"], #settings-panel.overlay #scriptbox-section { display: none !important; }
         #menu-body { overflow-y: auto; padding: 20px 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-content: start; }
         #menu-body { padding-bottom: 90px; scroll-padding-bottom: 90px; }
@@ -501,6 +501,24 @@
         #menu-body [style*="font-size: 10px"], #menu-body [style*="font-size: 11px"] { font-size: 14px !important; font-weight: 600; color: #AAA !important; }
         #menu-body #overlay-actions { display: grid !important; gap: 10px; margin: 0; }
         #menu-body #overlay-actions .btn { font-size: 20px; padding: 16px; }
+        /* The groups drawn from what the prompter says */
+        .mx-group { display: contents; }
+        .mx-say { font-size: 15px; font-weight: 600; color: #BDBDBD; margin: 6px 0 10px; line-height: 1.35; }
+        .mx-say.bad, .mx-val.bad { color: #FF6B6B; }
+        .mx-val { font-size: 17px; font-weight: 700; color: #FFF; text-align: right; overflow-wrap: anywhere; user-select: all; }
+        .mx-btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+        .mx-btns .btn { flex: 1 1 auto; }
+        .mx-input { flex: 1 1 100%; width: 100%; text-align: left; padding: 10px 12px; }
+        #menu-body select.setting-select { max-width: 60%; }
+        #phone-pop {
+            position: absolute; inset: 0; z-index: 5; background: #0E0E0E; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; gap: 12px; text-align: center;
+        }
+        #phone-pop[hidden] { display: none; }
+        #phone-pop img { width: 230px; height: 230px; background: #FFF; border-radius: 10px; }
+        #phone-pop .btn { font-size: 18px; font-weight: 700; padding: 12px 40px; border-radius: 8px; color: #FFF; text-transform: none; }
+        #settings-panel { position: relative; }
+        #settings-panel.overlay { position: fixed; }
         /* Away from the prompter the script box is one button away, in place of the menu */
         #editor-container:not(.scriptbox) > #editor-panel, #editor-container.scriptbox > #settings-panel { display: none !important; }
 
@@ -1151,10 +1169,32 @@ Ready when you are."></textarea>
                 <button type="button" data-menu="text">Text</button>
                 <button type="button" data-menu="glass">Glass</button>
                 <button type="button" data-menu="sound">Microphone</button>
+                <button type="button" data-menu="cameras">Cameras</button>
+                <button type="button" data-menu="footage">Footage</button>
+                <button type="button" data-menu="recordings">Recordings</button>
+                <button type="button" data-menu="delivery">Delivery</button>
+                <button type="button" data-menu="storage">Storage</button>
+                <button type="button" data-menu="network">Network</button>
+                <button type="button" data-menu="words">Transcripts</button>
                 <button type="button" data-menu="help">Buttons and keys</button>
                 <button type="button" data-menu="system">System</button>
             </div>
+            <div id="phone-pop" hidden>
+                <div class="settings-title">Type it on a phone</div>
+                <img id="phone-qr" alt="">
+                <div class="mx-say">Point the phone's camera at the code. It opens the remote at this setting.</div>
+                <div class="mx-val" id="phone-url"></div>
+                <button class="btn btn-secondary" type="button" id="phone-close" onclick="phoneShow(null)">Done</button>
+            </div>
             <div id="menu-body">
+            <div class="mx-group" id="mx-cameras"></div>
+            <div class="mx-group" id="mx-footage"></div>
+            <div class="mx-group" id="mx-recordings"></div>
+            <div class="mx-group" id="mx-delivery"></div>
+            <div class="mx-group" id="mx-storage"></div>
+            <div class="mx-group" id="mx-network"></div>
+            <div class="mx-group" id="mx-words"></div>
+            <div class="mx-group" id="mx-system"></div>
             <div class="settings-section" data-group="reading">
                 <div class="settings-title">While reading</div>
                 <div id="overlay-actions">
@@ -2726,6 +2766,8 @@ Ready when you are."></textarea>
         }
 
         function padItems(scope) {
+            const pop = document.getElementById('phone-pop');
+            if (pop && !pop.hidden && scope.contains(pop)) scope = pop;
             return Array.from(scope.querySelectorAll(PAD_FOCUSABLE))
                 .filter(el => !el.disabled && el.type !== 'hidden' && padShown(el));
         }
@@ -2936,6 +2978,8 @@ Ready when you are."></textarea>
 
         function padBack() {
             if (padNav.editing) { padEndEdit(false); return; }
+            if (!document.getElementById('phone-pop').hidden) { phoneShow(null); return; }
+            if (mx.typing) { mx.typing = null; mxRedraw(); return; }
             if (!prompterActive()) {
                 // Out of the script list, or out of the settings, back to the ready screen
                 if (!document.getElementById('sb-scripts').hidden) standbyScripts(false);
@@ -3048,6 +3092,378 @@ Ready when you are."></textarea>
         sizeUi();
         window.addEventListener('resize', sizeUi);
 
+        // ------------------------------------------- the rest of the prompter, in the menu
+        // Cameras, footage, delivery, recordings, storage, the network and the
+        // transcripts: everything the phone remote sets, worked here with a
+        // controller. Each group is drawn from what the prompter says, with
+        // switches, lists and buttons. The few things that are typed (a
+        // folder's name, a password) can be typed on a keyboard plugged into
+        // the prompter ("Type here") or on a phone ("On a phone" shows a code
+        // to scan). Keys and secrets are only ever typed on the phone and are
+        // never shown here.
+        const mx = { data: {}, html: {}, found: null, nets: null, armed: null, armTimer: null, typing: null, busy: '' };
+        const MX_SOURCES = { recorder: '/recorder', footage: '/footage', delivery: '/delivery', handover: '/handover/settings',
+            recordings: '/recordings', jobs: '/jobs', media: '/media', storage: '/storage', wifi: '/wifi',
+            linecheck: '/line-check', online: '/online', ups: '/ups' };
+        const MX_GROUPS = { cameras: ['recorder'], footage: ['footage'], delivery: ['delivery', 'handover'],
+            recordings: ['recordings', 'jobs'], storage: ['media', 'storage'], network: ['wifi'],
+            words: ['linecheck', 'online'], system: ['ups'] };
+        const mxGb = n => (n / 1e9).toFixed(n < 1e10 ? 1 : 0) + ' GB';
+        const mxE = v => escapeHtml(String(v == null ? '' : v)).replace(/"/g, '&quot;');
+
+        // The pieces a group is made of
+        const mxCard = (group, title, body) =>
+            `<div class="settings-section shown" data-group="${group}"><div class="settings-title">${mxE(title)}</div>${body}</div>`;
+        const mxRow = (label, control) => `<div class="setting-row"><span class="setting-label">${mxE(label)}</span>${control}</div>`;
+        const mxSwitch = (id, label, on, disabled) =>
+            mxRow(label, `<input type="checkbox" id="mx-${id}" data-mx="${id}"${on ? ' checked' : ''}${disabled ? ' disabled' : ''}>`);
+        const mxPick = (id, label, value, options) => mxRow(label, `<select class="setting-select" id="mx-${id}" data-mx="${id}">` +
+            options.map(([v, t, off]) => `<option value="${mxE(v)}"${String(v) === String(value) ? ' selected' : ''}${off ? ' disabled' : ''}>${mxE(t)}</option>`).join('') + '</select>');
+        const mxBtn = (id, text, arg) => `<button class="btn btn-secondary" type="button" id="mx-${id}${arg === undefined ? '' : '-' + mxE(arg).replace(/[^A-Za-z0-9]/g, '_')}" data-mx="${id}"` +
+            `${arg === undefined ? '' : ` data-arg="${mxE(arg)}"`}>${mxE(mx.armed === id + ':' + (arg === undefined ? '' : arg) ? 'Press again to confirm' : text)}</button>`;
+        const mxSay = (text, bad) => text ? `<div class="mx-say${bad ? ' bad' : ''}">${mxE(text)}</div>` : '';
+        const mxFact = (label, value, bad) => `<div class="setting-row"><span class="setting-label">${mxE(label)}</span><span class="mx-val${bad ? ' bad' : ''}">${mxE(value)}</span></div>`;
+        const mxBtns = (...buttons) => `<div class="mx-btns">${buttons.filter(Boolean).join('')}</div>`;
+        // Something typed: its value, and the two ways of changing it
+        const mxTyped = (id, label, value, on, secret) => {
+            if (mx.typing === id) {
+                return `<div class="setting-row mx-typing"><span class="setting-label">${mxE(label)}</span></div>` +
+                    `<div class="mx-btns"><input type="${secret ? 'password' : 'text'}" class="setting-input mx-input" id="mx-input-${id}" data-mx-input="${id}" value="${secret ? '' : mxE(value)}" autocomplete="off">` +
+                    mxBtn('typed-save', 'Save', id) + mxBtn('typed-cancel', 'Cancel', id) + '</div>';
+            }
+            return mxFact(label, secret ? '' : (value || 'Not set')) +
+                mxBtns(mxBtn('type-here', 'Type here', id), on ? mxBtn('on-phone', 'On a phone', on) : '');
+        };
+
+        async function mxLoad(group) {
+            const wanted = MX_GROUPS[group];
+            if (!wanted) return;
+            await Promise.all(wanted.map(async key => {
+                try {
+                    const r = await fetch(MX_SOURCES[key], { cache: 'no-store' });
+                    if (r.ok) mx.data[key] = await r.json();
+                } catch (e) { /* the prompter is restarting: what is shown stays */ }
+            }));
+            mxRender(group);
+        }
+        async function mxPost(group, path, body, waiting) {
+            if (waiting) { mx.busy = waiting; mxRender(group); }
+            let answer = null;
+            try {
+                const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+                answer = await r.json().catch(() => ({}));
+                if (!r.ok) { notice(answer.error || 'That did not work', 6000); answer = null; }
+            } catch (e) { notice('The prompter did not answer', 4000); }
+            mx.busy = '';
+            await mxLoad(group);
+            return answer;
+        }
+        // A press that needs a second press: true on the second
+        function mxArmed(key, group) {
+            if (mx.armed === key) { mx.armed = null; clearTimeout(mx.armTimer); return true; }
+            mx.armed = key;
+            clearTimeout(mx.armTimer);
+            mx.armTimer = setTimeout(() => { mx.armed = null; mxRender(group); }, 4000);
+            mxRender(group);
+            return false;
+        }
+
+        const MX_DRAW = {
+            cameras(d) {
+                const rec = d.recorder;
+                if (!rec) return '';
+                const names = { off: 'Off', sony_ble: 'Sony, over Bluetooth', usb: 'USB: the Pi records the feed', both: 'Sony and USB' };
+                const cams = rec.cameras || [];
+                let body = mxPick('cam-backend', 'Roll cameras when the read starts', rec.backend || 'off',
+                    (rec.backends || ['off']).map(b => [b, names[b] || b])) + mxSay(rec.problem, true) + mxSay(mx.busy);
+                let list = cams.map(c => mxFact(c.name, !c.connected ? (c.address === 'usb' ? 'No camera on USB' : 'Not connected')
+                    : c.recording === true ? 'Recording' : c.error || 'Connected', !c.connected || !!c.error) +
+                    (c.address === 'usb' ? '' : mxBtns(mxBtn('cam-forget', 'Forget ' + c.name, c.address)))).join('');
+                if (!cams.length && rec.backend && rec.backend !== 'off') list = mxSay('No camera added yet');
+                let found = '';
+                if (mx.found) {
+                    const fresh = mx.found.filter(c => !c.paired);
+                    found = !mx.found.length ? mxSay('No Sony camera found. Check Bluetooth Function is On in its menu and it is close by.')
+                        : !fresh.length ? mxSay('Every camera in range is already added.')
+                        : fresh.map(c => mxFact(c.name, c.pairing === false ? 'Not showing its pairing screen' : 'Ready to pair') +
+                            mxBtns(mxBtn('cam-pair', 'Pair ' + c.name, c.address))).join('');
+                }
+                return mxCard('cameras', 'Camera control', body) +
+                    mxCard('cameras', 'Cameras', list + mxBtns(mxBtn('cam-scan', 'Find cameras')) + found);
+            },
+            footage(d) {
+                const f = d.footage;
+                if (!f) return '';
+                const cards = (f.cards || []).filter(c => !c.inbox);
+                const states = { found: 'found', safe: 'copied', copying: 'copying', waiting: 'waiting' };
+                let card = mxSwitch('ft-card', 'Copy footage from a camera or card plugged in', f.card) +
+                    mxSwitch('ft-auto', 'Begin by itself when it is plugged in', f.auto, !f.card) +
+                    mxSwitch('ft-proxies', 'Bring the camera\'s proxy files too', f.proxies, !f.card) +
+                    mxSay(f.problem, true) + (f.card && !cards.length && !f.problem ? mxSay('No camera or card plugged in') : '') +
+                    cards.map(c => mxFact(c.name, `${c.clips} clip${c.clips === 1 ? '' : 's'}, ${states[c.state] || c.state}`) +
+                        mxBtns(c.state === 'copying' ? '' : mxBtn('ft-eject', 'Eject ' + c.name, c.dev))).join('');
+                const w = f.wifi;
+                let wifi = mxSwitch('ft-ftp', 'Take clips the camera sends over Wi-Fi', f.ftp, !w);
+                if (w && f.ftp) {
+                    const wrong = w.problem || (!w.on ? 'Not listening' : !w.addresses.length ? 'The prompter is not on a network the camera can reach' : '');
+                    wifi += mxSay(wrong || (w.arriving ? `Receiving ${w.arriving} file${w.arriving === 1 ? '' : 's'}`
+                        : w.waiting ? `${w.waiting} clip${w.waiting === 1 ? '' : 's'} arrived, not filed under a recording yet` : 'Ready for the camera'), !!wrong);
+                    if (w.on) {
+                        wifi += mxSay('Type these into the camera') + mxFact('Host name', w.addresses.join(' or ') || '(no network)') +
+                            mxFact('Port', w.port) + mxFact('User', w.user) + mxFact('Password', w.password);
+                    }
+                }
+                return mxCard('footage', 'Card reader', card) + mxCard('footage', 'Camera Wi-Fi', wifi) +
+                    mxCard('footage', 'The edit', mxSwitch('ft-edit', 'Make the edit by itself once the footage is in', f.edit));
+            },
+            delivery(d) {
+                const v = d.delivery, h = d.handover;
+                let out = '';
+                if (v) {
+                    let body = mxPick('dl-dest', 'Send finished recordings to', v.destination,
+                        [['none', 'Nowhere: keep them on the prompter'], ['drive', 'Google Drive']]);
+                    if (v.destination === 'drive') {
+                        const wrong = v.problem || (!v.rclone ? 'rclone is not installed on the prompter yet'
+                            : !v.clientSaved ? 'The Google client ID and secret are not saved yet' : '');
+                        body += mxSay(wrong || (v.signedIn ? 'Signed in to Google Drive' : v.signin ? 'Waiting for the code to be typed in' : 'Not signed in'), !!wrong);
+                        if (v.signin) body += mxFact('On a phone, open ' + v.signin.url.replace(/^https?:[/][/]/, '') + ' and type', v.signin.code);
+                        body += mxBtns(v.signedIn ? mxBtn('dl-signout', 'Sign out') : (v.clientSaved ? mxBtn('dl-signin', 'Sign in') : ''),
+                            mxBtn('on-phone', v.clientSaved ? 'Change the Google client on a phone' : 'Save the Google client on a phone', 'dl-client-id'));
+                        body += mxTyped('dl-folder', 'Folder in the Drive', v.folder, 'dl-folder') +
+                            mxSwitch('dl-byscript', 'A folder for each script', v.by_script) +
+                            mxSwitch('dl-auto', 'Send by itself once the edit is made', v.auto) +
+                            mxSwitch('dl-clips', 'Send the camera\'s clips', v.clips !== false) +
+                            mxSwitch('dl-proxies', 'Send the camera\'s proxy files', v.proxies !== false) +
+                            mxTyped('dl-emails', 'Share each folder with', (v.emails || []).join(', '), 'dl-emails') +
+                            mxPick('dl-role', 'They', v.role || 'reader', [['reader', 'Can view'], ['writer', 'Can edit']]) +
+                            mxPick('dl-limit', 'Upload speed limit', v.limit || 0,
+                                [...new Set([0, 0.5, 1, 2, 5, 10, 20, v.limit || 0])].sort((a, b) => a - b).map(n => [n, n ? n + ' MB a second' : 'None']));
+                    }
+                    out += mxCard('delivery', 'Google Drive', body);
+                }
+                if (h) {
+                    const names = [...new Set([...(h.computers || []).map(c => c.name), h.to].filter(Boolean))];
+                    const first = (h.computers || [])[0];
+                    out += mxCard('delivery', 'Send to computer',
+                        mxSwitch('ho-on', 'Let a computer on this network fetch finished recordings', h.on) +
+                        mxSay(!first ? 'No computer has asked yet' : first.fetching ? first.name + ' is fetching now' : first.name + ' has asked') +
+                        mxPick('ho-to', 'Send to', h.to || '', [['', 'Any computer that asks'], ...names.map(n => [n, n])]) +
+                        mxSwitch('ho-clips', 'Send the camera\'s clips', h.clips) +
+                        mxSwitch('ho-proxies', 'Send the camera\'s proxy files', h.proxies));
+                }
+                return out;
+            },
+            recordings(d) {
+                const list = (d.recordings || {}).recordings || [], jobs = (d.jobs || {}).jobs || [];
+                if (!d.recordings) return '';
+                if (!list.length) return mxCard('recordings', 'Recordings', mxSay('Nothing recorded yet'));
+                const stageNames = { ingest: 'Footage', conform: 'Edit', deliver: 'Sent' };
+                const stateNames = { waiting: 'not yet', queued: 'queued', running: 'working', done: 'done', failed: 'failed', paused: 'paused' };
+                const ask = { ingest: 'Copy footage', conform: 'Make edit', deliver: 'Send' };
+                return list.map(r => {
+                    const job = jobs.find(j => j.stamp === r.stamp);
+                    let body = mxSay(`${r.lines} lines, ${r.takes} takes` + (r.current ? ', open now' : ''));
+                    const buttons = [r.current ? '' : mxBtn('rec-open', 'Open', r.stamp)];
+                    if (job) {
+                        Object.entries(job.stages || {}).forEach(([stage, s]) => {
+                            const how = (stateNames[s.state] || s.state) + (s.progress != null && s.state === 'running' ? ` ${Math.round(s.progress * 100)}%` : '');
+                            body += mxFact(stageNames[stage] || stage, how + (s.message ? ': ' + s.message : ''), s.state === 'failed');
+                            if (s.state !== 'running' && s.state !== 'queued' && ((d.jobs || {}).available || []).includes(stage)) {
+                                buttons.push(mxBtn('job-' + stage, ask[stage] || stage, r.stamp));
+                            }
+                        });
+                    }
+                    return mxCard('recordings', r.name, body + mxBtns(...buttons));
+                }).join('');
+            },
+            storage(d) {
+                const m = d.media, s = d.storage;
+                let out = '';
+                if (m) {
+                    const drives = m.drives || [];
+                    const chosen = m.wanted ? (drives.find(x => m.wanted.startsWith(x.path + '/')) || { path: m.wanted, name: m.wanted, missing: true }) : null;
+                    const options = [['', 'The Pi\'s own card'], ...drives.map(x => [x.path, `${x.name} (${mxGb(x.free)} free)`, !x.writable])];
+                    if (chosen && chosen.missing) options.push([chosen.path, chosen.path + ' (not plugged in)']);
+                    out += mxCard('storage', 'Where recordings are kept',
+                        mxSay(m.problem || `${m.onCard ? 'On the Pi\'s own card' : 'In ' + m.folder}: ${mxGb(m.free)} free of ${mxGb(m.total)}` +
+                            (m.low ? '. Running low' : '') + (m.pending ? '. Restart autocue (System) to move to the place chosen' : ''), !!(m.problem || m.low)) +
+                        mxPick('media-drive', 'Keep recordings on', chosen ? chosen.path : '', options));
+                }
+                if (s) {
+                    out += (s.places || []).map(p => mxCard('storage', p.name + (p.active ? ' (in use)' : ''),
+                        mxFact('Free', `${mxGb(p.free)} of ${mxGb(p.total)}`) +
+                        mxFact('Recordings', `${(p.recordings || []).length}, ${mxGb(p.kept || 0)}`) +
+                        (p.recordings || []).map(r => mxFact(r.name, mxGb(r.total) + (r.sent ? ', sent' : ''))).join(''))).join('') +
+                        mxCard('storage', 'Clearing space', mxSay('Recordings are deleted from the phone remote, where each one can be looked through first.') +
+                            mxBtns(mxBtn('on-phone', 'Open storage on a phone', 'st-places')));
+                }
+                return out;
+            },
+            network(d) {
+                const w = d.wifi;
+                if (!w) return '';
+                if (!w.available) return mxCard('network', 'Wi-Fi', mxSay('Only on the Pi'));
+                let body = mxFact('Network', w.hotspot ? 'The Pi\'s own hotspot (' + w.hotspotSsid + ')' : (w.ssid || 'Not connected'), !w.ssid && !w.hotspot) +
+                    mxFact('Address', w.address || 'None') + mxFact('Internet', w.internet ? 'Yes' : 'No', !w.internet) +
+                    (w.link ? mxFact('Camera link', typeof w.link === 'string' ? w.link : (w.link.ssid || 'On')) : '') +
+                    mxSay(w.busy ? 'Changing network' : (w.lastResult && w.lastResult.message) || mx.busy, w.lastResult && w.lastResult.ok === false) +
+                    mxSwitch('wifi-hotspot', 'The Pi\'s own hotspot', w.hotspot);
+                let nets = mxBtns(mxBtn('wifi-scan', 'Look for networks'));
+                if (mx.nets) {
+                    const saved = w.saved || [];
+                    nets += !mx.nets.length ? mxSay(w.hotspot ? 'Can\'t look while the hotspot is on' : 'No networks found') : mx.nets.map(n => {
+                        const known = saved.some(name => name === n.ssid || name.endsWith('-' + n.ssid));
+                        const how = n.inUse ? 'Connected' : `${n.signal}%` + (n.secure ? (known ? ', saved' : ', needs its password') : ', open');
+                        let row = mxFact(n.ssid, how);
+                        if (!n.inUse) {
+                            row += (known || !n.secure) ? mxBtns(mxBtn('wifi-join', 'Join ' + n.ssid, n.ssid))
+                                : mxTyped('wifi-pass:' + n.ssid, 'Password for ' + n.ssid, '', 'wifi-status', true);
+                        }
+                        return row;
+                    }).join('');
+                }
+                return mxCard('network', 'Wi-Fi', body) + mxCard('network', 'Networks', nets);
+            },
+            words(d) {
+                const lc = d.linecheck, on = d.online;
+                let out = '';
+                if (lc) {
+                    out += mxCard('words', 'What was said',
+                        mxSwitch('lc-enabled', 'Note what was said on each take', lc.enabled) + mxSay(lc.unavailable, true) +
+                        mxSwitch('lc-audio', 'Keep the sound of each take', lc.keep_audio !== false) +
+                        mxPick('lc-pause', 'Cut short a silence longer than', lc.trim_pauses == null ? 1.5 : lc.trim_pauses,
+                            [[0, 'Never'], [1, '1 second'], [1.5, '1.5 seconds'], [2, '2 seconds'], [3, '3 seconds']]));
+                    out += mxCard('words', 'Tidy with Claude',
+                        mxFact('Claude key', lc.keySaved ? 'Saved' : 'Not saved', !lc.keySaved) +
+                        mxSwitch('lc-auto', 'Tidy each line by itself', lc.auto_tidy, !lc.keySaved) +
+                        mxBtns(mxBtn('on-phone', lc.keySaved ? 'Change the key on a phone' : 'Save a key on a phone', 'lc-key')));
+                }
+                if (on) {
+                    out += mxCard('words', 'Accurate transcript online',
+                        mxSwitch('on-enabled', 'Send each take to ' + (on.service || 'AssemblyAI'), on.enabled) +
+                        mxSay(on.detail || (on.enabled ? (on.status === 'ready' ? 'Ready' : on.status) : ''), on.enabled && on.status !== 'ready') +
+                        mxPick('on-region', 'Where the audio is processed', on.region || 'us', [['us', 'United States'], ['eu', 'European Union']]) +
+                        mxFact('Key', on.keySaved ? 'Saved' : 'Not saved', !on.keySaved) +
+                        mxBtns(mxBtn('on-phone', on.keySaved ? 'Change the key on a phone' : 'Save a key on a phone', 'on-key')));
+                }
+                return out;
+            },
+            system(d) {
+                const u = d.ups;
+                if (!u || !u.available) return '';
+                return mxCard('system', 'Battery', mxFact('Charge', u.battery + '%', u.low) + mxFact('Power', u.plugged ? 'Plugged in' : 'On battery', !u.plugged));
+            },
+        };
+
+        function mxRender(group) {
+            const box = document.getElementById('mx-' + group);
+            if (!box || !MX_DRAW[group]) return;
+            // Not while a value in it is being changed or typed
+            const active = document.activeElement;
+            if (padNav.editing && box.contains(padNav.editing)) return;
+            if (active && box.contains(active) && active.matches('.mx-input') && mx.html[group] !== undefined && box.querySelector('.mx-input')) {
+                if (mx.typing && document.getElementById('mx-input-' + mx.typing)) return;
+            }
+            const html = MX_DRAW[group](mx.data);
+            if (html === mx.html[group]) return;
+            mx.html[group] = html;
+            box.innerHTML = html;
+            const shownNow = document.querySelector('#menu-nav [data-menu].on');
+            const current = shownNow ? shownNow.dataset.menu : '';
+            box.querySelectorAll('.settings-section').forEach(s => s.classList.toggle('shown', s.dataset.group === current));
+            if (mx.typing) { const input = document.getElementById('mx-input-' + mx.typing); if (input) input.focus(); }
+        }
+
+        // What each control does
+        const MX_SET = {
+            'cam-backend': v => ['cameras', '/recorder', { backend: v }],
+            'ft-card': v => ['footage', '/footage', { card: v }], 'ft-auto': v => ['footage', '/footage', { auto: v }],
+            'ft-proxies': v => ['footage', '/footage', { proxies: v }], 'ft-ftp': v => ['footage', '/footage', { ftp: v }],
+            'ft-edit': v => ['footage', '/footage', { edit: v }],
+            'dl-dest': v => ['delivery', '/delivery', { destination: v }], 'dl-byscript': v => ['delivery', '/delivery', { by_script: v }],
+            'dl-auto': v => ['delivery', '/delivery', { auto: v }], 'dl-clips': v => ['delivery', '/delivery', { clips: v }],
+            'dl-proxies': v => ['delivery', '/delivery', { proxies: v }], 'dl-role': v => ['delivery', '/delivery', { role: v }],
+            'dl-limit': v => ['delivery', '/delivery', { limit: parseFloat(v) || 0 }],
+            'dl-folder': v => ['delivery', '/delivery', { folder: v }], 'dl-emails': v => ['delivery', '/delivery', { emails: v }],
+            'ho-on': v => ['delivery', '/handover/settings', { on: v }], 'ho-to': v => ['delivery', '/handover/settings', { to: v }],
+            'ho-clips': v => ['delivery', '/handover/settings', { clips: v }], 'ho-proxies': v => ['delivery', '/handover/settings', { proxies: v }],
+            'media-drive': v => ['storage', '/media', { path: v }],
+            'wifi-hotspot': v => ['network', '/wifi/hotspot', { on: v }],
+            'lc-enabled': v => ['words', '/line-check', { enabled: v }], 'lc-audio': v => ['words', '/line-check', { keep_audio: v }],
+            'lc-auto': v => ['words', '/line-check', { auto_tidy: v }], 'lc-pause': v => ['words', '/line-check', { trim_pauses: parseFloat(v) }],
+            'on-enabled': v => ['words', '/online', { enabled: v }], 'on-region': v => ['words', '/online', { region: v }],
+        };
+        const MX_PRESS = {
+            'cam-scan': async () => { const d = await mxPost('cameras', '/recorder/scan', {}, 'Looking for cameras (about 6 seconds)'); if (d) { mx.found = d.cameras || []; mxRender('cameras'); } },
+            'cam-pair': arg => mxPost('cameras', '/recorder/pair', { address: arg }, 'Pairing: confirm on the camera if it asks (up to a minute)'),
+            'cam-forget': arg => { if (mxArmed('cam-forget:' + arg, 'cameras')) mxPost('cameras', '/recorder/forget', { address: arg }); },
+            'ft-eject': arg => mxPost('footage', '/footage/eject', { dev: arg }),
+            'dl-signin': () => mxPost('delivery', '/delivery/signin'),
+            'dl-signout': () => { if (mxArmed('dl-signout:', 'delivery')) mxPost('delivery', '/delivery/signout'); },
+            'rec-open': arg => { if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ type: 'open_recording', stamp: arg })); notice('Opening'); setTimeout(() => mxLoad('recordings'), 1500); } },
+            'job-ingest': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'ingest' }),
+            'job-conform': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'conform' }),
+            'job-deliver': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'deliver' }),
+            'wifi-scan': async () => { const d = await mxPost('network', '/wifi/scan', {}, 'Looking for networks'); mx.nets = d ? (d.networks || []) : []; mx.html.network = undefined; mxRender('network'); },
+            'wifi-join': arg => { if (mxArmed('wifi-join:' + arg, 'network')) mxPost('network', '/wifi/connect', { ssid: arg, password: '', hidden: false }, 'Joining ' + arg); },
+            'on-phone': arg => phoneShow(arg),
+            'type-here': arg => { mx.typing = arg; mxRedraw(); },
+            'typed-cancel': () => { mx.typing = null; mxRedraw(); },
+            'typed-save': arg => mxTypedSave(arg),
+        };
+        function mxRedraw() {
+            Object.keys(MX_DRAW).forEach(g => { mx.html[g] = undefined; mxRender(g); });
+        }
+        function mxTypedSave(id) {
+            const input = document.getElementById('mx-input-' + id);
+            if (!input) return;
+            const value = input.value;
+            mx.typing = null;
+            if (id.startsWith('wifi-pass:')) {
+                const ssid = id.slice('wifi-pass:'.length);
+                mxPost('network', '/wifi/connect', { ssid, password: value, hidden: false }, 'Joining ' + ssid);
+            } else if (MX_SET[id]) {
+                const [group, path, body] = MX_SET[id](value);
+                mxPost(group, path, body);
+            }
+            mxRedraw();
+        }
+        document.getElementById('menu-body').addEventListener('change', e => {
+            const el = e.target.closest('[data-mx]');
+            if (!el || !MX_SET[el.dataset.mx] || el.tagName === 'BUTTON') return;
+            const [group, path, body] = MX_SET[el.dataset.mx](el.type === 'checkbox' ? el.checked : el.value);
+            mxPost(group, path, body);
+        });
+        document.getElementById('menu-body').addEventListener('click', e => {
+            const el = e.target.closest('button[data-mx]');
+            if (el && MX_PRESS[el.dataset.mx]) MX_PRESS[el.dataset.mx](el.dataset.arg);
+        });
+        document.getElementById('menu-body').addEventListener('keydown', e => {
+            const input = e.target.closest('[data-mx-input]');
+            if (!input) return;
+            e.stopPropagation();        // typing is typing, not the prompter's shortcuts
+            if (e.key === 'Enter') mxTypedSave(input.dataset.mxInput);
+            else if (e.key === 'Escape') { mx.typing = null; mxRedraw(); }
+        });
+
+        // "On a phone": a code to scan that opens that setting in the phone remote
+        function phoneShow(what) {
+            const box = document.getElementById('phone-pop');
+            if (!what) { box.hidden = true; return; }
+            document.getElementById('phone-qr').src = '/remote-qr.svg?to=' + encodeURIComponent(what) + '&t=' + Date.now();
+            fetch('/remote-address').then(r => r.json()).then(d => {
+                document.getElementById('phone-url').textContent = d.url ? d.url.replace('http://', '') : 'The prompter is not on a network';
+            }).catch(() => {});
+            box.hidden = false;
+        }
+
+        // Kept fresh while its group is the one showing
+        setInterval(() => {
+            const on = document.querySelector('#menu-nav [data-menu].on');
+            const panel = document.getElementById('settings-panel');
+            if (on && MX_GROUPS[on.dataset.menu] && panel.getClientRects().length) mxLoad(on.dataset.menu);
+        }, 4000);
+
         // ---------------------------------------------------- the ready screen
         // What shows before the prompter starts: the script's name, whether the
         // mic and the camera are there, and a few big buttons, all sized by the
@@ -3116,6 +3532,7 @@ Ready when you are."></textarea>
             document.querySelectorAll('#menu-nav [data-menu]').forEach(b => b.classList.toggle('on', b.dataset.menu === group));
             document.querySelectorAll('#menu-body .settings-section').forEach(s => s.classList.toggle('shown', s.dataset.group === group));
             document.getElementById('menu-body').scrollTop = 0;
+            mxLoad(group);
         }
         function menuBack() {
             if (document.getElementById('settings-panel').classList.contains('overlay')) toggleSettingsOverlay();

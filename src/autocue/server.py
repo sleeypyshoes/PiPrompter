@@ -737,6 +737,11 @@ class WebServer:
         url, tool = self._remote_url(request), shutil.which("qrencode")
         if not url or not tool:
             return web.Response(status=404)
+        to = request.query.get("to", "")
+        if to:      # a setting to open at, by its name in the remote
+            if not re.fullmatch(r"[a-z0-9-]{1,40}", to):
+                return web.Response(status=400)
+            url += "#set=" + to
         process = await asyncio.create_subprocess_exec(
             tool, "-t", "SVG", "-m", "2", "-o", "-", url,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)

@@ -4083,6 +4083,19 @@
     });
 
     if (shown($('tab-settings'))) loadWifi();
+    // Opened from the prompter's own screen ("On a phone"): straight to that setting
+    (function () {
+        const m = /^#set=([a-z0-9-]{1,40})$/.exec(location.hash);
+        if (!m) return;
+        const tab = document.querySelector('nav button[data-tab="settings"]');
+        if (tab) tab.click();
+        setTimeout(() => {
+            const el = document.getElementById(m[1]);
+            if (!el) return;
+            el.scrollIntoView({ block: 'center' });
+            if (el.matches('input, select')) el.focus();
+        }, 400);
+    })();
     connect();
 </script>
 </body>

@@ -653,7 +653,10 @@ class TestThePromptersMenu:
         assert '<div class="settings-section">' not in panel
         groups = set(re.findall(r'class="settings-section" data-group="([a-z]+)"', panel))
         tabs = set(re.findall(r'data-menu="([a-z]+)"', panel))
-        assert groups == tabs == {"reading", "text", "glass", "sound", "help", "system"}
+        drawn = set(re.findall(r'class="mx-group" id="mx-([a-z]+)"', panel))
+        assert groups == {"reading", "text", "glass", "sound", "help", "system"}
+        assert drawn == {"cameras", "footage", "recordings", "delivery", "storage", "network", "words", "system"}
+        assert tabs == groups | drawn
 
     def test_it_covers_the_whole_screen(self):
         """No script beside it: the menu is as wide and as tall as the screen."""
@@ -700,3 +703,58 @@ class TestThePromptersMenu:
         page = self.page()
         assert "if (!padMenuGroupStep(i === 5 ? 1 : -1)) padJumpSection(i === 5 ? 1 : -1);" in page
         assert "classList.contains('standby')) standbyStart();" in page
+
+    def test_everything_the_remote_sets_can_be_set_here(self):
+        """Each setting of the phone remote's settings page has its control in the prompter's own menu."""
+        page = self.page()
+        for control in ("cam-backend", "ft-card", "ft-auto", "ft-proxies", "ft-ftp", "ft-edit", "dl-dest", "dl-byscript",
+                        "dl-auto", "dl-clips", "dl-proxies", "dl-role", "dl-limit", "dl-folder", "dl-emails", "ho-on",
+                        "ho-to", "ho-clips", "ho-proxies", "media-drive", "wifi-hotspot", "lc-enabled", "lc-audio",
+                        "lc-auto", "lc-pause", "on-enabled", "on-region"):
+            assert f"'{control}': v => [" in page, control
+        for press in ("cam-scan", "cam-pair", "cam-forget", "ft-eject", "dl-signin", "dl-signout", "rec-open",
+                      "job-ingest", "job-conform", "job-deliver", "wifi-scan", "wifi-join", "on-phone", "type-here"):
+            assert f"'{press}': " in page, press
+
+    def test_keys_are_never_typed_or_shown_on_the_screen(self):
+        """Keys and secrets go to the phone: the screen has no box for them and asks for nothing that returns them."""
+        page = self.page()
+        menu = page[page.index("const MX_SOURCES"):page.index("// ---------------------------------------------------- the ready screen")]
+        for secret in ("client-secret", "/delivery/client", "lc-key-save", "/line-check/key", "/online/key"):
+            assert secret not in menu, secret
+        assert "mxBtn('on-phone'" in menu and "'dl-client-id'" in menu and "'lc-key'" in menu and "'on-key'" in menu
+
+    def test_the_remote_opens_at_the_setting_asked_for(self):
+        """The code on the prompter's screen opens the phone remote at that setting."""
+        from pathlib import Path
+        remote = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
+        assert "#set=([a-z0-9-]{1,40})" in remote
+        for name in ("dl-folder", "dl-emails", "dl-client-id", "lc-key", "on-key", "st-places", "wifi-status"):
+            assert f'id="{name}"' in remote, name
+
+    async def test_the_code_can_point_at_a_setting(self, server, monkeypatch):
+        """/remote-qr.svg?to=name adds the setting to the address; anything but a plain name is refused."""
+        from unittest.mock import MagicMock
+        import autocue.server as module
+        monkeypatch.setattr(server, "_remote_url", lambda request: "http://10.0.0.5:8000/remote")
+        monkeypatch.setattr(module.shutil, "which", lambda name: "qrencode")
+        asked = []
+
+        class Done:
+            returncode = 0
+
+            async def communicate(self):
+                return b"<svg/>", b""
+
+        async def fake(*cmd, **kwargs):
+            asked.append(cmd[-1])
+            return Done()
+        monkeypatch.setattr(module.asyncio, "create_subprocess_exec", fake)
+        request = MagicMock()
+        request.query = {"to": "dl-folder"}
+        assert (await server._handle_remote_qr(request)).status == 200
+        assert asked == ["http://10.0.0.5:8000/remote#set=dl-folder"]
+        request.query = {"to": "x'; rm"}
+        assert (await server._handle_remote_qr(request)).status == 400
+        request.query = {}
+        assert (await server._handle_remote_qr(request)).status == 200 and asked[-1] == "http://10.0.0.5:8000/remote"
