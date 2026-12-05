@@ -246,6 +246,19 @@ def _read_block(source: Any, digest: Any) -> int:
     return len(block)
 
 
+def _forget(fd: int) -> None:
+    """
+    Tell Linux to drop what it holds in memory of a file just written, so
+    that reading it back reads the drive and not the memory. Without this
+    the check after a copy can pass on a copy the drive never took. Linux
+    only; elsewhere, and if it is refused, the read back goes ahead as before.
+    """
+    advise = getattr(os, "posix_fadvise", None)
+    if advise is not None:
+        with contextlib.suppress(OSError):
+            advise(fd, 0, 0, getattr(os, "POSIX_FADV_DONTNEED", 4))
+
+
 async def copy_checked(source: Path, target: Path, between: Callable[[int], Awaitable[None]]) -> str:
     """
     Copy a file and read the copy back: returns its checksum, or raises
@@ -265,6 +278,7 @@ async def copy_checked(source: Path, target: Path, between: Callable[[int], Awai
                 await between(n)
             dst.flush()
             await asyncio.to_thread(os.fsync, dst.fileno())
+            _forget(dst.fileno())       # after the sync: only pages already on the drive can be dropped
         with open(partial, "rb") as back:
             while True:
                 n = await asyncio.to_thread(_read_block, back, read)

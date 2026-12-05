@@ -324,3 +324,42 @@ class TestFootage:
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
         for needle in ('id="ft-card"', "case 'footage':", "fetch('/footage'", "/footage/eject", "Mass Storage"):
             assert needle in page
+
+
+class TestTheCopyIsReadBackFromTheDrive:
+    async def test_linux_is_told_to_forget_the_copy_before_it_is_read_back(self, tmp_path, monkeypatch):
+        """Otherwise the read back is answered from memory and proves nothing about the drive."""
+        import autocue.ingest as ingest
+        order = []
+        real_sync = ingest.os.fsync
+        monkeypatch.setattr(ingest.os, "fsync", lambda fd: (order.append("sync"), real_sync(fd))[1])
+        monkeypatch.setattr(ingest.os, "POSIX_FADV_DONTNEED", 4, raising=False)
+        monkeypatch.setattr(ingest.os, "posix_fadvise",
+                            lambda fd, start, length, advice: order.append(("forget", start, length, advice)), raising=False)
+        real_read = ingest._read_block
+        monkeypatch.setattr(ingest, "_read_block", lambda back, read: (order.append("read"), real_read(back, read))[1])
+        source = tmp_path / "C0001.MP4"
+        source.write_bytes(b"clip" * 1000)
+
+        async def between(n):
+            return None
+        await ingest.copy_checked(source, tmp_path / "out" / "C0001.MP4", between)
+        assert order[:3] == ["sync", ("forget", 0, 0, 4), "read"]
+        assert (tmp_path / "out" / "C0001.MP4").read_bytes() == source.read_bytes()
+
+    async def test_where_it_cannot_be_asked_the_copy_goes_ahead(self, tmp_path, monkeypatch):
+        """Windows has no such call, and a drive may refuse it: neither stops a copy."""
+        import autocue.ingest as ingest
+        source = tmp_path / "C0001.MP4"
+        source.write_bytes(b"clip")
+
+        async def between(n):
+            return None
+        monkeypatch.delattr(ingest.os, "posix_fadvise", raising=False)
+        await ingest.copy_checked(source, tmp_path / "a" / "C0001.MP4", between)
+
+        def refused(fd, start, length, advice):
+            raise OSError("not on this drive")
+        monkeypatch.setattr(ingest.os, "posix_fadvise", refused, raising=False)
+        await ingest.copy_checked(source, tmp_path / "b" / "C0001.MP4", between)
+        assert (tmp_path / "b" / "C0001.MP4").read_bytes() == b"clip"
