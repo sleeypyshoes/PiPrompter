@@ -34,8 +34,8 @@ def xmeml(name: str, fps: float, pieces: list[dict[str, Any]]) -> str:
     def tc(seconds: float) -> str:
         total = frames(seconds)
         base = round(fps)
-        return "%02d:%02d:%02d:%02d" % (total // (base * 3600) % 24, total // (base * 60) % 60,
-                                        total // base % 60, total % base)
+        return (f"{total // (base * 3600) % 24:02d}:{total // (base * 60) % 60:02d}:"
+                f"{total // base % 60:02d}:{total % base:02d}")
 
     items, at, seen = [], 0, {}
     for n, piece in enumerate(pieces, start=1):

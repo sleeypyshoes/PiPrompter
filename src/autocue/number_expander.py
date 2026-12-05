@@ -214,11 +214,10 @@ def is_number_token(token: str) -> bool:
     # Check all patterns except standalone_unit
     for pattern_name, pattern in PATTERNS.items():
         if pattern_name == 'standalone_unit':
-            # Special handling: only return True if it's a safe standalone unit
-            if pattern.match(stripped):
-                # Check if it's actually in SAFE_STANDALONE_UNITS
-                if stripped.lower() in SAFE_STANDALONE_UNITS:
-                    return True
+            # Special handling: only return True if it's a safe standalone unit,
+            # one that is actually in SAFE_STANDALONE_UNITS
+            if pattern.match(stripped) and stripped.lower() in SAFE_STANDALONE_UNITS:
+                return True
         elif pattern.match(stripped):
             return True
 

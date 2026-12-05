@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any
 
 from rapidfuzz import fuzz
@@ -321,7 +322,7 @@ def measure(sentence: Sentence, heard: list[Heard], restarts: int = 0) -> Metric
     metrics.heard = " ".join(h.word for h in (lead + span)[-80:])
     sure = [h.conf for h in span if h.conf >= 0]
     metrics.confidence = sum(sure) / len(sure) if sure else 0.0
-    pauses = [b.start - a.end for a, b in zip(span, span[1:])]
+    pauses = [b.start - a.end for a, b in pairwise(span)]
     metrics.max_pause_ms = max(0, round(max(pauses, default=0.0) * 1000))
     seconds = span[-1].end - span[0].start
     if seconds >= 1.0:

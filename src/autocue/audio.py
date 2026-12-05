@@ -27,12 +27,11 @@ device numbers shift when USB devices come and go.
 """
 
 import contextlib
-import re
 import logging
 import math
 import queue
+import re
 import threading
-import struct
 import time as time_m
 from collections.abc import Sequence
 from pathlib import Path
@@ -194,7 +193,8 @@ class MasterTape:
         self._marks: list[tuple[float, int]] = []       # (when a block ended, frames written by then)
         self._blocks: queue.Queue[tuple[float, bytes] | None] = queue.Queue()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = open(self.path, "wb")
+        # Held open for the whole recording: closed by the writing thread when it ends
+        self._file = open(self.path, "wb")  # noqa: SIM115
         self._file.write(wav_header(self.rate, 0, 1, self.bits))
         self._thread = threading.Thread(target=self._write, name="master-tape", daemon=True)
         self._thread.start()

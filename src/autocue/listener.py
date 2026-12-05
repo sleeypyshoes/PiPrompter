@@ -11,6 +11,7 @@ On the Pi 4 this costs about a quarter of one core while someone speaks.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import queue
 import threading
@@ -51,7 +52,7 @@ class Listener:
         self._thread.start()
 
     @classmethod
-    def for_vosk(cls, model: Any, sample_rate: int = 16000) -> "Listener":
+    def for_vosk(cls, model: Any, sample_rate: int = 16000) -> Listener:
         """A listener on an already-loaded Vosk model."""
         from vosk import KaldiRecognizer
 
@@ -82,10 +83,8 @@ class Listener:
             self._queue.put_nowait(None)
         except queue.Full:
             # Make room: the thread must see the stop marker
-            try:
+            with contextlib.suppress(queue.Empty):
                 self._queue.get_nowait()
-            except queue.Empty:
-                pass
             self._queue.put(None)
         self._thread.join(timeout=3)
 
@@ -147,7 +146,7 @@ class Listener:
                         self._seen.append(arrived)
                     # A word shows up roughly SEEN_LAG after it was said
                     new = [Heard(w, t - SEEN_LAG - 0.25, t - SEEN_LAG, -1.0)
-                           for w, t in zip(text, self._seen)]
+                           for w, t in zip(text, self._seen, strict=True)]
                     with self._lock:
                         self._partial = new
             except Exception as e:  # noqa: BLE001 - never take the app down

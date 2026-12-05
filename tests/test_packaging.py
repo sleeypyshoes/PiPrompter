@@ -42,3 +42,17 @@ class TestOptionalPackages:
         installs = [line for line in script.splitlines() if re.search(r"\bpip\" install\b", line)]
         for line in installs:
             assert not re.search(r"install -q (\"?)(bleak|pyftpdlib|anthropic)", line), line
+
+
+class TestLint:
+    def test_ruff_finds_nothing_in_the_source(self):
+        """Kept clean: a finding is fixed, or excused on its own line with the reason."""
+        import subprocess
+        import sys
+        pytest.importorskip("ruff")
+        done = subprocess.run([sys.executable, "-m", "ruff", "check", "src/autocue", "--output-format", "concise"],
+                              cwd=ROOT, capture_output=True, text=True)
+        assert done.returncode == 0, done.stdout[-3000:]
+
+    def test_ruff_comes_with_the_development_tools(self):
+        assert any(p.startswith("ruff") for p in extras()["dev"])

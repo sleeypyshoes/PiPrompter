@@ -91,10 +91,10 @@ def from_template(template: Path | None, root: Path, name: str) -> None:
             shutil.copyfile(blank, target)
         return
     shutil.copytree(template, root, ignore=shutil.ignore_patterns("Adobe Premiere Pro Auto-Save", "*.prlock"))
-    for project in root.rglob("*.prproj"):
-        target = project.with_name(f"{name}.prproj")
+    for found in root.rglob("*.prproj"):
+        target = found.with_name(f"{name}.prproj")
         if not target.exists():
-            project.rename(target)
+            found.rename(target)
         break
 
 
@@ -255,7 +255,7 @@ def place(session: dict[str, Any], takes: list[dict[str, Any]], bundle: Path,
                 item.started, item.clock = known, True         # the Pi stamped its first frame itself
             elif item.started is None and hints:
                 item.started, item.rough = hints[n], True      # the camera said when: right to a second or so
-            for take_id, (wall, match) in per_clip[n].items():
+            for take_id, (_, match) in per_clip[n].items():
                 if own.get(take_id):
                     item.takes[take_id] = match.seconds
                     item.by_sound[take_id] = True
@@ -324,7 +324,7 @@ def pi_pieces(edit: str) -> tuple[float, list[dict[str, Any]]]:
 
 def stamp(seconds: float) -> str:
     ms = max(0, round(seconds * 1000))
-    return "%02d:%02d:%02d,%03d" % (ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, ms % 1000)
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
 
 
 def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str, Any]],
@@ -492,7 +492,7 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
         for item in known:
             if take_id in item.takes:
                 inside = item.takes[take_id] + piece["start"]
-                if 0 <= inside and inside + piece["seconds"] <= item.clip.seconds + 0.05:
+                if inside >= 0 and inside + piece["seconds"] <= item.clip.seconds + 0.05:
                     if not there:
                         nested.append(Piece(nest, piece["at"], item.started - zero + inside, piece["seconds"],
                                             piece["name"], video=1))
@@ -617,7 +617,7 @@ def fetch(pi: str, edits: Path, template: Path | None = None, say=print) -> Path
                 shutil.copyfileobj(r, f)
         except OSError as e:
             raise SystemExit(f"Couldn't reach the prompter at {pi} ({e}). Is it on, and on this network?\n"
-                             "Or download the Edit zip from the remote and drag it onto this file.")
+                             "Or download the Edit zip from the remote and drag it onto this file.") from e
         return unpack(target, edits, template, say)
 
 
@@ -666,7 +666,7 @@ class NoClips(Exception):
 
 
 def make(source: Path | None = None, pi: str = "http://autocue.local:8000",
-         edits: Path = Path.home() / "Videos" / "Autocue", template: Path | None = None,
+         edits: Path | None = None, template: Path | None = None,
          cameras: list[str] = (), clips_from: Path | None = None, say=print) -> Path:
     """
     The whole job: the session (fetched from the prompter, or the zip or
@@ -674,6 +674,8 @@ def make(source: Path | None = None, pi: str = "http://autocue.local:8000",
     written. Returns the session folder. Raises NoClips, RuntimeError or
     SystemExit with words for the person.
     """
+    if edits is None:
+        edits = Path.home() / "Videos" / "Autocue"     # looked up when asked, not when this file is loaded
     if source is None:
         root = fetch(pi, edits, template, say)
     elif not source.exists():
@@ -743,10 +745,8 @@ def main(argv: list[str] | None = None) -> int:
 
 def _open(root: Path, quiet: bool) -> None:
     if not quiet and hasattr(os, "startfile") and "PYTEST_CURRENT_TEST" not in os.environ:
-        try:
+        with contextlib.suppress(OSError):
             os.startfile(root)      # noqa: S606 - shows the folder in Explorer
-        except OSError:
-            pass
 
 
 if __name__ == "__main__":

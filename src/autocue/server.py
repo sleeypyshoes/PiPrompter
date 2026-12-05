@@ -10,7 +10,6 @@ Serves the HTML UI and handles WebSocket connections for real-time updates.
 import asyncio
 import contextlib
 import gzip
-from html import escape as html_escape
 import json
 import logging
 import re
@@ -20,33 +19,32 @@ import time
 import traceback
 from collections import deque
 from collections.abc import Callable, Iterator
+from html import escape as html_escape
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
 from aiohttp import web
 
-from . import debug_log
-from . import storage
-from .deliver import Delivery
-from . import handover
-from .ftpin import Inbox
-from .ingest import Footage
-from .pipeline import Pipeline
+from . import debug_log, handover, storage
+from . import director as director_keys
+from . import online as online_keys
+from . import recorder as recorders
 from .audio import device_name, find_input, input_devices, rescan_devices
 from .config import DEFAULT_CONFIG, DisplaySettings, load_config, save_config, update_config_display
+from .deliver import Delivery
+from .ftpin import Inbox
+from .ingest import Footage
+from .linecheck import LineCheck
+from .online import Online
+from .pipeline import Pipeline
+from .power import Power
 from .providers import download_model_with_progress, get_all_available_models, is_model_downloaded
+from .remote_access import PinGate, make_gate
 from .script_diff import remap_index
 from .script_parser import ParsedScript, RawToken, parse_script, render_markdown, strip_frontmatter
 from .takes import TakeLog
-from . import director as director_keys
-from .linecheck import LineCheck
-from . import online as online_keys
-from .online import Online
-from .power import Power
-from . import recorder as recorders
 from .ups import Board, Ups
-from .remote_access import PinGate, make_gate
 from .wifi import WiFi, WiFiError
 
 logger = logging.getLogger(__name__)
@@ -791,10 +789,6 @@ class WebServer:
         The edit, ready for Premiere or Resolve: the XML sequence, the takes'
         sound files it points at, the subtitles and the cut list, zipped.
         """
-        import asyncio
-        import csv
-        import io
-        import zipfile
         target = await self._edit_bundle()
         if target is None:
             return web.Response(status=404, text="No takes with sound to make an edit from yet")
@@ -845,6 +839,7 @@ class WebServer:
         Autocue Edit makes it.
         """
         import re
+
         from .conform import apart, cli, media
         from .pipeline import Skip
         check, stamp = self.line_check, job["stamp"]
@@ -894,10 +889,9 @@ class WebServer:
     def _remote_url(self, request: web.Request) -> str:
         """Where a phone on the same network finds the remote: this machine's own address there."""
         address = ""
-        with contextlib.suppress(OSError):
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-                s.connect(("10.255.255.255", 1))        # nothing is sent: it only says which address would be used
-                address = s.getsockname()[0]
+        with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))        # nothing is sent: it only says which address would be used
+            address = s.getsockname()[0]
         if not address or address.startswith("127."):
             return ""
         port = request.url.port or 8000
@@ -1080,7 +1074,7 @@ class WebServer:
                 # Chosen but not in use yet: it takes a restart
                 "pending": (str(Path(wanted).resolve()) if wanted else str(Path(self.takes_dir).resolve())) != active
                            and not self.media_problem,
-                "free": free, "total": total, "low": 0 < total and free < storage.LOW,
+                "free": free, "total": total, "low": total > 0 and free < storage.LOW,
                 "drives": storage.drives()}
 
     async def _handle_media(self, request: web.Request) -> web.Response:
@@ -1834,10 +1828,8 @@ class WebServer:
             return web.json_response({"error": "Stop the prompter first"}, status=409)
         response = await self._recorder_save(
             {**self.recorder_settings, "cameras": [c for c in cameras if c.get("address") != address]})
-        try:
+        with contextlib.suppress(OSError):
             await self.recorder_forget(address)
-        except OSError:
-            pass
         return response
 
     recorder_pair = staticmethod(recorders.pair)

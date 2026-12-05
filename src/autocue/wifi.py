@@ -74,10 +74,9 @@ async def run_nmcli(*args: str, timeout: float = CONNECT_WAIT + 15) -> tuple[int
 async def has_internet(timeout: float = 4.0) -> bool:
     """True if Google's connectivity check answers (as phones use)."""
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as s:
-            async with s.get("http://connectivitycheck.gstatic.com/generate_204",
-                             allow_redirects=False) as r:
-                return r.status == 204
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as s,
+                    s.get("http://connectivitycheck.gstatic.com/generate_204", allow_redirects=False) as r):
+            return r.status == 204
     except Exception:
         return False
 

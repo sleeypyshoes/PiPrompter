@@ -615,3 +615,22 @@ class TestACameraThatIsAlreadyLinked:
         monkeypatch.setattr(recorder.sys, "platform", "linux")
         known = recorder.bluez_device("02:00:00:00:00:13")
         assert known.address == "02:00:00:00:00:13" and known.details["path"].endswith("dev_02_00_00_00_00_13")
+
+
+class TestADropToldLate:
+    async def test_an_old_connections_drop_does_not_end_the_new_one(self):
+        """Each connection has its own flag. The callback used to look the flag up when called, and found the new one."""
+        camera = FakeCamera(ONE)
+        rec, log = rig(camera)
+        await rec.connect()
+        await settle()
+        first = camera.on_drop
+        camera.drop()                          # really gone: it comes back by itself
+        for _ in range(20):
+            await asyncio.sleep(0.01)
+        assert camera.on_drop is not first and rec.cameras[0].connected
+        events = len(log)
+        first()                                # the old connection says so again, late
+        await settle()
+        assert rec.cameras[0].connected and len(log) == events
+        await rec.close()

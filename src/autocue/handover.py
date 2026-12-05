@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-
 DEFAULTS: dict[str, object] = {"on": True, "to": "", "clips": True, "proxies": True}
 
 

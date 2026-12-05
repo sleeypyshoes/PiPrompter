@@ -15,6 +15,7 @@ fetched again; a Premiere project already here is never replaced.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import platform
 import socket
@@ -22,9 +23,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any
 
 from . import launcher
 
@@ -63,10 +65,8 @@ def answers(url: str, timeout: float = 2.0) -> bool:
 def own_addresses() -> list[str]:
     """This computer's addresses on the networks it has joined."""
     found: set[str] = set()
-    try:
+    with contextlib.suppress(OSError):
         found.update(socket.gethostbyname_ex(socket.gethostname())[2])
-    except OSError:
-        pass
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("10.255.255.255", 1))        # nothing is sent: it only says which address would be used
@@ -194,14 +194,14 @@ def pull(pi: str, edits: Path, stamp: str | None = None, say: Callable[[str], No
             continue
         current = 0
 
-        def moved(n: int, name: str = target.name) -> None:
+        def moved(n: int, name: str = target.name, before: int = done) -> None:
             nonlocal got, current, told
             got, current = got + n, current + n
             now = time.monotonic()
-            progress(done + current, total, got / max(now - began, 0.001))
+            progress(before + current, total, got / max(now - began, 0.001))
             if now - told >= 2.0:
                 told = now
-                say(f"  {name}: {megabytes(done + current)} of {megabytes(total)} in all, "
+                say(f"  {name}: {megabytes(before + current)} of {megabytes(total)} in all, "
                     f"{got / max(now - began, 0.001) / 1e6:.1f} MB/s")
         query = urllib.parse.urlencode({"stamp": session["stamp"], "path": f["path"], "name": NAME})
         for attempt in range(4):

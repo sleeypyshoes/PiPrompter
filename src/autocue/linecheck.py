@@ -31,23 +31,33 @@ of each take are kept with their times, for subtitles (see subtitles.py).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import csv
 import io
 import json
 import re
 import shutil
 import time
-from difflib import SequenceMatcher
 from collections.abc import Awaitable, Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
+from difflib import SequenceMatcher
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 from . import edl, subtitles
 from .director import Director
-from .judge import (Heard, Sentence, choose_words, measure, normalize_word, same_word,
-                    sentence_at, split_sentences)
+from .judge import (
+    Heard,
+    Sentence,
+    choose_words,
+    measure,
+    normalize_word,
+    same_word,
+    sentence_at,
+    split_sentences,
+)
 from .online import Online, Tape, wav_bytes
 from .safefile import clear_parts, write_safely
 from .script_diff import _key as word_key
@@ -173,7 +183,7 @@ def said_on(after: list[Heard], last_end: float) -> int:
     """
     if not after:
         return 0
-    gaps = [after[0].start - last_end] + [b.start - a.end for a, b in zip(after, after[1:])]
+    gaps = [after[0].start - last_end] + [b.start - a.end for a, b in pairwise(after)]
     longest = max(range(len(gaps)), key=lambda k: gaps[k])
     if longest == 0 or gaps[longest] < ENDING_PAUSE or gaps[longest] < 2 * gaps[0]:
         return 0
@@ -910,10 +920,8 @@ class LineCheck:
             return
         name = f"{self.audio_dir.name}/{tape.path.name}"
         if not any(r.get("master") == name for r in self.results):
-            try:
+            with contextlib.suppress(OSError):
                 tape.path.unlink(missing_ok=True)
-            except OSError:
-                pass
             return
         started = self._wall(tape.began) if tape.began is not None else None
         self.masters = [m for m in self.masters if m.get("file") != name]
@@ -1348,7 +1356,7 @@ class LineCheck:
                 return await self.director.tidy(text, [w for _, w in kept])
         answers = await asyncio.gather(*(ask(text, kept) for text, _take, kept in todo))
         changed: list[dict[str, Any]] = []
-        for (_text, take, kept), answer in zip(todo, answers):
+        for (_text, take, kept), answer in zip(todo, answers, strict=True):
             if answer is None:
                 done["failed"] += 1
                 done["error"] = done["error"] or self.director.detail

@@ -570,7 +570,7 @@ class Footage:
                 card["state"] = "copying"
                 label = f"Copying {n} of {len(todo)}, {total / 1e9:.1f} GB"
 
-                async def between(size: int) -> None:
+                async def between(size: int, label: str = label) -> None:
                     nonlocal done
                     done += size
                     # Each byte is copied, then read back: two passes over the total
@@ -589,7 +589,7 @@ class Footage:
                     card["state"] = "found"
         logger.info("Ingest of %s: %d files, %.1f GB in %.0f s", stamp, len(todo), total / 1e9,
                     time.monotonic() - started)
-        for dev, card in self.cards.items():
+        for card in self.cards.values():
             # Safe to pull out once nothing else on it is waiting
             card["state"] = "queued" if any(self.wanted(s, card) and s != stamp and s in queue.unfinished()
                                             for s in queue.jobs) else "safe"

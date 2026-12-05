@@ -119,10 +119,8 @@ def size(path: Path | str, until: float | None = None) -> int | None:
             if until is not None and time.monotonic() > until:
                 return None
             for name in files:
-                try:
+                with contextlib.suppress(OSError):
                     total += os.lstat(os.path.join(root, name)).st_size
-                except OSError:
-                    pass
     except OSError:
         return 0
     return total

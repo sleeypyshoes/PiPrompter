@@ -18,6 +18,7 @@ scripts changed, so the server can update the prompter live.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
 import json
 import logging
@@ -417,10 +418,8 @@ class DriveSync:
         """Stop the loop."""
         if self._task is not None:
             self._task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await self._task
-            except asyncio.CancelledError:
-                pass
             self._task = None
         close = getattr(self.client, "close", None)
         if close is not None:

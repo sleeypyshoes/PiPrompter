@@ -8,7 +8,6 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
-
 BITS = (32, 24, 16)     # the kinds written: 32 is float, the others whole numbers
 
 

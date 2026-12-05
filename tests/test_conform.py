@@ -270,6 +270,16 @@ class TestConform:
         assert asked == ["http://pi.test:8000/line-check/edit.zip"]
         assert (edits / "2026-12-04 0100 Show" / "Show - Synced.xml").is_file()
 
+    def test_with_no_folder_named_the_edit_goes_under_the_home_folder_as_it_is_now(self, session, tmp_path_factory, monkeypatch):
+        """The default was worked out once, when the file was loaded, so a home folder set after that was missed."""
+        folder, _, _ = session
+        bundle, card = self.zipped(folder, tmp_path_factory)
+        home = tmp_path_factory.mktemp("home")
+        monkeypatch.setattr(cli.Path, "home", classmethod(lambda cls: home))
+        monkeypatch.setattr(cli, "card_clips", lambda window, slack=1200: sorted(card.glob("*.MP4")))
+        root = cli.make(bundle, say=lambda line: None)
+        assert root == home / "Videos" / "Autocue" / "2026-12-04 0100 Show"
+
     def test_a_take_shot_while_the_camera_was_off_is_reported(self, session, capsys):
         folder, rolled, takes = session
         late = dict(takes[0], id=9, at=rolled + 500.0, audio="audio_x/take_0009.wav")

@@ -15,6 +15,7 @@ no internet or any error, callers fall back to the rules.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -158,17 +159,13 @@ def save_key(key: str, path: Path = KEY_FILE) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(key)
-    try:
+    with contextlib.suppress(OSError):
         os.chmod(path, 0o600)
-    except OSError:
-        pass
 
 
 def delete_key(path: Path = KEY_FILE) -> None:
-    try:
+    with contextlib.suppress(FileNotFoundError):
         path.unlink()
-    except FileNotFoundError:
-        pass
 
 
 # --------------------------------------------------------------- the director
@@ -234,7 +231,7 @@ class Director:
         if not key:
             return None
         if self._client is None or key != self._client_key:
-            import anthropic   # optional dependency: only needed when switched on
+            import anthropic  # optional dependency: only needed when switched on
             self._client = anthropic.AsyncAnthropic(
                 api_key=key, timeout=self.timeout, max_retries=0)
             self._client_key = key
@@ -366,10 +363,8 @@ def _tidy(reason: str) -> str:
 
 
 def _import_anthropic() -> None:
-    try:
+    with contextlib.suppress(ImportError):   # judge() reports it when a question is asked
         import anthropic  # noqa: F401
-    except ImportError:
-        pass   # judge() reports it when a question is asked
 
 
 class _Injected:

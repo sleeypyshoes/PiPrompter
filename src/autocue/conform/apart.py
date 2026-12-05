@@ -15,19 +15,19 @@ each thing said and one at the end: the folder made, or what went wrong.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import sys
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any
 
 
 def _lower() -> None:
     """In the child, before it starts: out of the prompter's way."""
-    try:
+    with contextlib.suppress(AttributeError, OSError):
         os.nice(15)
-    except (AttributeError, OSError):
-        pass
 
 
 async def make(source: Path, edits: Path, cameras: Iterable[str] = (), template: Path | None = None,

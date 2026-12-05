@@ -9,6 +9,7 @@ instead (see cli.make). Run with pythonw so no console shows.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import queue
@@ -543,10 +544,8 @@ def main() -> None:
     except (AttributeError, OSError):
         pass
     root = tk.Tk()
-    try:
+    with contextlib.suppress(tk.TclError):
         root.tk.call("tk", "scaling", root.winfo_fpixels("1i") / 72.0)
-    except tk.TclError:
-        pass
     App(root)
     root.mainloop()
 

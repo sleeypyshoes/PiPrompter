@@ -26,10 +26,11 @@ shown as recording until the camera says so.
 from __future__ import annotations
 
 import asyncio
-import sys
+import contextlib
 import logging
 import re
 import shutil
+import sys
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -138,7 +139,7 @@ class BleakLink:
         self.with_response = True
 
     async def connect(self, on_status: Callable[[bytes], None], on_drop: Callable[[], None]) -> None:
-        from bleak import BleakClient      # only needed once a camera is in use
+        from bleak import BleakClient  # only needed once a camera is in use
         from bleak.exc import BleakDeviceNotFoundError
         self.client = BleakClient(self.address, disconnected_callback=lambda _c: on_drop())
         try:
@@ -172,10 +173,8 @@ class BleakLink:
 
     async def disconnect(self) -> None:
         if self.client is not None:
-            try:
+            with contextlib.suppress(Exception):    # it is going away either way
                 await self.client.disconnect()
-            except Exception:  # noqa: BLE001 - it is going away either way
-                pass
 
 
 async def scan(seconds: float = 6.0) -> list[dict[str, Any]]:
@@ -307,7 +306,8 @@ class SonyBle:
             try:
                 await camera.link.connect(
                     lambda data, c=camera: loop.call_soon_threadsafe(self._status, c, data),
-                    lambda: loop.call_soon_threadsafe(dropped.set))
+                    # This connection's own flag: a drop told late must not end the next one
+                    lambda dropped=dropped: loop.call_soon_threadsafe(dropped.set))
             except ImportError:
                 camera.error = self.problem = "the bleak package isn't installed"
                 await self.changed()
@@ -380,7 +380,7 @@ class SonyBle:
     async def _all(self, want: bool) -> list[str]:
         done = await asyncio.gather(*(self._set(c, want) for c in self.cameras))
         await self.changed()
-        return [c.name for c, ok in zip(self.cameras, done) if not ok]
+        return [c.name for c, ok in zip(self.cameras, done, strict=True) if not ok]
 
     async def roll(self) -> list[str]:
         return await self._all(True)

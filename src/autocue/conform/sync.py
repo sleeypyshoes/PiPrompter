@@ -75,7 +75,7 @@ def settle(found: dict[int, tuple[float, Match]], about: float | None = None,
         starts = {k: s for k, s in starts.items() if abs(s - about) <= within}
     seeds = [k for k in starts if found[k][1].strength >= SURE]
     if not seeds:
-        return None, {k: False for k in found}
+        return None, dict.fromkeys(found, False)
 
     def weight(seed: int) -> float:
         return sum(found[k][1].strength for k in seeds if abs(starts[k] - starts[seed]) <= NEAR)

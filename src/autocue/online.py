@@ -26,6 +26,7 @@ in ~/.autocue-speech-key (mode 600) and never sent to a browser.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import math
 import os
@@ -101,10 +102,8 @@ def save_key(key: str, path: Path = KEY_FILE) -> None:
 
 
 def delete_key(path: Path = KEY_FILE) -> None:
-    try:
+    with contextlib.suppress(FileNotFoundError):
         path.unlink()
-    except FileNotFoundError:
-        pass
 
 
 # ----------------------------------------------------------------- the tape
@@ -225,10 +224,8 @@ class AssemblyAI:
                 finally:
                     # Don't leave the recording on their servers: this removes
                     # the transcript and the uploaded audio
-                    try:
+                    with contextlib.suppress(Refused, Unreachable, asyncio.CancelledError):
                         await asyncio.shield(self._call(http.delete(url)))
-                    except (Refused, Unreachable, asyncio.CancelledError):
-                        pass
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
             raise Unreachable(type(e).__name__) from e
 

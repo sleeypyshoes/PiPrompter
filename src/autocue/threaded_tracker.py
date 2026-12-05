@@ -10,6 +10,7 @@ tracking to a separate thread with queue-based communication. This ensures
 audio capture and transcription are never blocked by tracking operations.
 """
 
+import contextlib
 import logging
 import queue
 import threading
@@ -375,10 +376,8 @@ class ThreadedTracker:
     def shutdown(self) -> None:
         """Shutdown the worker thread."""
         cmd = ControlCommand(command='shutdown')
-        try:
+        with contextlib.suppress(queue.Full):
             self.request_queue.put(cmd, timeout=1.0)
-        except queue.Full:
-            pass
 
         self.shutdown_flag.set()
 

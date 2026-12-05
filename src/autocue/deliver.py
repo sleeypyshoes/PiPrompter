@@ -176,9 +176,9 @@ class Delivery:
         if client is None:
             return "Save a Google client ID and secret first"
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as http:
-                async with http.post(GOOGLE["device"], data={"client_id": client["id"], "scope": SCOPE}) as r:
-                    answer = await r.json(content_type=None)
+            async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as http,
+                        http.post(GOOGLE["device"], data={"client_id": client["id"], "scope": SCOPE}) as r):
+                answer = await r.json(content_type=None)
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
             return f"Couldn't reach Google: is the prompter on the internet? ({type(e).__name__})"
         if "device_code" not in answer:
@@ -198,11 +198,12 @@ class Delivery:
             while pending is not None and self.signin is pending and time.time() < pending["until"]:
                 await asyncio.sleep(pending["every"])
                 try:
-                    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as http:
-                        async with http.post(GOOGLE["token"], data={
-                                "client_id": client["id"], "client_secret": client["secret"], "device_code": pending["device"],
-                                "grant_type": "urn:ietf:params:oauth:grant-type:device_code"}) as r:
-                            answer = await r.json(content_type=None)
+                    async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as http,
+                                http.post(GOOGLE["token"], data={
+                                    "client_id": client["id"], "client_secret": client["secret"],
+                                    "device_code": pending["device"],
+                                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code"}) as r):
+                        answer = await r.json(content_type=None)
                 except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
                     continue
                 if answer.get("error") in ("authorization_pending", "slow_down"):
@@ -300,7 +301,7 @@ class Delivery:
                  for n, (folder, _to, _extra, what) in enumerate(parts)]
         total, before = sum(sizes) or 1, 0
         unshared: list[str] = []
-        for (folder, to, extra, what), part in zip(parts, sizes):
+        for (folder, to, extra, what), part in zip(parts, sizes, strict=True):
             while not await self.online():
                 queue.report(job, "deliver", before / total, "Waiting for internet")
                 await asyncio.sleep(self.wait)
@@ -389,10 +390,10 @@ class Delivery:
                 wanted = gentle_rate(self.settings["limit"], best, self.eased())
                 if wanted != rate and not held:
                     with contextlib.suppress(aiohttp.ClientError, asyncio.TimeoutError, OSError):
-                        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as session:
-                            async with session.post(f"http://127.0.0.1:{port}/core/bwlimit", json={"rate": wanted}) as r:
-                                if r.status == 200:
-                                    rate = wanted
+                        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as session,
+                                    session.post(f"http://127.0.0.1:{port}/core/bwlimit", json={"rate": wanted}) as r):
+                            if r.status == 200:
+                                rate = wanted
                 await asyncio.sleep(queue.poll)
         holder = asyncio.ensure_future(hold())
         try:

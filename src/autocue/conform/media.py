@@ -177,7 +177,8 @@ def clip_audio(clip: Clip) -> np.ndarray:
             if fixed == 1:
                 unit = width
             parts = []
-            for offset, count in zip(offsets, per_chunk):
+            # A file whose two tables disagree is read as far as both go
+            for offset, count in zip(offsets, per_chunk, strict=False):
                 f.seek(int(offset))
                 data = f.read(int(count) * unit)
                 if a["bits"] == 16:

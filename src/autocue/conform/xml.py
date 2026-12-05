@@ -64,8 +64,8 @@ class _Doc:
 
     def tc(self, seconds: float) -> str:
         total, base = self.frames(seconds), self.base
-        return "%02d:%02d:%02d:%02d" % (total // (base * 3600) % 24, total // (base * 60) % 60,
-                                        total // base % 60, total % base)
+        return (f"{total // (base * 3600) % 24:02d}:{total // (base * 60) % 60:02d}:"
+                f"{total // base % 60:02d}:{total % base:02d}")
 
     def file_xml(self, source: Source) -> str:
         if source.path in self.files:
