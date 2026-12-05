@@ -88,6 +88,8 @@ class TestASecondAntenna:
         wifi = make(nm)
         st = await wifi.status()
         assert st["link"] == {"ssid": "Autocue-5G", "address": "10.43.0.1"} and not st["hotspot"]
+        # The network the Pi has joined is read from the first radio alone
+        assert st["ssid"] == "Home" and has_call(nm, "ACTIVE,SSID", "ifname", "wlan0")
         nm.calls.clear()
         with pytest.raises(WiFiError, match="Autocue-5G.*10.43.0.1:8000/remote"):
             await wifi.hotspot(True)

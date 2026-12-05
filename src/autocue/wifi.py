@@ -125,8 +125,9 @@ class WiFi:
                     address = value.split("/")[0].strip()
         ssid = ""
         if connection and connection != HOTSPOT:
+            # This radio's own list: a second adapter's network is not the one the Pi has joined
             code, out, _ = await self.run("-t", "-f", "ACTIVE,SSID", "device", "wifi", "list",
-                                          "--rescan", "no")
+                                          "ifname", IFACE, "--rescan", "no")
             for line in out.splitlines():
                 f = split_terse(line)
                 if len(f) >= 2 and f[0] == "yes":
