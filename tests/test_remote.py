@@ -690,13 +690,18 @@ class TestThePromptersMenu:
         assert '--ui-font: "Inter", "Segoe UI", "DejaVu Sans"' in page
         assert "font-family: var(--ui-font) !important;" in page
 
-    def test_the_controller_hints_fit_the_screen_and_go_away(self):
-        """The hint bar says what the buttons do where the reader is, leaves after a few seconds, and never covers the menu's last row."""
+    def test_no_bar_of_controller_hints(self):
+        """the user found the hint bar in the way: it is never shown; the bindings are in the menu."""
         page = self.page()
-        assert "const PAD_HINT_SHOW_MS = 6000;" in page and "ts - padNav.lastUse < PAD_HINT_SHOW_MS" in page
-        assert "start broadcast" not in page.lower()
-        assert "<b>LB RB</b> next group" in page
-        assert "scroll-padding-bottom: 90px" in page
+        assert "<b>LB RB</b>" not in page and "PAD_HINT_SHOW_MS" not in page
+        assert 'data-menu="help"' in page
+
+    def test_the_toolbar_is_facts_unless_a_mouse_is_in_use(self):
+        """While reading only the time and the count show; the buttons appear with a moving mouse."""
+        page = self.page()
+        assert "body:not(.mouse) #topbar button { display: none !important; }" in page
+        assert "document.body.classList.add('mouse');" in page
+        assert "#prompter-container.active::before" in page
 
     def test_lb_and_rb_change_the_menu_group(self):
         """In the menu the shoulder buttons step through its groups; Menu starts from the ready screen."""

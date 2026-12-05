@@ -468,6 +468,16 @@
             letter-spacing: 0.5px !important; color: #EEE; padding: 10px 16px !important; min-width: 0 !important;
             display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; border-radius: 6px !important;
         }
+        /* While reading it is a strip of facts: the time and how much is read. Its
+           buttons are for a mouse, so they show only while one is being moved;
+           with a controller the same things are in the menu. The script passes
+           under a solid band, not through the strip. */
+        body:not(.mouse) #topbar button { display: none !important; }
+        #prompter-container.active::before {
+            content: ''; position: fixed; top: 0; left: 0; right: 0; height: calc(92px * var(--ui, 1)); z-index: 9;
+            background: linear-gradient(var(--bg-color, #000) 72%, transparent); pointer-events: none;
+        }
+        #status { z-index: 10; }
         #topbar #timer-display { color: var(--highlight-color); font-size: 18px !important; }
         #topbar #take-display { font-size: 18px !important; }
         #status { font-size: 15px !important; font-weight: 700 !important; border-radius: 6px !important; }
@@ -2731,7 +2741,6 @@ Ready when you are."></textarea>
         const NAV_REPEAT_MS = 110;
         const STICK_DEADZONE = 0.55;
         const PAD_HINT_MS = 60000;      // the highlight comes back this long after the controller is used
-        const PAD_HINT_SHOW_MS = 6000;  // the bar of hints goes after this long without a press
         const PAD_FOCUSABLE = 'button, select, input, textarea, a[href]:not([target="_blank"])';
         const PAD_COLOURS = ['#FFFFFF', '#FFF8E7', '#FFD700', '#FF8C42', '#FF4D4D', '#2ECC71',
             '#00BFFF', '#B388FF', '#888888', '#6B4423', '#333333', '#1A1A1A', '#0D0D0D', '#000000'];
@@ -3055,20 +3064,7 @@ Ready when you are."></textarea>
         function padRenderHints(scope, ts) {
             const bar = document.getElementById('pad-hints');
             let html = '';
-            if (scope && ts - padNav.lastUse < PAD_HINT_SHOW_MS) {
-                const home = document.getElementById('editor-container');
-                if (padNav.editing) {
-                    html = '<b>◀ ▶</b> change · <b>A</b> keep · <b>B</b> cancel';
-                } else if (scope.id === 'editor-container' && home.classList.contains('standby')) {
-                    html = document.getElementById('sb-scripts').hidden
-                        ? '<b>✥</b> move · <b>A</b> select · <b>≡</b> start'
-                        : '<b>✥</b> move · <b>A</b> choose · <b>B</b> back';
-                } else if (scope.id === 'takes-panel') {
-                    html = '<b>✥</b> move · <b>A</b> select · <b>B</b> back';
-                } else {
-                    html = '<b>✥</b> move · <b>A</b> select · <b>LB RB</b> next group · <b>B</b> back';
-                }
-            }
+            // No bar of hints: what the buttons do is in the menu, under Buttons and keys
             if (html !== padNav.hints) {
                 padNav.hints = html;
                 bar.innerHTML = html;
@@ -3091,6 +3087,14 @@ Ready when you are."></textarea>
         }
         sizeUi();
         window.addEventListener('resize', sizeUi);
+
+        // A mouse in use: the buttons that are for it show, and go again when it rests
+        let mouseTimer = null;
+        window.addEventListener('mousemove', () => {
+            document.body.classList.add('mouse');
+            clearTimeout(mouseTimer);
+            mouseTimer = setTimeout(() => document.body.classList.remove('mouse'), 5000);
+        });
 
         // ------------------------------------------- the rest of the prompter, in the menu
         // Cameras, footage, delivery, recordings, storage, the network and the
