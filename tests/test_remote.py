@@ -341,6 +341,40 @@ class TestRedos:
         assert server._retakes() == {"type": "retakes", "running": False, "spans": [], "at": 0, "of": 0}
         assert [r["sentence"] for r in check.results] == [0, 1, 2, 0, 2]
 
+    async def test_the_reader_sees_what_was_said_once_the_accurate_words_are_in(self, server):
+        """Each line goes to the prompter screen with how it stands; its accurate words (less any cut) come with it, rough ones never."""
+        await server._on_script_message(None, {"text": self.SCRIPT})
+        check = server.line_check
+        assert server._review() == {"type": "review", "lines": []}      # nothing read: nothing to go through
+        await server._on_start_prompting_message(None, {})
+        for line in range(2):
+            await self.read(server, line)
+        await server._on_stop_prompting_message(None, {})
+        await check.end_session(None)
+        lines = server._review()["lines"]
+        assert [l["state"] for l in lines] == ["read", "read", "unread"] and [l["said"] for l in lines] == ["", "", ""]
+        assert [l["text"] for l in lines] == [s.text for s in check.sentences]
+        # The accurate words of the first line arrive, one of them cut since
+        take = check.results[0]
+        take["heard"], take["online"] = "Well hello there everyone.", "done"
+        take["words"] = [[w, 0, 0] for w in take["heard"].split()]
+        take["cut"] = [0]
+        check.results[1]["heard"] = "rough words"
+        lines = server._review()["lines"]
+        assert lines[0]["said"] == "hello there everyone." and lines[1]["said"] == ""
+        # Flagged for a retake: it is red, whatever was said
+        await server._on_flag_take_message(None, {"id": take["id"]})
+        assert server._review()["lines"][0]["state"] == "retake"
+
+    def test_the_ready_screen_goes_through_the_read(self):
+        """After a read the prompter's screen lists the lines: blue as said, red to read again."""
+        from pathlib import Path
+        page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "index.html").read_text(encoding="utf-8")
+        for needle in ('id="sb-review"', ".sb-line.said { color: #6EC1FF;", ".sb-line.retake { color: #FF5A5A;",
+                       "if (data.type === 'review') applyReview(data);", "if (reviewHas()) standbyReview(true);",
+                       "Blue: as you said it"):
+            assert needle in page, needle
+
     async def test_the_screens_are_told_when_the_retakes_change_and_only_then(self, tmp_path):
         """After anything that can change which lines want a retake, every screen is told, once."""
         from autocue.server import WebServer
@@ -357,7 +391,7 @@ class TestRedos:
         await srv.broadcast({"type": "prompting_state", "prompting": False, "paused": False})
         await srv.broadcast({"type": "prompting_state", "prompting": False, "paused": False})
         await srv.broadcast({"type": "position", "wordIndex": 3})
-        assert [m["type"] for m in screen.got] == ["prompting_state", "retakes", "prompting_state", "position"]
+        assert [m["type"] for m in screen.got] == ["prompting_state", "retakes", "review", "prompting_state", "position"]
 
     def test_the_prompter_screen_shows_them_in_red(self):
         from pathlib import Path

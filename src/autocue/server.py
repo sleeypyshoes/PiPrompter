@@ -1849,6 +1849,7 @@ class WebServer:
                 "wordIndex": self.take_log.position,
                 "loadedScript": self._loaded_script_info(),
                 "retakes": self._retakes(),
+                "review": self._review(),
             })
 
             async for msg in ws:
@@ -2679,6 +2680,29 @@ class WebServer:
                 "at": self.redo_at + 1 if running else 0,
                 "of": len(self.redos or []) if running else len(lines)}
 
+    def _review(self) -> dict[str, Any]:
+        """
+        For the reader, on the prompter screen once the read has stopped:
+        every line of the script and how it stands. A line whose accurate
+        words are in comes with them as they were said (less anything cut
+        from the take), shown in blue; a line that wants a retake is red.
+        """
+        check = self.line_check
+        lines: list[dict[str, Any]] = []
+        if not check.stale and check.results:
+            redo = set(check.redo_lines())
+            read = {line["sentence"]: line["best"] for line in check.lines() if not line["retired"]}
+            for sentence in check.sentences:
+                best = read.get(sentence.index)
+                said = ""
+                if best and best.get("online") == "done" and best.get("heard"):
+                    words = str(best["heard"]).split()
+                    cut = set(best.get("cut") or []) if len(words) == len(best.get("words") or []) else set()
+                    said = " ".join(word for n, word in enumerate(words) if n not in cut)
+                state = "retake" if sentence.index in redo else "read" if best else "unread"
+                lines.append({"text": sentence.text, "said": said, "state": state})
+        return {"type": "review", "lines": lines}
+
     async def broadcast(self, message: dict[str, object]) -> None:
         """Send a message to all connected WebSocket clients."""
         if not self.websockets:
@@ -2698,6 +2722,10 @@ class WebServer:
             if retakes != getattr(self, "_retakes_sent", None):
                 self._retakes_sent = retakes
                 await self.broadcast(retakes)
+            review = self._review()
+            if review != getattr(self, "_review_sent", None):
+                self._review_sent = review
+                await self.broadcast(review)
 
     async def send_transcript_status(self, recording: bool, file: str | None = None) -> None:
         """Send transcript recording status to all clients."""

@@ -405,8 +405,21 @@
             display: flex; flex-direction: column; flex: 1; min-width: 0; height: 100vh;
             padding: 5vh 6vw 4vh; box-sizing: border-box; overflow: hidden;
         }
-        #sb-main, #sb-scripts { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-        #sb-main[hidden], #sb-scripts[hidden] { display: none; }
+        #sb-main, #sb-scripts, #sb-review { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+        #sb-main[hidden], #sb-scripts[hidden], #sb-review[hidden] { display: none; }
+        /* The read gone through, once it has stopped: blue is a line as it was
+           said (the accurate words), red a line to read again */
+        #sb-lines { flex: 1; min-height: 0; overflow-y: auto; margin: 2vh 0; display: flex; flex-direction: column; gap: 0.8vh; }
+        .sb-line {
+            font-family: var(--ui-font); font-size: 2.6vw; font-weight: 600; line-height: 1.3; text-align: left; color: #DDD;
+            background: none; border: 0; border-left: 0.6vw solid #555; padding: 0.8vh 1.4vw; cursor: default;
+        }
+        .sb-line.unread { color: #777; }
+        .sb-line.said { color: #6EC1FF; border-left-color: #6EC1FF; }
+        .sb-line.retake { color: #FF5A5A; border-left-color: #FF5A5A; }
+        .sb-line.pad-focus { outline-width: 0.4vw !important; }
+        #sb-legend { display: flex; gap: 3vw; font-family: var(--ui-font); font-size: 1.8vw; font-weight: 700; margin-top: 1vh; }
+        #sb-legend .said { color: #6EC1FF; } #sb-legend .retake { color: #FF5A5A; } #sb-legend .unread { color: #777; }
         .sb-kicker {
             font-family: 'Bebas Neue', 'Arial Narrow', sans-serif; font-size: 3.2vw; letter-spacing: 0.25em;
             color: var(--signal-green);
@@ -1135,10 +1148,20 @@
                     <div id="sb-actions">
                         <button class="sb-btn go" id="sb-start" onclick="standbyStart()">&#9654; Start</button>
                         <button class="sb-btn red" id="sb-redos" onclick="standbyRetakes()" hidden>Retakes</button>
+                        <button class="sb-btn" id="sb-review-btn" onclick="standbyReview(true)" hidden>Review</button>
                         <button class="sb-btn" onclick="standbyScripts(true)">Scripts</button>
                         <button class="sb-btn" onclick="standbyShow(false)">Settings</button>
                     </div>
                     <div id="sb-remote"><div>Control from a phone<br><b id="sb-url"></b></div><img id="sb-qr" alt="" hidden></div>
+                </div>
+            </div>
+            <div id="sb-review" hidden>
+                <div class="sb-kicker">The read</div>
+                <div id="sb-legend"><span class="said">Blue: as you said it</span><span class="retake">Red: read again</span><span class="unread">Grey: not read yet</span></div>
+                <div id="sb-lines"></div>
+                <div id="sb-actions-review" style="display: flex; gap: 1.4vw;">
+                    <button class="sb-btn" id="sb-review-back" onclick="standbyReview(false)">&#9664; Back</button>
+                    <button class="sb-btn red" id="sb-review-redos" onclick="standbyRetakes()" hidden>Retakes</button>
                 </div>
             </div>
             <div id="sb-scripts" hidden>
@@ -2991,7 +3014,8 @@ Ready when you are."></textarea>
             if (mx.typing) { mx.typing = null; mxRedraw(); return; }
             if (!prompterActive()) {
                 // Out of the script list, or out of the settings, back to the ready screen
-                if (!document.getElementById('sb-scripts').hidden) standbyScripts(false);
+                if (!document.getElementById('sb-review').hidden) standbyReview(false);
+                else if (!document.getElementById('sb-scripts').hidden) standbyScripts(false);
                 else standbyShow(true);
                 return;
             }
@@ -3479,6 +3503,14 @@ Ready when you are."></textarea>
             if (data.samples) standby.samples = data.samples;
             if ('loadedScript' in data) standby.loaded = data.loadedScript || null;
             if (data.type === 'recorder_state') { standby.cameras = data.cameras || []; standby.backend = data.backend || 'off'; }
+            if (data.type === 'review') applyReview(data);
+            if (data.type === 'init') { applyReview(data.review); wasPrompting = !!data.prompting; }
+            if (data.type === 'retakes') setTimeout(renderReview, 0);
+            if (data.type === 'prompting_state') {
+                // The read has just stopped: the ready screen, open at how it went
+                if (wasPrompting && !data.prompting) setTimeout(() => { standbyShow(true); if (reviewHas()) standbyReview(true); }, 0);
+                wasPrompting = !!data.prompting;
+            }
             setTimeout(renderStandby, 0);
         }
         function standbyAll() {
@@ -3555,7 +3587,37 @@ Ready when you are."></textarea>
         function standbyRetakes() {
             if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'start_redos' }));
         }
+        // The read, line by line, for the reader once it has stopped
+        let review = { lines: [] }, wasPrompting = false;
+        const reviewHas = () => (review.lines || []).some(l => l.state !== 'unread');
+        function renderReview() {
+            const redo = retakes.running ? 0 : (retakes.of || 0);
+            document.getElementById('sb-review-btn').hidden = !reviewHas();
+            const again = document.getElementById('sb-review-redos');
+            again.hidden = !redo;
+            again.textContent = `Retakes (${redo})`;
+            const pane = document.getElementById('sb-review');
+            if (pane.hidden) return;
+            const html = (review.lines || []).map((l, n) => {
+                const blue = l.said && l.state !== 'retake';
+                return `<button type="button" class="sb-line ${l.state}${blue ? ' said' : ''}" id="sb-line-${n}">${escapeHtml(blue ? l.said : l.text)}</button>`;
+            }).join('');
+            const box = document.getElementById('sb-lines');
+            if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+        }
+        function applyReview(data) {
+            if (!data) return;
+            review = data;
+            renderReview();
+        }
+        function standbyReview(open) {
+            document.getElementById('sb-scripts').hidden = true;
+            document.getElementById('sb-main').hidden = open;
+            document.getElementById('sb-review').hidden = !open;
+            renderReview();
+        }
         function standbyScripts(open) {
+            document.getElementById('sb-review').hidden = true;
             document.getElementById('sb-main').hidden = open;
             document.getElementById('sb-scripts').hidden = !open;
             if (!open) return;
