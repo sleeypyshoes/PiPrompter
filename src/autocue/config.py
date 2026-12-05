@@ -7,10 +7,13 @@ Configuration management for Autocue.
 Handles loading and saving settings from a YAML config file.
 """
 
+import contextlib
 from pathlib import Path
 from typing import Any, TypedDict
 
 import yaml
+
+from .safefile import PART, write_safely
 
 CONFIG_FILENAME: str = ".autocue.yaml"
 
@@ -306,6 +309,9 @@ def migrate_config(config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
+_PARTS_CLEARED: set[Path] = set()
+
+
 def load_config(config_path: Path | None = None) -> Config:
     """
     Load configuration from file, merged with defaults.
@@ -323,6 +329,14 @@ def load_config(config_path: Path | None = None) -> Config:
 
     # Start with defaults
     config: dict[str, Any] = _deep_merge({}, DEFAULT_CONFIG)
+
+    # A save cut off by the power leaves "<name>.part": the settings file
+    # itself is whole. Looked for once, the first time a file is read, so
+    # it never takes one away from under a save that is being made.
+    if config_path not in _PARTS_CLEARED:
+        _PARTS_CLEARED.add(config_path)
+        with contextlib.suppress(OSError):
+            config_path.with_name(config_path.name + PART).unlink(missing_ok=True)
 
     # Load from file if it exists
     if config_path.exists():
@@ -355,8 +369,8 @@ def save_config(config: Config, config_path: Path | None = None) -> bool:
         config_path = get_config_path()
 
     try:
-        with open(config_path, 'w', encoding='utf-8') as f:
-            yaml.dump(config, f, default_flow_style=False, sort_keys=False)
+        # Never opened to write: a power cut then would leave it empty (see safefile)
+        write_safely(config_path, yaml.dump(config, default_flow_style=False, sort_keys=False))
         return True
     except (OSError, yaml.YAMLError) as e:
         print(f"Error saving config to {config_path}: {e}")

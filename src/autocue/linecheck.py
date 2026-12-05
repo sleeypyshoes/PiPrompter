@@ -32,12 +32,14 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import io
 import json
 import re
 import shutil
 import time
 from difflib import SequenceMatcher
 from collections.abc import Awaitable, Callable, Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -47,6 +49,7 @@ from .director import Director
 from .judge import (Heard, Sentence, choose_words, measure, normalize_word, same_word,
                     sentence_at, split_sentences)
 from .online import Online, Tape, wav_bytes
+from .safefile import clear_parts, write_safely
 from .script_diff import _key as word_key
 from .script_parser import ParsedScript
 from .takes import timecode
@@ -369,6 +372,13 @@ class LineCheck:
                  wall: Callable[[], float] = time.time, fps: int = 25) -> None:
         self.out_dir = Path(out_dir)
         self.notify = notify
+        # The log is written so a power cut cannot lose it (see safefile),
+        # which waits on the drive: 20 to 50 ms a take on the Pi's card.
+        # The running prompter does that off the main loop, one write at a
+        # time and in order; settle() waits for what is still to be written.
+        self.write_in_thread = False
+        self._writer: ThreadPoolExecutor | None = None
+        self._written: Future[None] | None = None
         self.director = director or Director()
         self.clock = clock
         self.wall = wall
@@ -688,6 +698,7 @@ class LineCheck:
         self._pending = []
         self._false = {}
         self.in_session = False
+        await self.settled()        # what follows a stop (the copy, the edit) reads the log from the drive
 
     # --------------------------------------------------------------- position
 
@@ -1379,26 +1390,57 @@ class LineCheck:
             results, file, cutlist = self.results, self.file, self.cutlist
         if file is None or cutlist is None or not results:
             return
-        try:
-            self.out_dir.mkdir(parents=True, exist_ok=True)
-            with open(file, "w", encoding="utf-8", newline="\n") as f:
-                for record in results:
-                    f.write(json.dumps(record, ensure_ascii=False) + "\n")
-            with open(cutlist, "w", encoding="utf-8-sig", newline="") as f:
-                csv.writer(f).writerows(self.cutlist_rows(results))
-            if results is self.results and not self.stale:
-                # What it is a recording of, so it can be opened again
-                about = {"version": 1, "name": self.script_name or "Untitled", "script": self.script_ref,
-                         "text": self._text, "updated": self.wall(), "takes": len(results),
-                         "lines": len({r["sentence"] for r in results if r["sentence"] >= 0}),
-                         "fps": 25, **self.recorder, "events": self.events, "masters": self.masters,
-                         "files": {"lines": self.file.name if self.file else None,
-                                   "cutlist": self.cutlist.name if self.cutlist else None,
-                                   "audio": self.audio_dir.name + "/" if self.audio_dir else None}}
-                (self.out_dir / f"session_{self.stamp}.json").write_text(
-                    json.dumps(about, ensure_ascii=False), encoding="utf-8")
-        except OSError as e:
-            print(f"[TAKE] couldn't write the log: {e}")
+        # What goes in each file is settled here and now; putting it on the drive may wait its turn
+        table = io.StringIO(newline="")
+        csv.writer(table).writerows(self.cutlist_rows(results))
+        files: list[tuple[Path, str, str, str | None]] = [
+            (file, "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in results), "utf-8", "\n"),
+            (cutlist, table.getvalue(), "utf-8-sig", "")]
+        if results is self.results and not self.stale:
+            # What it is a recording of, so it can be opened again
+            about = {"version": 1, "name": self.script_name or "Untitled", "script": self.script_ref,
+                     "text": self._text, "updated": self.wall(), "takes": len(results),
+                     "lines": len({r["sentence"] for r in results if r["sentence"] >= 0}),
+                     "fps": 25, **self.recorder, "events": self.events, "masters": self.masters,
+                     "files": {"lines": self.file.name if self.file else None,
+                               "cutlist": self.cutlist.name if self.cutlist else None,
+                               "audio": self.audio_dir.name + "/" if self.audio_dir else None}}
+            files.append((self.out_dir / f"session_{self.stamp}.json",
+                          json.dumps(about, ensure_ascii=False), "utf-8", None))
+        self._write(files)
+
+    def _write(self, files: list[tuple[Path, str, str, str | None]]) -> None:
+        folder = self.out_dir
+
+        def work() -> None:
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                for path, text, encoding, newline in files:
+                    write_safely(path, text, encoding, newline)
+            except OSError as e:
+                print(f"[TAKE] couldn't write the log: {e}")
+        if not self.write_in_thread:
+            work()
+            return
+        if self._writer is None:
+            self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="takes-log")
+        self._written = self._writer.submit(work)
+
+    def settle(self) -> None:
+        """Wait until everything saved so far is on the drive (at once, unless a write is in hand)."""
+        written, self._written = self._written, None
+        if written is not None:
+            try:
+                written.result(timeout=30)
+            except Exception as e:  # noqa: BLE001 - the write has said what went wrong
+                print(f"[TAKE] the log was not written: {e}")
+
+    async def settled(self) -> None:
+        """The same, without holding the main loop up."""
+        if self._written is not None and not self._written.done():
+            await asyncio.to_thread(self.settle)
+        else:
+            self.settle()
 
     # ------------------------------------------------------------- recordings
     # A recording is the takes of one script: lines_<stamp>.jsonl, the cut
@@ -1414,6 +1456,7 @@ class LineCheck:
         """What a recording is of (with the script's text), or None if there is none."""
         if not isinstance(stamp, str) or not STAMP.match(stamp):
             return None
+        self.settle()
         try:
             about = json.loads((self.out_dir / f"session_{stamp}.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -1424,6 +1467,9 @@ class LineCheck:
 
     def recordings(self) -> list[dict[str, Any]]:
         """Every recording that can be opened, the latest first."""
+        self.settle()
+        # What a write cut off by the power left behind: the file it was replacing is whole
+        clear_parts(self.out_dir, ("session_*.json", "lines_*.jsonl", "cutlist_*.csv"))
         out = []
         for path in self.out_dir.glob("session_*.json"):
             stamp = path.stem[len("session_"):]
@@ -1468,10 +1514,17 @@ class LineCheck:
         if about is None:
             return False
         try:
-            lines = (self.out_dir / f"lines_{stamp}.jsonl").read_text(encoding="utf-8").splitlines()
-            results = [json.loads(line) for line in lines if line.strip()]
-        except (OSError, ValueError):
+            lines = (self.out_dir / f"lines_{stamp}.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
             return False
+        # A line cut short (the power went while an older version wrote it) is left out: the rest is kept
+        results = []
+        for line in lines:
+            if line.strip():
+                try:
+                    results.append(json.loads(line))
+                except ValueError:
+                    print(f"[TAKE] lines_{stamp}.jsonl: a damaged line was left out")
         self.close()
         self.events = [e for e in about.get("events") or [] if isinstance(e, dict)]
         self.masters = [m for m in about.get("masters") or [] if isinstance(m, dict) and m.get("file")]
@@ -1516,11 +1569,12 @@ class LineCheck:
 
     def rename_ref(self, old: dict[str, str], new: dict[str, str], name: str) -> None:
         """A script file was renamed: its recordings go with it."""
+        self.settle()
         for path in self.out_dir.glob("session_*.json"):
             try:
                 about = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(about, dict) and about.get("script") == old:
                     about["script"], about["name"] = new, name
-                    path.write_text(json.dumps(about, ensure_ascii=False), encoding="utf-8")
+                    write_safely(path, json.dumps(about, ensure_ascii=False))
             except (OSError, ValueError):
                 continue

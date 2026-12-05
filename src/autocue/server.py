@@ -731,6 +731,7 @@ class WebServer:
                  f"{name}.csv": "\ufeff" + table.getvalue()}
         cut = check.edit_pieces()
         check._save()                               # the session file in the zip is as things stand now
+        await check.settled()
         target = check.out_dir / f"{name}.zip"      # on disk: a long read is too big to hold in memory
 
         def build() -> None:
@@ -2896,6 +2897,7 @@ class WebServer:
         start_time = time.time()
         print(f"[SERVER] Starting web server setup at {start_time}")
 
+        self.line_check.write_in_thread = True      # the log is pushed to the drive off the main loop
         self.pipeline.start()
         self.footage.start()
         self.runner = web.AppRunner(self.app)
@@ -2938,6 +2940,7 @@ class WebServer:
             with contextlib.suppress(Exception):
                 await ws.close()
         self.websockets.clear()
+        self.line_check.settle()            # the last take's log is on the drive before it goes
         await self.footage.stop()
         await self.pipeline.stop()
 
