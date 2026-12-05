@@ -665,8 +665,8 @@ class WebServer:
         Autocue Edit makes it.
         """
         import re
-        from .conform import cli, media
-        from .pipeline import Skip, in_background
+        from .conform import apart, cli, media
+        from .pipeline import Skip
         check, stamp = self.line_check, job["stamp"]
         footage = self.footage.target(stamp)
         if not footage.is_dir() or not any(p.suffix.lower() in media.VIDEO for p in footage.iterdir()):
@@ -681,20 +681,16 @@ class WebServer:
         said: list[str] = []
         which: dict[str, str] = {}
 
-        def work() -> Path:
-            try:
-                # A project template folder put beside the takes is what each session folder starts as
-                template = Path(self.takes_dir).parent / "template"
-                # Two cameras' clips lie in the one folder: each camera gets its own track
-                cameras, models = cli.by_camera(footage)
-                which.update(models)
-                return cli.make(bundle, edits=Path(self.media_dir) / "sessions", cameras=cameras,
-                                template=template if template.is_dir() else None,
-                                say=lambda line: said.append(str(line)))
-            except SystemExit as e:             # the tool's way of saying what is wrong
-                raise RuntimeError(str(e.code)) from None
         try:
-            root = await in_background(work)
+            # A project template folder put beside the takes is what each session folder starts as
+            template = Path(self.takes_dir).parent / "template"
+            # Two cameras' clips lie in the one folder: each camera gets its own track
+            cameras, models = await asyncio.to_thread(cli.by_camera, footage)
+            which.update(models)
+            # In a process of its own: on a thread here it held the prompter up for seconds at a time
+            root = await apart.make(bundle, edits=Path(self.media_dir) / "sessions", cameras=cameras,
+                                    template=template if template.is_dir() else None,
+                                    say=lambda line: said.append(str(line)))
         finally:
             bundle.unlink(missing_ok=True)
         cams = ("\nTHE CAMERAS\n\n" + "".join(f"Camera {letter} is the {model}.\n" for letter, model in sorted(which.items())) +

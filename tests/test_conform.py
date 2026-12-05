@@ -660,3 +660,25 @@ class TestApp:
         assert "Done." in text and "4 takes found by sound" in text and window.made == folder
         assert opened == [folder] and (folder / "Show - Synced.xml").is_file()
         window.close()
+
+
+class TestMadeApart:
+    """On the prompter the edit is made in a process of its own, so the prompter is never held up by it."""
+
+    async def test_the_edit_is_made_in_another_process_and_what_it_says_comes_back(self, session, tmp_path):
+        from autocue.conform import apart
+        folder, _, _ = session
+        said: list[str] = []
+        root = await apart.make(folder, edits=tmp_path / "edits", say=said.append)
+        assert root == folder and (folder / "Show - Synced.xml").is_file()
+        assert any("takes found by sound" in line for line in said)
+
+    async def test_what_went_wrong_is_said_plainly(self, tmp_path):
+        from autocue.conform import apart
+        with pytest.raises(RuntimeError, match="not found"):
+            await apart.make(tmp_path / "nothing.zip", edits=tmp_path / "edits", say=lambda line: None)
+
+    def test_the_prompter_makes_its_edits_this_way(self):
+        from pathlib import Path
+        source = (Path(__file__).parent.parent / "src" / "autocue" / "server.py").read_text(encoding="utf-8")
+        assert "await apart.make(bundle" in source and "in_background(work)" not in source

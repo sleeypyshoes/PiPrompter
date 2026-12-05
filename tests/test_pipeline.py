@@ -287,7 +287,9 @@ class TestInTheServer:
         monkeypatch.setattr(server, "_edit_bundle", bundled)
         seen = {}
 
-        def make(source, edits, cameras, say, **more):
+        from autocue.conform import apart
+
+        async def make(source, edits, cameras, say, **more):
             seen.update(source=source, edits=edits, cameras=cameras)
             say("Session First: 5 takes, 5 with sound.")
             say("Camera A, C0001.MP4: 3 takes, 3 takes found by sound.")
@@ -296,7 +298,7 @@ class TestInTheServer:
             root = edits / "2026-12-04 1000 First"
             root.mkdir(parents=True)
             return root
-        monkeypatch.setattr(cli, "make", make)
+        monkeypatch.setattr(apart, "make", make)
         said = await server._conform_work(job, server.pipeline)
         assert said == "4 of 5 takes found by sound in 2 clips"
         assert seen == {"source": bundle, "edits": tmp_path / "ssd" / "sessions", "cameras": [f"A={footage}"]}
@@ -312,7 +314,7 @@ class TestInTheServer:
         (footage / "C0001.MP4").write_bytes(bytes(9000) + note % b"ILCE-7M4")
         (footage / "C0051.MP4").write_bytes(bytes(100) + note % b"ILCE-7M3")
 
-        def two(source, edits, cameras, say, **more):
+        async def two(source, edits, cameras, say, **more):
             seen.update(cameras=cameras)
             say("Session First: 2 takes, 2 with sound.")
             say("Camera A, C0001.MP4: 2 takes, 2 takes found by sound.")
@@ -320,7 +322,7 @@ class TestInTheServer:
             made = edits / "2026-12-04 1000 First"
             made.mkdir(parents=True)
             return made
-        monkeypatch.setattr(cli, "make", two)
+        monkeypatch.setattr(apart, "make", two)
         said = await server._conform_work(job, server.pipeline)
         assert said == "2 of 2 takes found by sound in 2 clips from 2 cameras"
         assert seen["cameras"] == [f"A={footage / 'C0001.MP4'}", f"B={footage / 'C0051.MP4'}"]
