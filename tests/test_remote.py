@@ -686,3 +686,17 @@ class TestThePromptersMenu:
         page = self.page()
         assert '--ui-font: "Inter", "Segoe UI", "DejaVu Sans"' in page
         assert "font-family: var(--ui-font) !important;" in page
+
+    def test_the_controller_hints_fit_the_screen_and_go_away(self):
+        """The hint bar says what the buttons do where the reader is, leaves after a few seconds, and never covers the menu's last row."""
+        page = self.page()
+        assert "const PAD_HINT_SHOW_MS = 6000;" in page and "ts - padNav.lastUse < PAD_HINT_SHOW_MS" in page
+        assert "start broadcast" not in page.lower()
+        assert "<b>LB RB</b> next group" in page
+        assert "scroll-padding-bottom: 90px" in page
+
+    def test_lb_and_rb_change_the_menu_group(self):
+        """In the menu the shoulder buttons step through its groups; Menu starts from the ready screen."""
+        page = self.page()
+        assert "if (!padMenuGroupStep(i === 5 ? 1 : -1)) padJumpSection(i === 5 ? 1 : -1);" in page
+        assert "classList.contains('standby')) standbyStart();" in page
