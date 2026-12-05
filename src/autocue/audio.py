@@ -578,10 +578,15 @@ def _get_default_hostapi_index() -> int:
         if api_dict.get('name', '') == 'Windows WASAPI':
             return i
     # Fall back to the host API of the default input device
-    default_dev: dict[str, Any] = dict(
-        sd.query_devices(kind='input')  # type: ignore[arg-type]
-    )
-    return int(default_dev.get('hostapi', 0))
+    try:
+        default_dev: dict[str, Any] = dict(
+            sd.query_devices(kind='input')  # type: ignore[arg-type]
+        )
+        return int(default_dev.get('hostapi', 0))
+    except (sd.PortAudioError, ValueError):
+        # No input at all (the mic unplugged): there is no default to ask, so ALSA, or the first there is
+        names = [str(dict(api).get('name', '')) for api in hostapis]  # type: ignore[arg-type]
+        return names.index('ALSA') if 'ALSA' in names else 0
 
 
 # --------------------------------------------------------------- hot-plugging

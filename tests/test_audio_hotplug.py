@@ -376,3 +376,19 @@ class TestGainAndRate:
             assert needle in page
         mic = page[page.index('<span>Microphone</span>'):page.index('<div class="section-title">Speech model')]
         assert 'id="lc-bits"' in mic         # the bit depth sits with the other sound settings
+
+
+class TestNoMicAtAll:
+    """With every mic unplugged there is no default input: the list is empty, not an error."""
+
+    def test_the_list_is_empty_and_says_so(self, monkeypatch):
+        import autocue.audio as audio
+
+        def no_default(device=None, kind=None):
+            if kind == "input":
+                raise audio.sd.PortAudioError("Error querying device -1")
+            return [{"name": "bcm2835 Headphones", "hostapi": 0, "max_input_channels": 0}]
+        monkeypatch.setattr(audio.sd, "query_hostapis", lambda: [{"name": "ALSA"}, {"name": "OSS"}])
+        monkeypatch.setattr(audio.sd, "query_devices", no_default)
+        assert audio._get_default_hostapi_index() == 0
+        assert audio.input_devices() == []
