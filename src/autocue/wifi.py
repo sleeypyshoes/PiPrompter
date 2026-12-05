@@ -264,6 +264,8 @@ class WiFi:
             raise WiFiError("Not a saved network")
         await self._ok("connection", "delete", "id", name)
 
+    RETRIES = (4, 6, 10)    # seconds to let each scan finish before trying to join
+
     async def hotspot(self, on: bool) -> None:
         """Hotspot now (on) or back to automatic (off), like autocue-hotspot."""
         if not self.available:
@@ -287,11 +289,16 @@ class WiFi:
         """A known network if one is in range, otherwise the hotspot."""
         if drop_hotspot:
             await self.run("connection", "down", HOTSPOT)
-        await self.run("device", "wifi", "rescan")
-        await asyncio.sleep(3)
-        code, _, _ = await self.run("--wait", "20", "device", "connect", IFACE)
-        if code != 0:
-            await self.run("connection", "up", HOTSPOT)
+        # A radio that has just stopped being a hotspot sees nothing for a
+        # few seconds: one look is not enough. Several, further apart, and
+        # the hotspot again only if no known network turned up in any of them.
+        for wait in self.RETRIES:
+            await self.run("device", "wifi", "rescan")
+            await asyncio.sleep(wait)
+            code, _, _ = await self.run("--wait", "20", "device", "connect", IFACE)
+            if code == 0:
+                return
+        await self.run("connection", "up", HOTSPOT)
 
 
 class WiFiError(Exception):

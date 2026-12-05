@@ -103,6 +103,33 @@ class TestASecondAntenna:
         await wifi.hotspot(True)
         assert has_call(nm, "connection", "modify", "100")
 
+    async def test_back_from_the_hotspot_it_keeps_looking_for_the_wifi(self, nm):
+        """Just after being a hotspot the radio sees no networks: it looks again before giving up."""
+        wifi = make(nm)
+        tries = []
+
+        async def run(*args):
+            nm.calls.append(args)
+            if "connect" in args and "device" in args:
+                tries.append(args)
+                return (0 if len(tries) == 3 else 4), "", ""
+            return 0, "", ""
+        wifi.run = run
+        await wifi._automatic(drop_hotspot=True)
+        assert len(tries) == 3 and not any(c[:3] == ("connection", "up", HOTSPOT) for c in nm.calls)
+
+    async def test_with_no_known_network_it_is_the_hotspot_again(self, nm):
+        """Nothing known in range after every look: the hotspot comes back, so the Pi can still be reached."""
+        wifi = make(nm)
+
+        async def run(*args):
+            nm.calls.append(args)
+            return (4 if "connect" in args and "device" in args else 0), "", ""
+        wifi.run = run
+        await wifi._automatic(drop_hotspot=True)
+        assert sum(1 for c in nm.calls if "rescan" in c) == len(wifi.RETRIES)
+        assert nm.calls[-1][:3] == ("connection", "up", HOTSPOT)
+
     async def test_a_link_profile_that_is_not_up_does_not_count(self, nm):
         nm.link = "autocue-link:"
         assert await make(nm).link() is None
