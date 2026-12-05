@@ -310,6 +310,9 @@ class TestRedos:
         await server._on_flag_take_message(None, {"id": check.results[1]["id"]})
         await server._on_flag_take_message(None, {"id": check.results[1]["id"], "redo": False})
         assert check.redo_lines() == [0, 2] and [l["redo"] for l in check.lines()] == [True, False, True]
+        # The reader sees which they are: the prompter screen is told their words, to show in red
+        spans = [[check.sentences[n].first_raw, check.sentences[n].last_raw] for n in (0, 2)]
+        assert server._retakes() == {"type": "retakes", "running": False, "spans": spans, "at": 0, "of": 2}
         assert check.lines()[0]["best"] is check.results[0]         # still the take to use, for now
         assert check.cutlist_rows()[1][6] == "FLAGGED FOR REDO"
         # The run: straight to the first, then the last, then it stops by itself
@@ -317,12 +320,15 @@ class TestRedos:
         await server._on_start_redos_message(None, {})
         assert server.is_prompting and server.take_log.position == check.sentences[0].first_raw
         assert _of_type(server, "redos")[-1] == {"type": "redos", "lines": [0, 2], "index": 0, "done": False}
+        # In the run the line to read now comes first, with how far through it is
+        assert server._retakes() == {"type": "retakes", "running": True, "spans": spans, "at": 1, "of": 2}
         now[0] += 5
         await self.read(server, 0)
         await server._redo_task
         await check.tick(None, flush=True)
         assert _of_type(server, "jump_to")[-1]["wordIndex"] == check.sentences[2].first_raw
         assert _of_type(server, "redos")[-1]["index"] == 1
+        assert server._retakes() == {"type": "retakes", "running": True, "spans": spans[1:], "at": 2, "of": 2}
         check._jump_until = 0.0
         now[0] += 5
         await self.read(server, 2)
@@ -332,7 +338,33 @@ class TestRedos:
         # The new takes are the ones to use, each in its line's place, and nothing is flagged
         lines = check.lines()
         assert [l["best"]["take"] for l in lines] == [2, 1, 2] and check.redo_lines() == []
+        assert server._retakes() == {"type": "retakes", "running": False, "spans": [], "at": 0, "of": 0}
         assert [r["sentence"] for r in check.results] == [0, 1, 2, 0, 2]
+
+    async def test_the_screens_are_told_when_the_retakes_change_and_only_then(self, tmp_path):
+        """After anything that can change which lines want a retake, every screen is told, once."""
+        from autocue.server import WebServer
+        srv = WebServer(samples_dir=str(tmp_path / "samples"), takes_dir=str(tmp_path / "takes"))
+
+        class Screen:
+            def __init__(self):
+                self.got = []
+
+            async def send_json(self, message):
+                self.got.append(message)
+        screen = Screen()
+        srv.websockets = {screen}
+        await srv.broadcast({"type": "prompting_state", "prompting": False, "paused": False})
+        await srv.broadcast({"type": "prompting_state", "prompting": False, "paused": False})
+        await srv.broadcast({"type": "position", "wordIndex": 3})
+        assert [m["type"] for m in screen.got] == ["prompting_state", "retakes", "prompting_state", "position"]
+
+    def test_the_prompter_screen_shows_them_in_red(self):
+        from pathlib import Path
+        page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "index.html").read_text(encoding="utf-8")
+        for needle in (".word.retake { color: #ff4d4d; }", 'id="retake-badge"', "case 'retakes':", "applyRetakes(data.retakes);",
+                       "paintRetakes();", "read the red line"):
+            assert needle in page, needle
 
     async def test_a_line_added_among_read_lines_wants_reading(self, server):
         """A new sentence written into a script already recorded shows as unread and joins the redo run."""

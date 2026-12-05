@@ -439,6 +439,33 @@
             color: var(--highlight-color);
         }
 
+        /* Lines that want a retake are red. In a retake run the line to read
+           now is the bright one, and everything that is not it is dimmed. */
+        .word.retake { color: #ff4d4d; }
+        .word.retake.spoken { color: #8f3030; }
+        #script-display.retaking .word { color: var(--dim-color); }
+        #script-display.retaking .word.retake { color: #8f3030; }
+        #script-display.retaking .word.retake-now { color: #ff4d4d; }
+        #script-display.retaking .word.retake-now.spoken { color: #8f3030; }
+        .word.retake.current, #script-display.retaking .word.current { color: var(--highlight-color); }
+        #retake-badge {
+            position: absolute;
+            top: 9%;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 5;
+            padding: 0.25em 0.9em;
+            background: #c62828;
+            color: #fff;
+            font-family: 'Bebas Neue', 'Arial Narrow', sans-serif;
+            font-size: calc(var(--font-size) * 0.55);
+            letter-spacing: 2px;
+            white-space: nowrap;
+            border-radius: 6px;
+            pointer-events: none;
+        }
+        #retake-badge[hidden] { display: none; }
+
         /* Markdown styles for prompter */
         #script-display h1,
         #script-display h2,
@@ -1212,6 +1239,7 @@ Ready when you are."></textarea>
     <!-- Prompter Mode -->
     <div id="prompter-container">
         <div id="eye-line"></div>
+        <div id="retake-badge" hidden></div>
         <div id="script-display"></div>
         <div id="progress-bar" style="width: 0%"></div>
         <div id="status">
@@ -1271,6 +1299,31 @@ Ready when you are."></textarea>
          * indexed into an array, and position changes only touch the words
          * between the old and new index.
          */
+        // The lines that want a retake, from the prompter: spans of words, red on the screen.
+        // In a retake run the first span is the line to read now.
+        let retakes = { running: false, spans: [], at: 0, of: 0 };
+        function paintRetakes() {
+            const display = document.getElementById('script-display');
+            display.querySelectorAll('.word.retake').forEach(el => el.classList.remove('retake', 'retake-now'));
+            (retakes.spans || []).forEach(([first, last], n) => {
+                for (let i = first; i <= last; i++) {
+                    const el = prompterView.wordEls[i];
+                    if (!el) continue;
+                    el.classList.add('retake');
+                    if (retakes.running && n === 0) el.classList.add('retake-now');
+                }
+            });
+            display.classList.toggle('retaking', !!retakes.running);
+            const badge = document.getElementById('retake-badge');
+            badge.hidden = !retakes.running;
+            badge.textContent = retakes.running ? `Retake ${retakes.at} of ${retakes.of}  ·  read the red line` : '';
+        }
+        function applyRetakes(data) {
+            if (!data) return;
+            retakes = data;
+            paintRetakes();
+        }
+
         const prompterView = {
             renderedHtml: null,
             wordEls: [],   // wordIndex -> element (may be sparse)
@@ -1290,6 +1343,7 @@ Ready when you are."></textarea>
                 });
                 this.renderedHtml = scriptHtml;
                 this.current = -1;
+                paintRetakes();
             },
 
             _style(i, index) {
@@ -1432,6 +1486,7 @@ Ready when you are."></textarea>
                     totalWords = data.totalWords || 0;
                     settings = data.settings || {};
                     applySettings(settings);
+                    applyRetakes(data.retakes);
                     // Populate sample scripts dropdown
                     populateSamples(data.samples || []);
                     // Store current audio device and channel
@@ -1538,6 +1593,10 @@ Ready when you are."></textarea>
 
                 case 'position':
                     updatePosition(data);
+                    break;
+
+                case 'retakes':
+                    applyRetakes(data);
                     break;
 
                 case 'reset':
