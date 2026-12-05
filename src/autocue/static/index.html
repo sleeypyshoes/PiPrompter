@@ -395,6 +395,53 @@
             margin: 0.3em 0;
         }
 
+
+        /* ---- The ready screen: what shows before the prompter starts. Made to
+           be read from where the reader stands, and worked with a few big
+           buttons; the script box and every setting are behind "Settings". */
+        #standby { display: none; }
+        #editor-container.standby > #editor-panel, #editor-container.standby > #settings-panel { display: none; }
+        #editor-container.standby > #standby {
+            display: flex; flex-direction: column; flex: 1; min-width: 0; height: 100vh;
+            padding: 5vh 6vw 4vh; box-sizing: border-box; overflow: hidden;
+        }
+        #sb-main, #sb-scripts { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+        #sb-main[hidden], #sb-scripts[hidden] { display: none; }
+        .sb-kicker {
+            font-family: 'Bebas Neue', 'Arial Narrow', sans-serif; font-size: 3.2vw; letter-spacing: 0.25em;
+            color: var(--signal-green);
+        }
+        .sb-kicker.bad { color: #ff4d4d; }
+        #sb-title {
+            font-family: 'Bebas Neue', 'Arial Narrow', sans-serif; font-size: 8.5vw; line-height: 1; color: #fff;
+            margin-top: 1vh; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        #sb-sub { font-size: 2.4vw; color: #9a9a9a; margin-top: 1.5vh; }
+        #sb-status { margin-top: 4vh; display: grid; grid-template-columns: auto auto 1fr; gap: 1.6vh 1.6vw; align-items: center; font-size: 2.6vw; }
+        .sb-dot { width: 1.5vw; height: 1.5vw; border-radius: 50%; background: var(--signal-green); }
+        .sb-dot.bad { background: #ff4d4d; }
+        .sb-dot.off { background: #555; }
+        .sb-what { color: #9a9a9a; }
+        .sb-val { color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sb-val.bad { color: #ff4d4d; }
+        #sb-foot { margin-top: auto; display: flex; align-items: flex-end; gap: 3vw; }
+        #sb-actions { display: flex; flex-wrap: wrap; gap: 1.4vw; flex: 1; }
+        .sb-btn {
+            font-family: 'Bebas Neue', 'Arial Narrow', sans-serif; font-size: 3vw; letter-spacing: 0.08em;
+            padding: 1.1vw 2.6vw; border: 0.25vw solid #444; border-radius: 0.8vw; background: #1b1b1b; color: #fff; cursor: pointer;
+        }
+        .sb-btn:disabled { opacity: 0.35; }
+        .sb-btn.go { background: var(--highlight-color); border-color: var(--highlight-color); color: #000; }
+        .sb-btn.red { border-color: #ff4d4d; color: #ff4d4d; }
+        .sb-btn[hidden] { display: none; }
+        #sb-remote { display: flex; align-items: center; gap: 1.2vw; font-size: 1.6vw; color: #9a9a9a; text-align: right; }
+        #sb-remote b { color: #fff; font-weight: 400; }
+        #sb-qr { width: 9vw; height: 9vw; background: #fff; border-radius: 0.5vw; }
+        #sb-qr[hidden] { display: none; }
+        #sb-list { flex: 1; min-height: 0; overflow-y: auto; margin: 2vh 0; display: flex; flex-direction: column; gap: 1vh; }
+        #sb-list .sb-btn { text-align: left; font-size: 3.4vw; }
+        #sb-list .sb-btn.now { border-color: var(--highlight-color); color: var(--highlight-color); }
+
         #editor-container.hidden {
             display: none;
         }
@@ -972,9 +1019,36 @@
 </head>
 <body>
     <!-- Editor Mode -->
-    <div id="editor-container">
+    <div id="editor-container" class="standby">
+        <div id="standby">
+            <div id="sb-main">
+                <div class="sb-kicker" id="sb-kicker">Ready</div>
+                <div id="sb-title">No script loaded</div>
+                <div id="sb-sub"></div>
+                <div id="sb-status">
+                    <span class="sb-dot" id="sb-mic-dot"></span><span class="sb-what">Microphone</span><span class="sb-val" id="sb-mic"></span>
+                    <span class="sb-dot" id="sb-cam-dot"></span><span class="sb-what">Camera</span><span class="sb-val" id="sb-cam"></span>
+                    <span class="sb-dot" id="sb-redo-dot"></span><span class="sb-what">Retakes</span><span class="sb-val" id="sb-redo"></span>
+                </div>
+                <div id="sb-foot">
+                    <div id="sb-actions">
+                        <button class="sb-btn go" id="sb-start" onclick="standbyStart()">&#9654; Start</button>
+                        <button class="sb-btn red" id="sb-redos" onclick="standbyRetakes()" hidden>Retakes</button>
+                        <button class="sb-btn" onclick="standbyScripts(true)">Scripts</button>
+                        <button class="sb-btn" onclick="standbyShow(false)">Settings</button>
+                    </div>
+                    <div id="sb-remote"><div>Control from a phone<br><b id="sb-url"></b></div><img id="sb-qr" alt="" hidden></div>
+                </div>
+            </div>
+            <div id="sb-scripts" hidden>
+                <div class="sb-kicker">Choose a script</div>
+                <div id="sb-list"></div>
+                <div><button class="sb-btn" onclick="standbyScripts(false)">&#9664; Back</button></div>
+            </div>
+        </div>
         <div id="editor-panel">
             <div class="editor-header">
+                <button class="btn btn-secondary" onclick="standbyShow(true)">◀ Ready screen</button>
                 <span class="editor-title">◉ REC / Script Input</span>
                 <div style="display: flex; gap: 14px; align-items: center;">
                     <button class="icon-btn" onclick="refreshScripts()" title="Refresh scripts list">⟳</button>
@@ -1479,6 +1553,7 @@ Ready when you are."></textarea>
         }
 
         function handleMessage(data) {
+            standbySee(data);
             switch (data.type) {
                 case 'init':
                     document.getElementById('script-input').value = data.script || '';
@@ -2845,6 +2920,109 @@ Ready when you are."></textarea>
             clearTimeout(noticeTimer);
             noticeTimer = setTimeout(() => el.classList.remove('show'), ms);
         }
+
+        // ---------------------------------------------------- the ready screen
+        // What shows before the prompter starts: the script's name, whether the
+        // mic and the camera are there, and a few big buttons, all sized by the
+        // screen so they read from where the reader stands.
+        const standby = { samples: {}, loaded: null, cameras: [], backend: 'off' };
+        function standbySee(data) {
+            if (data.samples) standby.samples = data.samples;
+            if ('loadedScript' in data) standby.loaded = data.loadedScript || null;
+            if (data.type === 'recorder_state') { standby.cameras = data.cameras || []; standby.backend = data.backend || 'off'; }
+            setTimeout(renderStandby, 0);
+        }
+        function standbyAll() {
+            const s = standby.samples || {};
+            return Array.isArray(s) ? s : [...(s.saved || []), ...(s.extras || []), ...(s.samples || [])];
+        }
+        function standbyTitle() {
+            const l = standby.loaded;
+            const named = l && standbyAll().find(x => x.filename === l.filename && (x.source || 'samples') === (l.source || 'samples'));
+            if (named) return named.name;
+            const holder = document.createElement('div');
+            holder.innerHTML = scriptHtml || '';        // the prompter's own rendering of the user's script
+            const heading = holder.querySelector('h1, h2, h3');
+            const text = (heading ? heading.textContent : holder.textContent || '').trim().split(/[.!?]/)[0];
+            return text ? text.slice(0, 60) : '';
+        }
+        function renderStandby() {
+            if (!document.getElementById('editor-container').classList.contains('standby')) return;
+            const set = (id, text, bad) => { const el = document.getElementById(id); el.textContent = text; el.classList.toggle('bad', !!bad); };
+            const dot = (id, state) => { document.getElementById(id).className = 'sb-dot' + (state ? ' ' + state : ''); };
+            const title = standbyTitle();
+            const hasScript = !!(scriptHtml && totalWords);
+            set('sb-title', hasScript ? (title || 'Untitled script') : 'No script loaded');
+            set('sb-sub', hasScript ? `${totalWords} words  ·  about ${Math.max(1, Math.round(totalWords / 150))} min to read` : 'Choose one with Scripts, or send one from the remote');
+            // The microphone
+            const mic = audioDevices.find(d => d.index === currentAudioDevice);
+            const micGone = !!missingAudioName || !audioDevices.length;
+            set('sb-mic', missingAudioName ? 'Not plugged in' : !audioDevices.length ? 'None found' : mic ? mic.name.replace(/[(]hw:.*$/, '').trim() : 'System default', micGone);
+            dot('sb-mic-dot', micGone ? 'bad' : '');
+            // The cameras
+            const cams = standby.cameras, there = cams.filter(c => c.connected !== false);
+            if (standby.backend === 'off' || !cams.length) { set('sb-cam', 'Not set up', false); dot('sb-cam-dot', 'off'); }
+            else {
+                const gone = there.length < cams.length;
+                set('sb-cam', gone ? `${there.length} of ${cams.length} connected` : cams.map(c => c.model || c.name).join(' + ') + ' connected', gone);
+                dot('sb-cam-dot', gone ? 'bad' : '');
+            }
+            // Lines that want a retake
+            const redo = retakes.running ? 0 : (retakes.of || 0);
+            set('sb-redo', redo ? `${redo} line${redo === 1 ? '' : 's'} to read again` : 'None', redo);
+            dot('sb-redo-dot', redo ? 'bad' : 'off');
+            const redos = document.getElementById('sb-redos');
+            redos.hidden = !redo;
+            redos.textContent = `Retakes (${redo})`;
+            document.getElementById('sb-start').disabled = !hasScript;
+            const kicker = !hasScript ? 'No script' : micGone ? 'No microphone' : 'Ready';
+            set('sb-kicker', kicker, kicker !== 'Ready');
+        }
+        function standbyShow(on) {
+            document.getElementById('editor-container').classList.toggle('standby', on);
+            if (on) { standbyScripts(false); renderStandby(); }
+        }
+        function standbyStart() {
+            // The script is on the prompter already: started as the remote starts it
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'start_prompting', saveTranscript: document.getElementById('setting-saveTranscript').checked }));
+            }
+        }
+        function standbyRetakes() {
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'start_redos' }));
+        }
+        function standbyScripts(open) {
+            document.getElementById('sb-main').hidden = open;
+            document.getElementById('sb-scripts').hidden = !open;
+            if (!open) return;
+            const list = document.getElementById('sb-list');
+            list.innerHTML = '';
+            const l = standby.loaded;
+            standbyAll().forEach(item => {
+                const b = document.createElement('button');
+                b.className = 'sb-btn' + (l && l.filename === item.filename ? ' now' : '');
+                b.textContent = item.name;
+                b.onclick = () => {
+                    if (ws && ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({ type: 'load_sample', filename: item.filename, source: item.source || 'samples' }));
+                        loadedScriptFile = { filename: item.filename, source: item.source || 'samples', name: item.name };
+                        updateReloadButton();
+                    }
+                    standbyScripts(false);
+                };
+                list.appendChild(b);
+            });
+            if (!list.children.length) list.textContent = 'No scripts on the prompter yet.';
+        }
+        // Where the remote is, for a phone: its address, and the same as a code to scan
+        fetch('/remote-address').then(r => r.json()).then(d => {
+            if (!d.url) return;
+            document.getElementById('sb-url').textContent = d.url.replace('http://', '');
+            const qr = document.getElementById('sb-qr');
+            qr.onload = () => { qr.hidden = false; };
+            qr.src = '/remote-qr.svg';
+        }).catch(() => {});
+        setInterval(renderStandby, 2000);
 
         // Populate sample scripts dropdown
         function populateSamples(samples) {

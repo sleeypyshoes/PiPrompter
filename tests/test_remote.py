@@ -577,3 +577,46 @@ class TestEndOfScript:
     def test_the_remote_offers_the_playback(self):
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
         assert "case 'finished':" in page and 'id="done-play"' in page
+
+
+class TestTheReadyScreen:
+    """Before the prompter starts the screen shows a few big things, readable from where the reader stands."""
+
+    def page(self):
+        from pathlib import Path
+        return (Path(__file__).parent.parent / "src" / "autocue" / "static" / "index.html").read_text(encoding="utf-8")
+
+    def test_it_is_what_shows_first_with_the_editor_behind_settings(self):
+        """The page opens on the ready screen; the script box and settings are one button away, and back."""
+        page = self.page()
+        assert '<div id="editor-container" class="standby">' in page
+        assert "#editor-container.standby > #editor-panel, #editor-container.standby > #settings-panel { display: none; }" in page
+        for needle in ('onclick="standbyStart()"', 'onclick="standbyRetakes()"', 'onclick="standbyScripts(true)"',
+                       'onclick="standbyShow(false)"', 'onclick="standbyShow(true)"', 'id="sb-mic"', 'id="sb-cam"', 'id="sb-redo"'):
+            assert needle in page, needle
+
+    def test_its_text_is_sized_by_the_screen(self):
+        """Nothing on it is in fixed small type: every size is a share of the screen's width."""
+        import re
+        page = self.page()
+        css = page[page.index("#standby { display: none; }"):page.index("#editor-container.hidden {")]
+        sizes = re.findall(r"font-size: ([^;]+);", css)
+        assert sizes and all(s.endswith("vw") and float(s[:-2]) >= 1.6 for s in sizes), sizes
+
+    async def test_where_the_remote_is(self, server):
+        """The screen is told the address a phone on the network would use, or nothing if there is no network."""
+        import json
+        from unittest.mock import MagicMock
+        request = MagicMock()
+        request.url.port = 8000
+        url = json.loads((await server._handle_remote_address(request)).text)["url"]
+        assert url == "" or (url.startswith("http://") and url.endswith(":8000/remote") and "127.0.0.1" not in url)
+
+    async def test_no_code_to_scan_without_the_tool(self, server, monkeypatch):
+        """Without qrencode the screen simply shows the address."""
+        from unittest.mock import MagicMock
+        import autocue.server as module
+        monkeypatch.setattr(module.shutil, "which", lambda name: None)
+        request = MagicMock()
+        request.url.port = 8000
+        assert (await server._handle_remote_qr(request)).status == 404

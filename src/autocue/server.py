@@ -12,6 +12,8 @@ import contextlib
 import json
 import logging
 import re
+import shutil
+import socket
 import time
 from collections.abc import Callable, Iterator
 from html.parser import HTMLParser
@@ -485,6 +487,8 @@ class WebServer:
         self.app.router.add_post('/delivery/signout', self._handle_delivery_signout)
         self.app.router.add_get('/media', self._handle_media)
         self.app.router.add_get('/handover', self._handle_handover)
+        self.app.router.add_get('/remote-address', self._handle_remote_address)
+        self.app.router.add_get('/remote-qr.svg', self._handle_remote_qr)
         self.app.router.add_get('/handover/settings', self._handle_handover_settings)
         self.app.router.add_post('/handover/settings', self._handle_handover_save)
         self.app.router.add_get('/handover/file', self._handle_handover_file)
@@ -712,6 +716,34 @@ class WebServer:
         job.setdefault("facts", {})["session"] = str(root)
         return (f"{found} of {takes.group(1) if takes else '?'} takes found by sound in "
                 f"{clips} clip{'' if clips == 1 else 's'}" + (f" from {len(each)} cameras" if len(each) > 1 else ""))
+
+    def _remote_url(self, request: web.Request) -> str:
+        """Where a phone on the same network finds the remote: this machine's own address there."""
+        address = ""
+        with contextlib.suppress(OSError):
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("10.255.255.255", 1))        # nothing is sent: it only says which address would be used
+                address = s.getsockname()[0]
+        if not address or address.startswith("127."):
+            return ""
+        port = request.url.port or 8000
+        return f"http://{address}:{port}/remote"
+
+    async def _handle_remote_address(self, request: web.Request) -> web.Response:
+        return web.json_response({"url": self._remote_url(request)}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_remote_qr(self, request: web.Request) -> web.Response:
+        """The remote's address as a code to scan, for the prompter's ready screen (needs qrencode, as the Pi has)."""
+        url, tool = self._remote_url(request), shutil.which("qrencode")
+        if not url or not tool:
+            return web.Response(status=404)
+        process = await asyncio.create_subprocess_exec(
+            tool, "-t", "SVG", "-m", "2", "-o", "-", url,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await process.communicate()
+        if process.returncode or not out:
+            return web.Response(status=404)
+        return web.Response(body=out, content_type="image/svg+xml", headers={"Cache-Control": "no-store"})
 
     async def _on_here_message(self, ws: Any, data: dict[str, Any]) -> None:
         """A remote is open and in view (it says so every few seconds): uploads go easy on the Wi-Fi meanwhile."""
