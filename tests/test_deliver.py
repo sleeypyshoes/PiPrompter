@@ -282,3 +282,31 @@ class TestSending:
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
         for needle in ('id="dl-dest"', "case 'delivery':", "/delivery/signin", 'id="dl-code"', 'type="password" id="dl-client-secret"'):
             assert needle in page
+
+
+class TestGoingEasyOnTheWiFi:
+    """A big upload filled the Wi-Fi and the remote stalled for seconds: while a remote is open the upload holds back."""
+
+    def test_the_rate_asked_of_rclone(self):
+        from autocue.deliver import gentle_rate
+        assert gentle_rate(0, 0, False) == "off" and gentle_rate(6, 9, False) == "6M"
+        assert gentle_rate(0, 0, True) == "2M"              # no speed seen yet
+        assert gentle_rate(0, 9, True) == "4.5M"            # half the best seen
+        assert gentle_rate(3, 9, True) == "3M"              # never more than the limit set
+        assert gentle_rate(0, 0.2, True) == "0.5M"          # and never to a standstill
+
+    async def test_a_remote_in_view_is_what_eases_it(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        import time
+        from autocue import server as srv
+        server = srv.WebServer(takes_dir=str(tmp_path / "takes"), media_dir=str(tmp_path / "ssd"))
+        assert server.delivery.eased() is False
+        await server._on_here_message(None, {"type": "here"})
+        assert server.delivery.eased() is True
+        server.remote_seen = time.monotonic() - 60          # the remote was closed a minute ago
+        assert server.delivery.eased() is False
+
+    def test_the_remote_says_it_is_open_only_while_in_view(self):
+        page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
+        assert "if (document.visibilityState === 'visible') send({ type: 'here' });" in page
+        assert "setInterval(here, 10000);" in page

@@ -310,6 +310,8 @@ class WebServer:
         self.pipeline.register("conform", self._conform_work)
         # A finished recording sent on (Google Drive): the deliver stage
         self.delivery: Delivery = Delivery(self.pipeline, self.footage.target, self._delivery_changed)
+        self.remote_seen = 0.0      # when a remote last said it was open and in view
+        self.delivery.eased = lambda: time.monotonic() - self.remote_seen < 25
         self.delivery.configure(load_config().get("delivery"))
         self.line_check.configure(load_config().get("line_check"))
 
@@ -707,6 +709,10 @@ class WebServer:
         job.setdefault("facts", {})["session"] = str(root)
         return (f"{found} of {takes.group(1) if takes else '?'} takes found by sound in "
                 f"{clips} clip{'' if clips == 1 else 's'}" + (f" from {len(each)} cameras" if len(each) > 1 else ""))
+
+    async def _on_here_message(self, ws: Any, data: dict[str, Any]) -> None:
+        """A remote is open and in view (it says so every few seconds): uploads go easy on the Wi-Fi meanwhile."""
+        self.remote_seen = time.monotonic()
 
     async def _handle_recordings(self, request: web.Request) -> web.Response:
         """Every recording kept on the prompter, the latest first."""
@@ -1838,6 +1844,7 @@ class WebServer:
             "toggle_transcript": self._on_toggle_transcript_message,
             "set_audio_device": self._on_set_audio_device_message,
             "get_transcription_models": self._on_get_transcription_models,
+            "here": self._on_here_message,
             "set_transcription_config": self._on_set_transcription_config,
             "check_model_downloaded": self._on_check_model_downloaded,
             "download_model": self._on_download_model,

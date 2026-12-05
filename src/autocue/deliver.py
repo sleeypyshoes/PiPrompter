@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import sys
 import time
 from collections.abc import Awaitable, Callable
@@ -71,6 +72,25 @@ def safe(name: str) -> str:
     return re.sub(r" {2,}", " ", re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", name)).strip(" .") or "Untitled"
 
 
+def gentle_rate(limit: float, best: float, eased: bool) -> str:
+    """
+    The most rclone may send, as it takes it ("off", "3M"): the limit
+    set, if any; and while someone has a remote open, no more than half
+    the best speed seen (megabytes a second), so the upload leaves the
+    Wi-Fi room for the remote. Before any speed is known: 2 MB a second.
+    """
+    if not eased:
+        return f"{limit:g}M" if limit else "off"
+    gentle = max(0.5, best * 0.5) if best else 2.0
+    return f"{min(limit, gentle) if limit else gentle:.2g}M"
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
 class Delivery:
     """
     Args:
@@ -86,6 +106,7 @@ class Delivery:
         self.pipeline, self.footage, self.changed = pipeline, footage, changed
         self.config, self.client = Path(config), Path(client)
         self.rclone = rclone
+        self.eased: Callable[[], bool] = lambda: False  # whether someone has a remote open: uploads go easy while so
         self.settings = dict(DEFAULTS)
         self.signin: dict[str, Any] | None = None       # a sign-in under way: the code to type, and where
         self.problem = ""
@@ -341,23 +362,37 @@ class Delivery:
 
     async def _copy(self, command: list[str], folder: Path, to: str, extra: list[str],
                     progress: Callable[[int], None], queue: Pipeline) -> None:
-        """One rclone copy, its progress read from its log; stopped in its tracks while the prompter runs."""
+        """
+        One rclone copy, its progress read from its log; stopped in its
+        tracks while the prompter runs, and slowed (through rclone's own
+        remote control, on this machine only) while a remote is open.
+        """
+        port, best = free_port(), 0.0
+        rate = gentle_rate(self.settings["limit"], best, self.eased())
         process = await asyncio.create_subprocess_exec(
             *command, "--config", str(self.config), "copy", str(folder), f"drive:{to}", *extra,
             "--use-json-log", "--stats", "2s", "--stats-log-level", "NOTICE", "--transfers", "2",
-            *(["--bwlimit", f"{self.settings['limit']:g}M"] if self.settings["limit"] else []),
+            "--rc", "--rc-no-auth", "--rc-addr", f"127.0.0.1:{port}",
+            *(["--bwlimit", rate] if rate != "off" else []),
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             **({} if sys.platform.startswith("win") else {"preexec_fn": low_priority}))
         last, held = "", False
 
         async def hold() -> None:
-            nonlocal held
+            nonlocal held, rate
             while process.returncode is None:
                 want = queue.busy()
                 if want != held and hasattr(signal, "SIGSTOP"):
                     with contextlib.suppress(ProcessLookupError):
                         process.send_signal(signal.SIGSTOP if want else signal.SIGCONT)
                     held = want
+                wanted = gentle_rate(self.settings["limit"], best, self.eased())
+                if wanted != rate and not held:
+                    with contextlib.suppress(aiohttp.ClientError, asyncio.TimeoutError, OSError):
+                        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as session:
+                            async with session.post(f"http://127.0.0.1:{port}/core/bwlimit", json={"rate": wanted}) as r:
+                                if r.status == 200:
+                                    rate = wanted
                 await asyncio.sleep(queue.poll)
         holder = asyncio.ensure_future(hold())
         try:
@@ -371,6 +406,7 @@ class Delivery:
                     continue
                 if isinstance(entry.get("stats"), dict):
                     progress(int(entry["stats"].get("bytes") or 0))
+                    best = max(best, float(entry["stats"].get("speed") or 0) / 1e6)
                 elif entry.get("level") == "error":
                     last = str(entry.get("msg") or last)
             code = await process.wait()

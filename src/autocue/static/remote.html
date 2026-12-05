@@ -760,6 +760,7 @@
                 <div class="row"><span class="lbl">Share each folder with (emails, commas between)</span></div>
                 <div class="row"><input type="text" id="dl-emails" inputmode="email" autocomplete="off" placeholder="editor@example.com" style="flex: 1; min-width: 0;">
                     <select id="dl-role" style="width: 8.5em;"><option value="reader">Can view</option><option value="writer">Can edit</option></select></div>
+                <div class="note">While a remote is open, uploads drop to half speed by themselves so it stays quick, and go back to full speed after.</div>
                 <div class="row"><span class="lbl">Upload speed limit, MB a second (0: none)</span>
                     <input type="number" id="dl-limit" min="0" max="1000" step="0.5" style="width: 5em;"></div>
                 <div class="row"><input type="text" id="dl-client-id" placeholder="Google client ID" autocomplete="off" style="flex: 1; min-width: 0;">
@@ -4053,6 +4054,12 @@
         if (data.type === 'prompting_state') setTimeout(fetchLineCheck, 300);
     }
 
+    // Tell the prompter this remote is open and in view: a big upload then
+    // leaves the Wi-Fi room for it, and goes back to full speed after
+    function here() { if (document.visibilityState === 'visible') send({ type: 'here' }); }
+    setInterval(here, 10000);
+    document.addEventListener('visibilitychange', here);
+
     let retryTimer = null;
     function connect() {
         clearTimeout(retryTimer);
@@ -4060,7 +4067,7 @@
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const sock = new WebSocket(`${proto}://${location.host}/ws`);
         ws = sock;
-        sock.onopen = () => { $('conn-dot').classList.add('ok'); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); fetchMedia(); fetchStorage(); fetchFootage(); fetchDelivery(); };
+        sock.onopen = () => { $('conn-dot').classList.add('ok'); here(); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); fetchMedia(); fetchStorage(); fetchFootage(); fetchDelivery(); };
         sock.onclose = () => {
             if (ws !== sock) return;  // an older socket
             $('conn-dot').classList.remove('ok');
