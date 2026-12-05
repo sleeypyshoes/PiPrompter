@@ -411,7 +411,14 @@
         #sb-ft-status { margin: 3vh 0; display: grid; grid-template-columns: auto 1fr; gap: 1.4vh 2vw; align-items: center; font-family: var(--ui-font); font-size: 2.6vw; font-weight: 600; }
         #sb-ft-actions { display: flex; flex-wrap: wrap; gap: 1.2vw; }
         #sb-ft-actions .sb-btn { font-size: 2.6vw; }
-        #sb-status { margin-top: 2.5vh; gap: 1.1vh 1.6vw; font-size: 2.4vw; }
+        #sb-status { margin-top: 2vh; gap: 0.9vh 1.6vw; font-size: 2.3vw; }
+        /* Five rows of status and a row of buttons: the title gives way a little, and the phone's code sits top right */
+        #sb-main { position: relative; }
+        #sb-main #sb-title { font-size: 6.5vw; flex: none; padding-right: 27vw; }
+        #sb-main #sb-sub { font-size: 2.1vw; margin-top: 1vh; }
+        #sb-main #sb-remote { position: absolute; top: 0; right: 0; }
+        #sb-main #sb-foot { padding-top: 2vh; }
+        #sb-main #sb-actions .sb-btn { font-size: 2.7vw; padding: 1vw 2vw; }
         /* The read gone through, once it has stopped: blue is a line as it was
            said (the accurate words), red a line to read again */
         #sb-lines { flex: 1; min-height: 0; overflow-y: auto; margin: 2vh 0; display: flex; flex-direction: column; gap: 0.8vh; }
