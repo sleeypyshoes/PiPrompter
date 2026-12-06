@@ -413,6 +413,7 @@ class LineCheck:
         self.recorder: dict[str, Any] = {}          # backend, cameras and clock, as the server gives them
         self.mode = "video"                         # or audio (sound only): noted in the session file
         self.master_changed: Callable[[], None] | None = None      # told when a run's recording begins or ends
+        self.master_kept: Callable[[], None] | None = None         # told when a finished run's recording is kept
         self.script_ref: dict[str, str] | None = None   # the script file on screen (set by the server)
         self.script_name = ""                   # and what it is called
         self._text = ""                         # the script the takes in hand are of
@@ -935,6 +936,8 @@ class LineCheck:
                              "seconds": round(tape.seconds, 3),
                              "started": round(started, 3) if started is not None else None})
         self._save()
+        if self.master_kept is not None:
+            self.master_kept()
 
     def _master_of(self, take: dict[str, Any]) -> dict[str, Any] | None:
         """The master a take is in, if it is still on the disk."""

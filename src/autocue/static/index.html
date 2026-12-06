@@ -3555,9 +3555,9 @@ Ready when you are."></textarea>
                 const list = (d.recordings || {}).recordings || [], jobs = (d.jobs || {}).jobs || [];
                 if (!d.recordings) return '';
                 if (!list.length) return mxCard('recordings', 'Recordings', mxSay('Nothing recorded yet'));
-                const stageNames = { ingest: 'Footage', conform: 'Edit', deliver: 'Sent' };
+                const stageNames = { clean: 'Sound', ingest: 'Footage', conform: 'Edit', deliver: 'Sent' };
                 const stateNames = { waiting: 'not yet', queued: 'queued', running: 'working', done: 'done', failed: 'failed', paused: 'paused' };
-                const ask = { ingest: 'Copy footage', conform: 'Make edit', deliver: 'Send' };
+                const ask = { clean: 'Clean sound', ingest: 'Copy footage', conform: 'Make edit', deliver: 'Send' };
                 return list.map(r => {
                     const job = jobs.find(j => j.stamp === r.stamp);
                     let body = mxSay(`${r.lines} lines, ${r.takes} takes` + (r.current ? ', open now' : ''));
@@ -3700,6 +3700,7 @@ Ready when you are."></textarea>
             'dl-signin': () => mxPost('delivery', '/delivery/signin'),
             'dl-signout': () => { if (mxArmed('dl-signout:', 'delivery')) mxPost('delivery', '/delivery/signout'); },
             'rec-open': arg => { if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ type: 'open_recording', stamp: arg })); notice('Opening'); setTimeout(() => mxLoad('recordings'), 1500); } },
+            'job-clean': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'clean' }),
             'job-ingest': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'ingest' }),
             'job-conform': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'conform' }),
             'job-deliver': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'deliver' }),
@@ -3939,8 +3940,12 @@ Ready when you are."></textarea>
             if (standby.mode === "audio") {
                 // The Sound row: what has been kept of the read
                 const lines = open ? open.lines || 0 : 0;
-                footage = open ? "Recorded: " + lines + " line" + (lines === 1 ? "" : "s") : "Nothing recorded yet";
+                const clean = stage("clean");
+                const cleaning = clean.state === "running" ? ". Cleaning" + pct(clean) : clean.state === "done" ? ". Cleaned"
+                    : clean.state === "failed" ? ". " + (clean.message || "The cleaning failed") : clean.asked ? ". Waiting to be cleaned" : "";
+                footage = open ? "Recorded: " + lines + " line" + (lines === 1 ? "" : "s") + cleaning : "Nothing recorded yet";
                 off = !open;
+                bad = clean.state === "failed";
             }
             else if (!f) { footage = "Checking"; off = true; }
             else if (f.problem) { footage = f.problem; bad = true; }

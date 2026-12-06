@@ -2683,9 +2683,9 @@
     // What has been done with each recording since: footage brought in,
     // the edit made, the lot sent on (the Pi's job queue)
     let jobs = { jobs: [], available: [], paused: false };
-    const JOB_NAMES = { ingest: 'Footage', conform: 'Edit', deliver: 'Sent' };
-    const JOB_ASKS = { ingest: 'Ingest now', conform: 'Make edit', deliver: 'Send to editor' };
-    const JOB_IDLE = { ingest: 'not in yet', conform: 'not made', deliver: 'not sent' };
+    const JOB_NAMES = { clean: 'Sound', ingest: 'Footage', conform: 'Edit', deliver: 'Sent' };
+    const JOB_ASKS = { clean: 'Clean sound', ingest: 'Ingest now', conform: 'Make edit', deliver: 'Send to editor' };
+    const JOB_IDLE = { clean: 'not cleaned', ingest: 'not in yet', conform: 'not made', deliver: 'not sent' };
     async function fetchJobs() {
         try {
             const r = await fetch('/jobs');
@@ -2711,7 +2711,7 @@
         const running = names.find(n => stages[n].state === 'running');
         if (running) {
             const s = stages[running], pct = s.progress == null ? '' : ' ' + Math.round(s.progress * 100) + '%';
-            return { cls: 'running', text: { ingest: 'Bringing footage in', conform: 'Making the edit', deliver: 'Sending' }[running] + pct };
+            return { cls: 'running', text: { clean: 'Cleaning the sound', ingest: 'Bringing footage in', conform: 'Making the edit', deliver: 'Sending' }[running] + pct };
         }
         if (names.some(n => stages[n].state === 'waiting' && stages[n].asked))
             return { cls: 'running', text: jobs.paused ? 'Waiting for you to stop' : 'Queued' };
@@ -2720,6 +2720,7 @@
         if (done('deliver')) return { cls: 'done', text: 'Sent' };
         if (done('conform')) return { cls: 'done', text: 'Edit made' };
         if (done('ingest')) return { cls: 'done', text: 'Footage in' };
+        if (done('clean')) return { cls: 'done', text: 'Sound cleaned' };
         return { cls: '', text: job && (jobs.available || []).length ? 'Waiting for footage' : (r.current ? 'Open' : '') };
     }
     function recLine(r) {

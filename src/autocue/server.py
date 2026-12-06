@@ -31,6 +31,7 @@ from . import director as director_keys
 from . import online as online_keys
 from . import recorder as recorders
 from .audio import device_name, find_input, input_devices, rescan_devices
+from .cleaning import Cleaner
 from .config import (
     DEFAULT_CONFIG,
     MODES,
@@ -464,6 +465,10 @@ class WebServer:
         self.mode: str = mode_of(load_config().get("mode"))
         self.line_check.mode = self.mode
         self.line_check.master_changed = self._sound_changed
+        # Each run's recording made into a clean one beside it: the clean stage
+        self.cleaning: Cleaner = Cleaner(self.pipeline, self._masters)
+        self.cleaning.configure(load_config().get("cleaning"))
+        self.line_check.master_kept = self._master_kept
         self.footage.sound_only = self.sound_only
 
         # Optional: an accurate transcript of each take from a speech service
@@ -659,6 +664,8 @@ class WebServer:
         self.app.router.add_get('/listen.wav', self._handle_listen)
         self.app.router.add_get('/level', self._handle_level)
         self.app.router.add_post('/recorder', self._handle_recorder_save)
+        self.app.router.add_get('/cleaning', self._handle_cleaning)
+        self.app.router.add_post('/cleaning', self._handle_cleaning_save)
         self.app.router.add_get('/mode', self._handle_mode)
         self.app.router.add_post('/mode', self._handle_mode_save)
         self.app.router.add_post('/recorder/scan', self._handle_recorder_scan)
@@ -1785,6 +1792,49 @@ class WebServer:
         """Whether a recording was made in audio mode (no cameras)."""
         about = self.line_check.read_recording(stamp)
         return bool(about) and mode_of(about.get("mode")) == "audio"
+
+    # ------------------------------------------------------- sound cleaning
+
+    def _masters(self, stamp: str) -> list[Path]:
+        """A recording's runs: the masters its session file names that are on the disk."""
+        about = self.line_check.read_recording(stamp) or {}
+        found = []
+        for master in about.get("masters") or []:
+            name = master.get("file") if isinstance(master, dict) else None
+            path = Path(self.line_check.out_dir) / str(name)
+            if name and re.fullmatch(r"audio_[\w-]+/run_[\w-]+\.wav", str(name)) and path.is_file():
+                found.append(path)
+        return found
+
+    def _master_kept(self) -> None:
+        """A run has finished and its recording is kept: it is cleaned by itself, if that is on."""
+        if not self.cleaning.settings["auto"]:
+            return
+        self.pipeline.sync(self.line_check.recordings())
+        if self.pipeline.ask(self.line_check.stamp, "clean"):
+            return
+        with contextlib.suppress(RuntimeError):
+            asyncio.get_running_loop()
+            asyncio.ensure_future(self._jobs_changed())
+
+    async def _handle_cleaning(self, request: web.Request) -> web.Response:
+        return web.json_response(self.cleaning.state(), headers={"Cache-Control": "no-store"})
+
+    async def _handle_cleaning_save(self, request: web.Request) -> web.Response:
+        """Change the cleaning settings: any of them, or a preset."""
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return web.json_response({"error": "Bad request"}, status=400)
+        config = load_config()
+        self.cleaning.configure(config.get("cleaning"), data)
+        config["cleaning"] = dict(self.cleaning.settings)
+        if not save_config(config):
+            return web.json_response({"error": "Couldn't save the settings"}, status=500)
+        await self.broadcast({"type": "cleaning", **self.cleaning.state()})
+        return web.json_response(self.cleaning.state())
 
     def _sound_changed(self) -> None:
         """The run's recording of the mic has begun or ended: the screens are told (it is their REC in audio mode)."""

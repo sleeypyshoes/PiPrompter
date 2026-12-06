@@ -1,9 +1,10 @@
 """
 What happens to a recording after it is shot, on the prompter itself:
-its footage is brought in (ingest), the edit is made (conform), and the
-lot is sent somewhere (deliver). One job per recording, three stages,
-each done by a worker that is plugged in here: this module only keeps
-the queue, saves it, and says when a worker may run.
+its sound is cleaned (clean), its footage is brought in (ingest), the
+edit is made (conform), and the lot is sent somewhere (deliver). One job
+per recording, a stage for each, each done by a worker that is plugged
+in here: this module only keeps the queue, saves it, and says when a
+worker may run.
 
 One stage runs at a time, and none while the prompter is running: the
 voice tracking comes first. Jobs are kept in jobs.json, so a restart
@@ -25,7 +26,10 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-STAGES = ("ingest", "conform", "deliver")
+STAGES = ("clean", "ingest", "conform", "deliver")
+# Stages the later ones neither wait for nor ask for: a recording is edited and sent whether or not
+# its sound was cleaned. Such a stage is done only when it is asked for itself.
+OPTIONAL = frozenset({"clean"})
 STATES = ("waiting", "running", "done", "failed", "skipped")
 OVER = ("done", "skipped")          # a stage that the next one need not wait for
 
@@ -184,6 +188,8 @@ class Pipeline:
             return "Already at it"
         for name in STAGES[:STAGES.index(stage)]:
             earlier = job["stages"][name]
+            if name in OPTIONAL:
+                continue
             if earlier["state"] not in OVER and earlier["state"] != "running":
                 if name in self.workers:
                     earlier.update(state="waiting", asked=True, progress=None, message="")
@@ -238,7 +244,7 @@ class Pipeline:
                 stage = job["stages"][name]
                 if stage["state"] == "waiting" and stage["asked"] and (name in self.workers or not runnable):
                     return job, name
-                if stage["state"] not in OVER:
+                if stage["state"] not in OVER and name not in OPTIONAL:
                     break
         return ()
 
