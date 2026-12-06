@@ -457,6 +457,15 @@
         .sb-line.said { color: #6EC1FF; border-left-color: #6EC1FF; }
         .sb-line.retake { color: #FF5A5A; border-left-color: #FF5A5A; }
         .sb-line { cursor: pointer; }
+        /* The mic's level: green, amber near the top, red at it; the line is the highest of the last two seconds */
+        .lvl { position: relative; height: 2.4vh; margin: 1vh 0 0.4vh; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--ui-line, #444); border-radius: 0.5vh; overflow: hidden; }
+        .lvl-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #4caf50; transition: width .12s linear; }
+        .lvl-bar.warm { background: #e0b020; } .lvl-bar.hot { background: #e04040; }
+        .lvl-peak { position: absolute; top: 0; bottom: 0; width: 3px; left: 0; background: #fff; transition: left .12s linear; }
+        #mon-float { position: fixed; left: 1.2vw; bottom: 1.6vh; z-index: 3000; width: 22vw; padding: 0.8vh 1vw; border-radius: 1vh;
+            background: rgba(0, 0, 0, 0.75); font-family: var(--ui-font); font-size: 1.6vw; font-weight: 700; color: #ddd; pointer-events: none; }
+        #mon-float[hidden] { display: none; }
+        #mon-float .lvl { margin: 0.6vh 0 0; }
         .sb-line.playing { background: rgba(255, 215, 0, 0.12); border-left-color: var(--highlight-color) !important; }
         .sb-line.playing::before { content: '\25B6\00a0'; color: var(--highlight-color); }
         .sb-line.pad-focus { outline-width: 0.4vw !important; }
@@ -1298,6 +1307,7 @@
     </style>
 </head>
 <body>
+    <div id="mon-float" class="lvl-box" hidden>&#127911; Mic, heard here<div class="lvl"><div class="lvl-bar"></div><div class="lvl-peak"></div></div></div>
     <!-- Editor Mode -->
     <div id="editor-container" class="standby">
         <div id="standby">
@@ -2216,6 +2226,11 @@ Ready when you are."></textarea>
                 case 'cleaning':
                     mx.data.cleaning = data;
                     mxRender('cleaning');
+                    break;
+                case 'sound':
+                    mx.data.sound = data;
+                    mxRender('devices');
+                    levelShow();
                     break;
 
                 case 'scripts_refreshed':
@@ -3657,10 +3672,10 @@ Ready when you are."></textarea>
         const mx = { data: {}, html: {}, found: null, nets: null, armed: null, armTimer: null, typing: null, busy: '', open: {} };
         const MX_SOURCES = { recorder: '/recorder', footage: '/footage', delivery: '/delivery', handover: '/handover/settings',
             recordings: '/recordings', jobs: '/jobs', media: '/media', storage: '/storage', wifi: '/wifi',
-            linecheck: '/line-check', online: '/online', ups: '/ups', devices: '/devices', cleaning: '/cleaning' };
+            linecheck: '/line-check', online: '/online', ups: '/ups', devices: '/devices', cleaning: '/cleaning', sound: '/sound' };
         const MX_GROUPS = { cameras: ['recorder'], footage: ['footage'], delivery: ['delivery', 'handover'],
             recordings: ['recordings', 'jobs'], storage: ['media', 'storage'], network: ['wifi'],
-            words: ['linecheck', 'online'], system: ['ups'], devices: ['devices'], cleaning: ['cleaning'], help: [] };
+            words: ['linecheck', 'online'], system: ['ups'], devices: ['devices', 'sound'], cleaning: ['cleaning'], help: [] };
         const mxGb = n => (n / 1e9).toFixed(n < 1e10 ? 1 : 0) + ' GB';
         const mxE = v => escapeHtml(String(v == null ? '' : v)).replace(/"/g, '&quot;');
 
@@ -3892,6 +3907,18 @@ Ready when you are."></textarea>
                 // Plugged in but not working, or not there at all: this tells them apart
                 now += mxFact('Controller, as this screen has it', pads.length ? pads[0].id.replace(/\s*\(.*$/, '') : 'None yet: press a button on it', !pads.length && v.inputs.some(i => i.kind === 'Game controller'));
                 let out = mxCard('devices', 'Connected now', now);
+                // Where the prompter's sound goes, and the mic heard through it, with its level
+                const s = d.sound;
+                if (s) {
+                    const m = s.monitor || {};
+                    out += mxCard('devices', 'Sound',
+                        mxPick('snd-out', 'Play through', s.out, [['', 'As the Pi chooses'], ...s.outputs.map(o => [o.id, o.name + (o.ready ? '' : ' (not connected)')])]) +
+                        mxSwitch('snd-monitor', 'Hear the mic live through it', m.on) +
+                        mxPick('snd-volume', 'Its volume', m.volume, [25, 50, 75, 100, 150, 200, 300, 400].map(v => [v, v + '%'])) +
+                        mxSay(m.problem, true) +
+                        '<div class="lvl" id="mx-level"><div class="lvl-bar"></div><div class="lvl-peak"></div></div><div class="mx-say" id="mx-level-say"></div>' +
+                        mxSay('Takes heard back on the review pane, and the mic when it is heard here, play through this: a Bluetooth speaker or headset paired below, headphones in the Pi\'s socket, or the screen. The phone remote can listen too (Settings, Microphone).'));
+                }
                 if (!v.bluetooth) return out + mxCard('devices', 'Bluetooth', mxSay('Only on the Pi'));
                 let paired = mxSay(mx.busy || v.busy);
                 v.paired.forEach(p => {
@@ -4025,6 +4052,8 @@ Ready when you are."></textarea>
             'cl-level': v => ['cleaning', '/cleaning', { level: v }], 'cl-rumble': v => ['cleaning', '/cleaning', { rumble: Number(v) }],
             'cl-loudness': v => ['cleaning', '/cleaning', { loudness: Number(v) }], 'cl-ceiling': v => ['cleaning', '/cleaning', { ceiling: Number(v) }],
             'cl-bits': v => ['cleaning', '/cleaning', { bits: Number(v) }],
+            'snd-out': v => ['devices', '/sound', { out: v }], 'snd-monitor': v => ['devices', '/sound', { monitor: v }],
+            'snd-volume': v => ['devices', '/sound', { volume: Number(v) }],
             'dl-auto': v => ['delivery', '/delivery', { auto: v }], 'dl-clips': v => ['delivery', '/delivery', { clips: v }],
             'dl-proxies': v => ['delivery', '/delivery', { proxies: v }], 'dl-role': v => ['delivery', '/delivery', { role: v }],
             'dl-limit': v => ['delivery', '/delivery', { limit: parseFloat(v) || 0 }],
@@ -4697,6 +4726,49 @@ Ready when you are."></textarea>
             const line = e.target.closest('button[data-rec]');
             if (line) { recOpen = recOpen === line.dataset.rec ? null : line.dataset.rec; renderRecs(); }
         });
+
+        // The mic's level: in the menu's Sound card while it is open, and in a
+        // corner of the screen, over everything, while the mic is heard here
+        const lvlPos = db => Math.min(100, Math.max(0, (db + 60) / 60 * 100));
+        let lvlBusy = false;
+        function lvlDraw(box, l) {
+            if (!box) return;
+            const bar = box.querySelector('.lvl-bar');
+            bar.style.width = (l.open ? lvlPos(l.now) : 0) + '%';
+            bar.className = 'lvl-bar' + (l.clipping || l.now > -3 ? ' hot' : l.now > -6 ? ' warm' : '');
+            box.querySelector('.lvl-peak').style.left = (l.open ? lvlPos(l.peak) : 0) + '%';
+        }
+        function lvlWords(l) {
+            return l.missing ? "No microphone: it isn't connected, or couldn't be opened"
+                : !l.open ? 'Opening the microphone…'
+                : l.clipping ? 'Clipping: far too loud. Turn the mic down'
+                : l.peak < -85 ? 'Silent: is the transmitter on and unmuted?'
+                : l.peak < -36 ? `Very quiet (peaks ${Math.round(l.peak)} dB)`
+                : l.peak < -24 ? `A little quiet (peaks ${Math.round(l.peak)} dB)`
+                : l.peak <= -6 ? `Good level (peaks ${Math.round(l.peak)} dB)`
+                : `Loud (peaks ${Math.round(l.peak)} dB): turn it down a little`;
+        }
+        function levelShow() {
+            const s = mx.data.sound;
+            document.getElementById('mon-float').hidden = !(s && s.monitor && s.monitor.on);
+        }
+        setInterval(async () => {
+            const inMenu = document.getElementById('mx-level'), shown = inMenu && inMenu.offsetParent !== null;
+            const floating = !document.getElementById('mon-float').hidden;
+            if (lvlBusy || (!shown && !floating)) return;
+            lvlBusy = true;
+            try {
+                const r = await fetch('/level', { cache: 'no-store' });
+                if (r.ok) {
+                    const l = await r.json();
+                    lvlDraw(shown ? inMenu : null, l);
+                    if (shown) document.getElementById('mx-level-say').textContent = lvlWords(l);
+                    if (floating) lvlDraw(document.getElementById('mon-float'), l);
+                }
+            } catch (e) { /* the prompter is restarting */ }
+            lvlBusy = false;
+        }, 150);
+        fetch('/sound', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => { if (d) { mx.data.sound = d; levelShow(); } }).catch(() => {});
 
         // Where the remote is, for a phone: its address, and the same as a code to scan
         fetch('/remote-address').then(r => r.json()).then(d => {

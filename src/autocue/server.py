@@ -47,6 +47,9 @@ from .devices import inputs as control_devices
 from .ftpin import Inbox
 from .ingest import Footage
 from .linecheck import LineCheck
+from .monitor import Monitor
+from .monitor import outputs as sound_outputs
+from .monitor import write_default as sound_default
 from .online import Online
 from .pipeline import Pipeline
 from .power import Power
@@ -488,6 +491,14 @@ class WebServer:
         self.preview = recorders.Preview()          # what the camera on USB sees, for the remote
         self.listeners: set[asyncio.Queue[bytes]] = set()      # remotes listening to the mic
         self.mic_rate = 16000
+        # The mic heard live through the prompter's own sound out (see monitor.py)
+        self.monitor = Monitor(self.listeners, lambda: self.mic_rate, self._keep_mic_open)
+        self.sound_out = ""                 # the output chosen: an id from monitor.outputs, "" for the Pi's own
+        sound = load_config().get("sound") or {}
+        if isinstance(sound, dict):
+            self.sound_out = str(sound.get("out") or "")
+            with contextlib.suppress(TypeError, ValueError):
+                self.monitor.volume = max(10, min(400, int(sound.get("volume") or 100)))
         # The level meter in the remote: wanted while one has asked lately
         self.meter_until = 0.0
         self.meter_since = 0.0
@@ -682,6 +693,9 @@ class WebServer:
         self.app.router.add_get('/devices', self._handle_devices)
         self.app.router.add_post('/devices/scan', self._handle_devices_scan)
         self.app.router.add_post('/devices/auto', self._handle_devices_auto)
+        self.app.router.add_get('/sound', self._handle_sound)
+        self.app.router.add_post('/sound', self._handle_sound_save)
+        self.app.router.add_get('/listen.pcm', self._handle_listen_pcm)
         self.app.router.add_post('/devices/pair', self._handle_devices_do)
         self.app.router.add_post('/devices/connect', self._handle_devices_do)
         self.app.router.add_post('/devices/forget', self._handle_devices_do)
@@ -1747,13 +1761,92 @@ class WebServer:
                 # Asked for a while now and still nothing: the mic is not there
                 "missing": not lately and now - self.meter_since > 4.0}
 
-    async def _handle_level(self, request: web.Request) -> web.Response:
-        """The mic's level, for the meter. Asking keeps the mic open for the next few seconds."""
+    def _keep_mic_open(self) -> None:
+        """Keeps the mic open (and measured) for the next few seconds, read or no read."""
         now = time.monotonic()
         if now >= self.meter_until:
             self.meter_since = now
         self.meter_until = now + 3.0
+
+    async def _handle_level(self, request: web.Request) -> web.Response:
+        """The mic's level, for the meter. Asking keeps the mic open for the next few seconds."""
+        self._keep_mic_open()
         return web.json_response(self.level(), headers={"Cache-Control": "no-store"})
+
+    async def _handle_listen_pcm(self, request: web.Request) -> web.StreamResponse:
+        """
+        The prompter's mic, live, for listening on a phone with as little
+        delay as can be: bare 16-bit mono sound as it comes, its rate in
+        X-Rate. The page plays it straight away (Web Audio), not through a
+        player that gathers seconds of it first. Keeps the mic open while
+        it is listened to, read or no read.
+        """
+        response = web.StreamResponse(headers={"Content-Type": "application/octet-stream", "Cache-Control": "no-store",
+                                               "X-Rate": str(self.mic_rate), "X-Accel-Buffering": "no"})
+        await response.prepare(request)
+        queue: asyncio.Queue[bytes] = asyncio.Queue(10)
+        self.listeners.add(queue)
+        try:
+            while True:
+                self._keep_mic_open()
+                try:
+                    chunk = await asyncio.wait_for(queue.get(), 0.5)
+                except asyncio.TimeoutError:
+                    continue
+                await response.write(chunk)
+        except (ConnectionError, RuntimeError, asyncio.CancelledError):
+            pass
+        finally:
+            self.listeners.discard(queue)
+        return response
+
+    # --------------------------------------------- sound out, and monitoring here
+
+    async def _sound_state(self) -> dict[str, Any]:
+        paired = await self.bluetooth.paired() if self.bluetooth.available() else []
+        found = sound_outputs(paired)
+        return {"outputs": [{k: o[k] for k in ("id", "name", "ready")} for o in found], "out": self.sound_out,
+                "monitor": self.monitor.state(), "rate": self.mic_rate}
+
+    async def _handle_sound(self, request: web.Request) -> web.Response:
+        """Where the prompter's sound goes, what it could go to, and whether the mic is being heard here."""
+        return web.json_response(await self._sound_state(), headers={"Cache-Control": "no-store"})
+
+    async def _handle_sound_save(self, request: web.Request) -> web.Response:
+        """Change any of: {out: an output's id ("" for the Pi's own choice), monitor: on or off, volume: per cent}."""
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return web.json_response({"error": "Bad request"}, status=400)
+        paired = await self.bluetooth.paired() if self.bluetooth.available() else []
+        found = {o["id"]: o for o in sound_outputs(paired)}
+        if "out" in data:
+            out = str(data.get("out") or "")
+            if out and out not in found:
+                return web.json_response({"error": "No such output"}, status=400)
+            problem = sound_default(found[out]["pcm"] if out else "")
+            if problem:
+                return web.json_response({"error": problem}, status=409)
+            self.sound_out = out
+        if "volume" in data:
+            try:
+                self.monitor.volume = max(10, min(400, int(data["volume"])))
+            except (TypeError, ValueError):
+                return web.json_response({"error": "Bad volume"}, status=400)
+        if "out" in data or "volume" in data:
+            config = load_config()
+            config["sound"] = {"out": self.sound_out, "volume": self.monitor.volume}
+            save_config(config)
+        pcm = found[self.sound_out]["pcm"] if self.sound_out in found else ""
+        if data.get("monitor") is True or ("out" in data and self.monitor.on):
+            self.monitor.start(pcm)
+        elif data.get("monitor") is False:
+            self.monitor.stop()
+        state = await self._sound_state()
+        await self.broadcast({"type": "sound", **state})
+        return web.json_response(state)
 
     async def _handle_listen(self, request: web.Request) -> web.StreamResponse:
         """The prompter's mic, live, as a WAV with no end. Silence while the mic is not open (not prompting)."""
@@ -1768,6 +1861,7 @@ class WebServer:
                                  struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) +
                                  b"data" + struct.pack("<I", 0xFFFFFFFF))
             while True:
+                self._keep_mic_open()       # heard read or no read
                 try:
                     chunk = await asyncio.wait_for(queue.get(), 0.5)
                 except asyncio.TimeoutError:
@@ -3255,6 +3349,7 @@ class WebServer:
             with contextlib.suppress(Exception):
                 await ws.close()
         self.websockets.clear()
+        self.monitor.stop()
         self.line_check.settle()            # the last take's log is on the drive before it goes
         await self.footage.stop()
         await self.pipeline.stop()

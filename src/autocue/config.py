@@ -150,6 +150,8 @@ DEFAULT_CONFIG: Config = {
     "footage": {"ftp": False, "card": True, "auto": True, "proxies": True, "edit": True},
     # Sound cleaning: whatever is not given here is as cleaning.DEFAULTS has it
     "cleaning": {},
+    # Where the prompter's sound goes (an output's id, "" for the Pi's own choice) and the monitor's volume
+    "sound": {"out": "", "volume": 100},
     # Finished recordings fetched by a computer on the same network (Autocue Edit): on or off,
     # the one computer they go to ("" for any that asks), and what goes
     "handover": {"on": True, "to": "", "clips": True, "proxies": True},

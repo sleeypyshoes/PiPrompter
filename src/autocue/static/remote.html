@@ -733,13 +733,11 @@
     <section class="tab" id="tab-settings">
         <div class="scroll">
             <div class="section-title"><span>USB Webcam</span>
-                <span><button class="small-btn" id="pv-listen" type="button" title="Hear the prompter's mic. Off until you turn it on.">🔇 Listen</button>
-                <button class="small-btn" id="pv-toggle" type="button">Show preview</button></span></div>
+                <button class="small-btn" id="pv-toggle" type="button">Show preview</button></div>
             <div id="pv-box" hidden>
                 <img id="pv-img" alt="" style="display:block;width:100%;background:#000;aspect-ratio:16/9;object-fit:contain">
                 <div class="status-line" id="pv-status"></div>
             </div>
-            <audio id="pv-audio" preload="none"></audio>
 
             <div class="section-title"><span>Wi-Fi</span>
                 <button class="small-btn" id="wifi-scan-btn" type="button">Scan</button></div>
@@ -840,6 +838,7 @@
             <div class="section-title">Devices</div>
             <div class="status-line" id="dv-status"></div>
             <div id="dv-now"></div>
+            <div id="dv-sound"></div>
             <div id="dv-bt"></div>
 
             <div class="section-title">System</div>
@@ -950,13 +949,15 @@
             <div class="note">USB: plug the camera into one of the Pi's blue USB ports and choose USB Streaming on it. The Pi then records the camera's picture itself (1080p, 25 frames a second), a clip each time the prompter runs, stamped by the Pi's clock so it lines up with the takes. The sound is the prompter mic's takes. The clips appear as Video above the script, and Autocue Edit on the PC fetches them with the session. It is webcam quality: for the best picture, choose Both and the camera records to its own card as well. Sony's help guide says a camera switches its Bluetooth off while it streams over USB, so with a single camera Both may only give the USB clip: it is meant for one camera on Bluetooth and another on USB.</div>
 
             <div class="section-title"><span>Microphone</span>
-                <button class="small-btn" id="mic-check" type="button" title="Show the mic's level, live. It stops by itself after two minutes">Check level</button></div>
+                <span><button class="small-btn" id="mic-listen" type="button" title="Hear the mic live on this phone: plug headphones into it, or pair them with it">🎧 Listen</button>
+                <button class="small-btn" id="mic-check" type="button" title="Show the mic's level, live. It stops by itself after two minutes">Check level</button></span></div>
             <div id="mic-meter-box" hidden>
                 <div id="mic-meter" title="The mic's level in decibels below the loudest it can take">
                     <div id="mic-bar"></div><div id="mic-peak"></div>
                     <span style="left:0">-60</span><span style="left:40%">-36</span><span style="left:70%">-18</span><span style="left:90%">-6</span><span style="left:100%">0</span>
                 </div>
                 <div class="status-line" id="mic-verdict"></div>
+                <div class="note" id="mic-listen-note" hidden>Listening on this phone, read or no read. Use headphones: through the phone's speaker the mic would hear itself. To hear it on the prompter instead, see Devices.</div>
             </div>
             <div class="row"><span class="lbl">Input</span><select id="audio-device"></select></div>
             <div class="row"><span class="lbl">Channel</span><select id="audio-channel"></select></div>
@@ -1856,19 +1857,6 @@
         pvOn = !pvOn;
         localStorage.setItem('autocue-preview', pvOn ? '1' : '0');
         pvShow();
-    });
-    $('pv-listen').addEventListener('click', () => {
-        const audio = $('pv-audio'), on = !audio.dataset.on;
-        if (on) {
-            audio.dataset.on = '1';
-            audio.src = '/listen.wav?' + Date.now();
-            audio.play().catch(() => flash('The browser would not play the sound', 'ng'));
-        } else {
-            delete audio.dataset.on;
-            audio.pause(); audio.removeAttribute('src'); audio.load();
-        }
-        $('pv-listen').textContent = on ? '🔊 Listening' : '🔇 Listen';
-        $('pv-listen').classList.toggle('armed', on);
     });
     pvShow();
 
@@ -2986,7 +2974,9 @@
     let micTimer = null, micUntil = 0;
     const micPos = db => Math.min(100, Math.max(0, (db + 60) / 60 * 100));
     async function micTick() {
-        if (Date.now() > micUntil || $('mic-meter-box').offsetParent === null) { micStop(); return; }
+        // Listening goes on on another tab: only the level is not fetched while it cannot be seen
+        if (!mon.on && (Date.now() > micUntil || $('mic-meter-box').offsetParent === null)) { micStop(); return; }
+        if (mon.on && $('mic-meter-box').offsetParent === null) { micTimer = setTimeout(micTick, 500); return; }
         try {
             const r = await fetch('/level');
             if (r.ok) micShow(await r.json());
@@ -3019,6 +3009,7 @@
     }
     function micStop() {
         clearTimeout(micTimer); micTimer = null;
+        if (mon.on) monStop();
         $('mic-meter-box').hidden = true;
         $('mic-check').textContent = 'Check level';
     }
@@ -3029,6 +3020,74 @@
         $('mic-verdict').textContent = 'Opening the microphone…';
         micUntil = Date.now() + 120000;
         micTimer = setTimeout(micTick, 0);
+    });
+
+    // ---------------------------------------------- listening on this phone
+    // The mic's bare sound (/listen.pcm) is played as it arrives: each piece
+    // is put on the clock about a tenth of a second ahead. If the phone
+    // falls behind or the sound stops coming, the clock starts again from
+    // now, so the delay never grows. A player for a WAV stream (as this
+    // was) gathers seconds of sound before it plays.
+    const mon = { on: false, ctx: null, stop: null, at: 0 };
+    async function monStart() {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) { flash('This browser cannot play live sound', 'ng'); return; }
+        mon.ctx = mon.ctx || new Ctx();
+        try { await mon.ctx.resume(); } catch (e) { /* played as soon as it may */ }
+        const stop = new AbortController();
+        mon.stop = stop;
+        mon.on = true;
+        monShow();
+        while (mon.on && mon.stop === stop) {
+            try {
+                const r = await fetch('/listen.pcm?' + Date.now(), { signal: stop.signal, cache: 'no-store' });
+                if (!r.ok || !r.body) throw new Error('no sound');
+                const rate = Number(r.headers.get('X-Rate')) || 16000;
+                const reader = r.body.getReader();
+                let carry = null;
+                for (;;) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    let bytes = value;
+                    if (carry) { bytes = new Uint8Array(carry.length + value.length); bytes.set(carry); bytes.set(value, carry.length); carry = null; }
+                    const n = bytes.length >> 1;
+                    if (bytes.length & 1) carry = bytes.slice(n * 2);
+                    if (n) monPlay(new DataView(bytes.buffer, bytes.byteOffset, n * 2), n, rate);
+                }
+            } catch (e) {
+                if (stop.signal.aborted) return;
+            }
+            // Cut off (the prompter restarting, the Wi-Fi dropping): again in a moment
+            await new Promise(ok => setTimeout(ok, 1500));
+        }
+    }
+    function monPlay(view, n, rate) {
+        const ctx = mon.ctx, buffer = ctx.createBuffer(1, n, rate), out = buffer.getChannelData(0);
+        for (let i = 0; i < n; i++) out[i] = view.getInt16(i * 2, true) / 32768;
+        const now = ctx.currentTime;
+        if (mon.at < now + 0.02 || mon.at > now + 0.4) mon.at = now + 0.1;
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        source.start(mon.at);
+        mon.at += buffer.duration;
+    }
+    function monStop() {
+        mon.on = false;
+        if (mon.stop) { mon.stop.abort(); mon.stop = null; }
+        monShow();
+    }
+    function monShow() {
+        $('mic-listen').textContent = mon.on ? '🎧 Stop listening' : '🎧 Listen';
+        $('mic-listen').classList.toggle('armed', mon.on);
+        $('mic-listen-note').hidden = !mon.on;
+    }
+    $('mic-listen').addEventListener('click', () => {
+        if (mon.on) { monStop(); micStop(); return; }
+        monStart();
+        // The level shows while listening, however long that is
+        if (micTimer === null) $('mic-check').click();
+        micUntil = Date.now() + 1e10;
     });
 
     // ------------------------------------------- what is kept, and clearing it
@@ -3288,7 +3347,48 @@
             '<div class="note">A controller plugged into the prompter by its cable: unplug the cable, hold its pairing button until the light flashes quickly, then look for it above or press below.</div>' +
             `<button class="list-item" type="button" data-look="auto"${off}><span class="name">${does('auto') ? 'Waiting for a controller (up to 40 seconds)…' : 'Pair a controller that is in pairing mode'}</span></button>`);
     }
+    // Where the prompter plays its sound (a take heard back, the mic when it
+    // is monitored there), and hearing the mic through it
+    let sound = null;
+    async function fetchSound() {
+        try {
+            const r = await fetch('/sound', { cache: 'no-store' });
+            if (r.ok) { sound = await r.json(); renderSound(); }
+        } catch (e) { /* the prompter is restarting */ }
+    }
+    function renderSound() {
+        const s = sound;
+        if (!s) return;
+        const m = s.monitor || {};
+        const options = '<option value="">As the Pi chooses</option>' + s.outputs.map(o =>
+            `<option value="${escapeHtml(o.id)}"${o.id === s.out ? ' selected' : ''}>${escapeHtml(o.name + (o.ready ? '' : ' (not connected)'))}</option>`).join('');
+        const volumes = [25, 50, 75, 100, 150, 200, 300, 400].map(v => `<option value="${v}"${v === m.volume ? ' selected' : ''}>${v}%</option>`).join('');
+        dvPut('dv-sound', dvHead('Sound on the prompter') +
+            `<div class="row"><span class="lbl">Play through</span><select id="snd-out">${options}</select></div>` +
+            `<div class="row"><span class="lbl">Hear the mic live there</span><button class="small-btn${m.on ? ' armed' : ''}" type="button" id="snd-monitor">${m.on ? 'On: turn off' : 'Off: turn on'}</button></div>` +
+            `<div class="row"><span class="lbl">Its volume</span><select id="snd-volume">${volumes}</select></div>` +
+            (m.problem ? `<div class="status-line ng">${escapeHtml(m.problem)}</div>` : '') +
+            '<div class="note">Takes heard back on the prompter, and the mic when it is heard there, play through this: a Bluetooth speaker or headset paired below, headphones in the Pi\'s socket, or the screen. To listen on this phone instead, use Listen under Microphone.</div>');
+    }
+    async function soundSave(body) {
+        try {
+            const r = await fetch('/sound', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) { flash(d.error || 'That did not work', 'ng'); return; }
+            sound = d;
+            renderSound();
+        } catch (e) { flash('The prompter did not answer', 'ng'); }
+    }
+    $('dv-sound').addEventListener('change', e => {
+        if (e.target.id === 'snd-out') soundSave({ out: e.target.value });
+        if (e.target.id === 'snd-volume') soundSave({ volume: Number(e.target.value) });
+    });
+    $('dv-sound').addEventListener('click', e => {
+        if (e.target.id === 'snd-monitor') soundSave({ monitor: !(sound && sound.monitor && sound.monitor.on) });
+    });
+
     async function fetchDevices() {
+        fetchSound();
         if (dvDoing) return;
         try {
             const r = await fetch('/devices');
@@ -4306,6 +4406,10 @@
             case 'cleaning':
                 cleaning = data;
                 renderCleaning();
+                break;
+            case 'sound':
+                sound = data;
+                renderSound();
                 break;
             case 'jobs':
                 jobs = data;

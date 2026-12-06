@@ -243,7 +243,7 @@ class TestTheMenu:
         html = page()
         assert '<button type="button" data-menu="devices">Devices</button>' in html
         assert '<div class="mx-group" id="mx-devices"></div>' in html
-        assert "devices: '/devices'" in html and "devices: ['devices']" in html
+        assert "devices: '/devices'" in html and "devices: ['devices', 'sound']" in html
 
     def test_it_says_what_is_connected_and_whether_this_screen_has_the_controller(self):
         """Plugged in but not working, or not there at all: told apart at a glance."""
