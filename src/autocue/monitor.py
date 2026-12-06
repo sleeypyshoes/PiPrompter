@@ -149,7 +149,9 @@ class Monitor:
             return await asyncio.create_subprocess_exec(
                 self.tool, "-q", "-D", self.pcm or "default", "-t", "raw", "-f", "S16_LE", "-c", "1",
                 "-r", str(rate), "--buffer-time=150000", "--period-time=30000", "-",
-                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+                # Not kept: bluez-alsa's plugin writes a line each time playing pauses, which, unread, would fill
+                # the pipe and stop aplay
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         except OSError as e:
             self.problem = f"Couldn't play: {e}"
             return None
@@ -190,12 +192,7 @@ class Monitor:
                     sent = max(sent, now - began) + seconds
                     self.problem = ""
                 except (OSError, asyncio.TimeoutError, ConnectionError):
-                    said = b""
-                    if child.stderr is not None:
-                        with contextlib.suppress(asyncio.TimeoutError, OSError):
-                            said = await asyncio.wait_for(child.stderr.read(400), 0.5)
-                    self.problem = "Couldn't play to it. Is it connected?" + (
-                        f" ({said.decode('utf-8', 'replace').strip().splitlines()[-1]})" if said.strip() else "")
+                    self.problem = "Couldn't play to it. Is it connected?"
                     await self._close(child)
                     child = None
                     retry = time.monotonic() + 3.0
