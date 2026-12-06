@@ -431,6 +431,9 @@
         #sb-main #sb-title { font-size: 5.6vw; line-height: 1.1; flex: none; }
         #sb-main #sb-sub { font-size: 2.1vw; margin-top: 1vh; }
         #sb-main #sb-status { margin-right: 25vw; }
+        /* The rows take what room there is and the buttons keep the bottom: a row that runs to two lines moves nothing below it */
+        #sb-main #sb-status { flex: 1 1 auto; min-height: 0; overflow: hidden; align-content: start; line-height: 1.2; font-size: 2.3vw; gap: 0.9vh 1.6vw; }
+        #sb-main #sb-now, #sb-main #sb-foot { flex: none; }
         #sb-main #sb-status .sb-val { white-space: normal; line-height: 1.15; }
         #sb-main #sb-remote {
             position: absolute; right: 0; bottom: 9.5vw; width: 23vw; flex-direction: column-reverse; align-items: center;
@@ -1170,6 +1173,125 @@
         ::-webkit-scrollbar-thumb:hover {
             background: #FFA057;
         }
+
+        /* ---- The ready screen's lists (scripts, recordings), its panes, and what is going on now */
+        .sb-ft-name { white-space: normal !important; overflow: visible !important; font-size: 3.3vw !important; line-height: 1.12 !important; overflow-wrap: anywhere; }
+        #sb-ft-status { grid-template-columns: auto auto 1fr !important; font-size: 2.3vw !important; margin: 1.8vh 0 !important; gap: 1.2vh 1.6vw !important; }
+        #sb-ft-status .sb-val { white-space: normal; line-height: 1.2; }
+        #sb-ft-status [hidden] { display: none; }
+        #sb-ft-actions .sb-btn, #sb-ft-foot .sb-btn { font-size: 2.1vw !important; padding: 0.8vw 1.6vw; }
+        /* Whatever the name's length, Back keeps the bottom: the buttons above it scroll if they must */
+        #sb-ft-name, #sb-ft-status, #sb-ft-foot { flex: none; }
+        #sb-ft-actions { flex: 1 1 auto; min-height: 0; overflow-y: auto; align-content: flex-start; }
+        #sb-ft-foot { display: flex; gap: 1.4vw; padding-top: 1.4vh; }
+        .sb-bar { display: block; height: 0.7vw; margin-top: 0.6vh; border-radius: 0.4vw; background: var(--ui-line); overflow: hidden; max-width: 46vw; }
+        .sb-bar i { display: block; height: 100%; width: 0; background: var(--signal-amber); transition: width 0.4s; }
+        .sb-bar[hidden] { display: none; }
+        .sb-dot.busy { background: var(--signal-amber); }
+        #sb-now { margin-top: 1.6vh; margin-right: 25vw; font-family: var(--ui-font); font-size: 2.1vw; font-weight: 700; color: var(--signal-amber); min-height: 5.4vh; visibility: hidden; }
+        #sb-main #sb-now { margin-top: 0.6vh; min-height: 4.8vh; }
+        #sb-now.show { visibility: visible; }
+        .sb-head { display: flex; align-items: center; gap: 1.4vw; flex-wrap: wrap; }
+        .sb-head .sb-kicker { margin-right: auto; }
+        .sb-head .sb-btn { font-size: 1.8vw !important; padding: 0.6vw 1.3vw !important; }
+        .sb-head .sb-sort { font-family: var(--ui-font); font-size: 1.8vw; font-weight: 700; color: var(--ui-soft); }
+        #sb-list .sb-btn, #sb-recs-list .sb-btn { display: flex; align-items: baseline; gap: 1.6vw; text-align: left; }
+        #sb-list .sb-btn { font-size: 2.8vw !important; }
+        .sb-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sb-row-more { flex: none; font-size: 1.7vw; font-weight: 600; color: var(--ui-soft); white-space: nowrap; }
+        #sb-recs-list { flex: 1; min-height: 0; overflow-y: auto; margin: 2vh 0; display: flex; flex-direction: column; gap: 0.8vh; }
+        #sb-recs-list .sb-btn { font-size: 2.3vw !important; padding: 0.8vw 1.4vw; align-items: center; }
+        #sb-recs-list .sb-btn.open { border-color: var(--highlight-color); }
+        .sb-rec-safe { flex: none; font-size: 1.7vw; font-weight: 800; white-space: nowrap; }
+        .sb-rec-safe.safe { color: var(--signal-green); } .sb-rec-safe.busy { color: var(--signal-amber); } .sb-rec-safe.only { color: #ff4d4d; }
+        .sb-rec-more { margin: 0 0 1vh 3.2vw; padding: 1.2vh 1.6vw; border-left: 0.4vw solid var(--highlight-color); font-family: var(--ui-font); font-size: 1.9vw; font-weight: 600; color: var(--ui-text); }
+        .sb-rec-more .sb-rec-facts { display: grid; grid-template-columns: auto 1fr; gap: 0.6vh 1.6vw; margin-bottom: 1.2vh; }
+        .sb-rec-more .sb-rec-facts span:nth-child(odd) { color: var(--ui-soft); }
+        .sb-rec-more .sb-rec-facts .bad { color: #ff4d4d; }
+        .sb-rec-acts { display: flex; flex-wrap: wrap; gap: 1vw; }
+        .sb-rec-acts .sb-btn { font-size: 1.9vw !important; padding: 0.7vw 1.4vw !important; display: inline-block !important; }
+        .sb-seg .sb-btn { white-space: nowrap; }
+        #sb-recs { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+        #sb-recs[hidden] { display: none; }
+        /* "Footage" in video mode and "Sound" in audio: the same width, so the buttons after it stay put */
+        #sb-footage-btn { min-width: 6.6em; text-align: center; }
+
+        /* ---- Editing the script on the prompter itself */
+        #edit-pop {
+            position: fixed; inset: 0; z-index: 250; display: flex; flex-direction: column; gap: 1.4vh;
+            padding: 4vh 5vw; box-sizing: border-box; background: var(--ui-bg);
+        }
+        #edit-pop[hidden] { display: none; }
+        #edit-pop .sb-kicker { font-family: var(--ui-font); font-weight: 800; font-size: 2.2vw; letter-spacing: 0.1em; }
+        #edit-say { font-family: var(--ui-font); font-size: 1.7vw; font-weight: 600; color: var(--ui-soft); }
+        #edit-text {
+            flex: 1; min-height: 0; resize: none; padding: 1.4vw; border: 0.25vw solid var(--ui-line); border-radius: 0.8vw;
+            background: var(--ui-card); color: var(--ui-text); font-family: var(--ui-font); font-size: 2.4vw; line-height: 1.4;
+        }
+        #edit-pop .sb-btn { font-family: var(--ui-font); font-weight: 800; font-size: 2.2vw; letter-spacing: 0; }
+        body.menus-mirror-h #edit-pop { transform: scaleX(-1); }
+        body.menus-mirror-v #edit-pop { transform: scaleY(-1); }
+        body.menus-mirror-h.menus-mirror-v #edit-pop { transform: scale(-1, -1); }
+        #record-btn { border-color: var(--signal-red) !important; color: var(--signal-red) !important; }
+        #prompter-container:not(.preview) #record-btn { display: none !important; }
+        #pad-hints.wide { font-size: 22px; padding: 14px 24px; }
+
+        /* ---- The menu's folding sections and their sub-headings */
+        .mx-fold-head {
+            display: flex; width: 100%; align-items: baseline; gap: 14px; padding: 4px 0; border: 2px solid transparent; border-radius: 8px;
+            background: none; color: var(--highlight-color); font-size: 18px; font-weight: 800; text-align: left; cursor: pointer;
+        }
+        .mx-fold-sum { margin-left: auto; font-size: 15px; font-weight: 600; color: var(--ui-soft); text-align: right; }
+        .mx-fold.open .mx-fold-head { margin-bottom: 10px; }
+        .mx-sub { margin: 16px 0 6px; padding-top: 10px; border-top: 1px solid var(--ui-line); font-size: 13px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; color: var(--ui-soft); }
+        .mx-btns.row { flex-direction: row; flex-wrap: wrap; }
+        .mx-btns.row .btn { width: auto; }
+
+        /* ---- Themes. The dark one is the screens as they always were; the
+           others change the same few colours everywhere. */
+        :root {
+            --ui-bg: #0E0E0E; --ui-bg2: #1A1A1A; --ui-side: #171717; --ui-card: #181818; --ui-text: #FFFFFF;
+            --ui-soft: #9A9A9A; --ui-line: #444444; --ui-btn: #1B1B1B; --signal-amber: #FFB020;
+        }
+        body.theme-light {
+            --ui-bg: #F4F1EA; --ui-bg2: #E8E3D8; --ui-side: #E6E1D6; --ui-card: #FFFFFF; --ui-text: #161616;
+            --ui-soft: #5E5A52; --ui-line: #B4AEA0; --ui-btn: #FFFFFF; --signal-green: #15803D; --signal-amber: #B45309;
+            --panel-bg: #FFFFFF; --border-color: #B4AEA0;
+        }
+        body.theme-purple {
+            --ui-bg: #150A26; --ui-bg2: #25123F; --ui-side: #1C0E33; --ui-card: #24143E; --ui-text: #F6EEFF;
+            --ui-soft: #B7A3D6; --ui-line: #5B3E8C; --ui-btn: #2B184A; --panel-bg: #24143E; --border-color: #5B3E8C;
+        }
+        body.theme-blue {
+            --ui-bg: #07111F; --ui-bg2: #0E2036; --ui-side: #0A1829; --ui-card: #0F2238; --ui-text: #EAF4FF;
+            --ui-soft: #8FA9C4; --ui-line: #2F4D6E; --ui-btn: #12283F; --panel-bg: #0F2238; --border-color: #2F4D6E;
+        }
+        body[class*="theme-"] { background: linear-gradient(180deg, var(--ui-bg) 0%, var(--ui-bg2) 100%); }
+        body[class*="theme-"] #sb-title, body[class*="theme-"] .sb-val:not(.bad), body[class*="theme-"] .sb-ft-name,
+        body[class*="theme-"] #sb-remote b { color: var(--ui-text); }
+        body[class*="theme-"] .sb-what, body[class*="theme-"] #sb-sub, body[class*="theme-"] #sb-remote { color: var(--ui-soft); }
+        body[class*="theme-"] .sb-btn:not(.go):not(.red) { background: var(--ui-btn); color: var(--ui-text); border-color: var(--ui-line); }
+        body[class*="theme-"] .sb-seg .sb-btn.on { background: var(--ui-text); border-color: var(--ui-text); color: var(--ui-bg); }
+        body[class*="theme-"] #sb-list .sb-btn.now { border-color: var(--highlight-color); color: var(--highlight-color); }
+        body[class*="theme-"] .sb-line { color: var(--ui-text); }
+        body[class*="theme-"] #settings-panel, body[class*="theme-"] #phone-pop { background: var(--ui-bg) !important; }
+        body[class*="theme-"] #menu-nav { background: var(--ui-side); border-right-color: var(--ui-line); }
+        body[class*="theme-"] #menu-nav button:not(.on) { color: var(--ui-text); }
+        body[class*="theme-"] #menu-nav #settings-close-btn { border-color: var(--ui-line); color: var(--ui-text); }
+        body[class*="theme-"] #menu-body .settings-section { background: var(--ui-card); border-color: var(--ui-line); }
+        body[class*="theme-"] #menu-body .settings-title { border-bottom-color: var(--ui-line); }
+        body[class*="theme-"] #menu-body .setting-label, body[class*="theme-"] .mx-val:not(.bad),
+        body[class*="theme-"] #menu-body .btn, body[class*="theme-"] #phone-pop .btn { color: var(--ui-text); }
+        body[class*="theme-"] .mx-say:not(.bad) { color: var(--ui-soft); }
+        body[class*="theme-"] #menu-body .btn { border-color: var(--ui-line); }
+        body[class*="theme-"] #menu-body .setting-input, body[class*="theme-"] #menu-body .setting-select {
+            background: var(--ui-bg); border-color: var(--ui-line);
+        }
+        body[class*="theme-"] #takes-panel { background: var(--ui-bg); color: var(--ui-text); }
+        body.theme-light #pad-hints, body.theme-light #notice { background: rgba(255, 255, 255, 0.94); color: #111; border-color: #B4AEA0; }
+        body.theme-light .sb-line.unread { color: #8A8578; }
+        body.theme-light .sb-line.said, body.theme-light #sb-legend .said { color: #0B63B8; }
+        body.theme-light .pad-focus { box-shadow: 0 0 0 7px rgba(255, 255, 255, 0.7), 0 0 18px 6px rgba(0, 0, 0, 0.25) !important; }
     </style>
 </head>
 <body>
@@ -1187,6 +1309,7 @@
                     <span class="sb-dot off" id="sb-foot-dot"></span><span class="sb-what" id="sb-foot-what">Footage</span><span class="sb-val" id="sb-foot-val"></span>
                     <span class="sb-dot off" id="sb-edit-dot"></span><span class="sb-what">Edit</span><span class="sb-val" id="sb-edit-val"></span>
                 </div>
+                <div id="sb-now"><span id="sb-now-text"></span><span class="sb-bar"><i id="sb-now-bar"></i></span></div>
                 <div id="sb-foot">
                     <div id="sb-actions">
                         <button class="sb-btn go" id="sb-start" onclick="standbyStart()">&#9654; Start</button>
@@ -1194,7 +1317,7 @@
                         <button class="sb-btn" id="sb-review-btn" onclick="standbyReview(true)" hidden>Review</button>
                         <button class="sb-btn" id="sb-footage-btn" onclick="standbyFootage(true)">Footage</button>
                         <button class="sb-btn" onclick="standbyScripts(true)">Scripts</button>
-                        <button class="sb-btn" id="sb-recordings-btn" onclick="standbyRecordings()">Recordings</button>
+                        <button class="sb-btn" id="sb-recordings-btn" onclick="standbyRecs(true)">Recordings</button>
                         <span class="sb-seg" id="sb-mode">
                             <button class="sb-btn" data-mode="video" onclick="standbyMode('video')">Video</button>
                             <button class="sb-btn" data-mode="audio" onclick="standbyMode('audio')">Audio</button>
@@ -1211,34 +1334,61 @@
                 <div id="sb-actions-review" style="display: flex; gap: 1.4vw;">
                     <button class="sb-btn" id="sb-review-back" onclick="standbyReview(false)">&#9664; Back</button>
                     <button class="sb-btn red" id="sb-review-redos" onclick="standbyRetakes()" hidden>Retakes</button>
+                    <button class="sb-btn go" id="sb-review-go" onclick="reviewContinue()">Continue</button>
+                    <button class="sb-btn" id="sb-review-discard" onclick="reviewDiscard()">Discard</button>
                 </div>
             </div>
             <div id="sb-footage" hidden>
-                <div class="sb-kicker">Footage</div>
+                <div class="sb-kicker" id="sb-ft-kicker">This recording</div>
                 <div id="sb-ft-name" class="sb-ft-name"></div>
                 <div id="sb-ft-status">
-                    <span class="sb-what">Footage</span><span class="sb-val" id="sb-ft-footage"></span>
-                    <span class="sb-what">Edit</span><span class="sb-val" id="sb-ft-edit"></span>
-                    <span class="sb-what">Delivery</span><span class="sb-val" id="sb-ft-sent"></span>
+                    <span class="sb-dot off" id="sb-ft-d-sound"></span><span class="sb-what">Sound</span><span class="sb-val" id="sb-ft-sound"></span>
+                    <span class="sb-dot off" id="sb-ft-d-footage"></span><span class="sb-what" id="sb-ft-w-footage">Footage</span><span class="sb-val" id="sb-ft-footage"></span>
+                    <span class="sb-dot off" id="sb-ft-d-edit"></span><span class="sb-what">Edit</span><span class="sb-val" id="sb-ft-edit"></span>
+                    <span class="sb-dot off" id="sb-ft-d-sent"></span><span class="sb-what">Google Drive</span><span class="sb-val" id="sb-ft-sent"></span>
+                    <span class="sb-dot off" id="sb-ft-d-pc"></span><span class="sb-what">Computer</span><span class="sb-val" id="sb-ft-pc"></span>
                 </div>
                 <div id="sb-ft-actions">
                     <button class="sb-btn go" id="sb-ft-copy" onclick="footageDo('copy')">Copy footage now</button>
+                    <button class="sb-btn" id="sb-ft-clean" onclick="footageDo('clean')">Clean the sound</button>
                     <button class="sb-btn" id="sb-ft-make" onclick="footageDo('make')">Make the edit</button>
-                    <button class="sb-btn" id="sb-ft-send" onclick="footageDo('send')">Send</button>
+                    <button class="sb-btn" id="sb-ft-send" onclick="footageDo('send')">Upload now</button>
                     <button class="sb-btn" id="sb-ft-eject" onclick="footageDo('eject')" hidden>Eject</button>
                     <button class="sb-btn" id="sb-ft-auto" onclick="footageDo('auto')"></button>
                     <button class="sb-btn" id="sb-ft-autoedit" onclick="footageDo('autoedit')"></button>
                     <button class="sb-btn" id="sb-ft-drive" onclick="footageDo('drive')" hidden></button>
+                    <button class="sb-btn" id="sb-ft-pcsend" onclick="footageDo('computer')" hidden></button>
                 </div>
-                <div style="display: flex; gap: 1.4vw; margin-top: auto;">
+                <div id="sb-ft-foot">
                     <button class="sb-btn" id="sb-ft-back" onclick="standbyFootage(false)">&#9664; Back</button>
-                    <button class="sb-btn" id="sb-ft-more" onclick="standbyShow(false); menuGroup('footage');">More footage settings</button>
+                    <button class="sb-btn" id="sb-ft-more" onclick="standbyShow(false); menuGroup(standby.mode === 'audio' ? 'cleaning' : 'footage');">More settings</button>
                 </div>
             </div>
             <div id="sb-scripts" hidden>
-                <div class="sb-kicker">Choose a script</div>
+                <div class="sb-head">
+                    <div class="sb-kicker">Choose a script</div>
+                    <span class="sb-sort">Sort by</span>
+                    <span class="sb-seg" id="sb-sort">
+                        <button class="sb-btn" data-sort="name" onclick="scriptSort('name')">Name</button>
+                        <button class="sb-btn" data-sort="edited" onclick="scriptSort('edited')">Last edited</button>
+                        <button class="sb-btn" data-sort="read" onclick="scriptSort('read')">Last read</button>
+                    </span>
+                </div>
                 <div id="sb-list"></div>
-                <div><button class="sb-btn" onclick="standbyScripts(false)">&#9664; Back</button></div>
+                <div><button class="sb-btn" id="sb-scripts-back" onclick="standbyScripts(false)">&#9664; Back</button></div>
+            </div>
+            <div id="sb-recs" hidden>
+                <div class="sb-head">
+                    <div class="sb-kicker">Recordings</div>
+                    <span class="sb-sort">Sort by</span>
+                    <span class="sb-seg" id="sb-recsort">
+                        <button class="sb-btn" data-sort="date" onclick="recSort('date')">Newest</button>
+                        <button class="sb-btn" data-sort="name" onclick="recSort('name')">Name</button>
+                        <button class="sb-btn" data-sort="safe" onclick="recSort('safe')">Not backed up</button>
+                    </span>
+                </div>
+                <div id="sb-recs-list"></div>
+                <div><button class="sb-btn" id="sb-recs-back" onclick="standbyRecs(false)">&#9664; Back</button></div>
             </div>
         </div>
         <div id="editor-panel">
@@ -1273,10 +1423,10 @@ Ready when you are."></textarea>
                 <button type="button" data-menu="text">Text</button>
                 <button type="button" data-menu="glass">Glass</button>
                 <button type="button" data-menu="sound">Microphone</button>
+                <button type="button" data-menu="cleaning">Sound cleaning</button>
                 <button type="button" data-menu="cameras">Cameras</button>
                 <button type="button" data-menu="devices">Devices</button>
                 <button type="button" data-menu="footage">Footage</button>
-                <button type="button" data-menu="recordings">Recordings</button>
                 <button type="button" data-menu="delivery">Delivery</button>
                 <button type="button" data-menu="storage">Storage</button>
                 <button type="button" data-menu="network">Network</button>
@@ -1294,8 +1444,9 @@ Ready when you are."></textarea>
             <div id="menu-body">
             <div class="mx-group" id="mx-cameras"></div>
             <div class="mx-group" id="mx-devices"></div>
+            <div class="mx-group" id="mx-cleaning"></div>
             <div class="mx-group" id="mx-footage"></div>
-            <div class="mx-group" id="mx-recordings"></div>
+            <div class="mx-group" id="mx-help"></div>
             <div class="mx-group" id="mx-delivery"></div>
             <div class="mx-group" id="mx-storage"></div>
             <div class="mx-group" id="mx-network"></div>
@@ -1304,9 +1455,10 @@ Ready when you are."></textarea>
             <div class="settings-section" data-group="reading">
                 <div class="settings-title">While reading</div>
                 <div id="overlay-actions">
-                    <button class="btn btn-secondary" onclick="togglePause()">Pause / resume</button>
+                    <button class="btn btn-secondary" id="overlay-pause" onclick="toggleSettingsOverlay(); RUN.record();">Pause / resume</button>
+                    <button class="btn btn-secondary" id="overlay-edit" onclick="toggleSettingsOverlay(); lineEditOpen();">Edit the text</button>
                     <button class="btn btn-secondary" onclick="toggleSettingsOverlay(); toggleTakesPanel(); takesFromMenu = true;">Lines to read again</button>
-                    <button class="btn btn-secondary" onclick="toggleSettingsOverlay(); exitPrompter();">Stop, back to the ready screen</button>
+                    <button class="btn btn-secondary" id="overlay-stop" onclick="toggleSettingsOverlay(); exitPrompter();">Stop, back to the ready screen</button>
                 </div>
             </div>
             <div class="settings-section" data-group="system" id="scriptbox-section">
@@ -1438,6 +1590,19 @@ Ready when you are."></textarea>
             </div>
 
             <div class="settings-section" data-group="text">
+                <div class="settings-title">Theme</div>
+                <div class="setting-row">
+                    <span class="setting-label">Theme</span>
+                    <select class="setting-select" id="setting-theme">
+                        <option value="dark">Dark</option>
+                        <option value="light">Light</option>
+                        <option value="purple">Purple</option>
+                        <option value="blue">Midnight blue</option>
+                    </select>
+                </div>
+                <div class="mx-say">A theme sets the colours of every screen, and the four colours below, which can then be changed one by one. Through prompter glass a dark theme reads best; Light is for a desk screen.</div>
+            </div>
+            <div class="settings-section" data-group="text">
                 <div class="settings-title">Colours</div>
                 <div class="setting-row">
                     <span class="setting-label">Highlight</span>
@@ -1454,90 +1619,6 @@ Ready when you are."></textarea>
                 <div class="setting-row">
                     <span class="setting-label">Background</span>
                     <input type="color" class="color-input" id="setting-backgroundColor" value="#0D0D0D">
-                </div>
-            </div>
-
-            <div class="settings-section" data-group="help">
-                <div class="settings-title">Keyboard</div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[ESC]</span>
-                    <span class="setting-label">Exit prompter</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[SPACE]</span>
-                    <span class="setting-label">Pause/Resume</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[R]</span>
-                    <span class="setting-label">Reset to start</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[F]</span>
-                    <span class="setting-label">Toggle fullscreen</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[B] / [PgUp]</span>
-                    <span class="setting-label">Read the line again (press twice: one more back). Takes log themselves</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[G] / [N]</span>
-                    <span class="setting-label">Mark the line just read good / no good</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[↑] / [↓] / [PgDn]</span>
-                    <span class="setting-label">Previous / next sentence</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[L]</span>
-                    <span class="setting-label">Lines to read again</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[S]</span>
-                    <span class="setting-label">Settings while prompting</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[+] / [-]</span>
-                    <span class="setting-label">Text bigger / smaller</span>
-                </div>
-            </div>
-
-            <div class="settings-section" data-group="help">
-                <div class="settings-title">Clickers and pedals</div>
-                <div class="setting-row">
-                    <span class="setting-label">Any that sends Page Up / Page Down or the arrow keys works as it comes: back a line, on a line. Pair a Bluetooth one under Devices.</span>
-                </div>
-                <div class="settings-title">Controller</div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">A / B</span>
-                    <span class="setting-label">Mark the line just read good / no good</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">X / Y</span>
-                    <span class="setting-label">Read the line again / lines to read again</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">LB / RB, D-pad ↑↓</span>
-                    <span class="setting-label">Previous / next sentence</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">LT / RT</span>
-                    <span class="setting-label">Scroll back / forward by hand (press harder = faster)</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">D-pad ◀ ▶</span>
-                    <span class="setting-label">Text smaller / bigger, while reading</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">Right stick</span>
-                    <span class="setting-label">Reading line up / down, text narrower / wider, while reading</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">Menu / View</span>
-                    <span class="setting-label">Pause / menu (pause, lines to read again, stop, settings)</span>
-                </div>
-                <div class="setting-row">
-                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">In menus</span>
-                    <span class="setting-label">D-pad or stick moves, A selects, B back, LB / RB jump section, right stick scrolls. On a list, number or colour: A, then ◀ ▶, then A to keep or B to cancel. On the script screen, Menu starts.</span>
                 </div>
             </div>
 
@@ -1580,6 +1661,7 @@ Ready when you are."></textarea>
         </div>
         <div id="topbar">
         <button id="exit-btn" onclick="exitPrompter()">◼ Stop</button>
+        <button id="record-btn" onclick="RUN.record()">● Record</button>
         <button id="transcript-btn" onclick="toggleTranscript()">
             <span class="record-dot"></span>
             <span id="transcript-btn-text">Transcribe</span>
@@ -1592,6 +1674,17 @@ Ready when you are."></textarea>
         <div id="take-flash"></div>
         <div id="takes-panel"></div>
         <div id="transcript"></div>
+    </div>
+
+    <!-- The script, to change a word or a line with a keyboard -->
+    <div id="edit-pop" hidden>
+        <div class="sb-kicker">Edit the text</div>
+        <div id="edit-say">Type with a keyboard plugged into the prompter, or one paired under Devices. Ctrl and Enter saves, Esc cancels. From a phone, the remote's script page does the same.</div>
+        <textarea id="edit-text" spellcheck="false"></textarea>
+        <div style="display: flex; gap: 1.4vw;">
+            <button class="sb-btn go" id="edit-save" onclick="lineEditClose(true)">Save</button>
+            <button class="sb-btn" id="edit-cancel" onclick="lineEditClose(false)">Cancel</button>
+        </div>
     </div>
 
     <!-- Controller hints and notices -->
@@ -1818,8 +1911,9 @@ Ready when you are."></textarea>
             waitingForScript = false;
             listening = false;
             document.getElementById('loading-overlay').classList.remove('visible');
-            if (prompterActive()) leavePrompterView();
-            else stopTimer();
+            // A script that is only being looked through stays up: nothing of it was the prompter's
+            if (prompterActive() && !previewing) leavePrompterView();
+            else if (!prompterActive()) stopTimer();
         }
 
         // Said when the connection to the prompter is lost, and until it is
@@ -1847,9 +1941,9 @@ Ready when you are."></textarea>
         // has not begun until it has
         let listening = false, micOk = true;
         function statusNow() {
-            document.querySelector('.status-dot').className = 'status-dot' + (listening && micOk ? ' listening' : '');
-            document.getElementById('status-text').textContent =
-                isPaused ? 'Paused' : !listening ? 'Getting ready' : micOk ? 'On Air' : 'No microphone';
+            document.querySelector('.status-dot').className = 'status-dot' + (!previewing && listening && micOk ? ' listening' : '');
+            document.getElementById('status-text').textContent = previewing ? 'Not recording'
+                : isPaused ? 'Paused' : !listening ? 'Getting ready' : micOk ? 'On Air' : 'No microphone';
         }
         function setListening(on, microphone = true) {
             const began = on && !listening;
@@ -1871,6 +1965,8 @@ Ready when you are."></textarea>
                     settings = data.settings || {};
                     applySettings(settings);
                     applyRetakes(data.retakes);
+                    // Where the script was left, to carry on from
+                    if (!prompterActive()) currentWordIndex = data.wordIndex || 0;
                     // Populate sample scripts dropdown
                     populateSamples(data.samples || []);
                     // Store current audio device and channel
@@ -1890,11 +1986,7 @@ Ready when you are."></textarea>
                     fetchTranscriptionModels();
                     fetchLineTakes();
                     if (data.prompting && scriptHtml && !prompterActive()) {
-                        activatePrompterMode();
-                        if (data.wordIndex) {
-                            currentWordIndex = data.wordIndex;
-                            requestAnimationFrame(() => renderScriptByWordIndex(data.wordIndex, true));
-                        }
+                        activatePrompterMode(data.wordIndex || 0);
                     }
                     // The prompter may have restarted while this page stayed open
                     if (!data.prompting) serverIdle();
@@ -1930,6 +2022,8 @@ Ready when you are."></textarea>
                     // at the reader's word as mapped by the server
                     if (data.wordIndex !== undefined && data.wordIndex !== null) {
                         currentWordIndex = data.wordIndex;
+                    } else if (!wasPrompting) {
+                        currentWordIndex = 0;       // another script: from its top
                     }
                     if (document.getElementById('prompter-container').classList.contains('active')) {
                         prompterView.build(true);
@@ -1962,13 +2056,18 @@ Ready when you are."></textarea>
 
                 // Started or stopped from another screen, e.g. the phone remote
                 case 'prompting_state':
-                    if (data.prompting && !prompterActive() && !waitingForScript && scriptHtml) {
-                        activatePrompterMode();
-                        if (data.wordIndex) {
-                            // Starting again carries on from where the reader stopped
+                    if (data.prompting) {
+                        // Recording has begun, here or from the remote: a script being looked through is now the read
+                        previewing = false;
+                        document.getElementById('prompter-container').classList.remove('preview');
+                        document.getElementById('exit-btn').textContent = '◼ Stop';
+                        // Starting again carries on from where the reader stopped
+                        if (!prompterActive() && !waitingForScript && scriptHtml) activatePrompterMode(data.wordIndex || 0);
+                        else if (prompterActive() && data.wordIndex != null && data.wordIndex !== currentWordIndex) {
                             currentWordIndex = data.wordIndex;
-                            requestAnimationFrame(() => renderScriptByWordIndex(data.wordIndex, true));
+                            renderScriptByWordIndex(data.wordIndex, true);
                         }
+                        statusNow();
                     }
                     if (!data.prompting) serverIdle();
                     setPaused(!!data.paused);
@@ -2101,7 +2200,18 @@ Ready when you are."></textarea>
 
                 // Something went wrong on the prompter: said plainly, on whichever screen is showing
                 case 'error':
+                case 'recorder_warning':
                     if (data.message) notice(data.message, 8000);
+                    break;
+
+                // The work on the recordings, as it goes: the ready screen shows it without waiting to ask
+                case 'jobs':
+                    mx.data.jobs = data;
+                    renderFootage();
+                    break;
+                case 'cleaning':
+                    mx.data.cleaning = data;
+                    mxRender('cleaning');
                     break;
 
                 case 'scripts_refreshed':
@@ -2192,6 +2302,13 @@ Ready when you are."></textarea>
             root.style.setProperty('--text-color', s.textColor);
             root.style.setProperty('--dim-color', s.dimColor);
             root.style.setProperty('--bg-color', s.backgroundColor);
+            const theme = THEMES[s.theme] ? s.theme : 'dark';
+            Object.keys(THEMES).forEach(name => document.body.classList.toggle('theme-' + name, name === theme));
+            if (s.controls && JSON.stringify(controlsFrom(s.controls)) !== JSON.stringify(controls)) {
+                controls = controlsFrom(s.controls);
+                mx.html.help = undefined;
+                mxRender('help');
+            }
 
             // Update input values
             for (const [key, value] of Object.entries(s)) {
@@ -2261,9 +2378,18 @@ Ready when you are."></textarea>
                 highlightColor: document.getElementById('setting-highlightColor').value,
                 textColor: document.getElementById('setting-textColor').value,
                 dimColor: document.getElementById('setting-dimColor').value,
-                backgroundColor: document.getElementById('setting-backgroundColor').value
+                backgroundColor: document.getElementById('setting-backgroundColor').value,
+                theme: document.getElementById('setting-theme').value,
+                controls: controls
             };
         }
+        // A theme is the colours of every screen, and these four of the text's, which can then be changed singly
+        const THEMES = {
+            dark: { highlightColor: '#ffd700', textColor: '#ffffff', dimColor: '#666666', backgroundColor: '#1a1a1a' },
+            light: { highlightColor: '#c2410c', textColor: '#161616', dimColor: '#a8a295', backgroundColor: '#f7f4ec' },
+            purple: { highlightColor: '#d58cff', textColor: '#f6eeff', dimColor: '#6f5a94', backgroundColor: '#150a26' },
+            blue: { highlightColor: '#5cc8ff', textColor: '#eaf4ff', dimColor: '#47617f', backgroundColor: '#07111f' },
+        };
 
         function saveConfig() {
             if (ws && ws.readyState === WebSocket.OPEN) {
@@ -2302,28 +2428,38 @@ Ready when you are."></textarea>
             ws.send(JSON.stringify({ type: 'start_prompting', saveTranscript: saveTranscript }));
         }
 
-        function activatePrompterMode() {
+        function activatePrompterMode(at = 0) {
             // Switch to prompter mode
             document.getElementById('editor-container').classList.add('hidden');
-            document.getElementById('prompter-container').classList.add('active');
+            const box = document.getElementById('prompter-container');
+            box.classList.add('active');
+            box.classList.toggle('preview', previewing);
+            document.getElementById('exit-btn').textContent = previewing ? '◀ Back' : '◼ Stop';
             padNav.hintUntil = performance.now() + 8000;
 
             // Initial render using server-provided indexed HTML.
             // Build once now that the script has arrived; the container has
             // just become visible, so measure on the next frame.
-            currentWordIndex = 0;
+            currentWordIndex = at;
             prompterView.build(true);
             applySettings(settings);
-            requestAnimationFrame(() => renderScriptByWordIndex(0, true));
+            requestAnimationFrame(() => renderScriptByWordIndex(at, true));
 
             // The clock waits for the prompter to be listening
             statusNow();
             if (listening && !isPaused) startTimer();
+            hintsRender();
         }
 
         function exitPrompter() {
             if (document.getElementById('settings-panel').classList.contains('overlay')) {
                 toggleSettingsOverlay();
+            }
+            if (previewing) {
+                // Nothing was recording: the script is only put away
+                previewing = false;
+                leavePrompterView();
+                return;
             }
             // Send stop_prompting to cleanup audio and transcriber
             if (ws && ws.readyState === WebSocket.OPEN) {
@@ -2338,11 +2474,15 @@ Ready when you are."></textarea>
                 toggleSettingsOverlay();
             }
             waitingForScript = false;
+            previewing = false;
+            lineEditClose(false);
+            if (document.getElementById('takes-panel').classList.contains('open')) toggleTakesPanel();
             // Stop the timer
             stopTimer();
 
             document.getElementById('editor-container').classList.remove('hidden');
-            document.getElementById('prompter-container').classList.remove('active');
+            document.getElementById('prompter-container').classList.remove('active', 'preview');
+            hintsRender();
         }
 
         /**
@@ -2476,80 +2616,178 @@ Ready when you are."></textarea>
             document.getElementById('timer-display').textContent = display;
         }
 
-        // Keyboard shortcuts
-        document.addEventListener('keydown', (e) => {
-            if (!document.getElementById('prompter-container').classList.contains('active')) {
-                return;
-            }
-            // Typing in a settings field must not trigger prompter shortcuts
-            if (e.target.closest && e.target.closest('input, textarea, select')) {
-                return;
-            }
+        // ------------------------------------------------- buttons and keys
+        // What each button of a controller and each key does while the script
+        // is up. They come as below and can be changed in the menu (Buttons
+        // and keys); the choices are kept with the other settings. In the
+        // menus a controller always works the same way: the D-pad moves, A
+        // chooses, B goes back.
+        const ACTIONS = {
+            record: 'Record, then pause and resume',
+            stop: 'Stop and go back',
+            edit: 'Edit the text',
+            again: 'Read the line again',
+            lines: 'Lines to read again',
+            back: 'Back a line',
+            on: 'On a line',
+            menu: 'Menu',
+            bigger: 'Text bigger',
+            smaller: 'Text smaller',
+            good: 'Mark the line good',
+            ng: 'Mark the line no good',
+            top: 'Back to the top',
+            full: 'Full screen',
+            none: 'Nothing',
+        };
+        const PAD_NAMES = { 0: 'A', 1: 'B', 2: 'X', 3: 'Y', 4: 'LB', 5: 'RB', 8: 'View', 9: 'Menu',
+            10: 'Left stick, pressed', 11: 'Right stick, pressed', 12: 'D-pad up', 13: 'D-pad down' };
+        const PAD_GLYPHS = { 8: '⧉', 9: '☰', 12: '▲', 13: '▼' };
+        const PAD_DEFAULT = { 0: 'edit', 1: 'stop', 2: 'again', 3: 'lines', 4: 'back', 5: 'on', 8: 'menu', 9: 'record',
+            10: 'none', 11: 'none', 12: 'back', 13: 'on' };
+        // Page Up and Page Down are what most clickers and pedals send; some send the arrows
+        const KEY_DEFAULT = {
+            record: [' '], stop: ['Escape'], edit: ['e'], again: ['b', 'Backspace', 'PageUp'], lines: ['l'],
+            back: ['ArrowUp', 'ArrowLeft'], on: ['ArrowDown', 'ArrowRight', 'PageDown'], menu: ['s'],
+            bigger: ['+', '='], smaller: ['-'], good: ['g'], ng: ['n'], top: ['r'], full: ['f'],
+        };
+        const KEY_NAMES = { ' ': 'Space', Escape: 'Esc', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+            PageUp: 'Page Up', PageDown: 'Page Down' };
+        const keyName = k => KEY_NAMES[k] || (k.length === 1 ? k.toUpperCase() : k);
+        const keyOf = e => (e.key.length === 1 ? e.key.toLowerCase() : e.key);
+        // The choices as kept, made whole: every button and every action is there, as it came if nothing else is said
+        function controlsFrom(kept) {
+            const pad = {}, keys = {};
+            Object.keys(PAD_DEFAULT).forEach(b => {
+                const a = kept && kept.pad && kept.pad[b];
+                pad[b] = ACTIONS[a] ? a : PAD_DEFAULT[b];
+            });
+            Object.keys(KEY_DEFAULT).forEach(a => {
+                const k = kept && kept.keys && kept.keys[a];
+                keys[a] = Array.isArray(k) ? k.filter(x => typeof x === 'string' && x).slice(0, 6) : KEY_DEFAULT[a].slice();
+            });
+            return { pad, keys };
+        }
+        let controls = controlsFrom(null);
+        function controlsSave() {
+            sendWs({ type: 'settings', settings: { controls } });
+            clearTimeout(quickSave);
+            quickSave = setTimeout(saveConfig, 1500);
+            mx.html.help = undefined;
+            mxRender('help');
+            hintsRender();
+        }
 
-            switch (e.key) {
-                case 'Escape':
-                    exitPrompter();
-                    break;
-                case '+':
-                case '=':
-                    quickAdjust('fontSize', 1);
-                    break;
-                case '-':
-                    quickAdjust('fontSize', -1);
-                    break;
-                case ' ':
-                    e.preventDefault();
-                    togglePause();
-                    break;
-                case 'r':
-                case 'R':
-                    ws.send(JSON.stringify({ type: 'reset' }));
-                    resetDisplay();
-                    break;
-                case 'f':
-                case 'F':
-                    toggleFullscreen();
-                    break;
-                // PageUp/PageDown are what most presentation clickers send:
-                // back to read the line again, and on to the next sentence
-                case 'PageDown':
-                    e.preventDefault();
-                    jumpToWordIndex(nextSentenceStart(currentWordIndex));
-                    break;
-                case 'b':
-                case 'B':
-                case 'Backspace':
-                case 'PageUp':
-                    e.preventDefault();
-                    redoSentence();
-                    break;
-                case 'g':
-                case 'G':
-                    sendWs({ type: 'mark_take', rating: 'good' });
-                    break;
-                case 'n':
-                case 'N':
-                    sendWs({ type: 'mark_take', rating: 'ng' });
-                    break;
-                case 'l':
-                case 'L':
-                    toggleTakesPanel();
-                    break;
-                case 's':
-                case 'S':
-                    toggleSettingsOverlay();
-                    break;
-                case 'ArrowLeft':
-                case 'ArrowUp':
-                    e.preventDefault();
-                    jumpToWordIndex(prevSentenceStart(currentWordIndex));
-                    break;
-                case 'ArrowRight':
-                case 'ArrowDown':
-                    e.preventDefault();
-                    jumpToWordIndex(nextSentenceStart(currentWordIndex));
-                    break;
+        // The script is up to be looked through and nothing is recording: where Start on the ready screen leads
+        let previewing = false;
+        function recordStart() {
+            if (!previewing) return;
+            previewing = false;
+            document.getElementById('prompter-container').classList.remove('preview');
+            document.getElementById('exit-btn').textContent = '◼ Stop';
+            padNav.hintUntil = performance.now() + 8000;
+            statusNow();
+            // It carries on from the word the script was left at, or was moved to
+            sendWs({ type: 'start_prompting', saveTranscript: document.getElementById('setting-saveTranscript').checked });
+            hintsRender();
+        }
+        // On a line. In the last line there is no next: on to its last word, which ends a read that is recording
+        function stepOn() {
+            const next = nextSentenceStart(currentWordIndex);
+            jumpToWordIndex(next === currentWordIndex ? Math.max(0, prompterView.wordEls.length - 1) : next);
+        }
+        const RUN = {
+            record: () => { if (previewing) recordStart(); else togglePause(); },
+            stop: () => exitPrompter(),
+            edit: () => lineEditOpen(),
+            again: () => { if (previewing) jumpToWordIndex(sentenceStart(currentWordIndex)); else redoSentence(); },
+            lines: () => toggleTakesPanel(),
+            back: () => jumpToWordIndex(prevSentenceStart(currentWordIndex)),
+            on: () => stepOn(),
+            menu: () => toggleSettingsOverlay(),
+            bigger: () => quickAdjust('fontSize', 1),
+            smaller: () => quickAdjust('fontSize', -1),
+            good: () => { if (!previewing) sendWs({ type: 'mark_take', rating: 'good' }); },
+            ng: () => { if (!previewing) sendWs({ type: 'mark_take', rating: 'ng' }); },
+            top: () => { sendWs({ type: 'reset' }); resetDisplay(); },
+            full: () => toggleFullscreen(),
+            none: () => {},
+        };
+
+        let keyCapture = null;      // the action a key is being chosen for, in the menu
+        document.addEventListener('keydown', (e) => {
+            if (keyCapture || !prompterActive() || editOpen()) return;
+            // Typing in a settings field must not trigger prompter shortcuts
+            if (e.target.closest && e.target.closest('input, textarea, select')) return;
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            const key = keyOf(e);
+            const action = Object.keys(controls.keys).find(a => controls.keys[a].includes(key));
+            if (!action) return;
+            // With a menu open the keys work the menu: only the ones that close it are taken here
+            if (menuScope() && !['menu', 'stop', 'lines'].includes(action)) return;
+            e.preventDefault();
+            RUN[action]();
+        });
+        // A key being chosen for an action, in Buttons and keys: the next key pressed is it
+        window.addEventListener('keydown', (e) => {
+            if (!keyCapture) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const key = keyOf(e);
+            if (['Shift', 'Control', 'Alt', 'Meta'].includes(key)) return;
+            const action = keyCapture;
+            keyCapture = null;
+            if (key !== 'Escape') {
+                Object.keys(controls.keys).forEach(a => { controls.keys[a] = controls.keys[a].filter(k => k !== key); });
+                controls.keys[action].push(key);
             }
+            controlsSave();
+        }, true);
+
+        // ---------------------------------------- the text, changed on the prompter itself
+        // The whole script in a box, the caret on the line being read, for a
+        // keyboard plugged in or paired. A read that is going is paused first.
+        const editOpen = () => !document.getElementById('edit-pop').hidden;
+        function lineEditOpen() {
+            if (!prompterActive() || editOpen()) return;
+            if (!previewing && !isPaused) togglePause();
+            const box = document.getElementById('edit-text');
+            const text = document.getElementById('script-input').value;
+            box.value = text;
+            document.getElementById('edit-pop').hidden = false;
+            // The caret goes to the line being read: its first words as they are in
+            // the text, at the place nearest to how far down the script it is
+            const from = sentenceStart(currentWordIndex);
+            const words = prompterView.wordEls.slice(from, from + 4).map(el => el.textContent.trim()).filter(Boolean);
+            const guess = Math.round(text.length * (totalWords ? from / totalWords : 0));
+            let at = -1;
+            for (let n = words.length; n > 0 && at < 0; n--) {
+                const find = words.slice(0, n).join(' ');
+                for (let i = text.indexOf(find); i >= 0; i = text.indexOf(find, i + 1)) {
+                    if (at < 0 || Math.abs(i - guess) < Math.abs(at - guess)) at = i;
+                }
+            }
+            if (at < 0) at = guess;
+            box.focus();
+            box.setSelectionRange(at, at);
+            box.scrollTop = Math.max(0, box.scrollHeight * (at / Math.max(1, text.length)) - box.clientHeight / 3);
+            hintsRender();
+        }
+        function lineEditClose(save) {
+            const box = document.getElementById('edit-text');
+            if (!editOpen()) return;
+            document.getElementById('edit-pop').hidden = true;
+            box.blur();
+            if (save && box.value.trim() && box.value !== document.getElementById('script-input').value) {
+                // Kept in the script's own file, and the place in it carried across
+                sendWs({ type: 'script', text: box.value });
+                notice('Saved', 1500);
+            }
+            hintsRender();
+        }
+        document.getElementById('edit-text').addEventListener('keydown', e => {
+            e.stopPropagation();        // typing is typing, not the prompter's shortcuts
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); lineEditClose(true); }
+            else if (e.key === 'Escape') { e.preventDefault(); lineEditClose(false); }
         });
 
         function togglePause() {
@@ -2768,18 +3006,7 @@ Ready when you are."></textarea>
         // you press. Browsers only report a controller after a button is
         // pressed while the page has focus.
 
-        const GAMEPAD_BUTTONS = {
-            0: { name: 'A', run: () => sendWs({ type: 'mark_take', rating: 'good' }) },
-            1: { name: 'B', run: () => sendWs({ type: 'mark_take', rating: 'ng' }) },
-            2: { name: 'X', run: () => redoSentence() },
-            3: { name: 'Y', run: () => toggleTakesPanel() },
-            4: { name: 'LB', run: () => jumpToWordIndex(prevSentenceStart(currentWordIndex)) },
-            5: { name: 'RB', run: () => jumpToWordIndex(nextSentenceStart(currentWordIndex)) },
-            8: { name: 'View', run: () => openPadMenu() },
-            9: { name: 'Menu', run: () => togglePause() },
-            12: { name: 'Up', run: () => jumpToWordIndex(prevSentenceStart(currentWordIndex)) },
-            13: { name: 'Down', run: () => jumpToWordIndex(nextSentenceStart(currentWordIndex)) },
-        };
+        // What each button does while the script is up is in `controls` (Buttons and keys, in the menu)
         const TRIGGER_DEADZONE = 0.08;
         const TRIGGER_MAX_WORDS_PER_SEC = 8;
         const TRIGGER_SEND_MS = 100;
@@ -2819,8 +3046,8 @@ Ready when you are."></textarea>
                         padNav.lastUse = ts;
                         if (scope) {
                             padMenuButton(i);
-                        } else if (prompterActive() && GAMEPAD_BUTTONS[i]) {
-                            GAMEPAD_BUTTONS[i].run();
+                        } else if (prompterActive() && RUN[controls.pad[i]]) {
+                            RUN[controls.pad[i]]();
                         }
                     }
                     gamepadState.pressed[key] = down;
@@ -2840,7 +3067,7 @@ Ready when you are."></textarea>
                 triggerValue = 0;
             }
             if (!scope && prompterActive()) padQuick(pads, ts);
-            padRenderHints(scope, ts);
+            hintsRender();
             handleTriggerScroll(triggerValue, dt, ts);
             requestAnimationFrame(pollGamepads);
         }
@@ -3010,6 +3237,7 @@ Ready when you are."></textarea>
         function menuScope() {
             const loading = document.getElementById('loading-overlay');
             if (loading && padShown(loading)) return null;
+            if (editOpen()) return document.getElementById('edit-pop');
             if (prompterActive()) {
                 const takes = document.getElementById('takes-panel');
                 if (takes.classList.contains('open')) return takes;
@@ -3029,8 +3257,8 @@ Ready when you are."></textarea>
 
         function padDefault(scope, items) {
             if (scope.id === 'editor-container') {
-                // Whichever of its screens is showing: the script loaded in the list, else Start
-                return items.find(el => el.matches('#sb-list .now'))
+                // Whichever of its screens is showing: the script loaded in the list (or its first), the first recording, else Start
+                return items.find(el => el.matches('#sb-list .now')) || items.find(el => el.matches('#sb-list .sb-btn, #sb-recs-list .sb-btn'))
                     || items.find(el => el.matches('#sb-start, .btn-primary')) || items[0];
             }
             return items.find(el => el.matches('#overlay-actions button')) || items.find(el => el.matches('#menu-nav .on')) || items[0];
@@ -3280,11 +3508,14 @@ Ready when you are."></textarea>
 
         function padBack() {
             if (padNav.editing) { padEndEdit(false); return; }
+            if (keyCapture) { keyCapture = null; mx.html.help = undefined; mxRender('help'); return; }
+            if (editOpen()) { lineEditClose(false); return; }
             if (!document.getElementById('phone-pop').hidden) { phoneShow(null); return; }
             if (mx.typing) { mx.typing = null; mxRedraw(); return; }
             if (!prompterActive()) {
                 // Out of the script list, or out of the settings, back to the ready screen
                 if (!document.getElementById('sb-footage').hidden) standbyFootage(false);
+                else if (!document.getElementById('sb-recs').hidden) standbyRecs(false);
                 else if (!document.getElementById('sb-review').hidden) standbyReview(false);
                 else if (!document.getElementById('sb-scripts').hidden) standbyScripts(false);
                 else standbyShow(true);
@@ -3298,11 +3529,6 @@ Ready when you are."></textarea>
             } else {
                 padCloseMenus();
             }
-        }
-
-        function openPadMenu() {
-            const panel = document.getElementById('settings-panel');
-            if (!panel.classList.contains('overlay')) toggleSettingsOverlay();
         }
 
         function padCloseMenus() {
@@ -3346,6 +3572,8 @@ Ready when you are."></textarea>
         function padScroll(scope, value, dt) {
             if (Math.abs(value) < 0.2) return;
             let box = padNav.el ? padNav.el.parentElement : scope;
+            // On the menu's left side it is the group showing that scrolls, so a group of plain words can be read to its end
+            if (padNav.el && padNav.el.closest('#menu-nav')) box = document.getElementById('menu-body');
             while (box && box !== document.body) {
                 const oy = getComputedStyle(box).overflowY;
                 if ((oy === 'auto' || oy === 'scroll') && box.scrollHeight > box.clientHeight) break;
@@ -3356,21 +3584,38 @@ Ready when you are."></textarea>
             box.scrollTop += flip * value * 1200 * dt;
         }
 
-        function padRenderHints(scope, ts) {
+        // In the menus, what the buttons do is under Buttons and keys. With the
+        // script up: a strip of the main ones, as they are set now. It stays
+        // while nothing is recording (so Record is never one to hunt for) and
+        // while paused, and shows for a moment when a read starts.
+        function hintsRender() {
             const bar = document.getElementById('pad-hints');
             let html = '';
-            // In the menus, what the buttons do is under Buttons and keys. While reading: a strip at
-            // the start of the read and while paused, so the button for Pause is not one to hunt for
-            if (!scope && prompterActive() && (isPaused || ts < padNav.hintUntil)) {
-                html = `<b>☰</b> ${isPaused ? 'Resume' : 'Pause'} &nbsp; <b>◀ ▶</b> Text size &nbsp; ` +
-                    `<b>Right stick</b> Reading line, width &nbsp; <b>LT RT</b> Scroll &nbsp; <b>⧉</b> Menu`;
+            if (prompterActive() && !menuScope() && (previewing || isPaused || performance.now() < padNav.hintUntil)) {
+                const pad = !!(navigator.getGamepads && Array.from(navigator.getGamepads()).some(Boolean));
+                // A controller's button for it if one is there, else the key
+                const by = action => {
+                    const b = Object.keys(controls.pad).find(n => controls.pad[n] === action);
+                    if (pad && b !== undefined) return PAD_GLYPHS[b] || PAD_NAMES[b];
+                    const k = (controls.keys[action] || [])[0];
+                    return k ? keyName(k) : '';
+                };
+                const part = (action, text) => { const b = by(action); return b ? `<b>${escapeHtml(b)}</b> ${text} &nbsp; ` : ''; };
+                html = previewing
+                    ? part('record', 'Record') + part('stop', 'Back') + part('edit', 'Edit the text') +
+                        (pad ? '<b>LT RT</b> Scroll &nbsp; ' : part('on', 'On a line')) + part('menu', 'Menu')
+                    : part('record', isPaused ? 'Resume' : 'Pause') + part('stop', 'Stop') + part('edit', 'Edit the text') +
+                        (pad ? '<b>◀ ▶</b> Text size &nbsp; <b>LT RT</b> Scroll &nbsp; ' : '') + part('menu', 'Menu');
             }
             if (html !== padNav.hints) {
                 padNav.hints = html;
                 bar.innerHTML = html;
                 bar.classList.toggle('show', !!html);
+                bar.classList.toggle('wide', previewing);
             }
         }
+        // Without a controller nothing else would draw it, or take it away again
+        setInterval(hintsRender, 500);
 
         let noticeTimer = null;
         function notice(text, ms = 2200) {
@@ -3405,13 +3650,13 @@ Ready when you are."></textarea>
         // the prompter ("Type here") or on a phone ("On a phone" shows a code
         // to scan). Keys and secrets are only ever typed on the phone and are
         // never shown here.
-        const mx = { data: {}, html: {}, found: null, nets: null, armed: null, armTimer: null, typing: null, busy: '' };
+        const mx = { data: {}, html: {}, found: null, nets: null, armed: null, armTimer: null, typing: null, busy: '', open: {} };
         const MX_SOURCES = { recorder: '/recorder', footage: '/footage', delivery: '/delivery', handover: '/handover/settings',
             recordings: '/recordings', jobs: '/jobs', media: '/media', storage: '/storage', wifi: '/wifi',
-            linecheck: '/line-check', online: '/online', ups: '/ups', devices: '/devices' };
+            linecheck: '/line-check', online: '/online', ups: '/ups', devices: '/devices', cleaning: '/cleaning' };
         const MX_GROUPS = { cameras: ['recorder'], footage: ['footage'], delivery: ['delivery', 'handover'],
             recordings: ['recordings', 'jobs'], storage: ['media', 'storage'], network: ['wifi'],
-            words: ['linecheck', 'online'], system: ['ups'], devices: ['devices'] };
+            words: ['linecheck', 'online'], system: ['ups'], devices: ['devices'], cleaning: ['cleaning'], help: [] };
         const mxGb = n => (n / 1e9).toFixed(n < 1e10 ? 1 : 0) + ' GB';
         const mxE = v => escapeHtml(String(v == null ? '' : v)).replace(/"/g, '&quot;');
 
@@ -3428,6 +3673,14 @@ Ready when you are."></textarea>
         const mxSay = (text, bad) => text ? `<div class="mx-say${bad ? ' bad' : ''}">${mxE(text)}</div>` : '';
         const mxFact = (label, value, bad) => `<div class="setting-row"><span class="setting-label">${mxE(label)}</span><span class="mx-val${bad ? ' bad' : ''}">${mxE(value)}</span></div>`;
         const mxBtns = (...buttons) => `<div class="mx-btns">${buttons.filter(Boolean).join('')}</div>`;
+        // A section that folds: its name and, in a word, how it stands. Pressed, it opens out
+        const mxFold = (group, key, title, summary, body) =>
+            `<div class="settings-section shown mx-fold${mx.open[key] ? ' open' : ''}" data-group="${group}">` +
+            `<button class="mx-fold-head" type="button" id="mx-fold-${key}" data-mx="fold" data-arg="${key}">` +
+            `<span>${mx.open[key] ? '▾' : '▸'} ${mxE(title)}</span><span class="mx-fold-sum">${mxE(summary)}</span></button>` +
+            (mx.open[key] ? body : '') + '</div>';
+        // A word or two over a set of settings, saying what they are about
+        const mxSub = text => `<div class="mx-sub">${mxE(text)}</div>`;
         // Something typed: its value, and the two ways of changing it
         const mxTyped = (id, label, value, on, secret) => {
             if (mx.typing === id) {
@@ -3525,42 +3778,106 @@ Ready when you are."></textarea>
                 return mxCard('footage', 'Card reader', card) + mxCard('footage', 'Camera Wi-Fi', wifi) +
                     mxCard('footage', 'The edit', mxSwitch('ft-edit', 'Make the edit by itself once the footage is in', f.edit));
             },
+            // Where finished recordings go. Two ways, each folded away until it is
+            // wanted, each saying in a word whether it is on.
             delivery(d) {
                 const v = d.delivery, h = d.handover;
-                let out = '';
+                let out = mxCard('delivery', 'Where finished recordings go',
+                    mxSay('A finished recording is its sound, its footage and the edit made of them. It can be uploaded to Google Drive, fetched by a computer on this network, or both. Open one to set it up.'));
                 if (v) {
-                    let body = mxPick('dl-dest', 'Send finished recordings to', v.destination,
-                        [['none', 'Nowhere: keep them on the prompter'], ['drive', 'Google Drive']]);
-                    if (v.destination === 'drive') {
-                        const wrong = v.problem || (!v.rclone ? 'rclone is not installed on the prompter yet'
-                            : !v.clientSaved ? 'The Google client ID and secret are not saved yet' : '');
-                        body += mxSay(wrong || (v.signedIn ? 'Signed in to Google Drive' : v.signin ? 'Waiting for the code to be typed in' : 'Not signed in'), !!wrong);
+                    const on = v.destination === 'drive';
+                    const wrong = v.problem || (!v.rclone ? 'rclone is not installed on the prompter yet'
+                        : !v.clientSaved ? 'The Google client ID and secret are not saved yet' : '');
+                    let body = mxSwitch('dl-on', 'Upload finished recordings to Google Drive', on);
+                    if (on) {
+                        body += mxSub('Account') +
+                            mxSay(wrong || (v.signedIn ? 'Signed in to Google Drive' : v.signin ? 'Waiting for the code to be typed in' : 'Not signed in'), !!wrong);
                         if (v.signin) body += mxFact('On a phone, open ' + v.signin.url.replace(/^https?:[/][/]/, '') + ' and type', v.signin.code);
                         body += mxBtns(v.signedIn ? mxBtn('dl-signout', 'Sign out') : (v.clientSaved ? mxBtn('dl-signin', 'Sign in') : ''),
                             mxBtn('on-phone', v.clientSaved ? 'Change the Google client on a phone' : 'Save the Google client on a phone', 'dl-client-id'));
-                        body += mxTyped('dl-folder', 'Folder in the Drive', v.folder, 'dl-folder') +
+                        body += mxSub('Where it goes') +
+                            mxTyped('dl-folder', 'Folder in the Drive', v.folder, 'dl-folder') +
                             mxSwitch('dl-byscript', 'A folder for each script', v.by_script) +
+                            mxSub('What is sent, and when') +
                             mxSwitch('dl-auto', 'Send by itself once the edit is made', v.auto) +
                             mxSwitch('dl-clips', 'Send the camera\'s clips', v.clips !== false) +
                             mxSwitch('dl-proxies', 'Send the camera\'s proxy files', v.proxies !== false) +
+                            mxSub('Who it is shared with') +
                             mxTyped('dl-emails', 'Share each folder with', (v.emails || []).join(', '), 'dl-emails') +
                             mxPick('dl-role', 'They', v.role || 'reader', [['reader', 'Can view'], ['writer', 'Can edit']]) +
+                            mxSub('Speed') +
                             mxPick('dl-limit', 'Upload speed limit', v.limit || 0,
                                 [...new Set([0, 0.5, 1, 2, 5, 10, 20, v.limit || 0])].sort((a, b) => a - b).map(n => [n, n ? n + ' MB a second' : 'None']));
                     }
-                    out += mxCard('delivery', 'Google Drive', body);
+                    out += mxFold('delivery', 'drive', 'Upload to Google Drive',
+                        !on ? 'Off' : wrong ? 'On: needs setting up' : v.signedIn ? 'On: signed in' : 'On: not signed in', body);
                 }
                 if (h) {
                     const names = [...new Set([...(h.computers || []).map(c => c.name), h.to].filter(Boolean))];
                     const first = (h.computers || [])[0];
-                    out += mxCard('delivery', 'Send to computer',
+                    out += mxFold('delivery', 'computer', 'Send to a computer', !h.on ? 'Off' : 'On: ' + (h.to || 'any computer that asks'),
+                        mxSay('A computer on the same network running Autocue Edit fetches each finished recording and lays it out ready to open in the editor.') +
                         mxSwitch('ho-on', 'Let a computer on this network fetch finished recordings', h.on) +
+                        mxSub('Which computer') +
                         mxSay(!first ? 'No computer has asked yet' : first.fetching ? first.name + ' is fetching now' : first.name + ' has asked') +
                         mxPick('ho-to', 'Send to', h.to || '', [['', 'Any computer that asks'], ...names.map(n => [n, n])]) +
+                        mxSub('What is sent') +
                         mxSwitch('ho-clips', 'Send the camera\'s clips', h.clips) +
                         mxSwitch('ho-proxies', 'Send the camera\'s proxy files', h.proxies));
                 }
                 return out;
+            },
+            // The clean copy of each recording's sound: what it is, and every setting of it
+            cleaning(d) {
+                const c = d.cleaning;
+                if (!c) return '';
+                const s = c.settings || {}, choices = c.choices || {};
+                const pick = (key, label, names) => mxPick('cl-' + key, label, s[key], (choices[key] || []).map(v => [v, names[v] !== undefined ? names[v] : String(v)]));
+                return mxCard('cleaning', 'What sound cleaning is',
+                        mxSay('After each recording the prompter makes a clean copy of the sound beside the original: hum and hiss turned down, mouth clicks and harsh S sounds softened, the level evened out and set to a standard loudness. The original is never changed.') +
+                        mxSay(c.available ? '' : 'ffmpeg is not installed on the prompter, so nothing can be cleaned.', true) +
+                        mxSwitch('cl-auto', 'Clean by itself after each recording', s.auto) +
+                        pick('preset', 'Preset', { voiceover: 'Voiceover', podcast: 'Podcast', tidy: 'Just tidy', custom: 'Custom' }) +
+                        mxSay('A preset sets everything below. Change any one of them and the preset becomes Custom.')) +
+                    mxCard('cleaning', 'Noise',
+                        pick('noise', 'Noise reduction', { auto: 'By itself (picks from the recording)', off: 'Off', light: 'Light', medium: 'Medium', strong: 'Strong' }) +
+                        mxSwitch('cl-learn', 'Learn the noise from the quietest second', s.learn) +
+                        pick('rumble', 'Rumble filter', { 0: 'Off', 60: '60 Hz', 80: '80 Hz', 100: '100 Hz' })) +
+                    mxCard('cleaning', 'Voice',
+                        mxSwitch('cl-clicks', 'Soften mouth clicks', s.clicks) +
+                        pick('deess', 'De-ess (harsh S sounds)', { off: 'Off', light: 'Light', strong: 'Strong' }) +
+                        pick('level', 'Even out the level', { off: 'Off', gentle: 'Gentle', firm: 'Firm' })) +
+                    mxCard('cleaning', 'Loudness',
+                        pick('loudness', 'Loudness', { 0: 'Leave as it is', '-14': '-14 LUFS (loud, for online video)', '-16': '-16 LUFS (voiceover and podcasts)',
+                            '-19': '-19 LUFS', '-23': '-23 LUFS (broadcast)' }) +
+                        pick('ceiling', 'Peak ceiling', { '-1': '-1 dB', '-2': '-2 dB' })) +
+                    mxCard('cleaning', 'The clean file', pick('bits', 'Format', { 24: 'WAV 24-bit', 32: 'WAV 32-bit float' }));
+            },
+            // What each button and key does while the script is up, to be changed here
+            help() {
+                const acts = Object.entries(ACTIONS).map(([a, text]) => [a, text]);
+                let pad = mxSay('What each button does while the script is up. Choose a button with A, change it with the D-pad, keep it with A.');
+                Object.keys(PAD_NAMES).forEach(b => { pad += mxPick('pad-' + b, PAD_NAMES[b], controls.pad[b], acts); });
+                pad += mxSub('Always') +
+                    mxFact('LT / RT', 'Scroll back / forward by hand (harder is faster)') +
+                    mxFact('D-pad left / right', 'Text smaller / bigger') +
+                    mxFact('Right stick', 'Reading line up / down, text narrower / wider');
+                let keys = mxSay(keyCapture ? 'Press the key for "' + ACTIONS[keyCapture] + '" now. Esc leaves it as it is.'
+                    : 'A key can do one thing. Adding a key to one line takes it from any other.', !!keyCapture);
+                Object.keys(KEY_DEFAULT).forEach(a => {
+                    keys += mxFact(ACTIONS[a], controls.keys[a].map(keyName).join(', ') || 'No key') +
+                        `<div class="mx-btns row">${mxBtn('key-add', keyCapture === a ? 'Press a key now' : 'Add a key', a)}${controls.keys[a].length ? mxBtn('key-clear', 'Clear', a) : ''}</div>`;
+                });
+                return mxCard('help', 'Controller, with the script up', pad) +
+                    mxCard('help', 'Controller, in the menus',
+                        mxFact('D-pad or left stick', 'Move') + mxFact('A', 'Choose') + mxFact('B', 'Back') +
+                        mxFact('LB / RB', 'Previous / next group') + mxFact('Right stick', 'Scroll') +
+                        mxFact('Menu', 'On the ready screen: open the script') +
+                        mxSay('On a list, a number or a colour: A, then the D-pad, then A to keep it or B to leave it as it was.')) +
+                    mxCard('help', 'Keyboard, with the script up', keys) +
+                    mxCard('help', 'Clickers and pedals',
+                        mxSay('Any that sends Page Up / Page Down or the arrow keys works as it comes: back a line, on a line. One that sends other keys can be given its job above. Pair a Bluetooth one under Devices.')) +
+                    mxCard('help', 'As they came', mxBtns(mxBtn('controls-reset', 'Put every button and key back as it came')));
             },
             // What the prompter is worked by: controllers, keyboards, clickers, pedals, headsets
             devices(d) {
@@ -3580,36 +3897,15 @@ Ready when you are."></textarea>
                 if (!v.paired.length) paired += mxSay('Nothing paired yet');
                 out += mxCard('devices', 'Paired by Bluetooth', paired);
                 let found = mxSay('Put the controller, keyboard, clicker, pedal, mouse or headset in pairing mode, then look for it.') +
-                    mxBtns(mxBtn('dev-scan', 'Look for devices'));
+                    mxBtns(mxBtn('dev-scan', 'Look for devices')) +
+                    mxSub('A controller that is plugged in by its cable') +
+                    mxSay('It cannot press Pair once it is unplugged, so the prompter does it: press the button below, unplug the cable, and hold the controller\'s pairing button until its light flashes quickly. The first controller found is paired. The phone remote can do all of this too (Settings, Devices).') +
+                    mxBtns(mxBtn('dev-auto', 'Pair a controller by itself'));
                 if (mx.devFound) {
                     found += mx.devFound.length ? mx.devFound.map(f => mxFact(f.name, f.kind) + mxBtns(mxBtn('dev-pair', 'Pair', f.address))).join('')
                         : mxSay('None found. Is it in pairing mode?');
                 }
                 return out + mxCard('devices', 'Add a Bluetooth device', found);
-            },
-            recordings(d) {
-                const list = (d.recordings || {}).recordings || [], jobs = (d.jobs || {}).jobs || [];
-                if (!d.recordings) return '';
-                if (!list.length) return mxCard('recordings', 'Recordings', mxSay('Nothing recorded yet'));
-                const stageNames = { clean: 'Sound', ingest: 'Footage', conform: 'Edit', deliver: 'Sent' };
-                const stateNames = { waiting: 'not yet', queued: 'queued', running: 'working', done: 'done', failed: 'failed', paused: 'paused' };
-                const ask = { clean: 'Clean sound', ingest: 'Copy footage', conform: 'Make edit', deliver: 'Send' };
-                return list.map(r => {
-                    const job = jobs.find(j => j.stamp === r.stamp);
-                    const when = r.updated ? new Date(r.updated * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ': ' : '';
-                    let body = mxSay(when + `${r.lines} lines, ${r.takes} takes` + (r.current ? ', open now' : ''));
-                    const buttons = [r.current ? '' : mxBtn('rec-open', 'Carry on with this one', r.stamp)];
-                    if (job) {
-                        Object.entries(job.stages || {}).forEach(([stage, s]) => {
-                            const how = (stateNames[s.state] || s.state) + (s.progress != null && s.state === 'running' ? ` ${Math.round(s.progress * 100)}%` : '');
-                            body += mxFact(stageNames[stage] || stage, how + (s.message ? ': ' + s.message : ''), s.state === 'failed');
-                            if (s.state !== 'running' && s.state !== 'queued' && ((d.jobs || {}).available || []).includes(stage)) {
-                                buttons.push(mxBtn('job-' + stage, ask[stage] || stage, r.stamp));
-                            }
-                        });
-                    }
-                    return mxCard('recordings', r.name, body + mxBtns(...buttons));
-                }).join('');
             },
             storage(d) {
                 const m = d.media, s = d.storage;
@@ -3718,6 +4014,13 @@ Ready when you are."></textarea>
             'ft-proxies': v => ['footage', '/footage', { proxies: v }], 'ft-ftp': v => ['footage', '/footage', { ftp: v }],
             'ft-edit': v => ['footage', '/footage', { edit: v }],
             'dl-dest': v => ['delivery', '/delivery', { destination: v }], 'dl-byscript': v => ['delivery', '/delivery', { by_script: v }],
+            'dl-on': v => ['delivery', '/delivery', { destination: v ? 'drive' : 'none' }],
+            'cl-auto': v => ['cleaning', '/cleaning', { auto: v }], 'cl-learn': v => ['cleaning', '/cleaning', { learn: v }],
+            'cl-clicks': v => ['cleaning', '/cleaning', { clicks: v }], 'cl-preset': v => ['cleaning', '/cleaning', { preset: v }],
+            'cl-noise': v => ['cleaning', '/cleaning', { noise: v }], 'cl-deess': v => ['cleaning', '/cleaning', { deess: v }],
+            'cl-level': v => ['cleaning', '/cleaning', { level: v }], 'cl-rumble': v => ['cleaning', '/cleaning', { rumble: Number(v) }],
+            'cl-loudness': v => ['cleaning', '/cleaning', { loudness: Number(v) }], 'cl-ceiling': v => ['cleaning', '/cleaning', { ceiling: Number(v) }],
+            'cl-bits': v => ['cleaning', '/cleaning', { bits: Number(v) }],
             'dl-auto': v => ['delivery', '/delivery', { auto: v }], 'dl-clips': v => ['delivery', '/delivery', { clips: v }],
             'dl-proxies': v => ['delivery', '/delivery', { proxies: v }], 'dl-role': v => ['delivery', '/delivery', { role: v }],
             'dl-limit': v => ['delivery', '/delivery', { limit: parseFloat(v) || 0 }],
@@ -3736,16 +4039,20 @@ Ready when you are."></textarea>
             'ft-eject': arg => mxPost('footage', '/footage/eject', { dev: arg }),
             'dl-signin': () => mxPost('delivery', '/delivery/signin'),
             'dl-signout': () => { if (mxArmed('dl-signout:', 'delivery')) mxPost('delivery', '/delivery/signout'); },
-            // Opened, it is back to the start screen with its script and takes, ready for Start or Retakes
-            'rec-open': arg => { if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ type: 'open_recording', stamp: arg })); notice('Opening'); setTimeout(() => { mxLoad('recordings'); if (!prompterActive()) standbyShow(true); }, 1500); } },
+            'fold': arg => { mx.open[arg] = !mx.open[arg]; mxRedraw(); },
+            'key-add': arg => { keyCapture = keyCapture === arg ? null : arg; mx.html.help = undefined; mxRender('help'); },
+            'key-clear': arg => { controls.keys[arg] = []; controlsSave(); },
+            'controls-reset': () => { if (mxArmed('controls-reset:', 'help')) { controls = controlsFrom(null); controlsSave(); } },
+            // The controller that asked cannot press again once its cable is out: the prompter pairs the first one that shows itself
+            'dev-auto': async () => {
+                const d = await mxPost('devices', '/devices/auto', { kind: 'Game controller' },
+                    'Waiting for a controller (up to 40 seconds): unplug its cable and hold its pairing button until the light flashes quickly');
+                if (d) notice('Paired ' + (d.paired_now || 'the controller'), 5000);
+            },
             'dev-scan': async () => { const d = await mxPost('devices', '/devices/scan', {}, 'Looking for devices (about 8 seconds)'); mx.devFound = d ? (d.found || []) : null; mxRender('devices'); },
             'dev-pair': async arg => { if (await mxPost('devices', '/devices/pair', { address: arg }, 'Pairing (up to a minute)')) { mx.devFound = null; notice('Paired'); mxRender('devices'); } },
             'dev-connect': arg => mxPost('devices', '/devices/connect', { address: arg }, 'Connecting'),
             'dev-forget': arg => { if (mxArmed('dev-forget:' + arg, 'devices')) mxPost('devices', '/devices/forget', { address: arg }); },
-            'job-clean': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'clean' }),
-            'job-ingest': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'ingest' }),
-            'job-conform': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'conform' }),
-            'job-deliver': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'deliver' }),
             'wifi-scan': async () => { const d = await mxPost('network', '/wifi/scan', {}, 'Looking for networks'); mx.nets = d ? (d.networks || []) : []; mx.html.network = undefined; mxRender('network'); },
             'wifi-join': arg => { if (mxArmed('wifi-join:' + arg, 'network')) mxPost('network', '/wifi/connect', { ssid: arg, password: '', hidden: false }, 'Joining ' + arg); },
             // It takes the prompter off the network it is on: asked twice
@@ -3774,6 +4081,12 @@ Ready when you are."></textarea>
         }
         document.getElementById('menu-body').addEventListener('change', e => {
             const el = e.target.closest('[data-mx]');
+            // A controller's button given another job: kept here, with the other settings
+            if (el && el.tagName === 'SELECT' && el.dataset.mx.startsWith('pad-') && ACTIONS[el.value]) {
+                controls.pad[el.dataset.mx.slice(4)] = el.value;
+                controlsSave();
+                return;
+            }
             if (!el || !MX_SET[el.dataset.mx] || el.tagName === 'BUTTON') return;
             const [group, path, body] = MX_SET[el.dataset.mx](el.type === 'checkbox' ? el.checked : el.value);
             mxPost(group, path, body);
@@ -3861,10 +4174,11 @@ Ready when you are."></textarea>
             set('sb-mic', missingAudioName ? 'Not plugged in' : !audioDevices.length ? 'None found' : mic ? mic.name.replace(/[(]hw:.*$/, '').trim() : 'System default', micGone);
             dot('sb-mic-dot', micGone ? 'bad' : '');
             // The cameras: none in audio mode, and no row for them
+            // Every row and button keeps its place in both modes, so nothing moves when the mode is changed
             const audio = standby.mode === 'audio';
-            ['sb-cam-dot', 'sb-cam-what', 'sb-cam'].forEach(id => { document.getElementById(id).hidden = audio; });
             const cams = standby.cameras, there = cams.filter(c => c.connected !== false);
-            if (standby.backend === 'off' || !cams.length) { set('sb-cam', 'Not set up', false); dot('sb-cam-dot', 'off'); }
+            if (audio) { set('sb-cam', 'Off: audio mode', false); dot('sb-cam-dot', 'off'); }
+            else if (standby.backend === 'off' || !cams.length) { set('sb-cam', 'Not set up', false); dot('sb-cam-dot', 'off'); }
             else {
                 const gone = there.length < cams.length;
                 set('sb-cam', gone ? `${there.length} of ${cams.length} connected` : cams.map(c => c.model || c.name).join(' + ') + ' connected', gone);
@@ -3884,8 +4198,8 @@ Ready when you are."></textarea>
             const kicker = hasScript ? (audio ? 'Ready: sound only' : 'Ready') : 'No script';
             set('sb-kicker', kicker, kicker === 'No script');
             document.querySelectorAll('#sb-mode button').forEach(b => b.classList.toggle('on', b.dataset.mode === standby.mode));
-            // The Footage pane is for clips: sound gets a pane of its own
-            document.getElementById('sb-footage-btn').hidden = audio;
+            // The pane of the recording that is open: its footage, or in audio mode its sound
+            document.getElementById('sb-footage-btn').textContent = audio ? 'Sound' : 'Footage';
             standbyRows();
         }
         function standbyRows() {
@@ -3914,10 +4228,9 @@ Ready when you are."></textarea>
             home.classList.remove('scriptbox');
             if (on) { standbyScripts(false); renderStandby(); } else menuGroup('text');
         }
-        // Recordings already made, to carry on with or retake: the menu's list of them
-        function standbyRecordings() {
-            standbyShow(false);
-            menuGroup('recordings');
+        // The ready screen shows one of its panes at a time
+        function standbyPane(name) {
+            ['main', 'review', 'footage', 'scripts', 'recs'].forEach(p => { document.getElementById('sb-' + p).hidden = p !== name; });
         }
         // The menu shows one group of settings at a time, chosen down its left side
         function menuGroup(group) {
@@ -3933,10 +4246,10 @@ Ready when you are."></textarea>
         document.querySelectorAll('#menu-nav [data-menu]').forEach(b => b.addEventListener('click', () => menuGroup(b.dataset.menu)));
         menuGroup('text');
         function standbyStart() {
-            // The script is on the prompter already: started as the remote starts it
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ type: 'start_prompting', saveTranscript: document.getElementById('setting-saveTranscript').checked }));
-            }
+            // The script comes up to be looked through, at the word it was left at. Nothing records until Record is pressed.
+            if (!(scriptHtml && totalWords) || prompterActive()) return;
+            previewing = true;
+            activatePrompterMode(currentWordIndex >= totalWords - 2 ? 0 : currentWordIndex);
         }
         function standbyRetakes() {
             if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'start_redos' }));
@@ -3952,6 +4265,12 @@ Ready when you are."></textarea>
             again.textContent = `Retakes (${redo})`;
             const pane = document.getElementById('sb-review');
             if (pane.hidden) return;
+            // Beside Retakes: carry on to the edit and the upload, or throw the recording away
+            const n = footageNow();
+            const go = document.getElementById('sb-review-go');
+            go.hidden = !n.open;
+            go.textContent = n.drive ? 'Continue: edit and upload' : 'Continue: make the edit';
+            document.getElementById('sb-review-discard').hidden = !n.open;
             const html = (review.lines || []).map((l, n) => {
                 const blue = l.said && l.state !== 'retake';
                 return `<button type="button" class="sb-line ${l.state}${blue ? ' said' : ''}" id="sb-line-${n}">${escapeHtml(blue ? l.said : l.text)}</button>`;
@@ -3965,102 +4284,200 @@ Ready when you are."></textarea>
             renderReview();
         }
         function standbyReview(open) {
-            document.getElementById('sb-footage').hidden = true;
-            document.getElementById('sb-scripts').hidden = true;
-            document.getElementById('sb-main').hidden = open;
-            document.getElementById('sb-review').hidden = !open;
+            standbyPane(open ? 'review' : 'main');
             renderReview();
+        }
+        // Happy with the read: what is left to do with it is asked for, and its pane shows it going
+        async function reviewContinue() {
+            const n = footageNow();
+            if (!n.open) { standbyReview(false); return; }
+            await mxPost('recordings', '/jobs', { stamp: n.open.stamp, stage: n.drive ? 'deliver' : 'conform' });
+            standbyFootage(true);
+            const now = footageNow();
+            notice(!now.audio && now.ingest.asked && now.ingest.state === 'waiting' && !now.cards.length
+                ? 'Plug the camera or its card into the prompter: the rest follows by itself'
+                : 'Asked for: it shows here as it goes', 6000);
+        }
+        // Not wanted: the recording just made is deleted (pressed twice, as it cannot be undone)
+        let discardArmed = 0;
+        function reviewDiscard() {
+            const n = footageNow(), b = document.getElementById('sb-review-discard');
+            if (!n.open) return;
+            if (Date.now() - discardArmed > 4000) {
+                discardArmed = Date.now();
+                b.textContent = 'Press again to delete this recording';
+                setTimeout(() => { b.textContent = 'Discard'; }, 4000);
+                return;
+            }
+            discardArmed = 0;
+            b.textContent = 'Discard';
+            sendWs({ type: 'delete_recording', stamp: n.open.stamp, force: true });
+            notice('Recording discarded', 3000);
+            standbyReview(false);
+            setTimeout(footageLoad, 800);
         }
         // The footage of the recording that is open, for the ready screen: where
         // it has got to, in a few words, and the things to do about it
         const FT_CARD = { found: "found", queued: "waiting to copy", copying: "copying: leave it plugged in", safe: "safe to unplug" };
+        const JOB_DOING = { clean: "cleaning the sound", ingest: "copying the footage", conform: "making the edit", deliver: "uploading to Google Drive" };
+        const JOB_SHORT = { clean: "Cleaning", ingest: "Copying", conform: "Editing", deliver: "Uploading" };
+        const JOB_DONE = { clean: "Cleaned", ingest: "In", conform: "Made", deliver: "Uploaded" };
+        // About how long is left, from how long it has taken to get this far (the prompter works it out)
+        function etaWords(s) {
+            if (s.state !== "running" || s.eta == null) return "";
+            return s.eta < 50 ? ", under a minute left" : `, about ${Math.max(1, Math.round(s.eta / 60))} min left`;
+        }
         function footageNow() {
-            const f = mx.data.footage, v = mx.data.delivery, jobs = (mx.data.jobs || {}).jobs || [];
+            const f = mx.data.footage, v = mx.data.delivery, h = mx.data.handover, jobs = (mx.data.jobs || {}).jobs || [];
             const open = ((mx.data.recordings || {}).recordings || []).find(r => r.current);
             const job = open ? jobs.find(j => j.stamp === open.stamp) : null;
             const stage = name => (job && job.stages && job.stages[name]) || { state: "waiting" };
-            const pct = s => (s.progress != null ? " " + Math.round(s.progress * 100) + "%" : "");
+            const pct = s => (s.progress != null ? " " + Math.round(s.progress * 100) + "%" : "") + etaWords(s);
             const cards = f ? (f.cards || []).filter(c => !c.inbox) : [];
-            const ingest = stage("ingest"), conform = stage("conform"), deliver = stage("deliver");
+            const clean = stage("clean"), ingest = stage("ingest"), conform = stage("conform"), deliver = stage("deliver");
             const w = f && f.wifi;
-            let footage, bad = false, off = false;
-            if (standby.mode === "audio") {
-                // The Sound row: what has been kept of the read
+            const audio = standby.mode === "audio";
+            // A row: its words, how it stands ("" is well, "busy", "bad", "off"), and how far along if it is going
+            const row = (text, state, s) => ({ text, state, p: s && s.state === "running" ? (s.progress || 0) : null });
+            let sound;
+            if (!open) sound = row("Nothing recorded yet", "off");
+            else if (clean.state === "running") sound = row("Cleaning" + pct(clean), "busy", clean);
+            else if (clean.state === "done") sound = row("Cleaned: the clean copy is beside the original", "");
+            else if (clean.state === "failed") sound = row(clean.message || "The cleaning failed", "bad");
+            else if (clean.state === "skipped") sound = row(clean.message || "Nothing to clean", "off");
+            else if (clean.asked) sound = row("Waiting to be cleaned", "busy");
+            else sound = row("Recorded, not cleaned yet", "off");
+            let footage;
+            if (!f) footage = row("Checking", "off");
+            else if (f.problem) footage = row(f.problem, "bad");
+            else if (ingest.state === "running") footage = row("Copying" + pct(ingest) + ": leave the camera plugged in", "busy", ingest);
+            else if (ingest.state === "failed") footage = row(ingest.message || "The copy failed", "bad");
+            else if (cards.some(c => c.state === "copying")) footage = row("Copying from " + cards.find(c => c.state === "copying").name, "busy");
+            else if (w && f.ftp && w.arriving) footage = row(`Receiving ${w.arriving} file${w.arriving === 1 ? "" : "s"} over Wi-Fi`, "busy");
+            else if (ingest.state === "done") footage = row("In" + (cards.length ? ". " + cards[0].name + ": " + (FT_CARD[cards[0].state] || cards[0].state) : ""), "");
+            else if (cards.length) footage = row(`${cards[0].name}: ${cards[0].clips} clip${cards[0].clips === 1 ? "" : "s"}, ${FT_CARD[cards[0].state] || cards[0].state}`, "");
+            else if (ingest.asked) footage = row("Waiting for the camera or card: plug it in", "busy");
+            else if (!f.card && !f.ftp) footage = row("Off", "off");
+            else footage = row(open ? "Not copied yet: plug the camera in" : "Nothing recorded yet", "off");
+            const word = (s, done, doing) => s.state === "running" ? row(doing + pct(s), "busy", s) : s.state === "done" ? row(done, "")
+                : s.state === "failed" ? row(s.message || "Failed", "bad") : s.state === "skipped" ? row("Not set up", "off")
+                : s.asked ? row("Waiting its turn", "busy") : row("Not yet", "off");
+            const edit = word(conform, "Made", "Making");
+            // Uploads to Google Drive: null until the settings have come
+            const drive = v ? v.destination === "drive" : null;
+            const sent = drive === false ? row("Off", "off") : word(deliver, "Uploaded", "Uploading");
+            // A computer on the network that fetches what is finished (Autocue Edit)
+            const computers = (h && h.computers) || [];
+            const fetching = computers.find(c => c.fetching);
+            const pc = !h ? row("Checking", "off") : !h.on ? row("Off", "off")
+                : fetching ? row(fetching.name + " is fetching now", "busy")
+                : open && open.computer ? row("Fetched by " + open.computer, "")
+                : open && open.fetching ? row("Partly fetched by " + open.fetching, "busy")
+                : row(computers.length ? "On: " + computers[0].name + " has not fetched this one yet" : "On: no computer has asked yet", "off");
+            // The ready screen's own first row: the footage, or in audio mode what has been kept of the read
+            let first = footage;
+            if (audio) {
                 const lines = open ? open.lines || 0 : 0;
-                const clean = stage("clean");
-                const cleaning = clean.state === "running" ? ". Cleaning" + pct(clean) : clean.state === "done" ? ". Cleaned"
+                // Short, to stay on one line: how long is left is in the strip under these rows
+                const cleaning = clean.state === "running" ? ". Cleaning " + Math.round((clean.progress || 0) * 100) + "%" : clean.state === "done" ? ". Cleaned"
                     : clean.state === "failed" ? ". " + (clean.message || "The cleaning failed") : clean.asked ? ". Waiting to be cleaned" : "";
-                footage = open ? "Recorded: " + lines + " line" + (lines === 1 ? "" : "s") + cleaning : "Nothing recorded yet";
-                off = !open;
-                bad = clean.state === "failed";
+                first = row(open ? "Recorded: " + lines + " line" + (lines === 1 ? "" : "s") + cleaning : "Nothing recorded yet",
+                    clean.state === "failed" ? "bad" : !open ? "off" : clean.state === "running" || clean.asked ? "busy" : "");
             }
-            else if (!f) { footage = "Checking"; off = true; }
-            else if (f.problem) { footage = f.problem; bad = true; }
-            else if (ingest.state === "running") footage = "Copying" + pct(ingest) + ": leave the camera plugged in";
-            else if (ingest.state === "failed") { footage = ingest.message || "The copy failed"; bad = true; }
-            else if (cards.some(c => c.state === "copying")) footage = "Copying from " + cards.find(c => c.state === "copying").name;
-            else if (w && f.ftp && w.arriving) footage = `Receiving ${w.arriving} file${w.arriving === 1 ? "" : "s"} over Wi-Fi`;
-            else if (ingest.state === "done") footage = "In" + (cards.length ? ". " + cards[0].name + ": " + (FT_CARD[cards[0].state] || cards[0].state) : "");
-            else if (cards.length) footage = `${cards[0].name}: ${cards[0].clips} clip${cards[0].clips === 1 ? "" : "s"}, ${FT_CARD[cards[0].state] || cards[0].state}`;
-            else if (ingest.asked) footage = "Waiting for the camera or card";
-            else if (!f.card && !f.ftp) { footage = "Off"; off = true; }
-            else { footage = open ? "Not copied yet: plug the camera in" : "Nothing recorded yet"; off = true; }
-            const word = (s, done, doing) => s.state === "running" ? doing + pct(s) : s.state === "done" ? done
-                : s.state === "failed" ? (s.message || "Failed") : s.state === "skipped" ? "Not set up" : s.asked ? "Waiting its turn" : "Not yet";
-            return { open, job, cards, footage, bad, off, ingest, conform, deliver,
-                edit: word(conform, "Made", "Making"), sent: word(deliver, "Sent", "Sending"),
-                editBad: conform.state === "failed" || deliver.state === "failed",
-                editOff: conform.state === "waiting" && !conform.asked && deliver.state === "waiting" && !deliver.asked,
+            const told = deliver.state !== "waiting" || deliver.asked;
+            const both = [edit.state, told ? sent.state : "off"];
+            const second = row(edit.text + (told ? "  ·  " + sent.text : ""),
+                both.includes("bad") ? "bad" : both.includes("busy") ? "busy" : both.every(s => s === "off") ? "off" : "");
+            return { open, job, cards, audio, first, second, rows: { sound, footage, edit, sent, pc }, clean, ingest, conform, deliver,
+                can: (mx.data.jobs || {}).available || [],
                 auto: !!(f && f.auto), autoEdit: !!(f && f.edit), reader: !!(f && f.card),
-                // Uploads to Google Drive: null until the settings have come
-                drive: v ? v.destination === "drive" : null,
-                driveShown: !!v && (v.destination === "drive" || !!v.signedIn) };
+                drive, driveShown: !!v && (v.destination === "drive" || !!v.signedIn), pcOn: !!(h && h.on), pcShown: !!h };
+        }
+        // What the prompter is busy with now, whichever recording it is for: said on the ready screen as it goes
+        function renderNow() {
+            const jobs = (mx.data.jobs || {}).jobs || [], h = mx.data.handover;
+            let found = null;
+            jobs.forEach(j => Object.entries(j.stages || {}).forEach(([name, s]) => { if (s.state === "running" && !found) found = { j, name, s }; }));
+            const fetching = h && (h.computers || []).find(c => c.fetching);
+            const box = document.getElementById("sb-now");
+            box.classList.toggle("show", !!(found || fetching));
+            if (found) {
+                const pct = found.s.progress != null ? " " + Math.round(found.s.progress * 100) + "%" : "";
+                document.getElementById("sb-now-text").textContent = `${found.j.name}: ${JOB_DOING[found.name] || found.name}${pct}${etaWords(found.s)}`;
+                document.getElementById("sb-now-bar").style.width = Math.round((found.s.progress || 0) * 100) + "%";
+            } else if (fetching) {
+                document.getElementById("sb-now-text").textContent = fetching.name + " is fetching a recording";
+                document.getElementById("sb-now-bar").style.width = "100%";
+            }
         }
         function renderFootage() {
             const n = footageNow();
-            const set = (id, text, bad) => { const el = document.getElementById(id); el.textContent = text; el.classList.toggle("bad", !!bad); };
+            const put = (id, r, bar) => {
+                const el = document.getElementById(id);
+                const html = escapeHtml(r.text) + (bar && r.p != null ? `<span class="sb-bar"><i style="width: ${Math.round(r.p * 100)}%"></i></span>` : "");
+                if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+                el.classList.toggle("bad", r.state === "bad");
+            };
             const dot = (id, state) => { document.getElementById(id).className = "sb-dot" + (state ? " " + state : ""); };
-            document.getElementById("sb-foot-what").textContent = standby.mode === "audio" ? "Sound" : "Footage";
-            set("sb-foot-val", n.footage, n.bad);
-            dot("sb-foot-dot", n.bad ? "bad" : n.off ? "off" : "");
-            set("sb-edit-val", n.edit + (n.deliver.state !== "waiting" || n.deliver.asked ? "  ·  " + n.sent : ""), n.editBad);
-            dot("sb-edit-dot", n.editBad ? "bad" : n.editOff ? "off" : "");
+            document.getElementById("sb-foot-what").textContent = n.audio ? "Sound" : "Footage";
+            put("sb-foot-val", n.first);
+            dot("sb-foot-dot", n.first.state);
+            put("sb-edit-val", n.second);
+            dot("sb-edit-dot", n.second.state);
+            renderNow();
+            renderRecs();
+            renderReview();
             if (document.getElementById("sb-footage").hidden) return;
-            set("sb-ft-name", n.open ? n.open.name : "No recording open");
-            set("sb-ft-footage", n.footage, n.bad);
-            set("sb-ft-edit", n.edit, n.conform.state === "failed");
-            set("sb-ft-sent", n.sent, n.deliver.state === "failed");
-            const can = s => !!n.open && s.state !== "running" && !(s.asked && s.state === "waiting");
-            const btn = (id, label, shown) => { const b = document.getElementById(id); b.hidden = !shown; if (label) b.textContent = label; };
-            btn("sb-ft-copy", n.ingest.state === "done" ? "Copy footage again" : "Copy footage now", can(n.ingest));
-            btn("sb-ft-make", n.conform.state === "done" ? "Make the edit again" : "Make the edit", can(n.conform));
-            btn("sb-ft-send", n.deliver.state === "done" ? "Send again" : "Send", can(n.deliver) && n.drive !== false);
+            document.getElementById("sb-ft-name").textContent = n.open ? n.open.name : "No recording open";
+            Object.entries(n.rows).forEach(([key, r]) => { put("sb-ft-" + key, r, true); dot("sb-ft-d-" + key, r.state); });
+            // Audio mode has no footage: its row is not there
+            ["sb-ft-d-footage", "sb-ft-w-footage", "sb-ft-footage"].forEach(id => { document.getElementById(id).hidden = n.audio; });
+            const idle = s => !!n.open && s.state !== "running";
+            const waits = s => !!s.asked && s.state === "waiting";
+            const btn = (id, label, shown, off) => { const b = document.getElementById(id); b.hidden = !shown; b.disabled = !!off; if (label) b.textContent = label; };
+            // A thing asked for and not yet begun says what it is waiting for, where its button was
+            btn("sb-ft-copy", waits(n.ingest) ? "Waiting for the camera or card" : n.ingest.state === "done" ? "Copy footage again" : "Copy footage now",
+                !n.audio && idle(n.ingest), waits(n.ingest));
+            btn("sb-ft-clean", waits(n.clean) ? "Waiting to be cleaned" : n.clean.state === "done" ? "Clean the sound again" : "Clean the sound",
+                idle(n.clean) && n.can.includes("clean"), waits(n.clean));
+            btn("sb-ft-make", waits(n.conform) ? "The edit is waiting its turn" : n.conform.state === "done" ? "Make the edit again" : "Make the edit",
+                idle(n.conform), waits(n.conform));
+            btn("sb-ft-send", waits(n.deliver) ? "The upload is waiting its turn" : n.deliver.state === "done" ? "Upload again" : "Upload now",
+                idle(n.deliver) && n.drive === true, waits(n.deliver));
             const card = n.cards.find(c => c.state !== "copying");
             const eject = document.getElementById("sb-ft-eject");
             eject.hidden = !card;
             if (card) { eject.textContent = "Eject " + card.name; eject.dataset.dev = card.dev; }
-            btn("sb-ft-auto", "Copy by itself when plugged in: " + (n.auto ? "On" : "Off"), n.reader);
+            btn("sb-ft-auto", "Copy by itself when plugged in: " + (n.auto ? "On" : "Off"), n.reader && !n.audio);
             btn("sb-ft-autoedit", "Make the edit by itself: " + (n.autoEdit ? "On" : "Off"), true);
             btn("sb-ft-drive", "Upload to Google Drive: " + (n.drive ? "On" : "Off"), n.driveShown);
+            btn("sb-ft-pcsend", "Send to my computer: " + (n.pcOn ? "On" : "Off"), n.pcShown);
         }
+        const FT_ASKED = { copy: "Copying the footage", clean: "Cleaning the sound: it shows here as it goes", make: "Making the edit", send: "Uploading" };
         async function footageDo(what) {
             const n = footageNow();
-            const stages = { copy: "ingest", make: "conform", send: "deliver" };
-            if (stages[what]) { if (n.open) await mxPost("recordings", "/jobs", { stamp: n.open.stamp, stage: stages[what] }); }
+            const stages = { copy: "ingest", clean: "clean", make: "conform", send: "deliver" };
+            if (stages[what]) {
+                if (!n.open) return;
+                const answer = await mxPost("recordings", "/jobs", { stamp: n.open.stamp, stage: stages[what] });
+                // Asked for is not always begun: what it is waiting for is said
+                const now = footageNow();
+                if (answer && what !== "clean" && !now.audio && now.ingest.asked && now.ingest.state === "waiting" && !now.cards.length) {
+                    notice("Asked for. It starts by itself once the camera or its card is plugged into the prompter.", 7000);
+                } else if (answer) notice(FT_ASKED[what], 3000);
+            }
             else if (what === "eject") await mxPost("footage", "/footage/eject", { dev: document.getElementById("sb-ft-eject").dataset.dev });
             else if (what === "auto") await mxPost("footage", "/footage", { auto: !n.auto });
             else if (what === "autoedit") await mxPost("footage", "/footage", { edit: !n.autoEdit });
             else if (what === "drive") await mxPost("delivery", "/delivery", { destination: n.drive ? "none" : "drive" });
+            else if (what === "computer") await mxPost("delivery", "/handover/settings", { on: !n.pcOn });
             await mxLoad("footage");
             await mxLoad("recordings");
             await mxLoad("delivery");
             renderFootage();
         }
         function standbyFootage(open) {
-            document.getElementById("sb-scripts").hidden = true;
-            document.getElementById("sb-review").hidden = true;
-            document.getElementById("sb-main").hidden = open;
-            document.getElementById("sb-footage").hidden = !open;
+            standbyPane(open ? "footage" : "main");
             renderFootage();
         }
         // Kept fresh while the ready screen is the one showing
@@ -4074,19 +4491,30 @@ Ready when you are."></textarea>
         setInterval(footageLoad, 3000);
         footageLoad();
 
+        const dayOf = secs => (secs ? new Date(secs * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '');
+        let scriptOrder = 'name';
+        try { scriptOrder = localStorage.getItem('autocue.scriptSort') || 'name'; } catch (e) { /* no storage: by name */ }
+        function scriptSort(by) {
+            scriptOrder = by;
+            try { localStorage.setItem('autocue.scriptSort', by); } catch (e) { /* kept for this visit only */ }
+            standbyScripts(true);
+        }
         function standbyScripts(open) {
-            document.getElementById('sb-footage').hidden = true;
-            document.getElementById('sb-review').hidden = true;
-            document.getElementById('sb-main').hidden = open;
-            document.getElementById('sb-scripts').hidden = !open;
+            standbyPane(open ? 'scripts' : 'main');
             if (!open) return;
             const list = document.getElementById('sb-list');
             list.innerHTML = '';
             const l = standby.loaded;
-            standbyAll().forEach(item => {
+            const by = ['name', 'edited', 'read'].includes(scriptOrder) ? scriptOrder : 'name';
+            document.querySelectorAll('#sb-sort button').forEach(b => b.classList.toggle('on', b.dataset.sort === by));
+            const byName = (a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base', numeric: true });
+            // By name, or the latest edited or read first (and by name among those the same)
+            const items = standbyAll().slice().sort((a, b) => (by === 'name' ? 0 : (b[by] || 0) - (a[by] || 0)) || byName(a, b));
+            items.forEach(item => {
                 const b = document.createElement('button');
-                b.className = 'sb-btn' + (l && l.filename === item.filename ? ' now' : '');
-                b.textContent = item.name;
+                b.className = 'sb-btn' + (l && l.filename === item.filename && (l.source || 'samples') === (item.source || 'samples') ? ' now' : '');
+                const more = by === 'read' ? (item.read ? 'read ' + dayOf(item.read) : 'not read yet') : (item.edited ? 'edited ' + dayOf(item.edited) : '');
+                b.innerHTML = `<span class="sb-row-name">${escapeHtml(item.name)}</span><span class="sb-row-more">${escapeHtml(more)}</span>`;
                 b.onclick = () => {
                     if (ws && ws.readyState === WebSocket.OPEN) {
                         ws.send(JSON.stringify({ type: 'load_sample', filename: item.filename, source: item.source || 'samples' }));
@@ -4099,6 +4527,92 @@ Ready when you are."></textarea>
             });
             if (!list.children.length) list.textContent = 'No scripts on the prompter yet.';
         }
+
+        // The recordings kept on the prompter: one line each, with whether it is
+        // anywhere else yet. Green is backed up (on Google Drive, or fetched by
+        // a computer), amber is being worked on, red is only on the prompter.
+        // Choosing one opens it out: where each part of it has got to, and the
+        // things to do with it.
+        let recOrder = 'date', recOpen = null;
+        function recSort(by) { recOrder = by; renderRecs(); }
+        function standbyRecs(open) {
+            standbyPane(open ? 'recs' : 'main');
+            if (open) { renderRecs(); footageLoad(); }
+        }
+        function recSafe(r, job) {
+            const stages = Object.entries((job && job.stages) || {});
+            const going = stages.find(([, s]) => s.state === 'running');
+            if (going) return { cls: 'busy', text: JOB_SHORT[going[0]] + (going[1].progress != null ? ' ' + Math.round(going[1].progress * 100) + '%' : '') };
+            if (r.drive && r.computer) return { cls: 'safe', text: 'On Drive and ' + r.computer };
+            if (r.drive) return { cls: 'safe', text: 'On Google Drive' };
+            if (r.computer) return { cls: 'safe', text: 'On ' + r.computer };
+            if (r.fetching) return { cls: 'busy', text: 'Partly on ' + r.fetching };
+            const queued = stages.find(([, s]) => s.asked && s.state === 'waiting');
+            if (queued) return { cls: 'busy', text: JOB_SHORT[queued[0]] + ': waiting' };
+            return { cls: 'only', text: 'Only on the prompter' };
+        }
+        function renderRecs() {
+            const box = document.getElementById('sb-recs-list');
+            if (document.getElementById('sb-recs').hidden) return;
+            const all = ((mx.data.recordings || {}).recordings || []).slice(), jobs = (mx.data.jobs || {}).jobs || [];
+            const can = (mx.data.jobs || {}).available || [];
+            const by = recOrder;
+            document.querySelectorAll('#sb-recsort button').forEach(b => b.classList.toggle('on', b.dataset.sort === by));
+            const rows = all.map(r => { const job = jobs.find(j => j.stamp === r.stamp); return { r, job, safe: recSafe(r, job) }; });
+            const rank = { only: 0, busy: 1, safe: 2 };
+            if (by === 'name') rows.sort((a, b) => a.r.name.localeCompare(b.r.name, 'en', { sensitivity: 'base', numeric: true }) || b.r.updated - a.r.updated);
+            else if (by === 'safe') rows.sort((a, b) => rank[a.safe.cls] - rank[b.safe.cls] || b.r.updated - a.r.updated);
+            const ask = { clean: 'Clean the sound', ingest: 'Copy the footage', conform: 'Make the edit', deliver: 'Upload' };
+            const names = { clean: 'Sound', ingest: 'Footage', conform: 'Edit', deliver: 'Google Drive' };
+            let html = rows.map(({ r, job, safe }) => {
+                const when = r.updated ? new Date(r.updated * 1000).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+                const more = [when, `${r.lines} line${r.lines === 1 ? '' : 's'}`, `${r.takes} take${r.takes === 1 ? '' : 's'}`, r.mode === 'audio' ? 'Audio' : 'Video'].filter(Boolean).join('  ·  ');
+                const open = recOpen === r.stamp;
+                let out = `<button type="button" class="sb-btn${open ? ' open' : ''}" id="sb-rec-${r.stamp}" data-rec="${r.stamp}">` +
+                    `<span class="sb-dot ${safe.cls === 'safe' ? '' : safe.cls === 'busy' ? 'busy' : 'bad'}"></span>` +
+                    `<span class="sb-row-name">${escapeHtml(r.name)}${r.current ? ' (open now)' : ''}</span>` +
+                    `<span class="sb-row-more">${escapeHtml(more)}</span><span class="sb-rec-safe ${safe.cls}">${escapeHtml(safe.text)}</span></button>`;
+                if (!open) return out;
+                // Opened out: its name in full, each part of it, and what can be done
+                let facts = `<span>Name</span><span>${escapeHtml(r.name)}</span>`;
+                const acts = [r.current ? '' : `<button type="button" class="sb-btn go" id="sb-rec-open-${r.stamp}" data-act="open" data-stamp="${r.stamp}">Carry on with this one</button>`];
+                Object.entries((job && job.stages) || {}).forEach(([stage, s]) => {
+                    if (stage === 'ingest' && r.mode === 'audio') return;       // sound only: there is no footage to say anything about
+                    const how = s.state === 'running' ? JOB_SHORT[stage] + (s.progress != null ? ' ' + Math.round(s.progress * 100) + '%' : '') + etaWords(s)
+                        : s.state === 'done' ? JOB_DONE[stage] : s.state === 'failed' ? (s.message || 'Failed')
+                        : s.state === 'skipped' ? 'Not needed' : s.asked ? 'Waiting its turn' : 'Not yet';
+                    facts += `<span>${names[stage] || stage}</span><span class="${s.state === 'failed' ? 'bad' : ''}">${escapeHtml(how)}</span>`;
+                    if (s.state !== 'running' && !(s.asked && s.state === 'waiting') && can.includes(stage)) {
+                        acts.push(`<button type="button" class="sb-btn" id="sb-rec-${stage}-${r.stamp}" data-act="${stage}" data-stamp="${r.stamp}">${ask[stage]}${s.state === 'done' ? ' again' : ''}</button>`);
+                    }
+                });
+                facts += `<span>Computer</span><span>${escapeHtml(r.computer ? 'Fetched by ' + r.computer
+                    : r.fetching ? 'Partly fetched by ' + r.fetching : 'Not fetched')}</span>`;
+                return out + `<div class="sb-rec-more"><div class="sb-rec-facts">${facts}</div><div class="sb-rec-acts">${acts.join('')}</div></div>`;
+            }).join('');
+            if (!rows.length) html = '<div class="sb-row-more">Nothing recorded yet.</div>';
+            if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+        }
+        document.getElementById('sb-recs-list').addEventListener('click', async e => {
+            const act = e.target.closest('button[data-act]');
+            if (act) {
+                const stamp = act.dataset.stamp;
+                if (act.dataset.act === 'open') {
+                    // Back at the ready screen with its script and its takes, to carry on or retake
+                    sendWs({ type: 'open_recording', stamp });
+                    notice('Opening', 1500);
+                    setTimeout(() => { standbyRecs(false); footageLoad(); }, 1200);
+                } else {
+                    const answer = await mxPost('recordings', '/jobs', { stamp, stage: act.dataset.act });
+                    if (answer) notice('Asked for: it shows here as it goes', 3000);
+                    renderRecs();
+                }
+                return;
+            }
+            const line = e.target.closest('button[data-rec]');
+            if (line) { recOpen = recOpen === line.dataset.rec ? null : line.dataset.rec; renderRecs(); }
+        });
+
         // Where the remote is, for a phone: its address, and the same as a code to scan
         fetch('/remote-address').then(r => r.json()).then(d => {
             if (!d.url) return;
@@ -4510,6 +5024,15 @@ Ready when you are."></textarea>
             }
         }
 
+        // A theme chosen: its four colours go into the boxes below it first (the handler after this one sends them all)
+        document.getElementById('setting-theme').addEventListener('change', e => {
+            const colours = THEMES[e.target.value];
+            if (!colours) return;
+            Object.entries(colours).forEach(([key, value]) => { document.getElementById('setting-' + key).value = value; });
+            clearTimeout(quickSave);
+            quickSave = setTimeout(saveConfig, 1500);
+        });
+
         // Settings change handlers
         document.querySelectorAll('#settings-panel input, #settings-panel select').forEach(el => {
             // Skip elements with their own handlers
@@ -4554,6 +5077,8 @@ Ready when you are."></textarea>
             } else {
                 panel.classList.add('overlay');
                 document.body.appendChild(panel);
+                document.getElementById('overlay-pause').textContent = previewing ? 'Record' : isPaused ? 'Resume' : 'Pause';
+                document.getElementById('overlay-stop').textContent = previewing ? 'Back to the ready screen' : 'Stop, back to the ready screen';
                 menuGroup('reading');
                 fetchAudioDevices();
             }

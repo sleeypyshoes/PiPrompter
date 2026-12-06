@@ -107,6 +107,9 @@ class Pipeline:
         self.jobs: dict[str, dict[str, Any]] = {}
         self.poll = 0.5                 # seconds between looks at whether the prompter has stopped
         self._task: asyncio.Future[None] | None = None
+        self._work: asyncio.Future[str | None] | None = None    # the piece of work being done now
+        self._working = ""                                      # and the recording it is for
+        self._dropped: set[str] = set()
         self._wake = asyncio.Event()
         self._told = 0.0
         self._load()
@@ -200,6 +203,25 @@ class Pipeline:
         self._wake.set()
         return ""
 
+    async def drop(self, stamp: str) -> None:
+        """
+        Call off everything for a recording that is being thrown away:
+        what is queued for it, and the piece being done now if it is its.
+        """
+        job = self.jobs.get(stamp)
+        if job is None:
+            return
+        for st in job["stages"].values():
+            st["asked"] = False
+        work = self._work
+        if work is not None and self._working == stamp and not work.done():
+            self._dropped.add(stamp)
+            work.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await work
+            await asyncio.sleep(0)          # the runner notes that it stopped
+        self.save()
+
     def register(self, stage: str, worker: Worker) -> None:
         assert stage in STAGES, stage
         self.workers[stage] = worker
@@ -212,6 +234,10 @@ class Pipeline:
         entry = job["stages"][stage]
         if progress is not None:
             entry["progress"] = round(min(1.0, max(0.0, progress)), 3)
+            # About how long is left, from how long it has taken to get this far
+            spent = time.time() - entry.get("started", time.time())
+            if entry["progress"] >= 0.03 and spent >= 3:
+                entry["eta"] = round(spent * (1 - entry["progress"]) / entry["progress"])
         if message is not None:
             entry["message"] = message
         now = time.monotonic()
@@ -273,11 +299,13 @@ class Pipeline:
             stage = job["stages"][name]
             if stage["state"] != "waiting" or name not in self.workers or job["stamp"] not in self.jobs:
                 continue                    # it changed while the prompter ran
-            stage.update(state="running", progress=None, message="")
+            stage.update(state="running", progress=None, message="", started=time.time())
             self.save()
             self._tell()
             try:
-                said = await self.workers[name](job, self)
+                self._working = job["stamp"]
+                self._work = asyncio.ensure_future(self.workers[name](job, self))
+                said = await self._work
                 stage.update(state="done", progress=1.0, message=said or "")
                 after = STAGES[STAGES.index(name) + 1:][:1]
                 if after and after[0] in self.auto and after[0] in self.workers:
@@ -285,12 +313,26 @@ class Pipeline:
             except Skip as e:
                 stage.update(state="skipped", progress=None, message=str(e))
             except asyncio.CancelledError:
-                stage.update(state="waiting", asked=True)       # stopped with the prompter: it goes again
+                stage.pop("started", None)
+                stage.pop("eta", None)
+                if job["stamp"] in self._dropped:               # only this piece was called off: the queue goes on
+                    self._dropped.discard(job["stamp"])
+                    self._work = None
+                    stage.update(state="waiting", asked=False, progress=None, message="")
+                    self.save()
+                    self._tell()
+                    continue
+                if self._work is not None:
+                    self._work.cancel()                         # stopped with the prompter: so is the work
+                stage.update(state="waiting", asked=True)       # and it goes again
                 self.save()
                 raise
             except Exception as e:                              # a worker's failure is the job's, not the queue's
                 logger.exception("The %s stage failed for %s", name, job["stamp"])
                 stage.update(state="failed", message=str(e) or type(e).__name__)
+            self._work = None
             stage["asked"] = stage["state"] == "failed"
+            stage.pop("started", None)
+            stage.pop("eta", None)
             self.save()
             self._tell()

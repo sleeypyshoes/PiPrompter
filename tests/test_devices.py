@@ -202,10 +202,11 @@ class TestClickersAndPedals:
     def test_left_and_right_arrows_work_as_up_and_down_do(self):
         """Some clickers and pedals send left and right, not Page Up and Page Down."""
         html = page()
-        at = html.index("// Keyboard shortcuts")
-        keys = html[at:html.index("function togglePause()", at)]
-        assert "case 'ArrowLeft':\n                case 'ArrowUp':" in keys
-        assert "case 'ArrowRight':\n                case 'ArrowDown':" in keys
+        at = html.index("const KEY_DEFAULT = {")
+        keys = html[at:html.index("};", at)]
+        assert "back: ['ArrowUp', 'ArrowLeft']," in keys
+        assert "on: ['ArrowDown', 'ArrowRight', 'PageDown']," in keys
+        assert "again: ['b', 'Backspace', 'PageUp']," in keys
 
 
 class TestTheController:
@@ -218,12 +219,17 @@ class TestTheController:
 
 class TestRecordingsFromTheStartScreen:
     def test_there_is_a_button_for_them(self):
+        """A page of the ready screen, as the list of scripts is: not a group of the menu."""
         html = page()
-        assert '<button class="sb-btn" id="sb-recordings-btn" onclick="standbyRecordings()">Recordings</button>' in html
-        at = html.index("function standbyRecordings()")
-        assert "menuGroup('recordings');" in html[at:at + 300]
+        assert '<button class="sb-btn" id="sb-recordings-btn" onclick="standbyRecs(true)">Recordings</button>' in html
+        at = html.index("function standbyRecs(open)")
+        assert "standbyPane(open ? 'recs' : 'main');" in html[at:at + 200]
+        assert 'data-menu="recordings"' not in html and "            recordings(d) {" not in html
 
     def test_each_says_when_it_was_and_can_be_carried_on_with(self):
         html = page()
-        assert "mxBtn('rec-open', 'Carry on with this one', r.stamp)" in html
-        assert "toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })" in html
+        at = html.index("function renderRecs()")
+        draw = html[at:html.index("document.getElementById('sb-recs-list').addEventListener", at)]
+        assert "toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })" in draw
+        assert 'data-act="open" data-stamp="${r.stamp}">Carry on with this one</button>' in draw
+        assert "sendWs({ type: 'open_recording', stamp });" in html

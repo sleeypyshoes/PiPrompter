@@ -166,8 +166,12 @@ class TestLoadedScriptInfo:
         assert (server.saved_dir / "Show.md").read_text(encoding="utf-8") == "Changed words."
         assert (server.scripts_folder / "show.md").read_text(encoding="utf-8") == "Hello there everyone."
         listed = _of_type(server, "scripts_refreshed")
-        assert len(listed) == 1 and listed[0]["samples"]["saved"] == [
-            {"name": "Show", "filename": "Show.md", "source": "saved", "folder": ""}]
+        assert len(listed) == 1 and len(listed[0]["samples"]["saved"]) == 1
+        saved = listed[0]["samples"]["saved"][0]
+        assert {k: saved[k] for k in ("name", "filename", "source", "folder")} == {
+            "name": "Show", "filename": "Show.md", "source": "saved", "folder": ""}
+        # When it was last edited and last read, for the list's sorting
+        assert saved["edited"] == round((server.saved_dir / "Show.md").stat().st_mtime) and saved["read"] == 0
         # Further edits go into the same file
         await server._on_script_message(None, {"text": "Changed again."})
         assert (server.saved_dir / "Show.md").read_text(encoding="utf-8") == "Changed again."
@@ -576,7 +580,7 @@ class TestControllerMenus:
         """The prompter page carries the controller menu code and no blocking alert,
         which a controller could not dismiss."""
         html = server._get_html()
-        assert "function openPadMenu" in html and 'id="pad-hints"' in html
+        assert "function padMenuButton" in html and 'id="pad-hints"' in html
         assert "alert(" not in html
 
 
@@ -697,8 +701,8 @@ class TestThePromptersMenu:
         groups = set(re.findall(r'class="settings-section" data-group="([a-z]+)"', panel))
         tabs = set(re.findall(r'data-menu="([a-z]+)"', panel))
         drawn = set(re.findall(r'class="mx-group" id="mx-([a-z]+)"', panel))
-        assert groups == {"reading", "text", "glass", "sound", "help", "system"}
-        assert drawn == {"cameras", "devices", "footage", "recordings", "delivery", "storage", "network", "words", "system"}
+        assert groups == {"reading", "text", "glass", "sound", "system"}
+        assert drawn == {"cameras", "devices", "cleaning", "footage", "help", "delivery", "storage", "network", "words", "system"}
         assert tabs == groups | drawn
 
     def test_it_covers_the_whole_screen(self):
@@ -758,11 +762,14 @@ class TestThePromptersMenu:
         for control in ("cam-backend", "ft-card", "ft-auto", "ft-proxies", "ft-ftp", "ft-edit", "dl-dest", "dl-byscript",
                         "dl-auto", "dl-clips", "dl-proxies", "dl-role", "dl-limit", "dl-folder", "dl-emails", "ho-on",
                         "ho-to", "ho-clips", "ho-proxies", "media-drive", "lc-enabled", "lc-audio",
-                        "lc-auto", "lc-pause", "on-enabled", "on-region"):
+                        "lc-auto", "lc-pause", "on-enabled", "on-region", "cl-auto", "cl-preset", "cl-noise", "cl-learn",
+                        "cl-rumble", "cl-clicks", "cl-deess", "cl-level", "cl-loudness", "cl-ceiling", "cl-bits"):
             assert f"'{control}': v => [" in page, control
-        for press in ("cam-scan", "cam-pair", "cam-forget", "ft-eject", "dl-signin", "dl-signout", "rec-open",
-                      "job-ingest", "job-conform", "job-deliver", "wifi-scan", "wifi-join", "wifi-hotspot", "on-phone", "type-here"):
+        for press in ("cam-scan", "cam-pair", "cam-forget", "ft-eject", "dl-signin", "dl-signout", "dev-scan", "dev-pair",
+                      "dev-auto", "wifi-scan", "wifi-join", "wifi-hotspot", "on-phone", "type-here"):
             assert f"'{press}': " in page, press
+        # A recording's own work is asked for from the list of recordings on the ready screen
+        assert "await mxPost('recordings', '/jobs', { stamp, stage: act.dataset.act })" in page
 
     def test_keys_are_never_typed_or_shown_on_the_screen(self):
         """Keys and secrets go to the phone: the screen has no box for them and asks for nothing that returns them."""
@@ -840,7 +847,7 @@ class TestThePagesFollowTheServer:
         page = self.page("index.html")
         idle = page[page.index("function serverIdle() {"):page.index("// Said when the connection to the prompter is lost")]
         for needle in ("waitingForModelLoad = false;", "getElementById('loading-overlay').classList.remove('visible');",
-                       "if (prompterActive()) leavePrompterView();", "else stopTimer();"):
+                       "if (prompterActive() && !previewing) leavePrompterView();", "else if (!prompterActive()) stopTimer();"):
             assert needle in idle, needle
         init = page[page.index("case 'init':"):page.index("case 'line_check_state':")]
         assert "if (!data.prompting) serverIdle();" in init

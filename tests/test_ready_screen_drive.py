@@ -46,7 +46,7 @@ class TestTheDriveButtonOnTheReadyScreen:
 
     def test_send_is_not_offered_while_uploads_are_off(self):
         render = between(page(), "function renderFootage()", "async function footageDo(")
-        assert 'can(n.deliver) && n.drive !== false' in render
+        assert 'idle(n.deliver) && n.drive === true, waits(n.deliver));' in render
 
     def test_the_ready_screen_keeps_it_fresh(self):
         load = between(page(), "async function footageLoad()", "setInterval(footageLoad, 3000);")

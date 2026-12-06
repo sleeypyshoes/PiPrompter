@@ -63,7 +63,7 @@ class TestGettingReadyToListen:
     def test_the_clock_does_not_start_when_the_text_comes_up(self):
         """It ran from the press of Start, through the seconds the model takes to load."""
         index = page("index.html")
-        activate = between(index, "function activatePrompterMode() {", "function exitPrompter() {")
+        activate = between(index, "function activatePrompterMode(at = 0) {", "function exitPrompter() {")
         assert "if (listening && !isPaused) startTimer();" in activate
         assert "\n            startTimer();" not in activate
 

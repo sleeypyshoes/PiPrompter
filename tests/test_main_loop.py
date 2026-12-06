@@ -174,7 +174,7 @@ class TestTheScreensSayIt:
     def test_both_pages_show_an_error_message(self):
         from pathlib import Path
         static = Path(server_mod.__file__).parent / "static"
-        assert "case 'error':\n                    if (data.message) notice(data.message, 8000);" in (
+        assert "case 'error':\n                case 'recorder_warning':\n                    if (data.message) notice(data.message, 8000);" in (
             static / "index.html").read_text(encoding="utf-8")
         assert "case 'error':\n                if (data.message) flash(data.message, 'ng');" in (
             static / "remote.html").read_text(encoding="utf-8")

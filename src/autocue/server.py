@@ -544,9 +544,9 @@ class WebServer:
 
         self._setup_routes()
 
-    def _get_sample_scripts(self) -> dict[str, list[dict[str, str]]]:
+    def _get_sample_scripts(self) -> dict[str, list[dict[str, Any]]]:
         """Get list of available sample scripts, grouped by source."""
-        result: dict[str, list[dict[str, str]]] = {
+        result: dict[str, list[dict[str, Any]]] = {
             "saved": [],
             "samples": [],
             "extras": []
@@ -563,7 +563,7 @@ class WebServer:
                 for f in sorted((f for f in folder.glob("*.md") if f.is_file()), key=lambda f: f.name.lower()):
                     result["saved"].append({
                         "name": f.stem, "filename": f.relative_to(self.saved_dir).as_posix(), "source": "saved",
-                        "folder": "" if folder is self.saved_dir else folder.name})
+                        "folder": "" if folder is self.saved_dir else folder.name, "edited": round(f.stat().st_mtime)})
 
         # Add sample scripts
         if self.samples_dir.exists():
@@ -571,7 +571,7 @@ class WebServer:
                 result["samples"].append({
                     "name": f.stem.replace("_", " ").title(),
                     "filename": f.name,
-                    "source": "samples"
+                    "source": "samples", "edited": round(f.stat().st_mtime)
                 })
 
         # Add extra scripts from configured folder (including subdirectories)
@@ -590,9 +590,20 @@ class WebServer:
                 result["extras"].append({
                     "name": dir_prefix + f.stem.replace("_", " ").title(),
                     "filename": str(rel_path.as_posix()),
-                    "source": "extras"
+                    "source": "extras", "edited": round(f.stat().st_mtime)
                 })
 
+        # When each was last read: the scripts being worked on can be put first
+        read: dict[tuple[str, str], float] = {}
+        check = getattr(self, "line_check", None)
+        for r in check.recordings() if check is not None else []:
+            ref = r.get("script")
+            if isinstance(ref, dict):
+                key = (str(ref.get("source")), str(ref.get("filename")))
+                read[key] = max(read.get(key, 0), float(r.get("updated") or 0))
+        for group in ("saved", "samples", "extras"):
+            for item in result[group]:
+                item["read"] = round(read.get((item["source"], item["filename"]), 0))
         return result
 
     def _load_sample_script(self, filename: str, source: str = "samples") -> str | None:
@@ -670,6 +681,7 @@ class WebServer:
         self.app.router.add_post('/recorder', self._handle_recorder_save)
         self.app.router.add_get('/devices', self._handle_devices)
         self.app.router.add_post('/devices/scan', self._handle_devices_scan)
+        self.app.router.add_post('/devices/auto', self._handle_devices_auto)
         self.app.router.add_post('/devices/pair', self._handle_devices_do)
         self.app.router.add_post('/devices/connect', self._handle_devices_do)
         self.app.router.add_post('/devices/forget', self._handle_devices_do)
@@ -955,8 +967,23 @@ class WebServer:
 
     async def _handle_recordings(self, request: web.Request) -> web.Response:
         """Every recording kept on the prompter, the latest first."""
-        return web.json_response({"recordings": self.line_check.recordings()},
+        return web.json_response({"recordings": self._recordings()},
                                  headers={"Cache-Control": "no-store"})
+
+    def _recordings(self) -> list[dict[str, Any]]:
+        """Each recording, with where else it is by now: uploaded to the Drive, fetched by a computer."""
+        found = self.line_check.recordings()
+        for r in found:
+            job = self.pipeline.jobs.get(r["stamp"]) or {}
+            r["drive"] = (job.get("stages") or {}).get("deliver", {}).get("state") == "done"
+            r["link"] = job.get("link") or ""
+            # On a computer once it has fetched every file of it; until then, partly
+            taken = (job.get("facts") or {}).get("computers") or {}
+            whole = {n: t for n, t in taken.items() if t.get("of") and t.get("files", 0) >= t["of"]}
+            part = {n: t for n, t in taken.items() if n not in whole}
+            r["computer"] = max(whole, key=lambda name: whole[name].get("at", 0)) if whole else ""
+            r["fetching"] = max(part, key=lambda name: part[name].get("at", 0)) if part and not whole else ""
+        return found
 
     # ------------------------------------------- jobs, and where things are kept
 
@@ -1276,6 +1303,7 @@ class WebServer:
         if refused is not None:
             return web.json_response({"sessions": [], **refused}, headers={"Cache-Control": "no-store"})
         what = self.handover_settings
+        counts: dict[str, int] = self.__dict__.setdefault("handover_counts", {})
 
         def look() -> list[dict[str, Any]]:
             found = []
@@ -1285,6 +1313,7 @@ class WebServer:
                     continue
                 listed = [{"path": inside, "size": path.stat().st_size}
                           for inside, path in handover.files(*folders, what["clips"], what["proxies"])]
+                counts[stamp] = len(listed)         # how many files make the whole of it
                 found.append({"stamp": stamp, "name": self.pipeline.jobs[stamp].get("name") or "", "folder": folders[0].name,
                               "bytes": sum(f["size"] for f in listed), "files": listed})
             return found
@@ -1306,6 +1335,16 @@ class WebServer:
             sent = max(0, path.stat().st_size - (int(begun.group(1)) if begun else 0))
             computer["fetched"][stamp] = computer["fetched"].get(stamp, 0) + sent
             computer["busy"] = time.time()
+            # Kept with the recording, so it is known to be on a computer after a restart too:
+            # how many of its files that computer has had, of how many there are
+            had = computer.setdefault("files", {}).setdefault(stamp, set())
+            had.add(wanted)
+            job = self.pipeline.jobs.get(stamp)
+            if job is not None:
+                job.setdefault("facts", {}).setdefault("computers", {})[computer["name"]] = {
+                    "bytes": computer["fetched"][stamp], "files": len(had),
+                    "of": self.__dict__.get("handover_counts", {}).get(stamp, 0), "at": round(time.time())}
+                self.pipeline.save()
         return web.FileResponse(path, chunk_size=1 << 20)
 
     async def _handle_storage_browse(self, request: web.Request) -> web.Response:
@@ -1564,6 +1603,9 @@ class WebServer:
 
     async def _on_delete_recording_message(self, _ws: web.WebSocketResponse | None,
                                            data: dict[str, object]) -> None:
+        # Discarded straight after the read: what was queued for it, and its cleaning if that has begun, is called off first
+        if data.get("force") is True and not self.is_prompting:
+            await self.pipeline.drop(str(data.get("stamp")))
         if str(data.get("stamp")) in self.pipeline.unfinished():
             await self.broadcast({"type": "recorder_warning",
                                   "message": "That recording still has work queued: wait for it, then delete"})
@@ -1819,6 +1861,22 @@ class WebServer:
         if self.bluetooth.busy:
             return web.json_response({"error": "Busy: " + self.bluetooth.busy}, status=409)
         return web.json_response({"found": await self.bluetooth.scan(), **await self._devices_state()})
+
+    async def _handle_devices_auto(self, request: web.Request) -> web.Response:
+        """Pair with the first device of a kind that shows itself: {kind}. For a controller with nothing else to press."""
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        kind = str(data.get("kind") or "Game controller") if isinstance(data, dict) else "Game controller"
+        if not self.bluetooth.available():
+            return web.json_response({"error": "There is no Bluetooth here"}, status=409)
+        if self.bluetooth.busy:
+            return web.json_response({"error": "Busy: " + self.bluetooth.busy}, status=409)
+        name, problem = await self.bluetooth.auto(kind)
+        if problem:
+            return web.json_response({"error": problem}, status=409)
+        return web.json_response({"paired_now": name, **await self._devices_state()})
 
     async def _handle_devices_do(self, request: web.Request) -> web.Response:
         """Pair with, connect to or forget a Bluetooth device: {address}. Which, by the path."""
@@ -2319,6 +2377,8 @@ class WebServer:
         self.line_check.on_manual_jump()
         # So a live edit straight after a jump keeps the reader here
         self.take_log.position = word_index
+        # Moved by hand to the last word: the read is over, as if it had been said
+        self._end_moved(word_index)
 
     async def _on_save_config_message(
         self,
@@ -2776,15 +2836,19 @@ class WebServer:
             self.script_text
         )
         word_index: int | None = None
-        if self.is_prompting and old_script is not None and self.parsed_script is not None:
+        # The place in the script is carried across an edit: in a read, and
+        # also when the script is only up to be looked through, part way down
+        if (old_script is not None and self.parsed_script is not None
+                and (self.is_prompting or self.take_log.position > 0)):
             word_index = remap_index(
                 [t.text for t in old_script.raw_tokens],
                 [t.text for t in self.parsed_script.raw_tokens],
                 self.take_log.position,
             )
-            self.script_position_hint = word_index
             self.take_log.position = word_index
-            self.take_log.note("script edited")
+            if self.is_prompting:
+                self.script_position_hint = word_index
+                self.take_log.note("script edited")
         self._update_take_script()
         takes_moved = self.line_check.set_script(self.parsed_script, self.script_text)
         await self.broadcast({

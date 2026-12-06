@@ -235,25 +235,48 @@ class TestTheReadyScreen:
         assert "if (mode === standby.mode) return;" in act
         assert "fetch('/mode', { method: 'POST'" in act and "JSON.stringify({ mode })" in act
 
-    def test_audio_mode_says_so_and_has_no_camera_row(self):
+    def test_audio_mode_says_so_and_the_camera_row_says_it_is_off(self):
+        """The row stays where it is, so nothing below it moves when the mode is changed."""
         render = between(page(), "function renderStandby()", "function standbyRows()")
         assert "const audio = standby.mode === 'audio';" in render
-        assert "['sb-cam-dot', 'sb-cam-what', 'sb-cam'].forEach(id => { document.getElementById(id).hidden = audio; });" in render
+        assert "if (audio) { set('sb-cam', 'Off: audio mode', false); dot('sb-cam-dot', 'off'); }" in render
+        assert "].forEach(id => { document.getElementById(id).hidden = audio; });" not in render
         assert "hasScript ? (audio ? 'Ready: sound only' : 'Ready') : 'No script'" in render
         assert "kicker === 'No script'" in render
         assert "#sb-status [hidden] { display: none; }" in page()
 
     def test_the_footage_row_is_the_sound_row(self):
         """It says what has been recorded, so the reader knows the read was kept."""
-        now = between(page(), "function footageNow()", "function renderFootage()")
-        assert 'if (standby.mode === "audio") {' in now
+        now = between(page(), "function footageNow()", "function renderNow()")
+        assert 'const audio = standby.mode === "audio";' in now and "if (audio) {" in now
         assert '"Nothing recorded yet"' in now and '"Recorded: "' in now
         render = between(page(), "function renderFootage()", "async function footageDo(")
-        assert 'document.getElementById("sb-foot-what").textContent = standby.mode === "audio" ? "Sound" : "Footage";' in render
+        assert 'document.getElementById("sb-foot-what").textContent = n.audio ? "Sound" : "Footage";' in render
 
-    def test_the_footage_pane_is_not_offered_until_there_is_one_for_sound(self):
+    def test_it_says_nothing_of_the_camera_in_audio_mode(self):
+        """Not "skipped, nothing has arrived from the camera": there is no camera in it."""
+        now = between(page(), "function footageNow()", "function renderNow()")
+        assert "let first = footage;" in now
+        sound = now[now.index("if (audio) {"):now.index("const told =")]
+        assert "ingest" not in sound and "footage" not in sound
+        render = between(page(), "function renderFootage()", "async function footageDo(")
+        assert '["sb-ft-d-footage", "sb-ft-w-footage", "sb-ft-footage"].forEach(id => { document.getElementById(id).hidden = n.audio; });' in render
+        assert 'btn("sb-ft-copy",' in render and "!n.audio && idle(n.ingest)" in render
+
+    def test_the_pane_of_the_recording_is_there_in_both_modes_under_the_name_that_fits(self):
+        """The button keeps its place and its width, so the ones after it do not move."""
         render = between(page(), "function renderStandby()", "function standbyRows()")
-        assert "document.getElementById('sb-footage-btn').hidden = audio;" in render
+        assert "document.getElementById('sb-footage-btn').textContent = audio ? 'Sound' : 'Footage';" in render
+        assert "document.getElementById('sb-footage-btn').hidden" not in render
+        assert "#sb-footage-btn { min-width: 6.6em; text-align: center; }" in page()
+
+    def test_the_buttons_keep_the_bottom_whatever_the_rows_say(self):
+        text = page()
+        assert "#sb-main #sb-status { flex: 1 1 auto; min-height: 0; overflow: hidden;" in text
+        assert "#sb-main #sb-now, #sb-main #sb-foot { flex: none; }" in text
+        # What is going on has its room whether or not anything is: it shows without pushing
+        assert "#sb-now { margin-top: 1.6vh;" in text and "visibility: hidden; }" in text
+        assert "#sb-now.show { visibility: visible; }" in text
 
     def test_a_second_row_of_buttons_does_not_run_into_the_phones_code(self):
         assert "#sb-main.two-rows #sb-remote { bottom: 17vw; }" in page()
@@ -290,5 +313,8 @@ class TestTheRemote:
         assert "document.querySelectorAll('.set-sec').forEach(s => { s.hidden = audio && VIDEO_ONLY.includes(s.dataset.sec); });" in draw
 
     def test_no_screen_still_says_voiceover_for_the_mode(self):
+        """The word is a preset of the sound cleaning now, and only that."""
         for name in ("index.html", "remote.html"):
-            assert "voiceover" not in page(name).lower(), name
+            text = page(name).lower()
+            assert "voiceover mode" not in text and "'voiceover', 'voiceover:" not in text, name
+            assert 'value="voiceover"' not in text and "mode === 'voiceover'" not in text, name

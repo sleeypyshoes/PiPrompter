@@ -67,37 +67,49 @@ class TestTheController:
         poll = between(page(), "function pollGamepads(ts)", "function padQuick(")
         assert "if (!scope && prompterActive()) padQuick(pads, ts);" in poll
 
-    def test_the_buttons_it_had_are_as_they_were(self):
-        buttons = between(page(), "const GAMEPAD_BUTTONS = {", "};")
-        for line in ("0: { name: 'A', run: () => sendWs({ type: 'mark_take', rating: 'good' }) }",
-                     "9: { name: 'Menu', run: () => togglePause() }",
-                     "8: { name: 'View', run: () => openPadMenu() }"):
-            assert line in buttons, line
+    def test_the_buttons_do_what_the_table_says(self):
+        """What each does is in the table of buttons and keys, which the menu can change."""
+        poll = between(page(), "function pollGamepads(ts)", "function padQuick(")
+        assert "} else if (prompterActive() && RUN[controls.pad[i]]) {" in poll
+        assert "RUN[controls.pad[i]]();" in poll
+        assert "GAMEPAD_BUTTONS" not in page()
 
 
 class TestTheKeyboard:
     def test_plus_and_minus_are_the_text_size(self):
-        keys = between(page(), "// Keyboard shortcuts", "function togglePause()")
-        assert "case '+':" in keys and "case '=':" in keys and "quickAdjust('fontSize', 1);" in keys
-        assert "case '-':" in keys and "quickAdjust('fontSize', -1);" in keys
+        keys = between(page(), "const KEY_DEFAULT = {", "};")
+        assert "bigger: ['+', '=']" in keys and "smaller: ['-']" in keys
+        run = between(page(), "const RUN = {", "};")
+        assert "bigger: () => quickAdjust('fontSize', 1)," in run
+        assert "smaller: () => quickAdjust('fontSize', -1)," in run
 
 
 class TestTheStripOfHints:
-    def test_it_shows_at_the_start_of_a_read_and_while_paused(self):
-        hints = between(page(), "function padRenderHints(scope, ts)", "let noticeTimer = null;")
-        assert "if (!scope && prompterActive() && (isPaused || ts < padNav.hintUntil))" in hints
-        start = between(page(), "function activatePrompterMode()", "function exitPrompter")
+    def test_it_shows_at_the_start_of_a_read_and_while_paused_and_before_recording(self):
+        hints = between(page(), "function hintsRender()", "let noticeTimer = null;")
+        assert "if (prompterActive() && !menuScope() && (previewing || isPaused || performance.now() < padNav.hintUntil))" in hints
+        start = between(page(), "function activatePrompterMode(at = 0)", "function exitPrompter")
         assert "padNav.hintUntil = performance.now() + 8000;" in start
 
-    def test_it_says_how_to_pause_first(self):
-        hints = between(page(), "function padRenderHints(scope, ts)", "let noticeTimer = null;")
-        assert "isPaused ? 'Resume' : 'Pause'" in hints
-        for part in ("Text size", "Reading line, width", "Scroll", "Menu"):
+    def test_it_says_how_to_record_or_pause_first(self):
+        hints = between(page(), "function hintsRender()", "let noticeTimer = null;")
+        assert "part('record', 'Record') + part('stop', 'Back') + part('edit', 'Edit the text')" in hints
+        assert "part('record', isPaused ? 'Resume' : 'Pause') + part('stop', 'Stop')" in hints
+        for part in ("Text size", "Scroll", "Menu"):
             assert part in hints, part
 
+    def test_it_names_the_buttons_as_they_are_set_now(self):
+        """A controller's button if one is there, else the key: whichever has been given the job."""
+        hints = between(page(), "function hintsRender()", "let noticeTimer = null;")
+        assert "const b = Object.keys(controls.pad).find(n => controls.pad[n] === action);" in hints
+        assert "if (pad && b !== undefined) return PAD_GLYPHS[b] || PAD_NAMES[b];" in hints
+        assert "const k = (controls.keys[action] || [])[0];" in hints
+        # Without a controller nothing else would draw it
+        assert "setInterval(hintsRender, 500);" in hints
+
     def test_the_help_in_the_menu_has_them_too(self):
-        help_ = between(page(), '<div class="settings-title">Controller</div>', '<div class="settings-section" data-group="system">')
-        assert "D-pad ◀ ▶" in help_ and "Text smaller / bigger" in help_
-        assert "Right stick" in help_ and "Reading line up / down, text narrower / wider" in help_
-        keys = between(page(), '<div class="settings-title">Keyboard</div>', '<div class="settings-title">Controller</div>')
-        assert "[+] / [-]" in keys and "Text bigger / smaller" in keys
+        help_ = between(page(), "            help() {", "            storage(d) {")
+        assert "mxFact('D-pad left / right', 'Text smaller / bigger')" in help_
+        assert "mxFact('Right stick', 'Reading line up / down, text narrower / wider')" in help_
+        actions = between(page(), "const ACTIONS = {", "};")
+        assert "bigger: 'Text bigger'," in actions and "smaller: 'Text smaller'," in actions

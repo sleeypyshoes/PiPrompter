@@ -165,6 +165,25 @@ class TestFetchedOverTheNetwork:
         assert clip.stat().st_mtime_ns == stamp
         assert not any("C0003.MP4:" in line for line in said)
 
+    async def test_the_prompter_knows_when_a_computer_has_the_whole_of_it(self, prompter, tmp_path, monkeypatch):
+        """One file is part of it; every file is the recording backed up, and that is kept with the recording."""
+        import urllib.parse
+        import urllib.request
+        pi, server, session, footage = prompter
+        monkeypatch.setattr(server.line_check, "recordings", lambda: [{"stamp": STAMP, "name": "Show"}])
+        assert (server._recordings()[0]["computer"], server._recordings()[0]["fetching"]) == ("", "")
+        await off_thread(pull.sessions, pi)
+        query = urllib.parse.urlencode({"stamp": STAMP, "path": "VIdeo/C0003.MP4", "name": "LAPTOP"})
+        await off_thread(lambda: urllib.request.urlopen(f"{pi}/handover/file?{query}").read())
+        assert (server._recordings()[0]["computer"], server._recordings()[0]["fetching"]) == ("", "LAPTOP")
+        await off_thread(lambda: pull.pull(pi, tmp_path / "Videos", say=lambda line: None))
+        assert (server._recordings()[0]["computer"], server._recordings()[0]["fetching"]) == (pull.NAME, "")
+        had = server.pipeline.jobs[STAMP]["facts"]["computers"][pull.NAME]
+        assert had["files"] == had["of"] > 1 and had["bytes"] > 0
+        # It is in the queue's own file, so it is still known after a restart
+        kept = json.loads(server.pipeline.file.read_text(encoding="utf-8"))
+        assert kept["jobs"][STAMP]["facts"]["computers"][pull.NAME]["files"] == had["of"]
+
     async def test_a_fetch_that_was_cut_off_carries_on_from_where_it_stopped(self, prompter, tmp_path):
         pi, server, session, footage = prompter
         root = tmp_path / "Videos" / "2026-12-04 1949 Show"

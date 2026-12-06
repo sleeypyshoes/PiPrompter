@@ -771,6 +771,14 @@
                 <div class="note">On a Sony camera: MENU, Network, FTP Transfer, Server Setting, Server 1. Type in the host name, port, user and password above; secure protocol off, passive mode on; leave the directory empty. Then turn FTP Function on and choose what to send: each clip by itself as it is shot (Auto FTP Transfer), or pick clips to send afterwards. The camera must be on the same Wi-Fi as the prompter. Sending proxies only is far quicker: the edit is made from them, and the full clips can follow by card. Menu names differ a little between models. FTP sends its password unhidden, which is fine on the prompter's own hotspot or your studio's network, not on a public one. This account can only add files.</div>
             </div>
 
+            <div class="section-title">Sound cleaning</div>
+            <div class="note">After each recording the prompter makes a clean copy of the sound beside the original: hum and hiss turned down, mouth clicks and harsh S sounds softened, the level evened out and set to a standard loudness. The original is never changed.</div>
+            <div class="status-line" id="cl-status"></div>
+            <div class="row"><span class="lbl">Clean by itself after each recording</span>
+                <label class="switch"><input type="checkbox" id="cl-auto" data-clean="auto"><span></span></label></div>
+            <div class="row"><span class="lbl">Preset</span><select id="cl-preset" data-clean="preset"></select></div>
+            <div id="cl-more"></div>
+
             <div class="section-title">The edit</div>
             <div class="row"><span class="lbl">Make the edit by itself once the footage is in</span>
                 <label class="switch"><input type="checkbox" id="ft-edit"><span></span></label></div>
@@ -828,6 +836,11 @@
             <div class="row"><span class="lbl">Keep recordings on</span>
                 <select id="media-drive"></select></div>
             <div class="note">Recordings, their sound and footage are kept here. A USB SSD in one of the Pi's blue ports is the better home for footage: plug it in and it appears in this list. A change takes effect when autocue restarts (below), and recordings already made stay where they are. Saved scripts always stay on the Pi.</div>
+
+            <div class="section-title">Devices</div>
+            <div class="status-line" id="dv-status"></div>
+            <div id="dv-now"></div>
+            <div id="dv-bt"></div>
 
             <div class="section-title">System</div>
             <div class="power-row">
@@ -2821,9 +2834,9 @@
     const SET_GROUPS = [
         ['Capture', ['Microphone', 'Mode', 'Camera Control', 'USB Webcam']],
         ['Voice', ['Voice tracking', 'Speech model', 'What was said', 'Tidy with Claude']],
-        ['Post', ['Card reader', 'Camera Wi-Fi', 'The edit', 'Delivery', 'Send to computer', 'Storage']],
+        ['Post', ['Sound cleaning', 'Card reader', 'Camera Wi-Fi', 'The edit', 'Delivery', 'Send to computer', 'Storage']],
         ['Display', ['Text', 'Layout', 'Glass', 'Colours']],
-        ['System', ['Wi-Fi', 'System']],
+        ['System', ['Devices', 'Wi-Fi', 'System']],
     ];
     // What a section's line says while it is shut: a switch that is the section's own (sw, or sel for a
     // choice with an "off"), and where its standing is read from (sum: a status line; opt: a choice)
@@ -2835,6 +2848,7 @@
         'Delivery': { sel: 'dl-dest', none: 'none', sum: 'dl-status', off: 'Kept on the prompter' },
         'Send to computer': { sw: 'ho-on', sum: 'ho-status' },
         'Storage': { sum: 'media-status' }, 'Wi-Fi': { sum: 'wifi-status' }, 'System': { sum: 'ups-line' },
+        'Sound cleaning': { sw: 'cl-auto', opt: 'cl-preset' }, 'Devices': { sum: 'dv-status' },
     };
     (function groupSettings() {
         const scroll = document.querySelector('#tab-settings .scroll');
@@ -3230,6 +3244,182 @@
             flash('Saved. Now press Sign in');
         }
     });
+
+    // -------------------------------------------------------------- devices
+    // What the prompter is worked by: game controllers, keyboards, clickers,
+    // pedals, mice and Bluetooth headsets. All of it can be done from here,
+    // so a controller can be paired while the prompter's own screen has
+    // nothing to work it with.
+    let devices = null, dvFound = null, dvDoing = null;
+    const dvHead = text => `<div class="section-title"><span>${text}</span></div>`;
+    const dvRow = (d, about, buttons) => `<div class="rec-row"><div class="rec-info"><div class="rec-name">${escapeHtml(d.name)}</div>` +
+        `<div class="rec-meta">${about}</div></div>${buttons || ''}</div>`;
+    // Left as it is when nothing has changed, so a button under a finger is not swapped for a new one
+    function dvPut(id, html) {
+        const el = $(id);
+        if (el._html !== html) { el.innerHTML = html; el._html = html; }
+    }
+    function renderDevices() {
+        const d = devices;
+        if (!d) return;
+        const inputs = d.inputs || [], paired = d.paired || [];
+        const doing = dvDoing ? dvDoing.text : d.busy ? d.busy + '…' : '';
+        $('dv-status').textContent = doing || (inputs.length ? inputs.map(i => i.name).join(', ') : 'Nothing connected');
+        dvPut('dv-now', dvHead('Connected now') + (inputs.length
+            ? inputs.map(i => dvRow(i, escapeHtml(i.kind))).join('')
+            : '<div class="note">Nothing is plugged in or connected</div>'));
+        if (!d.bluetooth) { dvPut('dv-bt', dvHead('Bluetooth') + '<div class="note">Only on the Pi</div>'); return; }
+        const off = doing ? ' disabled' : '';
+        const does = (what, address) => !!dvDoing && dvDoing.path === '/devices/' + what && dvDoing.address === address;
+        const fresh = (dvFound || []).filter(f => !paired.some(p => p.address === f.address));
+        dvPut('dv-bt', dvHead('Paired by Bluetooth') +
+            (paired.length ? paired.map(p => {
+                const sure = armedKey === 'dev:' + p.address, at = escapeHtml(p.address);
+                return dvRow(p, `${escapeHtml(p.kind)} · ${p.connected ? 'connected' : 'not connected'}`,
+                    (p.connected ? '' : `<button class="small-btn" type="button" data-connect="${at}"${off}>${does('connect', p.address) ? 'Connecting…' : 'Connect'}</button>`) +
+                    `<button class="small-btn${sure ? ' armed' : ''}" type="button" data-forget="${at}"${off}>${sure ? 'Sure?' : 'Forget'}</button>`);
+            }).join('') : '<div class="note">Nothing paired yet</div>') +
+            dvHead('Add a Bluetooth device') +
+            '<div class="note">Put the controller, keyboard, clicker, pedal, mouse or headset in pairing mode, then look for it.</div>' +
+            `<button class="list-item" type="button" data-look="scan"${off}><span class="name">${does('scan') ? 'Looking for devices (about 8 seconds)…' : 'Look for devices'}</span></button>` +
+            (dvFound === null ? '' : !dvFound.length ? '<div class="note">None found. Is it in pairing mode?</div>'
+                : fresh.map(f => dvRow(f, escapeHtml(f.kind),
+                    `<button class="small-btn" type="button" data-pair="${escapeHtml(f.address)}"${off}>${does('pair', f.address) ? 'Pairing…' : 'Pair'}</button>`)).join('')) +
+            '<div class="note">A controller plugged into the prompter by its cable: unplug the cable, hold its pairing button until the light flashes quickly, then look for it above or press below.</div>' +
+            `<button class="list-item" type="button" data-look="auto"${off}><span class="name">${does('auto') ? 'Waiting for a controller (up to 40 seconds)…' : 'Pair a controller that is in pairing mode'}</span></button>`);
+    }
+    async function fetchDevices() {
+        if (dvDoing) return;
+        try {
+            const r = await fetch('/devices');
+            if (!r.ok) return;
+            const d = await r.json();
+            if (dvDoing) return;        // something was asked meanwhile: its answer is the newer
+            devices = d;
+        } catch (e) { return; }
+        renderDevices();
+    }
+    // Looking and pairing take a while: what is going on is said until the prompter answers
+    async function devicesPost(path, body, text) {
+        dvDoing = { path, address: body.address, text };
+        renderDevices();
+        let d = null;
+        try {
+            const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            d = await r.json().catch(() => ({}));
+            if (!r.ok) { flash(d.error || 'That did not work', 'ng', 7000); d = null; }
+        } catch (err) { flash('The prompter did not answer', 'ng'); }
+        dvDoing = null;
+        if (d) { devices = d; if (d.found) dvFound = d.found; }
+        renderDevices();
+        return d;
+    }
+    $('dv-bt').addEventListener('click', async e => {
+        const b = e.target.closest('button');
+        if (!b || dvDoing || !devices) return;
+        const { forget, connect, pair, look } = b.dataset;
+        const name = address => ((devices.paired || []).concat(dvFound || []).find(x => x.address === address) || {}).name || 'the device';
+        if (forget) {
+            // A second press before anything is forgotten
+            if (!armed('dev:' + forget, renderDevices)) return;
+            const was = name(forget);
+            if (await devicesPost('/devices/forget', { address: forget }, 'Forgetting…')) flash(`Forgot ${was}`);
+        } else if (connect) {
+            const was = name(connect);
+            if (await devicesPost('/devices/connect', { address: connect }, 'Connecting…')) flash(`Connected ${was}`);
+        } else if (pair) {
+            const was = name(pair);
+            if (await devicesPost('/devices/pair', { address: pair }, 'Pairing (up to a minute)…')) flash(`Paired ${was}`, '', 5000);
+        } else if (look === 'scan') {
+            await devicesPost('/devices/scan', {}, 'Looking for devices (about 8 seconds)…');
+        } else if (look === 'auto') {
+            const d = await devicesPost('/devices/auto', { kind: 'Game controller' }, 'Waiting for a controller (up to 40 seconds)…');
+            if (d) flash(`Paired ${d.paired_now || 'a controller'}`, '', 5000);
+        }
+    });
+    // Read afresh when the section is opened, and kept fresh while it is open: a controller switched on shows by itself
+    const devicesOpen = () => shown($('dv-status')) && !document.hidden;
+    $('dv-status').closest('.set-sec').querySelector('.sec-head').addEventListener('click', () => { if (devicesOpen()) fetchDevices(); });
+    setInterval(() => { if (devicesOpen()) fetchDevices(); }, 5000);
+
+    // ------------------------------------------------------- sound cleaning
+    // How the clean copy of each recording's sound is made. The rows under
+    // the preset, in order: a heading by itself, or a setting and its label.
+    // A setting with names here is a choice (the values come from the
+    // prompter, which knows what it can do); one without is a switch.
+    let cleaning = null;
+    const CLEAN_NAMES = {
+        preset: { voiceover: 'Voiceover', podcast: 'Podcast', tidy: 'Just tidy', custom: 'Custom' },
+        noise: { auto: 'By itself (picks from the recording)', off: 'Off', light: 'Light', medium: 'Medium', strong: 'Strong' },
+        rumble: { 0: 'Off', 60: '60 Hz', 80: '80 Hz', 100: '100 Hz' },
+        deess: { off: 'Off', light: 'Light', strong: 'Strong' },
+        level: { off: 'Off', gentle: 'Gentle', firm: 'Firm' },
+        loudness: { 0: 'Leave as it is', '-14': '-14 LUFS (loud, for online video)', '-16': '-16 LUFS (voiceover and podcasts)', '-19': '-19 LUFS', '-23': '-23 LUFS (broadcast)' },
+        ceiling: { '-1': '-1 dB', '-2': '-2 dB' },
+        bits: { 24: 'WAV 24-bit', 32: 'WAV 32-bit float' },
+    };
+    const CLEAN_ROWS = [
+        ['Noise'],
+        ['noise', 'Noise reduction'],
+        ['learn', 'Learn the noise from the quietest second'],
+        ['rumble', 'Rumble filter'],
+        ['Voice'],
+        ['clicks', 'Mouth clicks'],
+        ['deess', 'De-ess (harsh S sounds)'],
+        ['level', 'Even out the level'],
+        ['Loudness'],
+        ['loudness', 'Loudness'],
+        ['ceiling', 'Peak ceiling'],
+        ['The clean file'],
+        ['bits', 'Format'],
+    ];
+    $('cl-more').innerHTML = CLEAN_ROWS.map(([key, label]) => label === undefined
+        ? `<div class="section-title"><span>${key}</span></div>`
+        : `<div class="row"><span class="lbl">${label}</span>` +
+          (key === 'clicks' ? '<span class="val" id="cl-clicks-val"></span>' : '') +
+          (CLEAN_NAMES[key] ? `<select id="cl-${key}" data-clean="${key}"></select>`
+              : `<label class="switch"><input type="checkbox" id="cl-${key}" data-clean="${key}"><span></span></label>`) + `</div>`).join('');
+    async function fetchCleaning() {
+        try {
+            const r = await fetch('/cleaning');
+            if (!r.ok) return;
+            cleaning = await r.json();
+        } catch (e) { return; }
+        renderCleaning();
+    }
+    function renderCleaning() {
+        const c = cleaning;
+        if (!c) return;
+        const s = c.settings || {}, choices = c.choices || {};
+        $('cl-status').textContent = c.available === false ? 'ffmpeg is not installed on the prompter, so nothing can be cleaned.' : '';
+        $('cl-status').classList.toggle('ng', c.available === false);
+        document.querySelectorAll('[data-clean]').forEach(el => {
+            const key = el.dataset.clean;
+            if (el.type === 'checkbox') { el.checked = !!s[key]; return; }
+            const names = CLEAN_NAMES[key];
+            const options = (choices[key] || []).map(v =>
+                `<option value="${escapeHtml(v)}">${escapeHtml(v in names ? names[v] : v)}</option>`).join('');
+            if (el._options !== options) { el.innerHTML = options; el._options = options; }
+            el.value = String(s[key]);
+        });
+        $('cl-clicks-val').textContent = s.clicks ? 'Softened' : 'Left as they are';
+    }
+    // The prompter answers with all of them: a preset sets the rest, and a change to one makes the preset Custom
+    async function cleaningPost(body) {
+        try {
+            const r = await fetch('/cleaning', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) { flash(d.error || 'That did not work', 'ng'); renderCleaning(); return; }
+            cleaning = d; renderCleaning();
+        } catch (err) { flash('The prompter did not answer', 'ng'); renderCleaning(); }
+    }
+    document.querySelectorAll('[data-clean]').forEach(el => el.addEventListener('change', () => {
+        const key = el.dataset.clean;
+        // A choice goes back as the prompter gave it: a number as a number
+        const value = el.type === 'checkbox' ? el.checked
+            : ((cleaning && cleaning.choices && cleaning.choices[key]) || []).find(v => String(v) === el.value);
+        if (value !== undefined) cleaningPost({ [key]: value });
+    }));
 
     // -------------------------------------------------------------- storage
     let media = null;
@@ -4113,6 +4303,10 @@
                 footage = data;
                 renderFootage();
                 break;
+            case 'cleaning':
+                cleaning = data;
+                renderCleaning();
+                break;
             case 'jobs':
                 jobs = data;
                 renderRecordings(); renderJobBar();
@@ -4184,7 +4378,7 @@
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const sock = new WebSocket(`${proto}://${location.host}/ws`);
         ws = sock;
-        sock.onopen = () => { $('conn-dot').classList.add('ok'); document.body.classList.remove('offline'); renderState(); here(); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); fetchMedia(); fetchStorage(); fetchFootage(); fetchDelivery(); };
+        sock.onopen = () => { $('conn-dot').classList.add('ok'); document.body.classList.remove('offline'); renderState(); here(); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); fetchMedia(); fetchStorage(); fetchFootage(); fetchDelivery(); fetchDevices(); fetchCleaning(); };
         sock.onclose = () => {
             if (ws !== sock) return;  // an older socket
             $('conn-dot').classList.remove('ok');

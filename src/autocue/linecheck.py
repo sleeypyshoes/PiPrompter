@@ -1496,6 +1496,7 @@ class LineCheck:
             out.append({"stamp": stamp, "name": str(about.get("name") or "Untitled"),
                         "script": about.get("script"), "updated": about.get("updated") or 0,
                         "lines": about.get("lines") or 0, "takes": about.get("takes") or 0,
+                        "mode": "audio" if about.get("mode") in ("audio", "voiceover") else "video",
                         "sound": (self.out_dir / f"audio_{stamp}").is_dir(),
                         "current": bool(self.results) and stamp == self.stamp})
         return sorted(out, key=lambda r: r["updated"], reverse=True)

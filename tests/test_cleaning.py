@@ -668,17 +668,81 @@ class TestTheScreensNameTheStage:
         assert "clean: 'Cleaning the sound', ingest: 'Bringing footage in'" in remote
         assert "if (done('clean')) return { cls: 'done', text: 'Sound cleaned' };" in remote
 
-    def test_the_prompters_menu(self):
+    def test_the_prompters_list_of_recordings(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
-        assert "const stageNames = { clean: 'Sound', ingest: 'Footage', conform: 'Edit', deliver: 'Sent' };" in page
-        assert "const ask = { clean: 'Clean sound', ingest: 'Copy footage', conform: 'Make edit', deliver: 'Send' };" in page
-        assert "'job-clean': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'clean' })," in page
+        draw = page[page.index("function renderRecs()"):page.index("document.getElementById('sb-recs-list').addEventListener")]
+        assert "const names = { clean: 'Sound', ingest: 'Footage', conform: 'Edit', deliver: 'Google Drive' };" in draw
+        assert "const ask = { clean: 'Clean the sound', ingest: 'Copy the footage', conform: 'Make the edit', deliver: 'Upload' };" in draw
+        assert "await mxPost('recordings', '/jobs', { stamp, stage: act.dataset.act })" in page
 
     def test_the_ready_screens_sound_row_says_how_the_cleaning_is_going(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
-        at = page.index('if (standby.mode === "audio") {')
-        row = page[at:page.index("else if (!f)", at)]
-        assert 'const clean = stage("clean");' in row
-        for words in ('". Cleaning" + pct(clean)', '". Cleaned"', '". Waiting to be cleaned"', 'clean.message || "The cleaning failed"'):
+        now = page[page.index("function footageNow()"):page.index("function renderNow()")]
+        assert 'const clean = stage("clean"),' in now
+        row = now[now.index("if (audio) {"):now.index("const told =")]
+        for words in ('". Cleaning " + Math.round((clean.progress || 0) * 100) + "%"', '". Cleaned"', '". Waiting to be cleaned"',
+                      'clean.message || "The cleaning failed"'):
             assert words in row, words
-        assert 'bad = clean.state === "failed";' in row
+        assert 'clean.state === "failed" ? "bad"' in row
+
+    def test_this_recordings_pane_has_a_row_and_a_button_for_it(self):
+        page = (STATIC / "index.html").read_text(encoding="utf-8")
+        assert '<span class="sb-what">Sound</span><span class="sb-val" id="sb-ft-sound"></span>' in page
+        assert '<button class="sb-btn" id="sb-ft-clean" onclick="footageDo(\'clean\')">Clean the sound</button>' in page
+        now = page[page.index("function footageNow()"):page.index("function renderNow()")]
+        for words in ('row("Cleaning" + pct(clean), "busy", clean)', '"Cleaned: the clean copy is beside the original"',
+                      '"Waiting to be cleaned"', '"Recorded, not cleaned yet"'):
+            assert words in now, words
+        render = page[page.index("function renderFootage()"):page.index("async function footageDo(")]
+        assert 'idle(n.clean) && n.can.includes("clean")' in render
+
+
+class TestTheSettingsOnThePrompter:
+    """What sound cleaning is, and every setting of it, in the menu's own group."""
+
+    def page(self) -> str:
+        return (STATIC / "index.html").read_text(encoding="utf-8")
+
+    def test_it_has_a_group_of_its_own_in_the_menu(self):
+        page = self.page()
+        assert '<button type="button" data-menu="cleaning">Sound cleaning</button>' in page
+        assert '<div class="mx-group" id="mx-cleaning"></div>' in page
+        assert "cleaning: '/cleaning'" in page and "cleaning: ['cleaning']" in page
+
+    def test_it_says_what_it_is(self):
+        draw = self.page()
+        draw = draw[draw.index("            cleaning(d) {"):draw.index("            help() {")]
+        assert "mxCard('cleaning', 'What sound cleaning is'," in draw
+        assert "makes a clean copy of the sound beside the original" in draw
+        assert "The original is never changed." in draw
+        assert "'ffmpeg is not installed on the prompter, so nothing can be cleaned.'" in draw
+
+    def test_every_setting_is_there(self):
+        page = self.page()
+        draw = page[page.index("            cleaning(d) {"):page.index("            help() {")]
+        for switch in ("cl-auto", "cl-learn", "cl-clicks"):
+            assert f"mxSwitch('{switch}'," in draw, switch
+        for choice in cleaning.CHOICES:
+            assert f"pick('{choice}'," in draw, choice
+            assert f"'cl-{choice}': v => ['cleaning', '/cleaning', {{ {choice}: " in page, choice
+        for card in ("'Noise'", "'Voice'", "'Loudness'", "'The clean file'"):
+            assert f"mxCard('cleaning', {card}," in draw, card
+
+    def test_the_choices_are_the_servers_and_every_one_has_a_name(self):
+        draw = self.page()
+        draw = draw[draw.index("            cleaning(d) {"):draw.index("            help() {")]
+        assert "(choices[key] || []).map(v => [v, names[v] !== undefined ? names[v] : String(v)])" in draw
+        for key, values in cleaning.CHOICES.items():
+            at = draw.index(f"pick('{key}',")
+            names = draw[at:draw.index("})", at)]
+            for value in values:
+                assert f"{value}: '" in names or f"'{value}': '" in names, (key, value)
+
+    def test_numbers_go_as_numbers(self):
+        page = self.page()
+        for key in ("rumble", "loudness", "ceiling", "bits"):
+            assert f"'cl-{key}': v => ['cleaning', '/cleaning', {{ {key}: Number(v) }}]" in page, key
+
+    def test_a_change_from_another_screen_shows_here(self):
+        page = self.page()
+        assert "case 'cleaning':\n                    mx.data.cleaning = data;\n                    mxRender('cleaning');" in page

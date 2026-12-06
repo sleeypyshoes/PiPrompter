@@ -131,6 +131,24 @@ class Bluetooth:
         finally:
             self.busy = ""
 
+    async def auto(self, kind: str = "Game controller", seconds: float = 40.0) -> tuple[str, str]:
+        """
+        Wait for a device of one kind to show itself, and pair with the
+        first that does: for a controller that is also the only thing
+        there to press Pair with. Returns (its name, "") or ("", why not).
+        """
+        if kind not in KINDS.values():
+            return "", "Not a kind of device"
+        waited = 0.0
+        while waited < seconds:
+            look = min(6.0, seconds - waited)
+            found = [f for f in await self.scan(look) if f["kind"] == kind]
+            waited += look
+            if found:
+                problem = await self.pair(found[0]["address"])
+                return ("", problem) if problem else (found[0]["name"], "")
+        return "", "None showed itself. Hold its pairing button until its light flashes quickly, then try again."
+
     async def connect(self, address: str) -> str:
         if not ADDRESS.fullmatch(address):
             return "Not a device"
