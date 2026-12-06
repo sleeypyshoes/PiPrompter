@@ -687,8 +687,8 @@ class TestTheScreensNameTheStage:
 
     def test_this_recordings_pane_has_a_row_and_a_button_for_it(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
-        assert '<span class="sb-what">Sound</span><span class="sb-val" id="sb-ft-sound"></span>' in page
-        assert '<button class="sb-btn" id="sb-ft-clean" onclick="footageDo(\'clean\')">Clean the sound</button>' in page
+        assert '<span class="ft-name">Sound</span><span class="ft-val" id="sb-ft-sound"></span>' in page
+        assert '<button class="sb-btn ft-act" id="sb-ft-clean" onclick="footageDo(\'clean\')">Clean</button>' in page
         now = page[page.index("function footageNow()"):page.index("function renderNow()")]
         for words in ('row("Cleaning" + pct(clean), "busy", clean)', '"Cleaned: the clean copy is beside the original"',
                       '"Waiting to be cleaned"', '"Recorded, not cleaned yet"'):

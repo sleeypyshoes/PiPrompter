@@ -576,7 +576,9 @@ class WebServer:
                 for f in sorted((f for f in folder.glob("*.md") if f.is_file()), key=lambda f: f.name.lower()):
                     result["saved"].append({
                         "name": f.stem, "filename": f.relative_to(self.saved_dir).as_posix(), "source": "saved",
-                        "folder": "" if folder is self.saved_dir else folder.name, "edited": round(f.stat().st_mtime)})
+                        "folder": "" if folder is self.saved_dir else folder.name, "edited": round(f.stat().st_mtime),
+                        # Where it sits, for the ready screen's folders, and its name without them
+                        "title": f.stem, "path": [] if folder is self.saved_dir else [folder.name]})
 
         # Add sample scripts
         if self.samples_dir.exists():
@@ -584,7 +586,8 @@ class WebServer:
                 result["samples"].append({
                     "name": f.stem.replace("_", " ").title(),
                     "filename": f.name,
-                    "source": "samples", "edited": round(f.stat().st_mtime)
+                    "source": "samples", "edited": round(f.stat().st_mtime),
+                    "title": f.stem.replace("_", " ").title(), "path": ["Samples"],
                 })
 
         # Add extra scripts from configured folder (including subdirectories)
@@ -603,7 +606,9 @@ class WebServer:
                 result["extras"].append({
                     "name": dir_prefix + f.stem.replace("_", " ").title(),
                     "filename": str(rel_path.as_posix()),
-                    "source": "extras", "edited": round(f.stat().st_mtime)
+                    "source": "extras", "edited": round(f.stat().st_mtime),
+                    # Its folders as they are named (on Google Drive, say), for the ready screen to open one by one
+                    "title": f.stem.replace("_", " ").title(), "path": list(rel_path.parent.parts),
                 })
 
         # When each was last read: the scripts being worked on can be put first

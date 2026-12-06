@@ -413,9 +413,6 @@
         #sb-main, #sb-scripts, #sb-review, #sb-footage { display: flex; flex-direction: column; flex: 1; min-height: 0; }
         #sb-main[hidden], #sb-scripts[hidden], #sb-review[hidden], #sb-footage[hidden] { display: none; }
         .sb-ft-name { font-family: 'Bebas Neue', 'Arial Narrow', sans-serif; font-size: 5.5vw; line-height: 1; color: #fff; margin-top: 1vh; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        #sb-ft-status { margin: 3vh 0; display: grid; grid-template-columns: auto 1fr; gap: 1.4vh 2vw; align-items: center; font-family: var(--ui-font); font-size: 2.6vw; font-weight: 600; }
-        #sb-ft-actions { display: flex; flex-wrap: wrap; gap: 1.2vw; }
-        #sb-ft-actions .sb-btn { font-size: 2.6vw; }
         #sb-status { margin-top: 2vh; gap: 0.9vh 1.6vw; font-size: 2.3vw; }
         /* Five rows of status and a row of buttons. The title has the top to
            itself; the phone's code sits to the right of the status rows, its
@@ -434,7 +431,8 @@
         /* The rows take what room there is and the buttons keep the bottom: a row that runs to two lines moves nothing below it */
         #sb-main #sb-status { flex: 1 1 auto; min-height: 0; overflow: hidden; align-content: start; line-height: 1.2; font-size: 2.3vw; gap: 0.9vh 1.6vw; }
         #sb-main #sb-now, #sb-main #sb-foot { flex: none; }
-        #sb-main #sb-status .sb-val { white-space: normal; line-height: 1.15; }
+        #sb-main #sb-status .sb-val { white-space: normal; line-height: 1.3; padding: 0.15vh 0; }
+        #sb-main #sb-status { padding-top: 0.4vh; }
         #sb-main #sb-remote {
             position: absolute; right: 0; bottom: 9.5vw; width: 23vw; flex-direction: column-reverse; align-items: center;
             gap: 0.8vw; text-align: center; font-size: 1.6vw; font-weight: 700; line-height: 1.3;
@@ -518,6 +516,11 @@
         #sb-list { flex: 1; min-height: 0; overflow-y: auto; margin: 2vh 0; display: flex; flex-direction: column; gap: 1vh; }
         #sb-list .sb-btn { text-align: left; font-size: 3.4vw; }
         #sb-list .sb-btn.now { border-color: var(--highlight-color); color: var(--highlight-color); }
+        /* A folder: a small drawn folder before its name (no emoji font is needed) */
+        .sb-folder-icon { flex: none; position: relative; width: 2.6vw; height: 1.9vw; margin-top: 0.5vw; border-radius: 0.25vw; background: var(--signal-amber, #e0b020); align-self: center; }
+        .sb-folder-icon::before { content: ''; position: absolute; left: 0; top: -0.45vw; width: 1.1vw; height: 0.6vw; border-radius: 0.25vw 0.25vw 0 0; background: inherit; }
+        #sb-list .sb-up .sb-row-name { color: var(--ui-soft, #9a9a9a); }
+        .sb-row-folder { color: var(--ui-soft, #9a9a9a); font-size: 2vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30vw; }
 
         .sb-btn.pad-focus { outline-width: 0.5vw !important; outline-offset: 0.4vw; }
 
@@ -1193,13 +1196,31 @@
 
         /* ---- The ready screen's lists (scripts, recordings), its panes, and what is going on now */
         .sb-ft-name { white-space: normal !important; overflow: visible !important; font-size: 3.3vw !important; line-height: 1.12 !important; overflow-wrap: anywhere; }
-        #sb-ft-status { grid-template-columns: auto auto 1fr !important; font-size: 2.3vw !important; margin: 1.8vh 0 !important; gap: 1.2vh 1.6vw !important; }
-        #sb-ft-status .sb-val { white-space: normal; line-height: 1.2; }
-        #sb-ft-status [hidden] { display: none; }
-        #sb-ft-actions .sb-btn, #sb-ft-foot .sb-btn { font-size: 2.1vw !important; padding: 0.8vw 1.6vw; }
+        #sb-ft-foot .sb-btn { font-size: 2.1vw !important; padding: 0.8vw 1.6vw; }
+        /* This recording: each step a card (where it has got to, and its one action); beside them, what happens by itself */
+        #sb-ft-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1.6fr 1fr; gap: 2vw; margin-top: 2vh; }
+        #sb-ft-steps { display: flex; flex-direction: column; gap: 1vh; min-height: 0; overflow-y: auto; }
+        .ft-step { display: grid; grid-template-columns: auto 8.5vw 1fr auto; align-items: center; gap: 1.2vw; padding: 1vh 1.2vw;
+            border-radius: 0.8vw; background: var(--ui-card, rgba(255, 255, 255, 0.04)); border: 1px solid var(--ui-line, #333);
+            font-family: var(--ui-font); font-size: 1.9vw; font-weight: 600; }
+        .ft-step[hidden] { display: none; }
+        .ft-name { color: var(--ui-soft, #9a9a9a); }
+        .ft-val { color: var(--ui-text, #fff); min-width: 0; line-height: 1.3; }
+        .ft-val.bad { color: #ff4d4d; }
+        .ft-val .sb-bar { max-width: none; }
+        #standby .sb-btn.ft-act { font-family: var(--ui-font); font-weight: 800; font-size: 1.7vw; letter-spacing: 0; padding: 0.45vw 1.3vw; white-space: nowrap; }
+        #sb-ft-auto-box { align-self: start; display: flex; flex-direction: column; gap: 0.4vh; padding: 1.4vh 1.2vw; border-radius: 0.8vw;
+            background: var(--ui-card, rgba(255, 255, 255, 0.04)); border: 1px solid var(--ui-line, #333); }
+        .ft-head { font-family: var(--ui-font); font-size: 1.6vw; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ui-soft, #9a9a9a); margin-bottom: 0.6vh; }
+        #standby .sb-btn.ft-switch { display: flex; align-items: center; justify-content: space-between; gap: 1.2vw; width: 100%; text-align: left;
+            font-family: var(--ui-font); font-weight: 600; font-size: 1.8vw; letter-spacing: 0; padding: 0.9vh 0.5vw; border: 0; background: none; color: var(--ui-text, #ddd); }
+        #standby .sb-btn.ft-switch[hidden] { display: none; }
+        .ft-knob { flex: none; position: relative; width: 4.2vw; height: 2.3vw; border-radius: 2vw; background: #555; transition: background 0.15s; }
+        .ft-knob::after { content: ''; position: absolute; top: 0.25vw; left: 0.25vw; width: 1.8vw; height: 1.8vw; border-radius: 50%; background: #fff; transition: left 0.15s; }
+        .ft-switch.on .ft-knob { background: var(--signal-green); }
+        .ft-switch.on .ft-knob::after { left: 2.15vw; }
         /* Whatever the name's length, Back keeps the bottom: the buttons above it scroll if they must */
-        #sb-ft-name, #sb-ft-status, #sb-ft-foot { flex: none; }
-        #sb-ft-actions { flex: 1 1 auto; min-height: 0; overflow-y: auto; align-content: flex-start; }
+        #sb-ft-name, #sb-ft-foot { flex: none; }
         #sb-ft-foot { display: flex; gap: 1.4vw; padding-top: 1.4vh; }
         .sb-bar { display: block; height: 0.7vw; margin-top: 0.6vh; border-radius: 0.4vw; background: var(--ui-line); overflow: hidden; max-width: 46vw; }
         .sb-bar i { display: block; height: 100%; width: 0; background: var(--signal-amber); transition: width 0.4s; }
@@ -1360,32 +1381,42 @@
             <div id="sb-footage" hidden>
                 <div class="sb-kicker" id="sb-ft-kicker">This recording</div>
                 <div id="sb-ft-name" class="sb-ft-name"></div>
-                <div id="sb-ft-status">
-                    <span class="sb-dot off" id="sb-ft-d-sound"></span><span class="sb-what">Sound</span><span class="sb-val" id="sb-ft-sound"></span>
-                    <span class="sb-dot off" id="sb-ft-d-footage"></span><span class="sb-what" id="sb-ft-w-footage">Footage</span><span class="sb-val" id="sb-ft-footage"></span>
-                    <span class="sb-dot off" id="sb-ft-d-edit"></span><span class="sb-what">Edit</span><span class="sb-val" id="sb-ft-edit"></span>
-                    <span class="sb-dot off" id="sb-ft-d-sent"></span><span class="sb-what">Google Drive</span><span class="sb-val" id="sb-ft-sent"></span>
-                    <span class="sb-dot off" id="sb-ft-d-pc"></span><span class="sb-what">Computer</span><span class="sb-val" id="sb-ft-pc"></span>
-                </div>
-                <div id="sb-ft-actions">
-                    <button class="sb-btn go" id="sb-ft-copy" onclick="footageDo('copy')">Copy footage now</button>
-                    <button class="sb-btn" id="sb-ft-clean" onclick="footageDo('clean')">Clean the sound</button>
-                    <button class="sb-btn" id="sb-ft-make" onclick="footageDo('make')">Make the edit</button>
-                    <button class="sb-btn" id="sb-ft-send" onclick="footageDo('send')">Upload now</button>
-                    <button class="sb-btn" id="sb-ft-eject" onclick="footageDo('eject')" hidden>Eject</button>
-                    <button class="sb-btn" id="sb-ft-auto" onclick="footageDo('auto')"></button>
-                    <button class="sb-btn" id="sb-ft-autoedit" onclick="footageDo('autoedit')"></button>
-                    <button class="sb-btn" id="sb-ft-drive" onclick="footageDo('drive')" hidden></button>
-                    <button class="sb-btn" id="sb-ft-pcsend" onclick="footageDo('computer')" hidden></button>
+                <div id="sb-ft-body">
+                    <!-- Where each part of it has got to, with the one thing to do about it on its own line -->
+                    <div id="sb-ft-steps">
+                        <div class="ft-step"><span class="sb-dot off" id="sb-ft-d-sound"></span><span class="ft-name">Sound</span><span class="ft-val" id="sb-ft-sound"></span>
+                            <button class="sb-btn ft-act" id="sb-ft-clean" onclick="footageDo('clean')">Clean</button></div>
+                        <div class="ft-step" id="sb-ft-r-footage"><span class="sb-dot off" id="sb-ft-d-footage"></span><span class="ft-name">Footage</span><span class="ft-val" id="sb-ft-footage"></span>
+                            <button class="sb-btn ft-act" id="sb-ft-copy" onclick="footageDo('copy')">Copy</button></div>
+                        <div class="ft-step"><span class="sb-dot off" id="sb-ft-d-edit"></span><span class="ft-name">Edit</span><span class="ft-val" id="sb-ft-edit"></span>
+                            <button class="sb-btn ft-act" id="sb-ft-make" onclick="footageDo('make')">Make</button></div>
+                        <div class="ft-step"><span class="sb-dot off" id="sb-ft-d-sent"></span><span class="ft-name">Drive</span><span class="ft-val" id="sb-ft-sent"></span>
+                            <button class="sb-btn ft-act" id="sb-ft-send" onclick="footageDo('send')">Upload</button></div>
+                        <div class="ft-step"><span class="sb-dot off" id="sb-ft-d-pc"></span><span class="ft-name">Computer</span><span class="ft-val" id="sb-ft-pc"></span></div>
+                    </div>
+                    <!-- What happens by itself after each read: switches, not buttons -->
+                    <div id="sb-ft-auto-box">
+                        <div class="ft-head">After each read, by itself</div>
+                        <button class="sb-btn ft-switch" id="sb-ft-autoclean" onclick="footageDo('autoclean')"><span>Clean the sound</span><i class="ft-knob"></i></button>
+                        <button class="sb-btn ft-switch" id="sb-ft-auto" onclick="footageDo('auto')"><span>Copy footage when plugged in</span><i class="ft-knob"></i></button>
+                        <button class="sb-btn ft-switch" id="sb-ft-autoedit" onclick="footageDo('autoedit')"><span>Make the edit</span><i class="ft-knob"></i></button>
+                        <button class="sb-btn ft-switch" id="sb-ft-drive" onclick="footageDo('drive')" hidden><span>Upload to Google Drive</span><i class="ft-knob"></i></button>
+                        <button class="sb-btn ft-switch" id="sb-ft-pcsend" onclick="footageDo('computer')" hidden><span>Send to my computer</span><i class="ft-knob"></i></button>
+                    </div>
                 </div>
                 <div id="sb-ft-foot">
                     <button class="sb-btn" id="sb-ft-back" onclick="standbyFootage(false)">&#9664; Back</button>
+                    <button class="sb-btn" id="sb-ft-eject" onclick="footageDo('eject')" hidden>Eject</button>
                     <button class="sb-btn" id="sb-ft-more" onclick="standbyShow(false); menuGroup(standby.mode === 'audio' ? 'cleaning' : 'footage');">More settings</button>
                 </div>
             </div>
             <div id="sb-scripts" hidden>
                 <div class="sb-head">
-                    <div class="sb-kicker">Choose a script</div>
+                    <div class="sb-kicker" id="sb-scripts-where">Choose a script</div>
+                    <span class="sb-seg" id="sb-view">
+                        <button class="sb-btn" data-view="folders" onclick="scriptView('folders')">Folders</button>
+                        <button class="sb-btn" data-view="all" onclick="scriptView('all')">All</button>
+                    </span>
                     <span class="sb-sort">Sort by</span>
                     <span class="sb-seg" id="sb-sort">
                         <button class="sb-btn" data-sort="name" onclick="scriptSort('name')">Name</button>
@@ -4184,6 +4215,10 @@ Ready when you are."></textarea>
             const audio = standby.mode === 'audio';
             document.querySelector('#menu-nav [data-menu="footage"]').hidden = audio;
         }
+        // A mic's name as a person would say it: no card number, and no ": Audio" or ": USB Audio" after its maker's name
+        function micShort(mic) {
+            return (mic.label || mic.name).replace(/\s*[(]hw:.*$/, '').replace(/:\s*(USB\s+)?Audio$/i, '').trim();
+        }
         function standbyAll() {
             const s = standby.samples || {};
             return Array.isArray(s) ? s : [...(s.saved || []), ...(s.extras || []), ...(s.samples || [])];
@@ -4209,7 +4244,7 @@ Ready when you are."></textarea>
             // The microphone
             const mic = audioDevices.find(d => d.index === currentAudioDevice);
             const micGone = !!missingAudioName || !audioDevices.length;
-            set('sb-mic', missingAudioName ? 'Not plugged in' : !audioDevices.length ? 'None found' : mic ? mic.name.replace(/[(]hw:.*$/, '').trim() : 'System default', micGone);
+            set('sb-mic', missingAudioName ? 'Not plugged in' : !audioDevices.length ? 'None found' : mic ? micShort(mic) : 'System default', micGone);
             dot('sb-mic-dot', micGone ? 'bad' : '');
             // The cameras: none in audio mode, and no row for them
             // Every row and button keeps its place in both modes, so nothing moves when the mode is changed
@@ -4533,27 +4568,32 @@ Ready when you are."></textarea>
             document.getElementById("sb-ft-name").textContent = n.open ? n.open.name : "No recording open";
             Object.entries(n.rows).forEach(([key, r]) => { put("sb-ft-" + key, r, true); dot("sb-ft-d-" + key, r.state); });
             // Audio mode has no footage: its row is not there
-            ["sb-ft-d-footage", "sb-ft-w-footage", "sb-ft-footage"].forEach(id => { document.getElementById(id).hidden = n.audio; });
+            document.getElementById("sb-ft-r-footage").hidden = n.audio;
             const idle = s => !!n.open && s.state !== "running";
             const waits = s => !!s.asked && s.state === "waiting";
             const btn = (id, label, shown, off) => { const b = document.getElementById(id); b.hidden = !shown; b.disabled = !!off; if (label) b.textContent = label; };
             // A thing asked for and not yet begun says what it is waiting for, where its button was
-            btn("sb-ft-copy", waits(n.ingest) ? "Waiting for the camera or card" : n.ingest.state === "done" ? "Copy footage again" : "Copy footage now",
+            // One short word on each step's button; asked for and not begun, it says Waiting (what for is in the line beside it)
+            btn("sb-ft-copy", waits(n.ingest) ? "Waiting" : n.ingest.state === "done" ? "Copy again" : "Copy",
                 !n.audio && idle(n.ingest), waits(n.ingest));
-            btn("sb-ft-clean", waits(n.clean) ? "Waiting to be cleaned" : n.clean.state === "done" ? "Clean the sound again" : "Clean the sound",
+            btn("sb-ft-clean", waits(n.clean) ? "Waiting" : n.clean.state === "done" ? "Clean again" : "Clean",
                 idle(n.clean) && n.can.includes("clean"), waits(n.clean));
-            btn("sb-ft-make", waits(n.conform) ? "The edit is waiting its turn" : n.conform.state === "done" ? "Make the edit again" : "Make the edit",
+            btn("sb-ft-make", waits(n.conform) ? "Waiting" : n.conform.state === "done" ? "Make again" : "Make",
                 idle(n.conform), waits(n.conform));
-            btn("sb-ft-send", waits(n.deliver) ? "The upload is waiting its turn" : n.deliver.state === "done" ? "Upload again" : "Upload now",
+            btn("sb-ft-send", waits(n.deliver) ? "Waiting" : n.deliver.state === "done" ? "Upload again" : "Upload",
                 idle(n.deliver) && n.drive === true, waits(n.deliver));
             const card = n.cards.find(c => c.state !== "copying");
             const eject = document.getElementById("sb-ft-eject");
             eject.hidden = !card;
             if (card) { eject.textContent = "Eject " + card.name; eject.dataset.dev = card.dev; }
-            btn("sb-ft-auto", "Copy by itself when plugged in: " + (n.auto ? "On" : "Off"), n.reader && !n.audio);
-            btn("sb-ft-autoedit", "Make the edit by itself: " + (n.autoEdit ? "On" : "Off"), true);
-            btn("sb-ft-drive", "Upload to Google Drive: " + (n.drive ? "On" : "Off"), n.driveShown);
-            btn("sb-ft-pcsend", "Send to my computer: " + (n.pcOn ? "On" : "Off"), n.pcShown);
+            // The switches: their words stay, the knob shows on or off
+            const sw = (id, on, shown) => { const b = document.getElementById(id); b.hidden = !shown; b.classList.toggle("on", !!on); b.setAttribute("aria-pressed", on ? "true" : "false"); };
+            const cl = mx.data.cleaning;
+            sw("sb-ft-autoclean", cl && cl.settings && cl.settings.auto, !!(cl && cl.settings));
+            sw("sb-ft-auto", n.auto, n.reader && !n.audio);
+            sw("sb-ft-autoedit", n.autoEdit, true);
+            sw("sb-ft-drive", n.drive, n.driveShown);
+            sw("sb-ft-pcsend", n.pcOn, n.pcShown);
         }
         const FT_ASKED = { copy: "Copying the footage", clean: "Cleaning the sound: it shows here as it goes", make: "Making the edit", send: "Uploading" };
         async function footageDo(what) {
@@ -4571,6 +4611,10 @@ Ready when you are."></textarea>
             else if (what === "eject") await mxPost("footage", "/footage/eject", { dev: document.getElementById("sb-ft-eject").dataset.dev });
             else if (what === "auto") await mxPost("footage", "/footage", { auto: !n.auto });
             else if (what === "autoedit") await mxPost("footage", "/footage", { edit: !n.autoEdit });
+            else if (what === "autoclean") {
+                const cl = mx.data.cleaning;
+                await mxPost("cleaning", "/cleaning", { auto: !(cl && cl.settings && cl.settings.auto) });
+            }
             else if (what === "drive") await mxPost("delivery", "/delivery", { destination: n.drive ? "none" : "drive" });
             else if (what === "computer") await mxPost("delivery", "/handover/settings", { on: !n.pcOn });
             await mxLoad("footage");
@@ -4585,6 +4629,7 @@ Ready when you are."></textarea>
         // Kept fresh while the ready screen is the one showing
         async function footageLoad() {
             if (!document.getElementById("standby").getClientRects().length) return;
+            if (!mx.data.cleaning) await mxLoad("cleaning");     // its switch: kept fresh by the screens' cleaning message
             await mxLoad("footage");
             await mxLoad("recordings");
             await mxLoad("delivery");
@@ -4601,22 +4646,75 @@ Ready when you are."></textarea>
             try { localStorage.setItem('autocue.scriptSort', by); } catch (e) { /* kept for this visit only */ }
             standbyScripts(true);
         }
+        // Scripts in their folders, as they are on Google Drive (or in the
+        // prompter's own folders): a folder opens, Up goes back. "All" is
+        // every script in one list, its folder beside it, for finding the one
+        // read last wherever it is.
+        let scriptViewMode = 'folders', scriptPath = null;
+        try { scriptViewMode = localStorage.getItem('autocue.scriptView') || 'folders'; } catch (e) { /* no storage: folders */ }
+        function scriptView(view) {
+            scriptViewMode = view;
+            try { localStorage.setItem('autocue.scriptView', view); } catch (e) { /* kept for this visit only */ }
+            standbyScripts(true);
+        }
+        const pathKey = path => (path || []).join('\u0000');
+        function scriptOpen(path) { scriptPath = path; standbyScripts(true); }
         function standbyScripts(open) {
             standbyPane(open ? 'scripts' : 'main');
-            if (!open) return;
+            if (!open) { scriptPath = null; return; }
             const list = document.getElementById('sb-list');
             list.innerHTML = '';
             const l = standby.loaded;
             const by = ['name', 'edited', 'read'].includes(scriptOrder) ? scriptOrder : 'name';
+            const view = scriptViewMode === 'all' ? 'all' : 'folders';
             document.querySelectorAll('#sb-sort button').forEach(b => b.classList.toggle('on', b.dataset.sort === by));
-            const byName = (a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base', numeric: true });
+            document.querySelectorAll('#sb-view button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
+            const isNow = item => !!l && l.filename === item.filename && (l.source || 'samples') === (item.source || 'samples');
+            const all = standbyAll();
+            // Opened at the folder of the script on screen
+            if (scriptPath === null) { const here = all.find(isNow); scriptPath = here && view === 'folders' ? (here.path || []) : []; }
+            const byName = (a, b) => (a.title || a.name).localeCompare(b.title || b.name, 'en', { sensitivity: 'base', numeric: true });
             // By name, or the latest edited or read first (and by name among those the same)
-            const items = standbyAll().slice().sort((a, b) => (by === 'name' ? 0 : (b[by] || 0) - (a[by] || 0)) || byName(a, b));
+            const order = (a, b) => (by === 'name' ? 0 : (b[by] || 0) - (a[by] || 0)) || byName(a, b);
+            const where = document.getElementById('sb-scripts-where');
+            let items;
+            if (view === 'all') {
+                where.textContent = 'All scripts';
+                items = all.slice().sort(order);
+            } else {
+                const depth = scriptPath.length, inside = all.filter(x => pathKey((x.path || []).slice(0, depth)) === pathKey(scriptPath));
+                where.textContent = depth ? scriptPath[depth - 1] : 'Choose a script';
+                where.title = scriptPath.join(' / ');
+                if (depth) {
+                    const up = document.createElement('button');
+                    up.className = 'sb-btn sb-up';
+                    up.innerHTML = `<span class="sb-row-name">&#9664; ${escapeHtml(depth > 1 ? scriptPath[depth - 2] : 'All folders')}</span>`;
+                    up.onclick = () => scriptOpen(scriptPath.slice(0, -1));
+                    list.appendChild(up);
+                }
+                // The folders in this one: each with how many scripts it holds, and when one in it was last edited or read
+                const folders = new Map();
+                inside.filter(x => (x.path || []).length > depth).forEach(x => {
+                    const name = x.path[depth], f = folders.get(name) || { name, count: 0, edited: 0, read: 0 };
+                    f.count += 1; f.edited = Math.max(f.edited, x.edited || 0); f.read = Math.max(f.read, x.read || 0);
+                    folders.set(name, f);
+                });
+                [...folders.values()].sort((a, b) => (by === 'name' ? 0 : (b[by] || 0) - (a[by] || 0)) || a.name.localeCompare(b.name, 'en', { sensitivity: 'base', numeric: true })).forEach(f => {
+                    const b = document.createElement('button');
+                    b.className = 'sb-btn sb-folder';
+                    b.dataset.folder = f.name;
+                    b.innerHTML = `<span class="sb-folder-icon"></span><span class="sb-row-name">${escapeHtml(f.name)}</span><span class="sb-row-more">${f.count} ${f.count === 1 ? 'script' : 'scripts'}</span>`;
+                    b.onclick = () => scriptOpen([...scriptPath, f.name]);
+                    list.appendChild(b);
+                });
+                items = inside.filter(x => (x.path || []).length === depth).sort(order);
+            }
             items.forEach(item => {
                 const b = document.createElement('button');
-                b.className = 'sb-btn' + (l && l.filename === item.filename && (l.source || 'samples') === (item.source || 'samples') ? ' now' : '');
+                b.className = 'sb-btn' + (isNow(item) ? ' now' : '');
                 const more = by === 'read' ? (item.read ? 'read ' + dayOf(item.read) : 'not read yet') : (item.edited ? 'edited ' + dayOf(item.edited) : '');
-                b.innerHTML = `<span class="sb-row-name">${escapeHtml(item.name)}</span><span class="sb-row-more">${escapeHtml(more)}</span>`;
+                const folder = view === 'all' && (item.path || []).length ? `<span class="sb-row-folder">${escapeHtml(item.path.join(' / '))}</span>` : '';
+                b.innerHTML = `<span class="sb-row-name">${escapeHtml(view === 'all' ? (item.title || item.name) : (item.title || item.name))}</span>${folder}<span class="sb-row-more">${escapeHtml(more)}</span>`;
                 b.onclick = () => {
                     if (ws && ws.readyState === WebSocket.OPEN) {
                         ws.send(JSON.stringify({ type: 'load_sample', filename: item.filename, source: item.source || 'samples' }));

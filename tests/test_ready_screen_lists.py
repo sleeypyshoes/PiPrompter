@@ -186,9 +186,30 @@ class TestThisRecordingsPane:
 
     def test_a_row_for_each_part_of_it(self):
         html = page()
-        for part, name in (("sound", "Sound"), ("edit", "Edit"), ("sent", "Google Drive"), ("pc", "Computer")):
-            assert f'<span class="sb-what">{name}</span><span class="sb-val" id="sb-ft-{part}"></span>' in html
-        assert '<span class="sb-what" id="sb-ft-w-footage">Footage</span><span class="sb-val" id="sb-ft-footage"></span>' in html
+        for part, name in (("sound", "Sound"), ("footage", "Footage"), ("edit", "Edit"), ("sent", "Drive"), ("pc", "Computer")):
+            assert f'<span class="ft-name">{name}</span><span class="ft-val" id="sb-ft-{part}"></span>' in html
+        assert '<div class="ft-step" id="sb-ft-r-footage">' in html
+
+    def test_each_step_has_its_one_action_on_its_own_line(self):
+        """Clean on the sound's line, Make on the edit's, Upload on Drive's: short words, not a heap of buttons."""
+        steps = between(page(), '<div id="sb-ft-steps">', '<div id="sb-ft-auto-box">')
+        for part, act, word in (("sound", "clean", "Clean"), ("footage", "copy", "Copy"), ("edit", "make", "Make"), ("sent", "send", "Upload")):
+            line = between(steps, f'id="sb-ft-{part}"', "</div>")
+            assert f'onclick="footageDo(\'{act}\')">{word}</button>' in line
+
+    def test_what_happens_by_itself_is_switches_beside_the_steps(self):
+        html = page()
+        box = between(html, '<div id="sb-ft-auto-box">', "<div id=\"sb-ft-foot\">")
+        assert '<div class="ft-head">After each read, by itself</div>' in box
+        for sid, words in (("autoclean", "Clean the sound"), ("auto", "Copy footage when plugged in"), ("autoedit", "Make the edit"),
+                           ("drive", "Upload to Google Drive"), ("pcsend", "Send to my computer")):
+            assert f'id="sb-ft-{sid}"' in box and f"<span>{words}</span><i class=\"ft-knob\"></i>" in box
+        render = between(html, "function renderFootage() {", "async function footageDo(")
+        assert 'b.classList.toggle("on", !!on);' in render
+        assert 'sw("sb-ft-autoclean", cl && cl.settings && cl.settings.auto, !!(cl && cl.settings));' in render
+        act = between(html, "async function footageDo(what) {", "const dayOf =")
+        assert 'await mxPost("cleaning", "/cleaning", { auto: !(cl && cl.settings && cl.settings.auto) });' in act
+        assert ".ft-switch.on .ft-knob { background: var(--signal-green); }" in html
 
     def test_a_row_that_is_going_has_a_bar_and_the_time_left(self):
         html = page()
@@ -203,7 +224,7 @@ class TestThisRecordingsPane:
         """Copy footage with no camera plugged in: asked for, and it says so where the button was."""
         html = page()
         render = between(html, "function renderFootage() {", "async function footageDo(")
-        assert 'waits(n.ingest) ? "Waiting for the camera or card"' in render
+        assert 'waits(n.ingest) ? "Waiting"' in render
         assert "const waits = s => !!s.asked && s.state === \"waiting\";" in render
         now = between(html, "function footageNow() {", "function renderNow() {")
         assert 'else if (ingest.asked) footage = row("Waiting for the camera or card: plug it in", "busy");' in now
@@ -212,10 +233,10 @@ class TestThisRecordingsPane:
 
     def test_send_to_my_computer_sits_beside_upload_to_google_drive(self):
         html = page()
-        assert '<button class="sb-btn" id="sb-ft-pcsend" onclick="footageDo(\'computer\')" hidden></button>' in html
+        assert '<button class="sb-btn ft-switch" id="sb-ft-pcsend" onclick="footageDo(\'computer\')" hidden>' in html
         render = between(html, "function renderFootage() {", "async function footageDo(")
-        assert 'btn("sb-ft-drive", "Upload to Google Drive: " + (n.drive ? "On" : "Off"), n.driveShown);' in render
-        assert 'btn("sb-ft-pcsend", "Send to my computer: " + (n.pcOn ? "On" : "Off"), n.pcShown);' in render
+        assert 'sw("sb-ft-drive", n.drive, n.driveShown);' in render
+        assert 'sw("sb-ft-pcsend", n.pcOn, n.pcShown);' in render
         act = between(html, "async function footageDo(what) {", "const dayOf =")
         assert 'else if (what === "computer") await mxPost("delivery", "/handover/settings", { on: !n.pcOn });' in act
 
@@ -227,13 +248,69 @@ class TestThisRecordingsPane:
 
     def test_back_keeps_the_bottom_whatever_the_names_length(self):
         html = page()
-        assert "#sb-ft-actions { flex: 1 1 auto; min-height: 0; overflow-y: auto; align-content: flex-start; }" in html
+        assert "#sb-ft-body { flex: 1 1 auto; min-height: 0; display: grid;" in html
+        assert "#sb-ft-name, #sb-ft-foot { flex: none; }" in html
         assert '<div id="sb-ft-foot">' in html
 
     async def test_send_to_my_computer_is_switched_over_the_web(self, server):
         from tests.test_recorder import body
         assert body(await server._handle_handover_save(Request({"on": False})))["on"] is False
         assert body(await server._handle_handover_save(Request({"on": True})))["on"] is True
+
+
+class TestScriptsInFolders:
+    """Scripts kept in folders, on Google Drive or on the prompter, are shown in them: an audiobook's chapters in its folder."""
+
+    async def test_each_script_says_its_folders_and_its_own_name(self, server, tmp_path):
+        drive = tmp_path / "drive"
+        (drive / "Audiobook" / "Part One").mkdir(parents=True)
+        (drive / "Audiobook" / "Part One" / "Chapter 1.md").write_text("One.", encoding="utf-8")
+        (drive / "Loose.md").write_text("Two.", encoding="utf-8")
+        server.scripts_folder = drive
+        extras = {x["filename"]: x for x in server._get_sample_scripts()["extras"]}
+        chapter = extras["Audiobook/Part One/Chapter 1.md"]
+        assert chapter["path"] == ["Audiobook", "Part One"] and chapter["title"] == "Chapter 1"
+        assert chapter["name"] == "Audiobook / Part One / Chapter 1"       # as before, for the remote
+        assert extras["Loose.md"]["path"] == []
+        samples = server._get_sample_scripts()["samples"]
+        assert all(s["path"] == ["Samples"] for s in samples)
+
+    async def test_saved_scripts_in_a_folder_too(self, server):
+        folder = server.saved_dir / "Ads"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "Spring sale.md").write_text("Buy.", encoding="utf-8")
+        saved = {x["filename"]: x for x in server._get_sample_scripts()["saved"]}
+        assert saved["Ads/Spring sale.md"]["path"] == ["Ads"] and saved["Ads/Spring sale.md"]["title"] == "Spring sale"
+
+    def test_folders_open_and_up_goes_back(self):
+        scripts = between(page(), "function standbyScripts(open) {", "// The recordings kept on the prompter")
+        assert "b.onclick = () => scriptOpen([...scriptPath, f.name]);" in scripts
+        assert "up.onclick = () => scriptOpen(scriptPath.slice(0, -1));" in scripts
+        assert "items = inside.filter(x => (x.path || []).length === depth).sort(order);" in scripts
+        # Each folder says how many scripts it holds
+        assert "${f.count} ${f.count === 1 ? 'script' : 'scripts'}" in scripts
+
+    def test_it_opens_at_the_folder_of_the_script_on_screen(self):
+        scripts = between(page(), "function standbyScripts(open) {", "// The recordings kept on the prompter")
+        assert "if (scriptPath === null) { const here = all.find(isNow); scriptPath = here && view === 'folders' ? (here.path || []) : []; }" in scripts
+
+    def test_all_is_every_script_with_its_folder_beside_it(self):
+        html = page()
+        assert '<button class="sb-btn" data-view="all" onclick="scriptView(\'all\')">All</button>' in html
+        scripts = between(html, "function standbyScripts(open) {", "// The recordings kept on the prompter")
+        assert "items = all.slice().sort(order);" in scripts
+        assert '<span class="sb-row-folder">${escapeHtml(item.path.join(\' / \'))}</span>' in scripts
+        assert "localStorage.setItem('autocue.scriptView', view);" in html
+
+
+class TestTheMicrophoneRow:
+    def test_its_name_is_short_and_its_lines_are_not_cut(self):
+        html = page()
+        short = between(html, "function micShort(mic) {", "}")
+        assert ".replace(/\\s*[(]hw:.*$/, '')" in short and ".replace(/:\\s*(USB\\s+)?Audio$/i, '')" in short
+        assert "(mic.label || mic.name)" in short
+        assert "#sb-main #sb-status .sb-val { white-space: normal; line-height: 1.3; padding: 0.15vh 0; }" in html
+        assert "#sb-main #sb-status { padding-top: 0.4vh; }" in html
 
 
 class TestTheListOfRecordings:
@@ -352,8 +429,8 @@ class TestTheListOfScripts:
 
     def test_the_latest_first_and_by_name_among_those_the_same(self):
         scripts = between(page(), "function standbyScripts(open) {", "// The recordings kept on the prompter")
-        assert "const items = standbyAll().slice().sort((a, b) => (by === 'name' ? 0 : (b[by] || 0) - (a[by] || 0)) || byName(a, b));" in scripts
-        assert "a.name.localeCompare(b.name, 'en', { sensitivity: 'base', numeric: true })" in scripts
+        assert "const order = (a, b) => (by === 'name' ? 0 : (b[by] || 0) - (a[by] || 0)) || byName(a, b);" in scripts
+        assert "(a.title || a.name).localeCompare(b.title || b.name, 'en', { sensitivity: 'base', numeric: true })" in scripts
 
     def test_each_says_when(self):
         scripts = between(page(), "function standbyScripts(open) {", "// The recordings kept on the prompter")

@@ -260,7 +260,7 @@ class TestTheReadyScreen:
         sound = now[now.index("if (audio) {"):now.index("const told =")]
         assert "ingest" not in sound and "footage" not in sound
         render = between(page(), "function renderFootage()", "async function footageDo(")
-        assert '["sb-ft-d-footage", "sb-ft-w-footage", "sb-ft-footage"].forEach(id => { document.getElementById(id).hidden = n.audio; });' in render
+        assert 'document.getElementById("sb-ft-r-footage").hidden = n.audio;' in render
         assert 'btn("sb-ft-copy",' in render and "!n.audio && idle(n.ingest)" in render
 
     def test_the_pane_of_the_recording_is_there_in_both_modes_under_the_name_that_fits(self):

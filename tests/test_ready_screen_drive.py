@@ -32,7 +32,7 @@ class TestTheDriveButtonOnTheReadyScreen:
 
     def test_it_says_whether_uploads_are_on(self):
         render = between(page(), "function renderFootage()", "async function footageDo(")
-        assert 'btn("sb-ft-drive", "Upload to Google Drive: " + (n.drive ? "On" : "Off"), n.driveShown);' in render
+        assert 'sw("sb-ft-drive", n.drive, n.driveShown);' in render
 
     def test_it_is_shown_once_drive_is_set_up_or_chosen(self):
         """Not before a sign-in: turning on a Drive nobody has signed in to would only fail."""
