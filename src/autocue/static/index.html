@@ -4533,7 +4533,7 @@ Ready when you are."></textarea>
         // a computer), amber is being worked on, red is only on the prompter.
         // Choosing one opens it out: where each part of it has got to, and the
         // things to do with it.
-        let recOrder = 'date', recOpen = null;
+        let recOrder = 'date', recOpen = null, recDelete = { stamp: '', at: 0 };
         function recSort(by) { recOrder = by; renderRecs(); }
         function standbyRecs(open) {
             standbyPane(open ? 'recs' : 'main');
@@ -4588,6 +4588,10 @@ Ready when you are."></textarea>
                 });
                 facts += `<span>Computer</span><span>${escapeHtml(r.computer ? 'Fetched by ' + r.computer
                     : r.fetching ? 'Partly fetched by ' + r.fetching : 'Not fetched')}</span>`;
+                // Last, and red: pressed once it asks to be pressed again, as it cannot be undone
+                const sure = recDelete.stamp === r.stamp && Date.now() - recDelete.at < 4000;
+                acts.push(`<button type="button" class="sb-btn red" id="sb-rec-delete-${r.stamp}" data-act="delete" data-stamp="${r.stamp}">` +
+                    `${sure ? 'Press again to delete it, footage and edit too' : 'Delete'}</button>`);
                 return out + `<div class="sb-rec-more"><div class="sb-rec-facts">${facts}</div><div class="sb-rec-acts">${acts.join('')}</div></div>`;
             }).join('');
             if (!rows.length) html = '<div class="sb-row-more">Nothing recorded yet.</div>';
@@ -4602,6 +4606,20 @@ Ready when you are."></textarea>
                     sendWs({ type: 'open_recording', stamp });
                     notice('Opening', 1500);
                     setTimeout(() => { standbyRecs(false); footageLoad(); }, 1200);
+                } else if (act.dataset.act === 'delete') {
+                    if (recDelete.stamp !== stamp || Date.now() - recDelete.at > 4000) {
+                        recDelete = { stamp, at: Date.now() };
+                        renderRecs();
+                        // The words go back if it is not pressed again
+                        setTimeout(renderRecs, 4100);
+                        return;
+                    }
+                    recDelete = { stamp: '', at: 0 };
+                    // What is queued for it is called off with it; refused (and said) in the middle of a read
+                    sendWs({ type: 'delete_recording', stamp, force: true });
+                    notice('Recording deleted', 3000);
+                    recOpen = null;
+                    setTimeout(async () => { await mxLoad('recordings'); await mxLoad('jobs'); renderRecs(); footageLoad(); }, 800);
                 } else {
                     const answer = await mxPost('recordings', '/jobs', { stamp, stage: act.dataset.act });
                     if (answer) notice('Asked for: it shows here as it goes', 3000);

@@ -281,10 +281,23 @@ class TestTheListOfRecordings:
         draw = between(html, "function renderRecs() {", "document.getElementById('sb-recs-list').addEventListener")
         assert "const rank = { only: 0, busy: 1, safe: 2 };" in draw
 
-    def test_nothing_is_deleted_from_this_list(self):
-        """Deleting is on the phone remote, and on the review straight after a read."""
-        draw = between(page(), "function renderRecs() {", "\n        });")
-        assert "delete_recording" not in draw and "Delete" not in draw
+    def test_a_recording_can_be_deleted_with_a_second_press(self):
+        """Its takes, sound, footage and edit go; it cannot be undone, so the first press only asks."""
+        html = page()
+        draw = between(html, "function renderRecs() {", "document.getElementById('sb-recs-list').addEventListener")
+        assert 'class="sb-btn red" id="sb-rec-delete-${r.stamp}" data-act="delete"' in draw
+        assert "${sure ? 'Press again to delete it, footage and edit too' : 'Delete'}" in draw
+        press = between(html, "} else if (act.dataset.act === 'delete') {", "} else {")
+        assert "if (recDelete.stamp !== stamp || Date.now() - recDelete.at > 4000) {" in press
+        assert press.index("return;") < press.index("delete_recording")
+        assert "sendWs({ type: 'delete_recording', stamp, force: true });" in press
+
+    async def test_deleting_from_the_list_takes_it_all_away(self, server):
+        await read_a_line(server)
+        stamp = server.line_check.stamp
+        await server._jobs_changed()
+        await server._on_delete_recording_message(None, {"stamp": stamp, "force": True})
+        assert server.line_check.recordings() == [] and stamp not in server.pipeline.jobs
 
     def test_a_controller_lands_on_the_first_of_them(self):
         html = page()
