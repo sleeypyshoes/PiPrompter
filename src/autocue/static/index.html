@@ -520,6 +520,10 @@
         .sb-folder-icon { flex: none; position: relative; width: 2.6vw; height: 1.9vw; margin-top: 0.5vw; border-radius: 0.25vw; background: var(--signal-amber, #e0b020); align-self: center; }
         .sb-folder-icon::before { content: ''; position: absolute; left: 0; top: -0.45vw; width: 1.1vw; height: 0.6vw; border-radius: 0.25vw 0.25vw 0 0; background: inherit; }
         #sb-list .sb-up .sb-row-name { color: var(--ui-soft, #9a9a9a); }
+        /* A long folder name shortens rather than push the buttons onto another line */
+        #sb-scripts .sb-head { flex-wrap: nowrap; }
+        #sb-scripts-where { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #sb-scripts .sb-seg, #sb-scripts .sb-sort { flex: none; }
         .sb-row-folder { color: var(--ui-soft, #9a9a9a); font-size: 2vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30vw; }
 
         .sb-btn.pad-focus { outline-width: 0.5vw !important; outline-offset: 0.4vw; }
