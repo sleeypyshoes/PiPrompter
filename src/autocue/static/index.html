@@ -456,6 +456,9 @@
         .sb-line.unread { color: #777; }
         .sb-line.said { color: #6EC1FF; border-left-color: #6EC1FF; }
         .sb-line.retake { color: #FF5A5A; border-left-color: #FF5A5A; }
+        .sb-line { cursor: pointer; }
+        .sb-line.playing { background: rgba(255, 215, 0, 0.12); border-left-color: var(--highlight-color) !important; }
+        .sb-line.playing::before { content: '\25B6\00a0'; color: var(--highlight-color); }
         .sb-line.pad-focus { outline-width: 0.4vw !important; }
         #sb-legend { display: flex; gap: 3vw; font-family: var(--ui-font); font-size: 1.8vw; font-weight: 700; margin-top: 1vh; }
         #sb-legend .said { color: #6EC1FF; } #sb-legend .retake { color: #FF5A5A; } #sb-legend .unread { color: #777; }
@@ -1329,10 +1332,11 @@
             </div>
             <div id="sb-review" hidden>
                 <div class="sb-kicker">The read</div>
-                <div id="sb-legend"><span class="said">Blue: as you said it</span><span class="retake">Red: read again</span><span class="unread">Grey: not read yet</span></div>
+                <div id="sb-legend"><span>Choose a line to hear it</span><span class="said">Blue: as you said it</span><span class="retake">Red: read again</span><span class="unread">Grey: not read yet</span></div>
                 <div id="sb-lines"></div>
                 <div id="sb-actions-review" style="display: flex; gap: 1.4vw;">
                     <button class="sb-btn" id="sb-review-back" onclick="standbyReview(false)">&#9664; Back</button>
+                    <button class="sb-btn go" id="sb-review-play" onclick="reviewPlay(null)">&#9654; Play the read</button>
                     <button class="sb-btn red" id="sb-review-redos" onclick="standbyRetakes()" hidden>Retakes</button>
                     <button class="sb-btn go" id="sb-review-go" onclick="reviewContinue()">Continue</button>
                     <button class="sb-btn" id="sb-review-discard" onclick="reviewDiscard()">Discard</button>
@@ -4273,17 +4277,80 @@ Ready when you are."></textarea>
             document.getElementById('sb-review-discard').hidden = !n.open;
             const html = (review.lines || []).map((l, n) => {
                 const blue = l.said && l.state !== 'retake';
-                return `<button type="button" class="sb-line ${l.state}${blue ? ' said' : ''}" id="sb-line-${n}">${escapeHtml(blue ? l.said : l.text)}</button>`;
+                return `<button type="button" class="sb-line ${l.state}${blue ? ' said' : ''}" id="sb-line-${n}" data-line="${n}">${escapeHtml(blue ? l.said : l.text)}</button>`;
             }).join('');
             const box = document.getElementById('sb-lines');
-            if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+            if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; reviewMark(); }
         }
+
+        // Hearing the read back here, through whatever the prompter plays
+        // sound on (a Bluetooth speaker, once one is connected). The take kept
+        // for each line, from just before its first word to the cut after it:
+        // one line, or the whole read end to end. The same pieces the remote
+        // plays (/line-check/timeline).
+        const reviewDeck = new Audio();
+        let heard = { pieces: [], i: -1, whole: false };
+        async function reviewPieces() {
+            try {
+                const r = await fetch('/line-check/timeline', { cache: 'no-store' });
+                if (r.ok) return (await r.json()).segments || [];
+            } catch (e) { /* the prompter is restarting */ }
+            return [];
+        }
+        async function reviewPlay(line) {
+            const now = heard.pieces[heard.i];
+            // Pressed again, what is playing stops
+            if (now && (line === null ? heard.whole : !heard.whole && now.sentence === line)) { reviewStop(); return; }
+            reviewStop();
+            const pieces = await reviewPieces();
+            const from = line === null ? 0 : pieces.findIndex(p => p.sentence === line);
+            if (!pieces.length) { notice('No sound was kept of this read', 3000); return; }
+            if (from < 0) { notice('That line has no take to hear', 3000); return; }
+            heard = { pieces, i: -1, whole: line === null };
+            reviewPiece(from);
+        }
+        function reviewPiece(i) {
+            const p = heard.pieces[i];
+            if (!p) { reviewStop(); return; }
+            heard.i = i;
+            reviewDeck.src = `/line-check/audio/${p.id}?s=${encodeURIComponent(p.audio)}#t=${p.from}`;
+            reviewDeck.play().catch(() => { notice("Couldn't play that take. Is the speaker connected (Devices)?", 5000); reviewStop(); });
+            reviewMark();
+        }
+        // A piece is over at its end, not the take's: then the next line, or nothing
+        function reviewNext() {
+            if (heard.i < 0) return;
+            if (heard.whole) reviewPiece(heard.i + 1);
+            else reviewStop();
+        }
+        reviewDeck.addEventListener('timeupdate', () => {
+            const p = heard.pieces[heard.i];
+            if (p && reviewDeck.currentTime >= p.from + p.length) reviewNext();
+        });
+        reviewDeck.addEventListener('ended', reviewNext);
+        function reviewStop() {
+            reviewDeck.pause();
+            heard.i = -1;
+            reviewMark();
+        }
+        function reviewMark() {
+            const p = heard.pieces[heard.i];
+            document.querySelectorAll('#sb-lines .sb-line').forEach(b => b.classList.toggle('playing', !!p && p.sentence === Number(b.dataset.line)));
+            const playing = document.querySelector('#sb-lines .sb-line.playing');
+            if (playing) playing.scrollIntoView({ block: 'nearest' });
+            document.getElementById('sb-review-play').innerHTML = p && heard.whole ? '&#9632; Stop' : '&#9654; Play the read';
+        }
+        document.getElementById('sb-lines').addEventListener('click', e => {
+            const line = e.target.closest('.sb-line');
+            if (line) reviewPlay(Number(line.dataset.line));
+        });
         function applyReview(data) {
             if (!data) return;
             review = data;
             renderReview();
         }
         function standbyReview(open) {
+            if (!open) reviewStop();
             standbyPane(open ? 'review' : 'main');
             renderReview();
         }

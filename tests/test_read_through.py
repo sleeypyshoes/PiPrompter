@@ -232,6 +232,46 @@ class TestStopAndEdit:
         assert of_type(server, "script_updated")[-1]["wordIndex"] == 4 and server.is_prompting is True
 
 
+class TestHearingItBackOnThePrompter:
+    """Takes heard through the prompter's own sound (a Bluetooth speaker), from the review pane."""
+
+    def test_the_review_pane_has_play_and_each_line_plays(self):
+        html = page()
+        assert '<button class="sb-btn go" id="sb-review-play" onclick="reviewPlay(null)">&#9654; Play the read</button>' in html
+        draw = between(html, "function renderReview()", "const reviewDeck = new Audio();")
+        assert 'data-line="${n}"' in draw
+        assert "if (line) reviewPlay(Number(line.dataset.line));" in html
+
+    def test_it_plays_the_pieces_the_remote_plays(self):
+        play = between(page(), "const reviewDeck = new Audio();", "document.getElementById('sb-lines').addEventListener")
+        assert "fetch('/line-check/timeline', { cache: 'no-store' })" in play
+        assert "reviewDeck.src = `/line-check/audio/${p.id}?s=${encodeURIComponent(p.audio)}#t=${p.from}`;" in play
+
+    def test_a_piece_ends_at_its_cut_and_the_whole_read_goes_on_to_the_next(self):
+        play = between(page(), "const reviewDeck = new Audio();", "document.getElementById('sb-lines').addEventListener")
+        assert "if (p && reviewDeck.currentTime >= p.from + p.length) reviewNext();" in play
+        assert "if (heard.whole) reviewPiece(heard.i + 1);" in play and "else reviewStop();" in play
+
+    def test_pressed_again_it_stops_and_leaving_stops_it(self):
+        html = page()
+        play = between(html, "async function reviewPlay(line) {", "function reviewPiece(i) {")
+        assert "if (now && (line === null ? heard.whole : !heard.whole && now.sentence === line)) { reviewStop(); return; }" in play
+        assert "if (!open) reviewStop();" in between(html, "function standbyReview(open) {", "async function reviewContinue()")
+
+    def test_it_says_when_there_is_nothing_to_hear(self):
+        play = between(page(), "async function reviewPlay(line) {", "function reviewPiece(i) {")
+        assert "'No sound was kept of this read'" in play and "'That line has no take to hear'" in play
+        assert "Is the speaker connected (Devices)?" in page()
+
+    async def test_the_pieces_are_one_per_line_in_order(self, server):
+        await server._on_script_message(None, {"text": SCRIPT})
+        await read_a_line(server)
+        pieces = server.line_check.timeline()["segments"]
+        assert [p["sentence"] for p in pieces] == sorted(p["sentence"] for p in pieces)
+        review = server._review()["lines"]
+        assert all(0 <= p["sentence"] < len(review) for p in pieces)
+
+
 class TestAfterTheRead:
     def test_beside_retakes_are_continue_and_discard(self):
         html = page()
