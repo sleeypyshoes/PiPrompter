@@ -1213,6 +1213,7 @@
                     <button class="sb-btn" id="sb-ft-eject" onclick="footageDo('eject')" hidden>Eject</button>
                     <button class="sb-btn" id="sb-ft-auto" onclick="footageDo('auto')"></button>
                     <button class="sb-btn" id="sb-ft-autoedit" onclick="footageDo('autoedit')"></button>
+                    <button class="sb-btn" id="sb-ft-drive" onclick="footageDo('drive')" hidden></button>
                 </div>
                 <div style="display: flex; gap: 1.4vw; margin-top: auto;">
                     <button class="sb-btn" id="sb-ft-back" onclick="standbyFootage(false)">&#9664; Back</button>
@@ -3803,7 +3804,7 @@ Ready when you are."></textarea>
         // it has got to, in a few words, and the things to do about it
         const FT_CARD = { found: "found", queued: "waiting to copy", copying: "copying: leave it plugged in", safe: "safe to unplug" };
         function footageNow() {
-            const f = mx.data.footage, jobs = (mx.data.jobs || {}).jobs || [];
+            const f = mx.data.footage, v = mx.data.delivery, jobs = (mx.data.jobs || {}).jobs || [];
             const open = ((mx.data.recordings || {}).recordings || []).find(r => r.current);
             const job = open ? jobs.find(j => j.stamp === open.stamp) : null;
             const stage = name => (job && job.stages && job.stages[name]) || { state: "waiting" };
@@ -3829,7 +3830,10 @@ Ready when you are."></textarea>
                 edit: word(conform, "Made", "Making"), sent: word(deliver, "Sent", "Sending"),
                 editBad: conform.state === "failed" || deliver.state === "failed",
                 editOff: conform.state === "waiting" && !conform.asked && deliver.state === "waiting" && !deliver.asked,
-                auto: !!(f && f.auto), autoEdit: !!(f && f.edit), reader: !!(f && f.card) };
+                auto: !!(f && f.auto), autoEdit: !!(f && f.edit), reader: !!(f && f.card),
+                // Uploads to Google Drive: null until the settings have come
+                drive: v ? v.destination === "drive" : null,
+                driveShown: !!v && (v.destination === "drive" || !!v.signedIn) };
         }
         function renderFootage() {
             const n = footageNow();
@@ -3848,13 +3852,14 @@ Ready when you are."></textarea>
             const btn = (id, label, shown) => { const b = document.getElementById(id); b.hidden = !shown; if (label) b.textContent = label; };
             btn("sb-ft-copy", n.ingest.state === "done" ? "Copy footage again" : "Copy footage now", can(n.ingest));
             btn("sb-ft-make", n.conform.state === "done" ? "Make the edit again" : "Make the edit", can(n.conform));
-            btn("sb-ft-send", n.deliver.state === "done" ? "Send again" : "Send", can(n.deliver));
+            btn("sb-ft-send", n.deliver.state === "done" ? "Send again" : "Send", can(n.deliver) && n.drive !== false);
             const card = n.cards.find(c => c.state !== "copying");
             const eject = document.getElementById("sb-ft-eject");
             eject.hidden = !card;
             if (card) { eject.textContent = "Eject " + card.name; eject.dataset.dev = card.dev; }
             btn("sb-ft-auto", "Copy by itself when plugged in: " + (n.auto ? "On" : "Off"), n.reader);
             btn("sb-ft-autoedit", "Make the edit by itself: " + (n.autoEdit ? "On" : "Off"), true);
+            btn("sb-ft-drive", "Upload to Google Drive: " + (n.drive ? "On" : "Off"), n.driveShown);
         }
         async function footageDo(what) {
             const n = footageNow();
@@ -3863,8 +3868,10 @@ Ready when you are."></textarea>
             else if (what === "eject") await mxPost("footage", "/footage/eject", { dev: document.getElementById("sb-ft-eject").dataset.dev });
             else if (what === "auto") await mxPost("footage", "/footage", { auto: !n.auto });
             else if (what === "autoedit") await mxPost("footage", "/footage", { edit: !n.autoEdit });
+            else if (what === "drive") await mxPost("delivery", "/delivery", { destination: n.drive ? "none" : "drive" });
             await mxLoad("footage");
             await mxLoad("recordings");
+            await mxLoad("delivery");
             renderFootage();
         }
         function standbyFootage(open) {
@@ -3879,6 +3886,7 @@ Ready when you are."></textarea>
             if (!document.getElementById("standby").getClientRects().length) return;
             await mxLoad("footage");
             await mxLoad("recordings");
+            await mxLoad("delivery");
             renderFootage();
         }
         setInterval(footageLoad, 3000);
