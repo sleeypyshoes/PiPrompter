@@ -237,7 +237,7 @@ class TestHearingItBackOnThePrompter:
 
     def test_the_review_pane_has_play_and_each_line_plays(self):
         html = page()
-        assert '<button class="sb-btn go" id="sb-review-play" onclick="reviewPlay(null)">&#9654; Play the read</button>' in html
+        assert '<button class="sb-btn go" id="sb-review-play" onclick="reviewPlay(null)">&#9654; Play</button>' in html
         draw = between(html, "function renderReview()", "const reviewDeck = new Audio();")
         assert 'data-line="${n}"' in draw
         assert "if (line) reviewPlay(Number(line.dataset.line));" in html
@@ -278,7 +278,8 @@ class TestAfterTheRead:
         assert '<button class="sb-btn go" id="sb-review-go" onclick="reviewContinue()">Continue</button>' in html
         assert '<button class="sb-btn" id="sb-review-discard" onclick="reviewDiscard()">Discard</button>' in html
         review = between(html, "function renderReview()", "function applyReview(")
-        assert "go.textContent = n.drive ? 'Continue: edit and upload' : 'Continue: make the edit';" in review
+        assert "go.textContent = 'Continue';" in review
+        assert "go.title = n.drive ? 'Make the edit and upload it' : 'Make the edit';" in review
 
     def test_continue_asks_for_the_rest_and_shows_it_going(self):
         go = between(page(), "async function reviewContinue() {", "let discardArmed = 0;")

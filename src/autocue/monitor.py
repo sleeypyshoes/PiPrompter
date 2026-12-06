@@ -8,6 +8,13 @@ headset (by bluez-alsa). The choice is written to ``~/.asoundrc`` as ALSA's
 default for playing, so Chromium, which plays the takes, follows it.
 Recording is not touched: the mic is opened by its name, not as the default.
 
+Bluetooth inputs: a headset, or a Bluetooth mic (a lav that pairs as a
+headset), records through its call link (HFP or HSP, by bluez-alsa: 16 kHz
+with mSBC, 8 kHz without). Each paired one is written to ``~/.asoundrc`` as
+an input of its own (``bluetooth_mic_<address>``), so it is listed and
+chosen like any other mic. While its mic is in use a headset plays by the
+same call link, so it is offered as an output that way too ("as a headset").
+
 Monitoring on the Pi: the mic's sound as it comes (16 kHz mono, as the
 recogniser has it) goes to aplay, with a short buffer, on the output chosen.
 If aplay falls behind, sound is skipped rather than let the delay grow.
@@ -51,51 +58,111 @@ def cards(root: Path = ASOUND) -> list[dict[str, str]]:
     return found
 
 
-def bluetooth_sinks(text: str | None = None) -> set[str]:
-    """Addresses of the Bluetooth speakers and headsets connected now that can be played to."""
+AUDIO_KINDS = ("Speaker", "Headset", "Headphones")     # paired devices that may play or record sound
+MIC_PREFIX = "bluetooth_mic_"
+
+
+def bluetooth_links(text: str | None = None) -> dict[str, set[str]]:
+    """
+    What each connected Bluetooth device can do now, by bluez-alsa:
+    {address: {"play", "call-play", "call-record"}}. "play" is music
+    quality (A2DP); the call link (HFP or HSP) plays and records at once.
+    """
     if text is None:
         if not shutil.which("bluealsa-cli"):
-            return set()
+            return {}
         import subprocess
         try:
             text = subprocess.run(["bluealsa-cli", "list-pcms"], capture_output=True, text=True, timeout=5).stdout
         except (OSError, subprocess.SubprocessError):
-            return set()
-    return {m.group(1).replace("_", ":") for m in
-            re.finditer(r"/dev_((?:[0-9A-F]{2}_){5}[0-9A-F]{2})/a2dpsrc/sink", text)}
+            return {}
+    links: dict[str, set[str]] = {}
+    for m in re.finditer(r"/dev_((?:[0-9A-F]{2}_){5}[0-9A-F]{2})/(a2dpsrc|hfpag|hspag)/(sink|source)", text):
+        address = m.group(1).replace("_", ":")
+        what = "play" if m.group(2) == "a2dpsrc" else "call-play" if m.group(3) == "sink" else "call-record"
+        if m.group(2) == "a2dpsrc" and m.group(3) != "sink":
+            continue
+        links.setdefault(address, set()).add(what)
+    return links
 
 
-def outputs(paired: list[dict[str, Any]], sinks: set[str] | None = None,
+def bluetooth_sinks(text: str | None = None) -> set[str]:
+    """Addresses of the Bluetooth speakers and headsets connected now that can be played to at music quality."""
+    return {a for a, can in bluetooth_links(text).items() if "play" in can}
+
+
+def mic_pcm(address: str) -> str:
+    """The input a paired Bluetooth device's mic is listed as."""
+    return MIC_PREFIX + address.replace(":", "")
+
+
+def outputs(paired: list[dict[str, Any]], links: dict[str, set[str]] | set[str] | None = None,
             root: Path = ASOUND) -> list[dict[str, Any]]:
-    """Every output that can be chosen: the cards, then each paired speaker or headset (ready when connected)."""
-    sinks = bluetooth_sinks() if sinks is None else sinks
+    """
+    Every output that can be chosen: the cards, then each paired speaker
+    or headset, at music quality and as a headset (its mic in use at the
+    same time). Ready when connected that way.
+    """
+    links = bluetooth_links() if links is None else links
+    if isinstance(links, set):         # addresses that can play at music quality
+        links = {a: {"play"} for a in links}
     found: list[dict[str, Any]] = [{**c, "ready": True} for c in cards(root)]
     for p in paired:
-        if p.get("kind") in ("Speaker", "Headset", "Headphones"):
-            address = p["address"]
-            found.append({"id": f"bt:{address}", "name": p["name"], "ready": address in sinks,
+        if p.get("kind") in AUDIO_KINDS:
+            address, can = p["address"], links.get(p["address"], set())
+            found.append({"id": f"bt:{address}", "name": p["name"], "ready": "play" in can,
                           "pcm": f"bluealsa:DEV={address},PROFILE=a2dp"})
+            found.append({"id": f"btcall:{address}", "name": f"{p['name']}, as a headset (with its mic in use)",
+                          "ready": "call-play" in can, "pcm": f"bluealsa:DEV={address},PROFILE=sco"})
     return found
 
 
-def asoundrc_text(pcm: str) -> str:
-    return (f"{MARK} (Sound out, under Devices). Delete it to go back to the Pi's own choice.\n"
-            "pcm.!default {\n"
-            "    type asym\n"
-            f'    playback.pcm {{ type plug slave.pcm "{pcm}" }}\n'
-            '    capture.pcm "sysdefault"\n'
-            "}\n")
+def inputs(paired: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """The Bluetooth mics that can be recorded from: each paired headset, speaker with a mic, or Bluetooth mic."""
+    return [{"name": mic_pcm(p["address"]), "label": f"Bluetooth: {p['name']}",
+             "pcm": f"bluealsa:DEV={p['address']},PROFILE=sco"}
+            for p in paired if p.get("kind") in AUDIO_KINDS]
 
 
-def write_default(pcm: str, path: Path = ASOUNDRC) -> str:
-    """Make pcm ALSA's default for playing ("" for the Pi's own choice). Returns "" or what went wrong."""
+def label(name: str, paired: list[dict[str, Any]]) -> str:
+    """How an input is shown: a Bluetooth mic by its device's name, any other as it is."""
+    for mic in inputs(paired):
+        if mic["name"] == name:
+            return mic["label"]
+    return name
+
+
+def asoundrc_text(pcm: str, mics: list[dict[str, str]] | None = None) -> str:
+    text = f"{MARK} (Sound out and Bluetooth mics). Delete it to go back to the Pi's own choice.\n"
+    if pcm:
+        text += ("pcm.!default {\n"
+                 "    type asym\n"
+                 f'    playback.pcm {{ type plug slave.pcm "{pcm}" }}\n'
+                 '    capture.pcm "sysdefault"\n'
+                 "}\n")
+    for mic in mics or []:
+        text += (f"pcm.{mic['name']} {{\n"
+                 f'    type plug slave.pcm "{mic["pcm"]}"\n'
+                 f'    hint {{ show on description "{mic["label"].replace(chr(34), "")}" }}\n'
+                 "}\n")
+    return text
+
+
+def write_default(pcm: str, mics: list[dict[str, str]] | None = None, path: Path | None = None) -> str:
+    """
+    Make pcm ALSA's default for playing ("" for the Pi's own choice), and
+    list each Bluetooth mic as an input. Returns "" or what went wrong.
+    """
+    path = ASOUNDRC if path is None else path      # looked up here, so the tests can move it
     try:
         if path.exists() and MARK not in path.read_text(encoding="utf-8", errors="replace"):
             return "~/.asoundrc was written by hand, so it is left alone"
-        if not pcm:
+        if not pcm and not mics:
             path.unlink(missing_ok=True)
-        else:
-            path.write_text(asoundrc_text(pcm), encoding="utf-8")
+            return ""
+        text = asoundrc_text(pcm, mics)
+        if not path.exists() or path.read_text(encoding="utf-8", errors="replace") != text:
+            path.write_text(text, encoding="utf-8")
     except OSError as e:
         return f"Couldn't write ~/.asoundrc: {e}"
     return ""

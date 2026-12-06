@@ -76,3 +76,9 @@ Thanks for watching, and good luck with your recordings!
 def sample_script():
     """Provide the sample script text for tests."""
     return SAMPLE_SCRIPT
+
+
+@pytest.fixture(autouse=True)
+def _no_real_asoundrc(tmp_path, monkeypatch):
+    """No test writes the real ~/.asoundrc: on the Pi that is where the prompter's sound goes."""
+    monkeypatch.setattr("autocue.monitor.ASOUNDRC", tmp_path / ".asoundrc-under-test")

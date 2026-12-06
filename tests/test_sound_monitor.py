@@ -71,11 +71,11 @@ class TestTheOutputs:
 
     def test_paired_speakers_and_headsets_join_the_cards_and_say_when_they_are_not_connected(self, tmp_path):
         found = monitor.outputs([SPEAKER, PAD], set(), proc(tmp_path))
-        speaker = found[-1]
+        speaker = found[-2]
         assert speaker == {"id": "bt:02:00:00:00:00:11", "name": "soundcore Motion 300", "ready": False,
                            "pcm": "bluealsa:DEV=02:00:00:00:00:11,PROFILE=a2dp"}
         assert all(o["name"] != "Xbox Wireless Controller" for o in found)
-        assert monitor.outputs([SPEAKER], {"02:00:00:00:00:11"}, proc(tmp_path))[-1]["ready"] is True
+        assert monitor.outputs([SPEAKER], {"02:00:00:00:00:11"}, proc(tmp_path))[-2]["ready"] is True
 
 
 class TestTheDefault:
@@ -83,7 +83,7 @@ class TestTheDefault:
 
     def test_written_marked_as_ours_and_only_for_playing(self, tmp_path):
         rc = tmp_path / ".asoundrc"
-        assert monitor.write_default("bluealsa:DEV=02:00:00:00:00:11,PROFILE=a2dp", rc) == ""
+        assert monitor.write_default("bluealsa:DEV=02:00:00:00:00:11,PROFILE=a2dp", path=rc) == ""
         text = rc.read_text(encoding="utf-8")
         assert text.startswith(monitor.MARK)
         assert 'playback.pcm { type plug slave.pcm "bluealsa:DEV=02:00:00:00:00:11,PROFILE=a2dp" }' in text
@@ -91,14 +91,14 @@ class TestTheDefault:
 
     def test_the_pis_own_choice_takes_ours_away(self, tmp_path):
         rc = tmp_path / ".asoundrc"
-        monitor.write_default("default:CARD=Headphones", rc)
-        assert monitor.write_default("", rc) == "" and not rc.exists()
-        assert monitor.write_default("", rc) == ""
+        monitor.write_default("default:CARD=Headphones", path=rc)
+        assert monitor.write_default("", path=rc) == "" and not rc.exists()
+        assert monitor.write_default("", path=rc) == ""
 
     def test_one_written_by_hand_is_left_alone(self, tmp_path):
         rc = tmp_path / ".asoundrc"
         rc.write_text("pcm.!default hw:1\n", encoding="utf-8")
-        assert "left alone" in monitor.write_default("default:CARD=Headphones", rc)
+        assert "left alone" in monitor.write_default("default:CARD=Headphones", path=rc)
         assert rc.read_text(encoding="utf-8") == "pcm.!default hw:1\n"
 
 
@@ -182,7 +182,7 @@ class TestTheServer:
     def outputs(self, monkeypatch, tmp_path):
         written = []
         monkeypatch.setattr("autocue.server.sound_outputs", lambda paired: monitor.outputs([SPEAKER], {SPEAKER["address"]}, proc(tmp_path)))
-        monkeypatch.setattr("autocue.server.sound_default", lambda pcm: written.append(pcm) or "")
+        monkeypatch.setattr("autocue.server.sound_default", lambda pcm, mics: written.append(pcm) or "")
         return written
 
     async def test_what_it_could_play_through_and_how_it_stands(self, server, monkeypatch, tmp_path):
@@ -264,10 +264,90 @@ class TestOnThePhone:
 
     def test_the_prompters_sound_can_be_set_from_the_phone(self):
         html = page("remote.html")
-        assert '<div id="dv-sound"></div>' in html
+        # With the mic's own settings, where it is looked for, not with Devices
+        at = html.index('<span>Microphone</span>')
+        assert at < html.index('<div id="dv-sound"></div>') < html.index('<div class="section-title">', at + 1)
+        assert "Output: the prompter plays through" in html
         draw = between(html, "function renderSound()", "async function soundSave(")
         assert 'id="snd-out"' in draw and 'id="snd-monitor"' in draw and 'id="snd-volume"' in draw
         assert "case 'sound':" in html
+
+
+LISTED = """/org/bluealsa/hci0/dev_02_00_00_00_00_11/a2dpsrc/sink
+/org/bluealsa/hci0/dev_AA_BB_CC_DD_EE_01/hfpag/sink
+/org/bluealsa/hci0/dev_AA_BB_CC_DD_EE_01/hfpag/source
+/org/bluealsa/hci0/dev_11_22_33_44_55_66/a2dpsnk/source
+"""
+HEADSET = {"address": "AA:BB:CC:DD:EE:01", "name": "Jabra Evolve", "kind": "Headset", "connected": True}
+
+
+class TestBluetoothMics:
+    """A headset, a speaker with a mic, or a Bluetooth lav: each paired one can be recorded from."""
+
+    def test_what_each_device_can_do_now(self):
+        assert monitor.bluetooth_links(LISTED) == {"02:00:00:00:00:11": {"play"},
+                                                   "AA:BB:CC:DD:EE:01": {"call-play", "call-record"}}
+        assert monitor.bluetooth_sinks(LISTED) == {"02:00:00:00:00:11"}
+
+    def test_each_paired_one_is_an_input_by_its_name(self):
+        mics = monitor.inputs([SPEAKER, HEADSET, PAD])
+        assert mics == [
+            {"name": "bluetooth_mic_020000000011", "label": "Bluetooth: soundcore Motion 300",
+             "pcm": "bluealsa:DEV=02:00:00:00:00:11,PROFILE=sco"},
+            {"name": "bluetooth_mic_AABBCCDDEE01", "label": "Bluetooth: Jabra Evolve",
+             "pcm": "bluealsa:DEV=AA:BB:CC:DD:EE:01,PROFILE=sco"},
+        ]
+        assert monitor.label("bluetooth_mic_AABBCCDDEE01", [HEADSET]) == "Bluetooth: Jabra Evolve"
+        assert monitor.label("USB Advanced Audio Device: Audio (hw:1,0)", [HEADSET]) == "USB Advanced Audio Device: Audio (hw:1,0)"
+
+    def test_a_headset_is_also_an_output_with_its_mic_in_use(self, tmp_path):
+        found = {o["id"]: o for o in monitor.outputs([HEADSET], monitor.bluetooth_links(LISTED), proc(tmp_path))}
+        assert found["bt:AA:BB:CC:DD:EE:01"]["ready"] is False         # not connected for music now
+        call = found["btcall:AA:BB:CC:DD:EE:01"]
+        assert call["ready"] is True and call["pcm"] == "bluealsa:DEV=AA:BB:CC:DD:EE:01,PROFILE=sco"
+        assert call["name"] == "Jabra Evolve, as a headset (with its mic in use)"
+
+    def test_the_mics_are_written_as_inputs_beside_the_output(self, tmp_path):
+        rc = tmp_path / ".asoundrc"
+        assert monitor.write_default("", monitor.inputs([HEADSET]), rc) == ""
+        text = rc.read_text(encoding="utf-8")
+        assert "pcm.!default" not in text          # no output chosen: the Pi's own
+        assert 'pcm.bluetooth_mic_AABBCCDDEE01 {\n    type plug slave.pcm "bluealsa:DEV=AA:BB:CC:DD:EE:01,PROFILE=sco"' in text
+        assert 'hint { show on description "Bluetooth: Jabra Evolve" }' in text
+        monitor.write_default("default:CARD=Headphones", monitor.inputs([HEADSET]), rc)
+        both = rc.read_text(encoding="utf-8")
+        assert "pcm.!default" in both and "pcm.bluetooth_mic_AABBCCDDEE01" in both
+        assert monitor.write_default("", [], rc) == "" and not rc.exists()
+
+    def test_the_tests_never_write_the_real_one(self):
+        assert monitor.ASOUNDRC.name == ".asoundrc-under-test"
+
+    async def test_the_input_list_names_bluetooth_mics_and_makes_them_mono(self, server, monkeypatch):
+        async def paired():
+            return [HEADSET]
+        monkeypatch.setattr(server, "_paired_sound", paired)
+        monkeypatch.setattr("autocue.server.rescan_devices", lambda: None)
+        monkeypatch.setattr("autocue.server.input_devices", lambda: [
+            {"index": 1, "name": "USB Advanced Audio Device: Audio (hw:1,0)", "channels": 1},
+            {"index": 6, "name": "bluetooth_mic_AABBCCDDEE01", "channels": 128}])
+        monkeypatch.setattr(server, "audio_idle", lambda: True)
+        found = body(await server._handle_get_audio_devices(None))["devices"]
+        assert found[1] == {"index": 6, "name": "bluetooth_mic_AABBCCDDEE01", "channels": 1, "label": "Bluetooth: Jabra Evolve"}
+        assert found[0]["label"] == found[0]["name"]
+        assert "pcm.bluetooth_mic_AABBCCDDEE01" in monitor.ASOUNDRC.read_text(encoding="utf-8")
+
+    def test_both_screens_show_them_by_name(self):
+        assert "escapeHtml(d.label || d.name)" in page("remote.html")
+        assert "option.textContent = device.label || device.name;" in page()
+
+
+class TestTheReviewBar:
+    def test_one_slim_row_of_short_words_pinned_under_the_lines(self):
+        html = page()
+        bar = between(html, '<div id="sb-actions-review">', "</div>")
+        assert "&#9654; Play</button>" in bar and ">Continue</button>" in bar and ">Discard</button>" in bar
+        assert "#sb-actions-review { display: flex; flex: none; flex-wrap: nowrap;" in html
+        assert "#standby #sb-actions-review .sb-btn { font-size: 2vw; padding: 0.5vw 1.5vw; white-space: nowrap; }" in html
 
 
 def test_a_controller_is_not_an_output():

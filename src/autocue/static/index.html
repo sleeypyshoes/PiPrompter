@@ -457,6 +457,11 @@
         .sb-line.said { color: #6EC1FF; border-left-color: #6EC1FF; }
         .sb-line.retake { color: #FF5A5A; border-left-color: #FF5A5A; }
         .sb-line { cursor: pointer; }
+        /* The review's bar: one slim row, pinned under the lines, which scroll */
+        #sb-review #sb-lines { flex: 1 1 auto; min-height: 0; margin: 1.2vh 0; }
+        #sb-actions-review { display: flex; flex: none; flex-wrap: nowrap; gap: 1vw; align-items: center; }
+        #standby #sb-actions-review .sb-btn { font-size: 2vw; padding: 0.5vw 1.5vw; white-space: nowrap; }
+        #sb-review #sb-legend { flex: none; }
         /* The mic's level: green, amber near the top, red at it; the line is the highest of the last two seconds */
         .lvl { position: relative; height: 2.4vh; margin: 1vh 0 0.4vh; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--ui-line, #444); border-radius: 0.5vh; overflow: hidden; }
         .lvl-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #4caf50; transition: width .12s linear; }
@@ -1344,9 +1349,9 @@
                 <div class="sb-kicker">The read</div>
                 <div id="sb-legend"><span>Choose a line to hear it</span><span class="said">Blue: as you said it</span><span class="retake">Red: read again</span><span class="unread">Grey: not read yet</span></div>
                 <div id="sb-lines"></div>
-                <div id="sb-actions-review" style="display: flex; gap: 1.4vw;">
+                <div id="sb-actions-review">
                     <button class="sb-btn" id="sb-review-back" onclick="standbyReview(false)">&#9664; Back</button>
-                    <button class="sb-btn go" id="sb-review-play" onclick="reviewPlay(null)">&#9654; Play the read</button>
+                    <button class="sb-btn go" id="sb-review-play" onclick="reviewPlay(null)">&#9654; Play</button>
                     <button class="sb-btn red" id="sb-review-redos" onclick="standbyRetakes()" hidden>Retakes</button>
                     <button class="sb-btn go" id="sb-review-go" onclick="reviewContinue()">Continue</button>
                     <button class="sb-btn" id="sb-review-discard" onclick="reviewDiscard()">Discard</button>
@@ -4302,7 +4307,8 @@ Ready when you are."></textarea>
             const n = footageNow();
             const go = document.getElementById('sb-review-go');
             go.hidden = !n.open;
-            go.textContent = n.drive ? 'Continue: edit and upload' : 'Continue: make the edit';
+            go.textContent = 'Continue';
+            go.title = n.drive ? 'Make the edit and upload it' : 'Make the edit';
             document.getElementById('sb-review-discard').hidden = !n.open;
             const html = (review.lines || []).map((l, n) => {
                 const blue = l.said && l.state !== 'retake';
@@ -4367,7 +4373,7 @@ Ready when you are."></textarea>
             document.querySelectorAll('#sb-lines .sb-line').forEach(b => b.classList.toggle('playing', !!p && p.sentence === Number(b.dataset.line)));
             const playing = document.querySelector('#sb-lines .sb-line.playing');
             if (playing) playing.scrollIntoView({ block: 'nearest' });
-            document.getElementById('sb-review-play').innerHTML = p && heard.whole ? '&#9632; Stop' : '&#9654; Play the read';
+            document.getElementById('sb-review-play').innerHTML = p && heard.whole ? '&#9632; Stop' : '&#9654; Play';
         }
         document.getElementById('sb-lines').addEventListener('click', e => {
             const line = e.target.closest('.sb-line');
@@ -4919,7 +4925,7 @@ Ready when you are."></textarea>
             audioDevices.forEach(device => {
                 const option = document.createElement('option');
                 option.value = device.index;
-                option.textContent = device.name;
+                option.textContent = device.label || device.name;
                 select.appendChild(option);
             });
 

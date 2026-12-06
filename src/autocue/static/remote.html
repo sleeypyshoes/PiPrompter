@@ -838,7 +838,7 @@
             <div class="section-title">Devices</div>
             <div class="status-line" id="dv-status"></div>
             <div id="dv-now"></div>
-            <div id="dv-sound"></div>
+            <div class="note">The prompter's speaker or headset, and hearing the mic through it: under Microphone.</div>
             <div id="dv-bt"></div>
 
             <div class="section-title">System</div>
@@ -957,10 +957,12 @@
                     <span style="left:0">-60</span><span style="left:40%">-36</span><span style="left:70%">-18</span><span style="left:90%">-6</span><span style="left:100%">0</span>
                 </div>
                 <div class="status-line" id="mic-verdict"></div>
-                <div class="note" id="mic-listen-note" hidden>Listening on this phone, read or no read. Use headphones: through the phone's speaker the mic would hear itself. To hear it on the prompter instead, see Devices.</div>
+                <div class="note" id="mic-listen-note" hidden>Listening on this phone, read or no read. Use headphones: through the phone's speaker the mic would hear itself. To hear it on the prompter instead, see Output below.</div>
             </div>
             <div class="row"><span class="lbl">Input</span><select id="audio-device"></select></div>
             <div class="row"><span class="lbl">Channel</span><select id="audio-channel"></select></div>
+            <div class="note">A Bluetooth headset or mic is listed once it is paired (Devices): it records at call quality, so a wired or USB mic is better when there is one.</div>
+            <div id="dv-sound"></div>
             <div class="row"><span class="lbl">Gain <b id="mic-gain-db" style="font-family: var(--mono);">0 dB</b></span>
                 <button class="small-btn" id="mic-gain-down" type="button" title="Quieter by 1 dB">−</button>
                 <input type="range" id="mic-gain" min="-24" max="24" step="1" value="0" style="flex: 2; min-width: 90px;">
@@ -3363,12 +3365,12 @@
         const options = '<option value="">As the Pi chooses</option>' + s.outputs.map(o =>
             `<option value="${escapeHtml(o.id)}"${o.id === s.out ? ' selected' : ''}>${escapeHtml(o.name + (o.ready ? '' : ' (not connected)'))}</option>`).join('');
         const volumes = [25, 50, 75, 100, 150, 200, 300, 400].map(v => `<option value="${v}"${v === m.volume ? ' selected' : ''}>${v}%</option>`).join('');
-        dvPut('dv-sound', dvHead('Sound on the prompter') +
-            `<div class="row"><span class="lbl">Play through</span><select id="snd-out">${options}</select></div>` +
+        dvPut('dv-sound',
+            `<div class="row"><span class="lbl">Output: the prompter plays through</span><select id="snd-out">${options}</select></div>` +
             `<div class="row"><span class="lbl">Hear the mic live there</span><button class="small-btn${m.on ? ' armed' : ''}" type="button" id="snd-monitor">${m.on ? 'On: turn off' : 'Off: turn on'}</button></div>` +
             `<div class="row"><span class="lbl">Its volume</span><select id="snd-volume">${volumes}</select></div>` +
             (m.problem ? `<div class="status-line ng">${escapeHtml(m.problem)}</div>` : '') +
-            '<div class="note">Takes heard back on the prompter, and the mic when it is heard there, play through this: a Bluetooth speaker or headset paired below, headphones in the Pi\'s socket, or the screen. To listen on this phone instead, use Listen under Microphone.</div>');
+            '<div class="note">Takes heard back on the prompter, and the mic when it is heard there, play through this: a Bluetooth speaker or headset (pair it under Devices), headphones in the Pi\'s socket, or the screen. To record from a Bluetooth headset and hear through it at once, choose it "as a headset". To listen on this phone instead, use Listen above.</div>');
     }
     async function soundSave(body) {
         try {
@@ -3942,6 +3944,7 @@
     let audioDevices = [];
     let missingAudio = null;   // chosen mic, while it's unplugged
     async function fetchAudioDevices() {
+        fetchSound();
         try {
             const r = await fetch('/audio-devices');
             const data = await r.json();
@@ -3958,7 +3961,7 @@
     function renderAudio() {
         const dev = $('audio-device');
         dev.innerHTML = '<option value="">Default</option>' + audioDevices.map(d =>
-            `<option value="${d.index}">${escapeHtml(d.name)}</option>`).join('') +
+            `<option value="${d.index}">${escapeHtml(d.label || d.name)}</option>`).join('') +
             (missingAudio ? `<option value="__missing" disabled>${escapeHtml(missingAudio)} (not connected)</option>` : '');
         dev.value = missingAudio ? '__missing'
             : state.audioDevice === null || state.audioDevice === undefined ? '' : String(state.audioDevice);

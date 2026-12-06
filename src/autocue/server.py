@@ -48,6 +48,8 @@ from .ftpin import Inbox
 from .ingest import Footage
 from .linecheck import LineCheck
 from .monitor import Monitor
+from .monitor import inputs as bluetooth_mics
+from .monitor import label as input_label
 from .monitor import outputs as sound_outputs
 from .monitor import write_default as sound_default
 from .online import Online
@@ -1802,6 +1804,16 @@ class WebServer:
 
     # --------------------------------------------- sound out, and monitoring here
 
+    async def _paired_sound(self) -> list[dict[str, Any]]:
+        return await self.bluetooth.paired() if self.bluetooth.available() else []
+
+    async def _write_sound(self, paired: list[dict[str, Any]] | None = None) -> str:
+        """~/.asoundrc as things stand: the output chosen, and an input for each paired Bluetooth mic."""
+        paired = await self._paired_sound() if paired is None else paired
+        found = {o["id"]: o for o in sound_outputs(paired)}
+        pcm = found[self.sound_out]["pcm"] if self.sound_out in found else ""
+        return sound_default(pcm, bluetooth_mics(paired))
+
     async def _sound_state(self) -> dict[str, Any]:
         paired = await self.bluetooth.paired() if self.bluetooth.available() else []
         found = sound_outputs(paired)
@@ -1826,10 +1838,12 @@ class WebServer:
             out = str(data.get("out") or "")
             if out and out not in found:
                 return web.json_response({"error": "No such output"}, status=400)
-            problem = sound_default(found[out]["pcm"] if out else "")
-            if problem:
-                return web.json_response({"error": problem}, status=409)
+            was = self.sound_out
             self.sound_out = out
+            problem = await self._write_sound(paired)
+            if problem:
+                self.sound_out = was
+                return web.json_response({"error": problem}, status=409)
         if "volume" in data:
             try:
                 self.monitor.volume = max(10, min(400, int(data["volume"])))
@@ -1988,6 +2002,8 @@ class WebServer:
                          "forget": self.bluetooth.forget}[what](address)
         if problem:
             return web.json_response({"error": problem}, status=409)
+        if what in ("pair", "forget"):
+            await self._write_sound()       # a headset or mic paired is an input; forgotten, it goes
         return web.json_response(await self._devices_state())
 
     # ------------------------------------------------------- sound cleaning
@@ -3005,9 +3021,16 @@ class WebServer:
         try:
             # On the event loop's thread, like every other PortAudio call,
             # so a rescan can never overlap a mic being opened
+            paired = await self._paired_sound()
             if self.audio_idle():
+                # Each paired Bluetooth headset or mic is an input (see monitor.py): written before looking
+                await self._write_sound(paired)
                 rescan_devices()
             device_list = input_devices()
+            for device in device_list:
+                device["label"] = input_label(device["name"], paired)
+                if device["label"] != device["name"]:
+                    device["channels"] = 1      # a Bluetooth mic is mono; its plug would offer a hundred
             config = load_config()
             name = config.get("audio_device_name")
             index = config.get("audio_device")
