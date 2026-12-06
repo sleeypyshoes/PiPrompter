@@ -670,7 +670,7 @@ class TestTheScreensNameTheStage:
 
     def test_the_prompters_list_of_recordings(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
-        draw = page[page.index("function renderRecs()"):page.index("document.getElementById('sb-recs-list').addEventListener")]
+        draw = page[page.index("function recRow("):page.index("function renderRecs()")]
         assert "const names = { clean: 'Sound', ingest: 'Footage', conform: 'Edit', deliver: 'Google Drive' };" in draw
         assert "const ask = { clean: 'Clean the sound', ingest: 'Copy the footage', conform: 'Make the edit', deliver: 'Upload' };" in draw
         assert "await mxPost('recordings', '/jobs', { stamp, stage: act.dataset.act })" in page

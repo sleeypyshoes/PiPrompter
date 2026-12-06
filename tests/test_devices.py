@@ -284,17 +284,18 @@ class TestTheController:
 
 class TestRecordingsFromTheStartScreen:
     def test_there_is_a_button_for_them(self):
-        """A page of the ready screen, as the list of scripts is: not a group of the menu."""
+        """In the library, with the scripts (a view of its own): not a group of the menu."""
         html = page()
-        assert '<button class="sb-btn" id="sb-recordings-btn" onclick="standbyRecs(true)">Recordings</button>' in html
+        assert '<button class="sb-btn" id="sb-library-btn" onclick="standbyScripts(true)">Library</button>' in html
+        assert '<button class="sb-btn" data-view="recordings" onclick="scriptView(\'recordings\')">Recordings</button>' in html
         at = html.index("function standbyRecs(open)")
-        assert "standbyPane(open ? 'recs' : 'main');" in html[at:at + 200]
+        assert "if (open) scriptViewMode = 'recordings';" in html[at:at + 200]
         assert 'data-menu="recordings"' not in html and "            recordings(d) {" not in html
 
     def test_each_says_when_it_was_and_can_be_carried_on_with(self):
         html = page()
-        at = html.index("function renderRecs()")
-        draw = html[at:html.index("document.getElementById('sb-recs-list').addEventListener", at)]
+        at = html.index("function recRow(")
+        draw = html[at:html.index("function renderRecs()", at)]
         assert "toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })" in draw
         assert 'data-act="open" data-stamp="${r.stamp}">Carry on with this one</button>' in draw
         assert "sendWs({ type: 'open_recording', stamp });" in html

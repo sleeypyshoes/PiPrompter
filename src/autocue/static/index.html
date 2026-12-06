@@ -1204,7 +1204,7 @@
         /* This recording: each step a card (where it has got to, and its one action); beside them, what happens by itself */
         #sb-ft-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1.6fr 1fr; gap: 2vw; margin-top: 2vh; }
         #sb-ft-steps { display: flex; flex-direction: column; gap: 1vh; min-height: 0; overflow-y: auto; }
-        .ft-step { display: grid; grid-template-columns: auto 8.5vw 1fr auto; align-items: center; gap: 1.2vw; padding: 1vh 1.2vw;
+        .ft-step { display: grid; grid-template-columns: auto 11vw 1fr auto; align-items: center; gap: 1.2vw; padding: 1vh 1.2vw;
             border-radius: 0.8vw; background: var(--ui-card, rgba(255, 255, 255, 0.04)); border: 1px solid var(--ui-line, #333);
             font-family: var(--ui-font); font-size: 1.9vw; font-weight: 600; }
         .ft-step[hidden] { display: none; }
@@ -1223,6 +1223,13 @@
         .ft-knob::after { content: ''; position: absolute; top: 0.25vw; left: 0.25vw; width: 1.8vw; height: 1.8vw; border-radius: 50%; background: #fff; transition: left 0.15s; }
         .ft-switch.on .ft-knob { background: var(--signal-green); }
         .ft-switch.on .ft-knob::after { left: 2.15vw; }
+        #sb-ft-body { grid-template-rows: auto 1fr; }
+        #sb-ft-activity { grid-column: 1 / -1; align-self: start; padding: 1.4vh 1.4vw; border-radius: 0.8vw;
+            background: var(--ui-card, rgba(255, 255, 255, 0.04)); border: 1px solid var(--ui-line, #333); font-family: var(--ui-font); }
+        .ft-act-text { font-size: 2vw; font-weight: 700; color: var(--ui-text, #fff); }
+        .ft-act-text.idle { color: var(--ui-soft, #9a9a9a); font-weight: 600; }
+        #standby .ft-act-bar { max-width: none; height: 1vw; margin: 1vh 0 0.6vh; }
+        .ft-act-next { font-size: 1.7vw; font-weight: 600; color: var(--ui-soft, #9a9a9a); min-height: 1.4em; }
         /* Whatever the name's length, Back keeps the bottom: the buttons above it scroll if they must */
         #sb-ft-name, #sb-ft-foot { flex: none; }
         #sb-ft-foot { display: flex; gap: 1.4vw; padding-top: 1.4vh; }
@@ -1237,13 +1244,21 @@
         .sb-head .sb-kicker { margin-right: auto; }
         .sb-head .sb-btn { font-size: 1.8vw !important; padding: 0.6vw 1.3vw !important; }
         .sb-head .sb-sort { font-family: var(--ui-font); font-size: 1.8vw; font-weight: 700; color: var(--ui-soft); }
-        #sb-list .sb-btn, #sb-recs-list .sb-btn { display: flex; align-items: baseline; gap: 1.6vw; text-align: left; }
+        #sb-list .sb-btn { display: flex; align-items: baseline; gap: 1.6vw; text-align: left; }
         #sb-list .sb-btn { font-size: 2.8vw !important; }
         .sb-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .sb-row-more { flex: none; font-size: 1.7vw; font-weight: 600; color: var(--ui-soft); white-space: nowrap; }
-        #sb-recs-list { flex: 1; min-height: 0; overflow-y: auto; margin: 2vh 0; display: flex; flex-direction: column; gap: 0.8vh; }
-        #sb-recs-list .sb-btn { font-size: 2.3vw !important; padding: 0.8vw 1.4vw; align-items: center; }
-        #sb-recs-list .sb-btn.open { border-color: var(--highlight-color); }
+        /* The library: a recording's line is smaller than a script's; a script opened out shows Read this and its recordings */
+        #sb-list .sb-rec-row { font-size: 2.3vw !important; padding: 0.8vw 1.4vw; align-items: center; }
+        #sb-list .sb-btn.open { border-color: var(--highlight-color); }
+        #sb-list .sb-script { align-items: center; }
+        .sb-rec-count { flex: none; font-family: var(--ui-font); font-size: 1.7vw; font-weight: 800; white-space: nowrap; }
+        .sb-rec-count.safe { color: var(--signal-green); } .sb-rec-count.busy { color: var(--signal-amber); } .sb-rec-count.only { color: #ff4d4d; }
+        .sb-script-more { margin: 0 0 1vh 3.2vw; padding: 1.2vh 1.6vw; border-left: 0.4vw solid var(--highlight-color); display: flex; flex-direction: column; gap: 1vh; }
+        .sb-script-more .sb-row-more { font-family: var(--ui-font); }
+        .sb-script-recs { display: flex; flex-direction: column; gap: 0.8vh; }
+        .sb-folder-icon.grey { background: #777; }
+        #sb-scripts .sb-seg[hidden] { display: none; }
         .sb-rec-safe { flex: none; font-size: 1.7vw; font-weight: 800; white-space: nowrap; }
         .sb-rec-safe.safe { color: var(--signal-green); } .sb-rec-safe.busy { color: var(--signal-amber); } .sb-rec-safe.only { color: #ff4d4d; }
         .sb-rec-more { margin: 0 0 1vh 3.2vw; padding: 1.2vh 1.6vw; border-left: 0.4vw solid var(--highlight-color); font-family: var(--ui-font); font-size: 1.9vw; font-weight: 600; color: var(--ui-text); }
@@ -1253,8 +1268,6 @@
         .sb-rec-acts { display: flex; flex-wrap: wrap; gap: 1vw; }
         .sb-rec-acts .sb-btn { font-size: 1.9vw !important; padding: 0.7vw 1.4vw !important; display: inline-block !important; }
         .sb-seg .sb-btn { white-space: nowrap; }
-        #sb-recs { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-        #sb-recs[hidden] { display: none; }
         /* "Footage" in video mode and "Sound" in audio: the same width, so the buttons after it stay put */
         #sb-footage-btn { min-width: 6.6em; text-align: center; }
 
@@ -1359,8 +1372,7 @@
                         <button class="sb-btn red" id="sb-redos" onclick="standbyRetakes()" hidden>Retakes</button>
                         <button class="sb-btn" id="sb-review-btn" onclick="standbyReview(true)" hidden>Review</button>
                         <button class="sb-btn" id="sb-footage-btn" onclick="standbyFootage(true)">Footage</button>
-                        <button class="sb-btn" onclick="standbyScripts(true)">Scripts</button>
-                        <button class="sb-btn" id="sb-recordings-btn" onclick="standbyRecs(true)">Recordings</button>
+                        <button class="sb-btn" id="sb-library-btn" onclick="standbyScripts(true)">Library</button>
                         <span class="sb-seg" id="sb-mode">
                             <button class="sb-btn" data-mode="video" onclick="standbyMode('video')">Video</button>
                             <button class="sb-btn" data-mode="audio" onclick="standbyMode('audio')">Audio</button>
@@ -1407,6 +1419,13 @@
                         <button class="sb-btn ft-switch" id="sb-ft-drive" onclick="footageDo('drive')" hidden><span>Upload to Google Drive</span><i class="ft-knob"></i></button>
                         <button class="sb-btn ft-switch" id="sb-ft-pcsend" onclick="footageDo('computer')" hidden><span>Send to my computer</span><i class="ft-knob"></i></button>
                     </div>
+                    <!-- What is being done now (cleaning, copying, the edit, an upload, a computer fetching), and what is next -->
+                    <div id="sb-ft-activity">
+                        <div class="ft-head">Working on</div>
+                        <div id="sb-ft-act-text" class="ft-act-text"></div>
+                        <span class="sb-bar ft-act-bar"><i id="sb-ft-act-bar"></i></span>
+                        <div id="sb-ft-act-next" class="ft-act-next"></div>
+                    </div>
                 </div>
                 <div id="sb-ft-foot">
                     <button class="sb-btn" id="sb-ft-back" onclick="standbyFootage(false)">&#9664; Back</button>
@@ -1416,10 +1435,11 @@
             </div>
             <div id="sb-scripts" hidden>
                 <div class="sb-head">
-                    <div class="sb-kicker" id="sb-scripts-where">Choose a script</div>
+                    <div class="sb-kicker" id="sb-scripts-where">Library</div>
                     <span class="sb-seg" id="sb-view">
                         <button class="sb-btn" data-view="folders" onclick="scriptView('folders')">Folders</button>
                         <button class="sb-btn" data-view="all" onclick="scriptView('all')">All</button>
+                        <button class="sb-btn" data-view="recordings" onclick="scriptView('recordings')">Recordings</button>
                     </span>
                     <span class="sb-sort">Sort by</span>
                     <span class="sb-seg" id="sb-sort">
@@ -1427,22 +1447,14 @@
                         <button class="sb-btn" data-sort="edited" onclick="scriptSort('edited')">Last edited</button>
                         <button class="sb-btn" data-sort="read" onclick="scriptSort('read')">Last read</button>
                     </span>
-                </div>
-                <div id="sb-list"></div>
-                <div><button class="sb-btn" id="sb-scripts-back" onclick="standbyScripts(false)">&#9664; Back</button></div>
-            </div>
-            <div id="sb-recs" hidden>
-                <div class="sb-head">
-                    <div class="sb-kicker">Recordings</div>
-                    <span class="sb-sort">Sort by</span>
-                    <span class="sb-seg" id="sb-recsort">
+                    <span class="sb-seg" id="sb-recsort" hidden>
                         <button class="sb-btn" data-sort="date" onclick="recSort('date')">Newest</button>
                         <button class="sb-btn" data-sort="name" onclick="recSort('name')">Name</button>
                         <button class="sb-btn" data-sort="safe" onclick="recSort('safe')">Not backed up</button>
                     </span>
                 </div>
-                <div id="sb-recs-list"></div>
-                <div><button class="sb-btn" id="sb-recs-back" onclick="standbyRecs(false)">&#9664; Back</button></div>
+                <div id="sb-list"></div>
+                <div><button class="sb-btn" id="sb-scripts-back" onclick="standbyScripts(false)">&#9664; Back</button></div>
             </div>
         </div>
         <div id="editor-panel">
@@ -3317,7 +3329,7 @@ Ready when you are."></textarea>
         function padDefault(scope, items) {
             if (scope.id === 'editor-container') {
                 // Whichever of its screens is showing: the script loaded in the list (or its first), the first recording, else Start
-                return items.find(el => el.matches('#sb-list .now')) || items.find(el => el.matches('#sb-list .sb-btn, #sb-recs-list .sb-btn'))
+                return items.find(el => el.matches('#sb-list .now')) || items.find(el => el.matches('#sb-list .sb-btn'))
                     || items.find(el => el.matches('#sb-start, .btn-primary')) || items[0];
             }
             return items.find(el => el.matches('#overlay-actions button')) || items.find(el => el.matches('#menu-nav .on')) || items[0];
@@ -3574,9 +3586,11 @@ Ready when you are."></textarea>
             if (!prompterActive()) {
                 // Out of the script list, or out of the settings, back to the ready screen
                 if (!document.getElementById('sb-footage').hidden) standbyFootage(false);
-                else if (!document.getElementById('sb-recs').hidden) standbyRecs(false);
                 else if (!document.getElementById('sb-review').hidden) standbyReview(false);
-                else if (!document.getElementById('sb-scripts').hidden) standbyScripts(false);
+                else if (!document.getElementById('sb-scripts').hidden) {
+                    if (scriptViewMode === 'folders' && scriptPath && scriptPath.length) scriptOpen(scriptPath.slice(0, -1));
+                    else standbyScripts(false);
+                }
                 else standbyShow(true);
                 return;
             }
@@ -4307,7 +4321,7 @@ Ready when you are."></textarea>
         }
         // The ready screen shows one of its panes at a time
         function standbyPane(name) {
-            ['main', 'review', 'footage', 'scripts', 'recs'].forEach(p => { document.getElementById('sb-' + p).hidden = p !== name; });
+            ['main', 'review', 'footage', 'scripts'].forEach(p => { document.getElementById('sb-' + p).hidden = p !== name; });
         }
         // The menu shows one group of settings at a time, chosen down its left side
         function menuGroup(group) {
@@ -4551,6 +4565,38 @@ Ready when you are."></textarea>
                 document.getElementById("sb-now-bar").style.width = "100%";
             }
         }
+        // This recording's status area: what the prompter is doing now (for
+        // any recording), how far and how long is left, and what is waiting.
+        // With nothing going it says so, over an empty bar.
+        function renderActivity() {
+            const jobs = (mx.data.jobs || {}).jobs || [], h = mx.data.handover, open = footageNow().open;
+            let found = null;
+            const next = [];
+            jobs.forEach(j => Object.entries(j.stages || {}).forEach(([name, s]) => {
+                if (s.state === "running" && !found) found = { j, name, s };
+                else if (s.asked && s.state === "waiting") next.push((JOB_SHORT[name] || name) + (open && j.stamp === open.stamp ? "" : " (" + j.name + ")"));
+            }));
+            const fetching = h && (h.computers || []).find(c => c.fetching);
+            const text = document.getElementById("sb-ft-act-text"), bar = document.getElementById("sb-ft-act-bar");
+            let words, width;
+            if (found) {
+                const pct = found.s.progress != null ? " " + Math.round(found.s.progress * 100) + "%" : "";
+                words = `${JOB_DOING[found.name] || found.name}${pct}${etaWords(found.s)}` + (open && found.j.stamp === open.stamp ? "" : " · " + found.j.name);
+                width = Math.round((found.s.progress || 0) * 100);
+            } else if (fetching) {
+                words = fetching.name + " is fetching a recording";
+                width = 100;
+            } else {
+                words = "Nothing being cleaned, copied, edited or uploaded. It shows here as it goes.";
+                width = 0;
+            }
+            if (text.textContent !== words) text.textContent = words;
+            text.classList.toggle("idle", !found && !fetching);
+            bar.style.width = width + "%";
+            const then = next.length ? "Next: " + next.slice(0, 3).join(", ") + (next.length > 3 ? ` and ${next.length - 3} more` : "") : "Nothing waiting";
+            const box = document.getElementById("sb-ft-act-next");
+            if (box.textContent !== then) box.textContent = then;
+        }
         function renderFootage() {
             const n = footageNow();
             const put = (id, r, bar) => {
@@ -4570,6 +4616,7 @@ Ready when you are."></textarea>
             renderReview();
             if (document.getElementById("sb-footage").hidden) return;
             document.getElementById("sb-ft-name").textContent = n.open ? n.open.name : "No recording open";
+            renderActivity();
             Object.entries(n.rows).forEach(([key, r]) => { put("sb-ft-" + key, r, true); dot("sb-ft-d-" + key, r.state); });
             // Audio mode has no footage: its row is not there
             document.getElementById("sb-ft-r-footage").hidden = n.audio;
@@ -4643,105 +4690,46 @@ Ready when you are."></textarea>
         footageLoad();
 
         const dayOf = secs => (secs ? new Date(secs * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '');
+
+        // ------------------------------------------------------------ the library
+        // Every script in its folders (as on Google Drive, or the prompter's
+        // own), each with its recordings under it; or every recording by date.
+        // A script opens out: Read this, then its recordings, each of which
+        // opens out in turn (where it has got to, and what can be done with
+        // it). A recording whose script is gone sits in a folder of its own.
+        // Green is backed up (on Google Drive, or fetched by a computer), amber
+        // is being worked on, red is only on the prompter.
         let scriptOrder = 'name';
         try { scriptOrder = localStorage.getItem('autocue.scriptSort') || 'name'; } catch (e) { /* no storage: by name */ }
+        let scriptViewMode = 'folders', scriptPath = null, scriptShown = null;
+        try { scriptViewMode = localStorage.getItem('autocue.scriptView') || 'folders'; } catch (e) { /* no storage: folders */ }
+        let recOrder = 'date', recOpen = null, recDelete = { stamp: '', at: 0 };
+        const ORPHANS = 'Recordings without a script';
         function scriptSort(by) {
             scriptOrder = by;
             try { localStorage.setItem('autocue.scriptSort', by); } catch (e) { /* kept for this visit only */ }
-            standbyScripts(true);
+            libraryDraw();
         }
-        // Scripts in their folders, as they are on Google Drive (or in the
-        // prompter's own folders): a folder opens, Up goes back. "All" is
-        // every script in one list, its folder beside it, for finding the one
-        // read last wherever it is.
-        let scriptViewMode = 'folders', scriptPath = null;
-        try { scriptViewMode = localStorage.getItem('autocue.scriptView') || 'folders'; } catch (e) { /* no storage: folders */ }
+        function recSort(by) { recOrder = by; libraryDraw(); }
         function scriptView(view) {
             scriptViewMode = view;
             try { localStorage.setItem('autocue.scriptView', view); } catch (e) { /* kept for this visit only */ }
-            standbyScripts(true);
+            libraryDraw();
         }
         const pathKey = path => (path || []).join('\u0000');
-        function scriptOpen(path) { scriptPath = path; standbyScripts(true); }
+        const scriptKey = item => (item.source || 'samples') + '|' + item.filename;
+        const refKey = ref => (ref && typeof ref === 'object' && ref.filename ? (ref.source || 'samples') + '|' + ref.filename : '');
+        function scriptOpen(path) { scriptPath = path; scriptShown = null; libraryDraw(); }
+        // The library (once two panes: Scripts and Recordings)
         function standbyScripts(open) {
             standbyPane(open ? 'scripts' : 'main');
-            if (!open) { scriptPath = null; return; }
-            const list = document.getElementById('sb-list');
-            list.innerHTML = '';
-            const l = standby.loaded;
-            const by = ['name', 'edited', 'read'].includes(scriptOrder) ? scriptOrder : 'name';
-            const view = scriptViewMode === 'all' ? 'all' : 'folders';
-            document.querySelectorAll('#sb-sort button').forEach(b => b.classList.toggle('on', b.dataset.sort === by));
-            document.querySelectorAll('#sb-view button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
-            const isNow = item => !!l && l.filename === item.filename && (l.source || 'samples') === (item.source || 'samples');
-            const all = standbyAll();
-            // Opened at the folder of the script on screen
-            if (scriptPath === null) { const here = all.find(isNow); scriptPath = here && view === 'folders' ? (here.path || []) : []; }
-            const byName = (a, b) => (a.title || a.name).localeCompare(b.title || b.name, 'en', { sensitivity: 'base', numeric: true });
-            // By name, or the latest edited or read first (and by name among those the same)
-            const order = (a, b) => (by === 'name' ? 0 : (b[by] || 0) - (a[by] || 0)) || byName(a, b);
-            const where = document.getElementById('sb-scripts-where');
-            let items;
-            if (view === 'all') {
-                where.textContent = 'All scripts';
-                items = all.slice().sort(order);
-            } else {
-                const depth = scriptPath.length, inside = all.filter(x => pathKey((x.path || []).slice(0, depth)) === pathKey(scriptPath));
-                where.textContent = depth ? scriptPath[depth - 1] : 'Choose a script';
-                where.title = scriptPath.join(' / ');
-                if (depth) {
-                    const up = document.createElement('button');
-                    up.className = 'sb-btn sb-up';
-                    up.innerHTML = `<span class="sb-row-name">&#9664; ${escapeHtml(depth > 1 ? scriptPath[depth - 2] : 'All folders')}</span>`;
-                    up.onclick = () => scriptOpen(scriptPath.slice(0, -1));
-                    list.appendChild(up);
-                }
-                // The folders in this one: each with how many scripts it holds, and when one in it was last edited or read
-                const folders = new Map();
-                inside.filter(x => (x.path || []).length > depth).forEach(x => {
-                    const name = x.path[depth], f = folders.get(name) || { name, count: 0, edited: 0, read: 0 };
-                    f.count += 1; f.edited = Math.max(f.edited, x.edited || 0); f.read = Math.max(f.read, x.read || 0);
-                    folders.set(name, f);
-                });
-                [...folders.values()].sort((a, b) => (by === 'name' ? 0 : (b[by] || 0) - (a[by] || 0)) || a.name.localeCompare(b.name, 'en', { sensitivity: 'base', numeric: true })).forEach(f => {
-                    const b = document.createElement('button');
-                    b.className = 'sb-btn sb-folder';
-                    b.dataset.folder = f.name;
-                    b.innerHTML = `<span class="sb-folder-icon"></span><span class="sb-row-name">${escapeHtml(f.name)}</span><span class="sb-row-more">${f.count} ${f.count === 1 ? 'script' : 'scripts'}</span>`;
-                    b.onclick = () => scriptOpen([...scriptPath, f.name]);
-                    list.appendChild(b);
-                });
-                items = inside.filter(x => (x.path || []).length === depth).sort(order);
-            }
-            items.forEach(item => {
-                const b = document.createElement('button');
-                b.className = 'sb-btn' + (isNow(item) ? ' now' : '');
-                const more = by === 'read' ? (item.read ? 'read ' + dayOf(item.read) : 'not read yet') : (item.edited ? 'edited ' + dayOf(item.edited) : '');
-                const folder = view === 'all' && (item.path || []).length ? `<span class="sb-row-folder">${escapeHtml(item.path.join(' / '))}</span>` : '';
-                b.innerHTML = `<span class="sb-row-name">${escapeHtml(view === 'all' ? (item.title || item.name) : (item.title || item.name))}</span>${folder}<span class="sb-row-more">${escapeHtml(more)}</span>`;
-                b.onclick = () => {
-                    if (ws && ws.readyState === WebSocket.OPEN) {
-                        ws.send(JSON.stringify({ type: 'load_sample', filename: item.filename, source: item.source || 'samples' }));
-                        loadedScriptFile = { filename: item.filename, source: item.source || 'samples', name: item.name };
-                        updateReloadButton();
-                    }
-                    standbyScripts(false);
-                };
-                list.appendChild(b);
-            });
-            if (!list.children.length) list.textContent = 'No scripts on the prompter yet.';
+            if (!open) { scriptPath = null; scriptShown = null; recOpen = null; return; }
+            libraryDraw();
+            footageLoad();
         }
-
-        // The recordings kept on the prompter: one line each, with whether it is
-        // anywhere else yet. Green is backed up (on Google Drive, or fetched by
-        // a computer), amber is being worked on, red is only on the prompter.
-        // Choosing one opens it out: where each part of it has got to, and the
-        // things to do with it.
-        let recOrder = 'date', recOpen = null, recDelete = { stamp: '', at: 0 };
-        function recSort(by) { recOrder = by; renderRecs(); }
         function standbyRecs(open) {
-            standbyPane(open ? 'recs' : 'main');
-            if (open) { renderRecs(); footageLoad(); }
+            if (open) scriptViewMode = 'recordings';
+            standbyScripts(open);
         }
         function recSafe(r, job) {
             const stages = Object.entries((job && job.stages) || {});
@@ -4755,53 +4743,126 @@ Ready when you are."></textarea>
             if (queued) return { cls: 'busy', text: JOB_SHORT[queued[0]] + ': waiting' };
             return { cls: 'only', text: 'Only on the prompter' };
         }
-        function renderRecs() {
-            const box = document.getElementById('sb-recs-list');
-            if (document.getElementById('sb-recs').hidden) return;
-            const all = ((mx.data.recordings || {}).recordings || []).slice(), jobs = (mx.data.jobs || {}).jobs || [];
-            const can = (mx.data.jobs || {}).available || [];
-            const by = recOrder;
-            document.querySelectorAll('#sb-recsort button').forEach(b => b.classList.toggle('on', b.dataset.sort === by));
-            const rows = all.map(r => { const job = jobs.find(j => j.stamp === r.stamp); return { r, job, safe: recSafe(r, job) }; });
-            const rank = { only: 0, busy: 1, safe: 2 };
-            if (by === 'name') rows.sort((a, b) => a.r.name.localeCompare(b.r.name, 'en', { sensitivity: 'base', numeric: true }) || b.r.updated - a.r.updated);
-            else if (by === 'safe') rows.sort((a, b) => rank[a.safe.cls] - rank[b.safe.cls] || b.r.updated - a.r.updated);
+        // One recording's line, and opened out, each part of it and what can be done
+        function recRow({ r, job, safe }, can) {
             const ask = { clean: 'Clean the sound', ingest: 'Copy the footage', conform: 'Make the edit', deliver: 'Upload' };
             const names = { clean: 'Sound', ingest: 'Footage', conform: 'Edit', deliver: 'Google Drive' };
-            let html = rows.map(({ r, job, safe }) => {
-                const when = r.updated ? new Date(r.updated * 1000).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
-                const more = [when, `${r.lines} line${r.lines === 1 ? '' : 's'}`, `${r.takes} take${r.takes === 1 ? '' : 's'}`, r.mode === 'audio' ? 'Audio' : 'Video'].filter(Boolean).join('  ·  ');
-                const open = recOpen === r.stamp;
-                let out = `<button type="button" class="sb-btn${open ? ' open' : ''}" id="sb-rec-${r.stamp}" data-rec="${r.stamp}">` +
-                    `<span class="sb-dot ${safe.cls === 'safe' ? '' : safe.cls === 'busy' ? 'busy' : 'bad'}"></span>` +
-                    `<span class="sb-row-name">${escapeHtml(r.name)}${r.current ? ' (open now)' : ''}</span>` +
-                    `<span class="sb-row-more">${escapeHtml(more)}</span><span class="sb-rec-safe ${safe.cls}">${escapeHtml(safe.text)}</span></button>`;
-                if (!open) return out;
-                // Opened out: its name in full, each part of it, and what can be done
-                let facts = `<span>Name</span><span>${escapeHtml(r.name)}</span>`;
-                const acts = [r.current ? '' : `<button type="button" class="sb-btn go" id="sb-rec-open-${r.stamp}" data-act="open" data-stamp="${r.stamp}">Carry on with this one</button>`];
-                Object.entries((job && job.stages) || {}).forEach(([stage, s]) => {
-                    if (stage === 'ingest' && r.mode === 'audio') return;       // sound only: there is no footage to say anything about
-                    const how = s.state === 'running' ? JOB_SHORT[stage] + (s.progress != null ? ' ' + Math.round(s.progress * 100) + '%' : '') + etaWords(s)
-                        : s.state === 'done' ? JOB_DONE[stage] : s.state === 'failed' ? (s.message || 'Failed')
-                        : s.state === 'skipped' ? 'Not needed' : s.asked ? 'Waiting its turn' : 'Not yet';
-                    facts += `<span>${names[stage] || stage}</span><span class="${s.state === 'failed' ? 'bad' : ''}">${escapeHtml(how)}</span>`;
-                    if (s.state !== 'running' && !(s.asked && s.state === 'waiting') && can.includes(stage)) {
-                        acts.push(`<button type="button" class="sb-btn" id="sb-rec-${stage}-${r.stamp}" data-act="${stage}" data-stamp="${r.stamp}">${ask[stage]}${s.state === 'done' ? ' again' : ''}</button>`);
-                    }
-                });
-                facts += `<span>Computer</span><span>${escapeHtml(r.computer ? 'Fetched by ' + r.computer
-                    : r.fetching ? 'Partly fetched by ' + r.fetching : 'Not fetched')}</span>`;
-                // Last, and red: pressed once it asks to be pressed again, as it cannot be undone
-                const sure = recDelete.stamp === r.stamp && Date.now() - recDelete.at < 4000;
-                acts.push(`<button type="button" class="sb-btn red" id="sb-rec-delete-${r.stamp}" data-act="delete" data-stamp="${r.stamp}">` +
-                    `${sure ? 'Press again to delete it, footage and edit too' : 'Delete'}</button>`);
-                return out + `<div class="sb-rec-more"><div class="sb-rec-facts">${facts}</div><div class="sb-rec-acts">${acts.join('')}</div></div>`;
-            }).join('');
-            if (!rows.length) html = '<div class="sb-row-more">Nothing recorded yet.</div>';
-            if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+            const when = r.updated ? new Date(r.updated * 1000).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+            const more = [when, `${r.lines} line${r.lines === 1 ? '' : 's'}`, `${r.takes} take${r.takes === 1 ? '' : 's'}`, r.mode === 'audio' ? 'Audio' : 'Video'].filter(Boolean).join('  ·  ');
+            const open = recOpen === r.stamp;
+            let out = `<button type="button" class="sb-btn sb-rec-row${open ? ' open' : ''}" id="sb-rec-${r.stamp}" data-rec="${r.stamp}">` +
+                `<span class="sb-dot ${safe.cls === 'safe' ? '' : safe.cls === 'busy' ? 'busy' : 'bad'}"></span>` +
+                `<span class="sb-row-name">${escapeHtml(r.name)}${r.current ? ' (open now)' : ''}</span>` +
+                `<span class="sb-row-more">${escapeHtml(more)}</span><span class="sb-rec-safe ${safe.cls}">${escapeHtml(safe.text)}</span></button>`;
+            if (!open) return out;
+            let facts = `<span>Name</span><span>${escapeHtml(r.name)}</span>`;
+            const acts = [r.current ? '' : `<button type="button" class="sb-btn go" id="sb-rec-open-${r.stamp}" data-act="open" data-stamp="${r.stamp}">Carry on with this one</button>`];
+            Object.entries((job && job.stages) || {}).forEach(([stage, s]) => {
+                if (stage === 'ingest' && r.mode === 'audio') return;       // sound only: there is no footage to say anything about
+                const how = s.state === 'running' ? JOB_SHORT[stage] + (s.progress != null ? ' ' + Math.round(s.progress * 100) + '%' : '') + etaWords(s)
+                    : s.state === 'done' ? JOB_DONE[stage] : s.state === 'failed' ? (s.message || 'Failed')
+                    : s.state === 'skipped' ? 'Not needed' : s.asked ? 'Waiting its turn' : 'Not yet';
+                facts += `<span>${names[stage] || stage}</span><span class="${s.state === 'failed' ? 'bad' : ''}">${escapeHtml(how)}</span>`;
+                if (s.state !== 'running' && !(s.asked && s.state === 'waiting') && can.includes(stage)) {
+                    acts.push(`<button type="button" class="sb-btn" id="sb-rec-${stage}-${r.stamp}" data-act="${stage}" data-stamp="${r.stamp}">${ask[stage]}${s.state === 'done' ? ' again' : ''}</button>`);
+                }
+            });
+            facts += `<span>Computer</span><span>${escapeHtml(r.computer ? 'Fetched by ' + r.computer
+                : r.fetching ? 'Partly fetched by ' + r.fetching : 'Not fetched')}</span>`;
+            // Last, and red: pressed once it asks to be pressed again, as it cannot be undone
+            const sure = recDelete.stamp === r.stamp && Date.now() - recDelete.at < 4000;
+            acts.push(`<button type="button" class="sb-btn red" id="sb-rec-delete-${r.stamp}" data-act="delete" data-stamp="${r.stamp}">` +
+                `${sure ? 'Press again to delete it, footage and edit too' : 'Delete'}</button>`);
+            return out + `<div class="sb-rec-more"><div class="sb-rec-facts">${facts}</div><div class="sb-rec-acts">${acts.join('')}</div></div>`;
         }
-        document.getElementById('sb-recs-list').addEventListener('click', async e => {
+        // The recordings are drawn with the library
+        function renderRecs() { libraryDraw(); }
+        function libraryDraw() {
+            if (document.getElementById('sb-scripts').hidden) return;
+            const list = document.getElementById('sb-list'), where = document.getElementById('sb-scripts-where');
+            const view = ['folders', 'all', 'recordings'].includes(scriptViewMode) ? scriptViewMode : 'folders';
+            const by = ['name', 'edited', 'read'].includes(scriptOrder) ? scriptOrder : 'name';
+            document.querySelectorAll('#sb-view button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
+            document.querySelectorAll('#sb-sort button').forEach(b => b.classList.toggle('on', b.dataset.sort === by));
+            document.querySelectorAll('#sb-recsort button').forEach(b => b.classList.toggle('on', b.dataset.sort === recOrder));
+            document.getElementById('sb-sort').hidden = view === 'recordings';
+            document.getElementById('sb-recsort').hidden = view !== 'recordings';
+            const jobs = (mx.data.jobs || {}).jobs || [], can = (mx.data.jobs || {}).available || [];
+            const recs = ((mx.data.recordings || {}).recordings || []).map(r => { const job = jobs.find(j => j.stamp === r.stamp); return { r, job, safe: recSafe(r, job) }; });
+            const newest = (a, b) => (b.r.updated || 0) - (a.r.updated || 0);
+            const rank = { only: 0, busy: 1, safe: 2 };
+            const l = standby.loaded;
+            const isNow = item => !!l && l.filename === item.filename && (l.source || 'samples') === (item.source || 'samples');
+            const scripts = standbyAll();
+            const known = new Set(scripts.map(scriptKey));
+            const recsOf = new Map();
+            recs.forEach(x => { const k = refKey(x.r.script); if (known.has(k)) recsOf.set(k, [...(recsOf.get(k) || []), x]); });
+            recsOf.forEach(its => its.sort(newest));
+            const orphans = recs.filter(x => !known.has(refKey(x.r.script))).sort(newest);
+            const byName = (a, b) => (a.title || a.name).localeCompare(b.title || b.name, 'en', { sensitivity: 'base', numeric: true });
+            // By name, or the latest edited or read first (and by name among those the same)
+            const order = (a, b) => (by === 'name' ? 0 : (b[by] || 0) - (a[by] || 0)) || byName(a, b);
+            const upRow = label => `<button type="button" class="sb-btn sb-up" data-up="1"><span class="sb-row-name">&#9664; ${escapeHtml(label)}</span></button>`;
+            const folderRow = (name, count, words, grey) => `<button type="button" class="sb-btn sb-folder" data-folder="${encodeURIComponent(name)}">` +
+                `<span class="sb-folder-icon${grey ? ' grey' : ''}"></span><span class="sb-row-name">${escapeHtml(name)}</span>` +
+                `<span class="sb-row-more">${count} ${words}${count === 1 ? '' : 's'}</span></button>`;
+            let html = '';
+            where.title = '';
+            if (view === 'recordings') {
+                where.textContent = 'Recordings';
+                const rows = recs.slice();
+                if (recOrder === 'name') rows.sort((a, b) => a.r.name.localeCompare(b.r.name, 'en', { sensitivity: 'base', numeric: true }) || newest(a, b));
+                else if (recOrder === 'safe') rows.sort((a, b) => rank[a.safe.cls] - rank[b.safe.cls] || newest(a, b));
+                else rows.sort(newest);
+                html = rows.map(x => recRow(x, can)).join('') || '<div class="sb-row-more">Nothing recorded yet.</div>';
+            } else {
+                // Opened at the folder of the script on screen
+                if (scriptPath === null) { const here = scripts.find(isNow); scriptPath = here && view === 'folders' ? (here.path || []) : []; }
+                if (view === 'folders' && scriptPath[0] === ORPHANS) {
+                    where.textContent = ORPHANS;
+                    html = upRow('All folders') + orphans.map(x => recRow(x, can)).join('');
+                } else {
+                    let items;
+                    if (view === 'all') {
+                        where.textContent = 'Every script';
+                        items = scripts.slice().sort(order);
+                    } else {
+                        const depth = scriptPath.length, inside = scripts.filter(x => pathKey((x.path || []).slice(0, depth)) === pathKey(scriptPath));
+                        where.textContent = depth ? scriptPath[depth - 1] : 'Library';
+                        where.title = scriptPath.join(' / ');
+                        if (depth) html += upRow(depth > 1 ? scriptPath[depth - 2] : 'All folders');
+                        // The folders in this one: each with how many scripts it holds, and when one in it was last edited or read
+                        const folders = new Map();
+                        inside.filter(x => (x.path || []).length > depth).forEach(x => {
+                            const name = x.path[depth], f = folders.get(name) || { name, count: 0, edited: 0, read: 0 };
+                            f.count += 1; f.edited = Math.max(f.edited, x.edited || 0); f.read = Math.max(f.read, x.read || 0);
+                            folders.set(name, f);
+                        });
+                        [...folders.values()].sort((a, b) => (by === 'name' ? 0 : (b[by] || 0) - (a[by] || 0)) || a.name.localeCompare(b.name, 'en', { sensitivity: 'base', numeric: true }))
+                            .forEach(f => { html += folderRow(f.name, f.count, 'script'); });
+                        if (!depth && orphans.length) html += folderRow(ORPHANS, orphans.length, 'recording', true);
+                        items = inside.filter(x => (x.path || []).length === depth).sort(order);
+                    }
+                    html += items.map(item => {
+                        const key = scriptKey(item), its = recsOf.get(key) || [], open = scriptShown === key;
+                        const when = by === 'read' ? (item.read ? 'read ' + dayOf(item.read) : 'not read yet') : (item.edited ? 'edited ' + dayOf(item.edited) : '');
+                        const folder = view === 'all' && (item.path || []).length ? `<span class="sb-row-folder">${escapeHtml(item.path.join(' / '))}</span>` : '';
+                        // How many recordings it has, coloured by whether the latest is backed up
+                        const count = its.length ? `<span class="sb-rec-count ${its[0].safe.cls}">${its.length} recording${its.length === 1 ? '' : 's'}</span>` : '';
+                        let out = `<button type="button" class="sb-btn sb-script${isNow(item) ? ' now' : ''}${open ? ' open' : ''}" data-script="${encodeURIComponent(key)}">` +
+                            `<span class="sb-row-name">${escapeHtml(item.title || item.name)}</span>${folder}<span class="sb-row-more">${escapeHtml(when)}</span>${count}</button>`;
+                        if (open) {
+                            out += `<div class="sb-script-more"><div class="sb-rec-acts"><button type="button" class="sb-btn go" data-read="${encodeURIComponent(key)}">&#9654; Read this</button></div>` +
+                                (its.length ? `<div class="sb-script-recs">${its.map(x => recRow(x, can)).join('')}</div>` : '<div class="sb-row-more">Not recorded yet</div>') + '</div>';
+                        }
+                        return out;
+                    }).join('');
+                }
+                if (!html) html = '<div class="sb-row-more">No scripts on the prompter yet.</div>';
+            }
+            if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; }
+        }
+        document.getElementById('sb-list').addEventListener('click', async e => {
             const act = e.target.closest('button[data-act]');
             if (act) {
                 const stamp = act.dataset.stamp;
@@ -4809,13 +4870,13 @@ Ready when you are."></textarea>
                     // Back at the ready screen with its script and its takes, to carry on or retake
                     sendWs({ type: 'open_recording', stamp });
                     notice('Opening', 1500);
-                    setTimeout(() => { standbyRecs(false); footageLoad(); }, 1200);
+                    setTimeout(() => { standbyScripts(false); footageLoad(); }, 1200);
                 } else if (act.dataset.act === 'delete') {
                     if (recDelete.stamp !== stamp || Date.now() - recDelete.at > 4000) {
                         recDelete = { stamp, at: Date.now() };
-                        renderRecs();
+                        libraryDraw();
                         // The words go back if it is not pressed again
-                        setTimeout(renderRecs, 4100);
+                        setTimeout(libraryDraw, 4100);
                         return;
                     }
                     recDelete = { stamp: '', at: 0 };
@@ -4823,16 +4884,33 @@ Ready when you are."></textarea>
                     sendWs({ type: 'delete_recording', stamp, force: true });
                     notice('Recording deleted', 3000);
                     recOpen = null;
-                    setTimeout(async () => { await mxLoad('recordings'); await mxLoad('jobs'); renderRecs(); footageLoad(); }, 800);
+                    setTimeout(async () => { await mxLoad('recordings'); await mxLoad('jobs'); libraryDraw(); footageLoad(); }, 800);
                 } else {
                     const answer = await mxPost('recordings', '/jobs', { stamp, stage: act.dataset.act });
                     if (answer) notice('Asked for: it shows here as it goes', 3000);
-                    renderRecs();
+                    libraryDraw();
                 }
                 return;
             }
-            const line = e.target.closest('button[data-rec]');
-            if (line) { recOpen = recOpen === line.dataset.rec ? null : line.dataset.rec; renderRecs(); }
+            const b = e.target.closest('button');
+            if (!b) return;
+            if (b.dataset.rec) { recOpen = recOpen === b.dataset.rec ? null : b.dataset.rec; libraryDraw(); }
+            else if (b.dataset.up) scriptOpen(scriptPath.slice(0, -1));
+            else if (b.dataset.folder) scriptOpen([...scriptPath, decodeURIComponent(b.dataset.folder)]);
+            else if (b.dataset.script) {
+                const key = decodeURIComponent(b.dataset.script);
+                scriptShown = scriptShown === key ? null : key;
+                recOpen = null;
+                libraryDraw();
+            } else if (b.dataset.read) {
+                const key = decodeURIComponent(b.dataset.read), item = standbyAll().find(x => scriptKey(x) === key);
+                if (item && ws && ws.readyState === WebSocket.OPEN) {
+                    ws.send(JSON.stringify({ type: 'load_sample', filename: item.filename, source: item.source || 'samples' }));
+                    loadedScriptFile = { filename: item.filename, source: item.source || 'samples', name: item.name };
+                    updateReloadButton();
+                }
+                standbyScripts(false);
+            }
         });
 
         // The mic's level: in the menu's Sound card while it is open, and in a

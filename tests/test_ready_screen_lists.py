@@ -190,6 +190,20 @@ class TestThisRecordingsPane:
             assert f'<span class="ft-name">{name}</span><span class="ft-val" id="sb-ft-{part}"></span>' in html
         assert '<div class="ft-step" id="sb-ft-r-footage">' in html
 
+    def test_the_names_have_room_computer_included(self):
+        assert ".ft-step { display: grid; grid-template-columns: auto 11vw 1fr auto;" in page()
+
+    def test_the_lower_half_says_what_is_being_worked_on(self):
+        """Never empty: what is going now with its bar, or that nothing is, over an empty bar; and what is next."""
+        html = page()
+        box = between(html, '<div id="sb-ft-activity">', '<div id="sb-ft-foot">')
+        assert '<div class="ft-head">Working on</div>' in box and 'id="sb-ft-act-bar"' in box and 'id="sb-ft-act-next"' in box
+        act = between(html, "function renderActivity() {", "function renderFootage() {")
+        assert 'words = "Nothing being cleaned, copied, edited or uploaded. It shows here as it goes.";' in act
+        assert 'bar.style.width = width + "%";' in act
+        assert '"Next: " + next.slice(0, 3).join(", ")' in act and ': "Nothing waiting"' in act
+        assert "renderActivity();" in between(html, "function renderFootage() {", "async function footageDo(")
+
     def test_each_step_has_its_one_action_on_its_own_line(self):
         """Clean on the sound's line, Make on the edit's, Upload on Drive's: short words, not a heap of buttons."""
         steps = between(page(), '<div id="sb-ft-steps">', '<div id="sb-ft-auto-box">')
@@ -283,22 +297,28 @@ class TestScriptsInFolders:
         assert saved["Ads/Spring sale.md"]["path"] == ["Ads"] and saved["Ads/Spring sale.md"]["title"] == "Spring sale"
 
     def test_folders_open_and_up_goes_back(self):
-        scripts = between(page(), "function standbyScripts(open) {", "// The recordings kept on the prompter")
-        assert "b.onclick = () => scriptOpen([...scriptPath, f.name]);" in scripts
-        assert "up.onclick = () => scriptOpen(scriptPath.slice(0, -1));" in scripts
+        html = page()
+        press = between(html, "document.getElementById('sb-list').addEventListener('click', async e => {", "\n        });")
+        assert "else if (b.dataset.folder) scriptOpen([...scriptPath, decodeURIComponent(b.dataset.folder)]);" in press
+        assert "else if (b.dataset.up) scriptOpen(scriptPath.slice(0, -1));" in press
+        scripts = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
         assert "items = inside.filter(x => (x.path || []).length === depth).sort(order);" in scripts
         # Each folder says how many scripts it holds
-        assert "${f.count} ${f.count === 1 ? 'script' : 'scripts'}" in scripts
+        assert "folderRow(f.name, f.count, 'script')" in scripts
+        assert "${count} ${words}${count === 1 ? '' : 's'}" in scripts
+        # B on a controller goes up a folder before it leaves
+        back = between(html, "function padBack() {", "function padScroll")
+        assert "if (scriptViewMode === 'folders' && scriptPath && scriptPath.length) scriptOpen(scriptPath.slice(0, -1));" in back
 
     def test_it_opens_at_the_folder_of_the_script_on_screen(self):
-        scripts = between(page(), "function standbyScripts(open) {", "// The recordings kept on the prompter")
-        assert "if (scriptPath === null) { const here = all.find(isNow); scriptPath = here && view === 'folders' ? (here.path || []) : []; }" in scripts
+        scripts = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
+        assert "if (scriptPath === null) { const here = scripts.find(isNow); scriptPath = here && view === 'folders' ? (here.path || []) : []; }" in scripts
 
     def test_all_is_every_script_with_its_folder_beside_it(self):
         html = page()
         assert '<button class="sb-btn" data-view="all" onclick="scriptView(\'all\')">All</button>' in html
-        scripts = between(html, "function standbyScripts(open) {", "// The recordings kept on the prompter")
-        assert "items = all.slice().sort(order);" in scripts
+        scripts = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
+        assert "items = scripts.slice().sort(order);" in scripts
         assert '<span class="sb-row-folder">${escapeHtml(item.path.join(\' / \'))}</span>' in scripts
         assert "localStorage.setItem('autocue.scriptView', view);" in html
 
@@ -313,16 +333,59 @@ class TestTheMicrophoneRow:
         assert "#sb-main #sb-status { padding-top: 0.4vh; }" in html
 
 
-class TestTheListOfRecordings:
-    def test_it_is_a_pane_of_the_ready_screen(self):
-        html = page()
-        assert '<div id="sb-recs" hidden>' in html and '<div id="sb-recs-list"></div>' in html
-        assert "['main', 'review', 'footage', 'scripts', 'recs'].forEach(p => { document.getElementById('sb-' + p).hidden = p !== name; });" in html
-        assert "else if (!document.getElementById('sb-recs').hidden) standbyRecs(false);" in between(
-            html, "function padBack() {", "function padScroll")
+class TestTheLibrary:
+    """Scripts and recordings in one place: each script with its recordings under it, or every recording by date."""
 
+    def test_one_button_where_there_were_two(self):
+        html = page()
+        assert '>Library</button>' in html and 'id="sb-recordings-btn"' not in html
+        assert '<div id="sb-recs"' not in html and "sb-recs-list" not in html
+        assert "['main', 'review', 'footage', 'scripts'].forEach(p => { document.getElementById('sb-' + p).hidden = p !== name; });" in html
+
+    def test_a_script_says_how_many_recordings_it_has_coloured_by_the_latest(self):
+        draw = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
+        assert "recs.forEach(x => { const k = refKey(x.r.script); if (known.has(k)) recsOf.set(k, [...(recsOf.get(k) || []), x]); });" in draw
+        assert '<span class="sb-rec-count ${its[0].safe.cls}">${its.length} recording${its.length === 1 ? \'\' : \'s\'}</span>' in draw
+        html = page()
+        for cls, colour in (("safe", "var(--signal-green)"), ("busy", "var(--signal-amber)"), ("only", "#ff4d4d")):
+            assert f".sb-rec-count.{cls} {{ color: {colour}; }}" in html, cls
+
+    def test_a_script_opens_out_to_read_it_and_its_recordings(self):
+        html = page()
+        draw = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
+        assert 'data-read="${encodeURIComponent(key)}">&#9654; Read this</button>' in draw
+        assert "its.map(x => recRow(x, can)).join('')" in draw and "Not recorded yet" in draw
+        press = between(html, "document.getElementById('sb-list').addEventListener('click', async e => {", "\n        });")
+        assert "scriptShown = scriptShown === key ? null : key;" in press
+        assert "ws.send(JSON.stringify({ type: 'load_sample', filename: item.filename, source: item.source || 'samples' }));" in press
+
+    def test_a_recording_whose_script_is_gone_has_a_folder_of_its_own(self):
+        draw = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
+        assert "const orphans = recs.filter(x => !known.has(refKey(x.r.script))).sort(newest);" in draw
+        assert "if (!depth && orphans.length) html += folderRow(ORPHANS, orphans.length, 'recording', true);" in draw
+        assert "const ORPHANS = 'Recordings without a script';" in page()
+
+    def test_a_recording_knows_its_script(self):
+        assert "refKey = ref => (ref && typeof ref === 'object' && ref.filename ? (ref.source || 'samples') + '|' + ref.filename : '')" in page()
+
+    async def test_the_recording_says_which_script_it_was(self, server):
+        await server._on_script_message(None, {"text": "One two three. Four five six."})
+        await read_a_line(server)
+        rec = server.line_check.recordings()[0]
+        saved = server._get_sample_scripts()["saved"][0]
+        assert rec["script"]["filename"] == saved["filename"]
+
+    def test_the_recordings_view_sorts_its_own_way(self):
+        html = page()
+        draw = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
+        assert "document.getElementById('sb-sort').hidden = view === 'recordings';" in draw
+        assert "document.getElementById('sb-recsort').hidden = view !== 'recordings';" in draw
+        assert "html = rows.map(x => recRow(x, can)).join('') || '<div class=\"sb-row-more\">Nothing recorded yet.</div>';" in draw
+
+
+class TestTheListOfRecordings:
     def test_a_line_each_with_the_day_the_lines_the_takes_and_the_mode(self):
-        draw = between(page(), "function renderRecs() {", "document.getElementById('sb-recs-list').addEventListener")
+        draw = between(page(), "function recRow(", "function renderRecs()")
         assert "[when, `${r.lines} line${r.lines === 1 ? '' : 's'}`, `${r.takes} take${r.takes === 1 ? '' : 's'}`, r.mode === 'audio' ? 'Audio' : 'Video']" in draw
         assert "${r.current ? ' (open now)' : ''}" in draw
 
@@ -341,27 +404,27 @@ class TestTheListOfRecordings:
 
     def test_it_opens_out_for_the_rest(self):
         html = page()
-        draw = between(html, "function renderRecs() {", "document.getElementById('sb-recs-list').addEventListener")
+        draw = between(page(), "function recRow(", "function renderRecs()")
         assert "if (!open) return out;" in draw
         assert "let facts = `<span>Name</span><span>${escapeHtml(r.name)}</span>`;" in draw
-        press = between(html, "document.getElementById('sb-recs-list').addEventListener('click', async e => {", "\n        });")
-        assert "recOpen = recOpen === line.dataset.rec ? null : line.dataset.rec;" in press
+        press = between(html, "document.getElementById('sb-list').addEventListener('click', async e => {", "\n        });")
+        assert "if (b.dataset.rec) { recOpen = recOpen === b.dataset.rec ? null : b.dataset.rec; libraryDraw(); }" in press
 
     def test_a_recording_of_sound_says_nothing_of_footage(self):
-        draw = between(page(), "function renderRecs() {", "document.getElementById('sb-recs-list').addEventListener")
+        draw = between(page(), "function recRow(", "function renderRecs()")
         assert "if (stage === 'ingest' && r.mode === 'audio') return;" in draw
 
     def test_it_can_be_sorted(self):
         html = page()
         for by, name in (("date", "Newest"), ("name", "Name"), ("safe", "Not backed up")):
             assert f'<button class="sb-btn" data-sort="{by}" onclick="recSort(\'{by}\')">{name}</button>' in html
-        draw = between(html, "function renderRecs() {", "document.getElementById('sb-recs-list').addEventListener")
+        draw = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
         assert "const rank = { only: 0, busy: 1, safe: 2 };" in draw
 
     def test_a_recording_can_be_deleted_with_a_second_press(self):
         """Its takes, sound, footage and edit go; it cannot be undone, so the first press only asks."""
         html = page()
-        draw = between(html, "function renderRecs() {", "document.getElementById('sb-recs-list').addEventListener")
+        draw = between(page(), "function recRow(", "function renderRecs()")
         assert 'class="sb-btn red" id="sb-rec-delete-${r.stamp}" data-act="delete"' in draw
         assert "${sure ? 'Press again to delete it, footage and edit too' : 'Delete'}" in draw
         press = between(html, "} else if (act.dataset.act === 'delete') {", "} else {")
@@ -378,7 +441,7 @@ class TestTheListOfRecordings:
 
     def test_a_controller_lands_on_the_first_of_them(self):
         html = page()
-        assert "items.find(el => el.matches('#sb-list .sb-btn, #sb-recs-list .sb-btn'))" in html
+        assert "items.find(el => el.matches('#sb-list .now')) || items.find(el => el.matches('#sb-list .sb-btn'))" in html
 
     async def test_each_says_its_mode(self, server):
         await read_a_line(server)
@@ -428,12 +491,12 @@ class TestTheListOfScripts:
             assert f'<button class="sb-btn" data-sort="{by}" onclick="scriptSort(\'{by}\')">{name}</button>' in html
 
     def test_the_latest_first_and_by_name_among_those_the_same(self):
-        scripts = between(page(), "function standbyScripts(open) {", "// The recordings kept on the prompter")
+        scripts = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
         assert "const order = (a, b) => (by === 'name' ? 0 : (b[by] || 0) - (a[by] || 0)) || byName(a, b);" in scripts
         assert "(a.title || a.name).localeCompare(b.title || b.name, 'en', { sensitivity: 'base', numeric: true })" in scripts
 
     def test_each_says_when(self):
-        scripts = between(page(), "function standbyScripts(open) {", "// The recordings kept on the prompter")
+        scripts = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
         assert "by === 'read' ? (item.read ? 'read ' + dayOf(item.read) : 'not read yet') : (item.edited ? 'edited ' + dayOf(item.edited) : '')" in scripts
 
     def test_the_order_chosen_is_remembered(self):
