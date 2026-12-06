@@ -522,7 +522,7 @@
         #sb-list .sb-up .sb-row-name { color: var(--ui-soft, #9a9a9a); }
         /* A long folder name shortens rather than push the buttons onto another line */
         #sb-scripts .sb-head { flex-wrap: nowrap; }
-        #sb-scripts-where { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #sb-scripts-where { flex: 1 1 auto; min-width: 17vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         #sb-scripts .sb-seg, #sb-scripts .sb-sort { flex: none; }
         .sb-row-folder { color: var(--ui-soft, #9a9a9a); font-size: 2vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30vw; }
 
@@ -1255,7 +1255,8 @@
         .sb-rec-count { flex: none; font-family: var(--ui-font); font-size: 1.7vw; font-weight: 800; white-space: nowrap; }
         .sb-rec-count.safe { color: var(--signal-green); } .sb-rec-count.busy { color: var(--signal-amber); } .sb-rec-count.only { color: #ff4d4d; }
         .sb-script-more { margin: 0 0 1vh 3.2vw; padding: 1.2vh 1.6vw; border-left: 0.4vw solid var(--highlight-color); display: flex; flex-direction: column; gap: 1vh; }
-        .sb-script-more .sb-row-more { font-family: var(--ui-font); }
+        .sb-script-more .sb-row-more, #sb-list > .sb-row-more { font-family: var(--ui-font); }
+        #sb-list > .sb-row-more { padding: 1vh 0.4vw; font-size: 2vw; }
         .sb-script-recs { display: flex; flex-direction: column; gap: 0.8vh; }
         .sb-folder-icon.grey { background: #777; }
         #sb-scripts .sb-seg[hidden] { display: none; }
@@ -4744,15 +4745,16 @@ Ready when you are."></textarea>
             return { cls: 'only', text: 'Only on the prompter' };
         }
         // One recording's line, and opened out, each part of it and what can be done
-        function recRow({ r, job, safe }, can) {
+        function recRow({ r, job, safe }, can, under) {
             const ask = { clean: 'Clean the sound', ingest: 'Copy the footage', conform: 'Make the edit', deliver: 'Upload' };
             const names = { clean: 'Sound', ingest: 'Footage', conform: 'Edit', deliver: 'Google Drive' };
             const when = r.updated ? new Date(r.updated * 1000).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
-            const more = [when, `${r.lines} line${r.lines === 1 ? '' : 's'}`, `${r.takes} take${r.takes === 1 ? '' : 's'}`, r.mode === 'audio' ? 'Audio' : 'Video'].filter(Boolean).join('  ·  ');
+            // Under its script, the script's name would say nothing: it leads with when it was
+            const more = [under ? '' : when, `${r.lines} line${r.lines === 1 ? '' : 's'}`, `${r.takes} take${r.takes === 1 ? '' : 's'}`, r.mode === 'audio' ? 'Audio' : 'Video'].filter(Boolean).join('  ·  ');
             const open = recOpen === r.stamp;
             let out = `<button type="button" class="sb-btn sb-rec-row${open ? ' open' : ''}" id="sb-rec-${r.stamp}" data-rec="${r.stamp}">` +
                 `<span class="sb-dot ${safe.cls === 'safe' ? '' : safe.cls === 'busy' ? 'busy' : 'bad'}"></span>` +
-                `<span class="sb-row-name">${escapeHtml(r.name)}${r.current ? ' (open now)' : ''}</span>` +
+                `<span class="sb-row-name">${escapeHtml(under ? when : r.name)}${r.current ? ' (open now)' : ''}</span>` +
                 `<span class="sb-row-more">${escapeHtml(more)}</span><span class="sb-rec-safe ${safe.cls}">${escapeHtml(safe.text)}</span></button>`;
             if (!open) return out;
             let facts = `<span>Name</span><span>${escapeHtml(r.name)}</span>`;
@@ -4853,7 +4855,7 @@ Ready when you are."></textarea>
                             `<span class="sb-row-name">${escapeHtml(item.title || item.name)}</span>${folder}<span class="sb-row-more">${escapeHtml(when)}</span>${count}</button>`;
                         if (open) {
                             out += `<div class="sb-script-more"><div class="sb-rec-acts"><button type="button" class="sb-btn go" data-read="${encodeURIComponent(key)}">&#9654; Read this</button></div>` +
-                                (its.length ? `<div class="sb-script-recs">${its.map(x => recRow(x, can)).join('')}</div>` : '<div class="sb-row-more">Not recorded yet</div>') + '</div>';
+                                (its.length ? `<div class="sb-script-recs">${its.map(x => recRow(x, can, true)).join('')}</div>` : '<div class="sb-row-more">Not recorded yet</div>') + '</div>';
                         }
                         return out;
                     }).join('');

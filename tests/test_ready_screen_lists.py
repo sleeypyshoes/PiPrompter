@@ -354,7 +354,9 @@ class TestTheLibrary:
         html = page()
         draw = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
         assert 'data-read="${encodeURIComponent(key)}">&#9654; Read this</button>' in draw
-        assert "its.map(x => recRow(x, can)).join('')" in draw and "Not recorded yet" in draw
+        assert "its.map(x => recRow(x, can, true)).join('')" in draw and "Not recorded yet" in draw
+        # Under its script a recording leads with when it was, not the script's name again
+        assert "${escapeHtml(under ? when : r.name)}" in between(page(), "function recRow(", "function renderRecs()")
         press = between(html, "document.getElementById('sb-list').addEventListener('click', async e => {", "\n        });")
         assert "scriptShown = scriptShown === key ? null : key;" in press
         assert "ws.send(JSON.stringify({ type: 'load_sample', filename: item.filename, source: item.source || 'samples' }));" in press
@@ -386,7 +388,7 @@ class TestTheLibrary:
 class TestTheListOfRecordings:
     def test_a_line_each_with_the_day_the_lines_the_takes_and_the_mode(self):
         draw = between(page(), "function recRow(", "function renderRecs()")
-        assert "[when, `${r.lines} line${r.lines === 1 ? '' : 's'}`, `${r.takes} take${r.takes === 1 ? '' : 's'}`, r.mode === 'audio' ? 'Audio' : 'Video']" in draw
+        assert "[under ? '' : when, `${r.lines} line${r.lines === 1 ? '' : 's'}`, `${r.takes} take${r.takes === 1 ? '' : 's'}`, r.mode === 'audio' ? 'Audio' : 'Video']" in draw
         assert "${r.current ? ' (open now)' : ''}" in draw
 
     def test_green_is_backed_up_amber_is_being_worked_on_red_is_only_here(self):
