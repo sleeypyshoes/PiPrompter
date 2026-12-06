@@ -387,7 +387,7 @@ class Footage:
         self.cards: dict[str, dict[str, Any]] = {}      # dev -> {dev, mount, name, clips, ours, state}
         self.others: set[str] = set()                   # plugged-in drives that are not cards: left alone
         self.problem = ""
-        self.voiceover: Callable[[str], bool] = lambda stamp: False     # a recording with no cameras, by its stamp
+        self.sound_only: Callable[[str], bool] = lambda stamp: False    # a recording made with no cameras, by its stamp
         self.every = 3.0
         self._task: asyncio.Future[None] | None = None
         pipeline.register("ingest", self.work)
@@ -545,8 +545,8 @@ class Footage:
 
     async def work(self, job: dict[str, Any], queue: Pipeline) -> str:
         """The ingest stage: this recording's clips, from every card plugged in."""
-        if self.voiceover(job["stamp"]):
-            raise Skip("A voiceover: no footage to copy")
+        if self.sound_only(job["stamp"]):
+            raise Skip("Sound only: no footage to copy")
         await self.scan()
         if not self.cards:
             raise RuntimeError("Plug in the camera (USB, Mass Storage) or its card, then try again")

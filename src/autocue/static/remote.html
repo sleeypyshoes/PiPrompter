@@ -200,8 +200,11 @@
     #preview .word.swapped { display: none; }
     #preview .said.chip {
         display: inline-flex; gap: 5px; align-items: center; margin-left: .35em;
-        vertical-align: middle; font-size: 12px; line-height: 1;
+        vertical-align: middle; font-size: 12px; line-height: 1; white-space: nowrap;
     }
+    /* In the Said view each line of the script has a row to itself, so what
+       changes in one line (its words as said, its marks) moves no other line */
+    #preview .said.brk { display: block; height: 0; }
     .play {
         width: 22px; height: 22px; flex: none; border-radius: 50%; padding: 0;
         border: 1px solid var(--border); background: var(--panel2); color: var(--text);
@@ -213,6 +216,8 @@
         padding: 2px 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--dim);
     }
     #preview .tag.ok { border: 0; padding: 0; color: var(--green); font-size: 15px; }
+    #preview .tag.wait { border: 0; padding: 0; color: var(--dim); font-size: 15px; letter-spacing: 0; }
+    #preview .tag.ok, #preview .tag.wait { display: inline-block; min-width: 16px; text-align: center; }
     #preview .tag.retake { border-color: var(--red); color: var(--red); }
     #done-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--panel); font-size: 14px; }
     #done-bar[hidden] { display: none; }
@@ -220,6 +225,10 @@
     #lines-list { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; padding: 6px 14px; border-bottom: 1px solid var(--border); background: var(--panel); }
     #lines-list[hidden] { display: none; }
     #lines-list .line-tally { text-align: left; }
+    /* During a read the tally is one row of one height, there from the start:
+       it does not push the script down as lines come in */
+    #lines-list.reading { flex-wrap: nowrap; }
+    #lines-list.reading .line-tally { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #lines-list .need { color: var(--red); font-weight: normal; }
     #tab-live.plain #lines-list { display: none; }
     #preview .tag.pick { cursor: pointer; margin-left: 4px; text-transform: none; letter-spacing: 0; }
@@ -915,8 +924,8 @@
 
             <div class="section-title"><span>Mode</span></div>
             <div class="row"><span class="lbl">Record</span>
-                <select id="set-mode"><option value="video">Video: the cameras roll with the read</option><option value="voiceover">Voiceover: sound only, no cameras</option></select></div>
-            <div class="note">Voiceover mode records sound only: the cameras are not connected or rolled. The cameras set up below are kept for video mode.</div>
+                <select id="set-mode"><option value="video">Video: the cameras roll with the read</option><option value="audio">Audio: sound only, no cameras</option></select></div>
+            <div class="note">Audio mode records sound only: the cameras are not connected or rolled. The cameras set up below are kept for video mode.</div>
 
             <div class="section-title"><span>Camera Control</span><button class="small-btn" id="cam-scan" type="button">Find cameras</button></div>
             <div class="row"><span class="lbl">Roll cameras when the prompter starts</span>
@@ -1669,13 +1678,18 @@
     function renderLines() {
         const list = $('lines-list');
         const lines = groupLines();
-        list.hidden = !lines.length;
-        if (!lines.length) { list.innerHTML = ''; return; }
+        // While reading: the tally alone, on one row, from before the first line (the downloads come at Stop)
+        const reading = !!state.prompting;
+        list.hidden = !lines.length && !reading;
+        list.classList.toggle('reading', reading);
+        if (!lines.length) { list.innerHTML = reading ? '<span class="line-tally">No lines read yet</span>' : ''; return; }
         const needs = lines.filter(l => !l.gone && (!l.best || l.retake || l.redo)).concat(lineCheck.stale ? [] : lineCheck.unread || []);
         const more = lines.filter(l => !l.gone && l.takes.length > 1).length;
-        list.innerHTML = `<span class="line-tally">${lines.length} line${lines.length === 1 ? '' : 's'} read` +
+        const tally = `<span class="line-tally">${lines.length} line${lines.length === 1 ? '' : 's'} read` +
             (more ? ` · ${more} with more than one take` : '') +
-            (needs.length ? ` · <b class="need">${needs.length} to redo</b>` : '') + `</span>` +
+            (needs.length ? ` · <b class="need">${needs.length} to redo</b>` : '') + `</span>`;
+        if (reading) { list.innerHTML = tally; return; }
+        list.innerHTML = tally +
             `<a class="cutlist-link" href="/line-check/cutlist.csv" download title="Every take, with the one to use of each line marked">Cut list ⬇</a>` +
             (lines.some(l => l.best && l.best.heard) ? `<a class="cutlist-link" href="/line-check/subtitles.srt" download title="Timed for the takes in use, cut back to back">Subtitles ⬇</a>` : '') +
             (lines.some(l => l.best && l.best.audio) ? `<a class="cutlist-link" href="/line-check/edit.zip" download title="For Premiere or Resolve: the edit as an XML sequence, with the takes' sound, the subtitles and the cut list">Edit ⬇</a>` : '') +
@@ -1748,14 +1762,21 @@
     });
     // -------------------------------------------------------------- cameras
     let rec = { backend: 'off', cameras: [] }, camFound = null;
+    // Audio mode has a shorter list of settings: these are only about cameras and their cards
+    const VIDEO_ONLY = ['Camera Control', 'USB Webcam', 'Card reader', 'Camera Wi-Fi'];
     function renderRec() {
         const cams = rec.cameras || [];
         $('cam-backend').value = rec.backend || 'off';
         $('set-mode').value = rec.mode || 'video';
+        const audio = rec.mode === 'audio';
+        document.querySelectorAll('.set-sec').forEach(s => { s.hidden = audio && VIDEO_ONLY.includes(s.dataset.sec); });
         const rolling = cams.filter(c => c.recording === true).length;
         const pill = $('rec-pill');
-        pill.className = 'pill' + (rec.recording ? ' on' : rolling ? ' part' : '');
-        pill.textContent = rec.recording ? '● REC' : rolling ? `REC ${rolling}/${cams.length}` : '';
+        // In audio mode there is no camera to say it: the run's own recording of the mic does
+        const sound = rec.mode === 'audio' && !!rec.sound;
+        pill.className = 'pill' + (rec.recording || sound ? ' on' : rolling ? ' part' : '');
+        pill.textContent = rec.recording || sound ? '● REC' : rolling ? `REC ${rolling}/${cams.length}` : '';
+        pill.title = sound ? 'The sound is being recorded' : 'Cameras recording (as each camera itself reports)';
         $('cam-list').innerHTML = cams.map(c => {
             if (c.address === 'usb') {
                 const about = !c.connected ? '<span class="bad">no camera on USB</span>'
@@ -2445,8 +2466,50 @@
     // word said (words), where that is known, for following playback
     const shownLines = new Map();
 
+    // Keeps what is in view where it is while the page is redrawn: a word is
+    // found before, and put back at the same height after. The word being
+    // read, if it is in view (what changes is nearly always above it);
+    // otherwise the first word showing
+    function holdPlace() {
+        const box = preview.getBoundingClientRect();
+        const seen = el => (el._said && el._said.isConnected ? el._said : el).getBoundingClientRect();
+        let mark = null, was = 0;
+        const head = currentEl();
+        if (head && head.isConnected) {
+            const at = seen(head);
+            if (at.height && at.bottom > box.top && at.top < box.bottom) { mark = head; was = at.top; }
+        }
+        if (!mark) for (const el of wordEls) {
+            if (!el || !el.isConnected) continue;
+            const at = seen(el);
+            if (at.height && at.bottom > box.top) { mark = el; was = at.top; break; }
+        }
+        return () => {
+            if (!mark || !mark.isConnected) return;
+            const now = seen(mark);
+            if (now.height && Math.abs(now.top - was) >= 1) preview.scrollTop += now.top - was;
+        };
+    }
+
+    // Each line of the script starts a row of its own (a break before it
+    // that takes no room), from the first draw: lines not read yet too, so
+    // nothing moves along as the read reaches them
+    function lineRows() {
+        for (let i = 0; i < wordEls.length; i++) {
+            const el = wordEls[i];
+            if (!el || !el.isConnected) continue;
+            const p = prevWordIndex(i);
+            if (p < 0 || !endsSentence(wordEls[p]) || blockOf(wordEls[p]) !== blockOf(el)) continue;
+            const brk = document.createElement('span');
+            brk.className = 'said brk';
+            brk.contentEditable = 'false';
+            el.before(brk);
+        }
+    }
+
     function renderSaid() {
         if (editing) return;        // the page is the user's while they type
+        const keep = holdPlace();
         clearSaid();
         $('said-btn').classList.toggle('on', view === 'said');
         $('script-btn').classList.toggle('on', view === 'script');
@@ -2459,7 +2522,8 @@
         $('tidy-btn').hidden = state.prompting || view !== 'said' || lineCheck.stale ||
             !(lineCheck.results || []).some(t => t.online === 'done');
         $('redos-btn').textContent = `↻ Redo ${redoing.length} line${redoing.length === 1 ? '' : 's'}`;
-        if (lineCheck.stale || !wordEls.length) { markHead(); return; }
+        if (view === 'said') lineRows();
+        if (lineCheck.stale || !wordEls.length) { markHead(); keep(); return; }
         for (const line of groupLines()) {
             if (line.gone) continue;
             const take = line.best || line.takes[line.takes.length - 1];
@@ -2524,6 +2588,9 @@
                         `<span class="said-text">${html}</span>` +
                         `<button class="said-use" type="button" data-id="${take.id}" title="Put these words into the script in place of this line">Use these words</button>`;
                 }
+            } else if (take.online === 'waiting') {
+                // Kept, and its accurate words on their way: said at once, so the reader knows it was logged
+                tags = `<span class="tag wait" title="Recorded. Its accurate words are on their way">…</span>`;
             }
             if (cuts && line.best) {
                 if (!text) spans.forEach(el => el.classList.add('unsaid'));    // all of it cut
@@ -2563,6 +2630,7 @@
         }
         markPlaying();
         markHead();
+        keep();
         if (following) scrollToReader(true);
     }
 
@@ -2784,6 +2852,7 @@
         function section(name, parts) {
             const line = SEC_LINE[name] || {}, sec = document.createElement('div'), body = document.createElement('div');
             sec.className = 'set-sec' + (shut[name] ? ' open' : '');
+            sec.dataset.sec = name;
             body.className = 'sec-body';
             parts.forEach(el => {
                 if (el.classList.contains('section-title') && !el.querySelector('button')) el.classList.add('bare');
@@ -3949,6 +4018,7 @@
                 if (state.prompting) { state.wordIndex = data.wordIndex || 0; highlight(state.wordIndex, true); followNow(); }
                 renderState();
                 if (!canPlay()) quiet();
+                renderLines();
                 renderSaid();
                 break;
             case 'paused':

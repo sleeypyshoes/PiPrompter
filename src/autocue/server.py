@@ -36,6 +36,7 @@ from .config import (
     MODES,
     DisplaySettings,
     load_config,
+    mode_of,
     save_config,
     update_config_display,
 )
@@ -459,10 +460,11 @@ class WebServer:
         self.delivery.eased = lambda: time.monotonic() - self.remote_seen < 25
         self.delivery.configure(load_config().get("delivery"))
         self.line_check.configure(load_config().get("line_check"))
-        # Video (the cameras roll with the read) or voiceover (sound only): each recording notes which
-        self.mode: str = load_config().get("mode") if load_config().get("mode") in MODES else "video"
+        # Video (the cameras roll with the read) or audio (sound only): each recording notes which
+        self.mode: str = mode_of(load_config().get("mode"))
         self.line_check.mode = self.mode
-        self.footage.voiceover = self.voiceover
+        self.line_check.master_changed = self._sound_changed
+        self.footage.sound_only = self.sound_only
 
         # Optional: an accurate transcript of each take from a speech service
         self.online: Online = Online(self.broadcast)
@@ -1731,7 +1733,9 @@ class WebServer:
 
     def _recorder_state(self) -> dict[str, Any]:
         state = {**self.recorder.state(), "backends": list(recorders.BACKENDS),
-                 "press": self.recorder_settings.get("press") or "pair", "busy": self.recorder_busy, "mode": self.mode}
+                 "press": self.recorder_settings.get("press") or "pair", "busy": self.recorder_busy, "mode": self.mode,
+                 # The run's own recording of the mic: what says REC when there is no camera to
+                 "sound": self.line_check.master is not None}
         if self.mode != "video":
             # None is brought up: what is set up for video mode is shown as it is, not connected
             state["backend"] = self.recorder_settings.get("backend") or "off"
@@ -1745,7 +1749,7 @@ class WebServer:
     async def _recorder_restart(self) -> None:
         """Bring up the recorder the settings ask for, in place of the one running."""
         await self.recorder.close()
-        # In voiceover mode nothing is brought up: the cameras set up are kept for video mode
+        # In audio mode nothing is brought up: the cameras set up are kept for video mode
         wanted = self.recorder_settings if self.mode == "video" else {**self.recorder_settings, "backend": "off"}
         self.recorder = recorders.make(wanted, self._recorder_log, self._recorder_changed,
                                        self.line_check.clips_dir, link=self.recorder_link,
@@ -1777,25 +1781,33 @@ class WebServer:
 
     # ------------------------------------------------------------ the mode
 
-    def voiceover(self, stamp: str) -> bool:
-        """Whether a recording was made in voiceover mode (sound only)."""
+    def sound_only(self, stamp: str) -> bool:
+        """Whether a recording was made in audio mode (no cameras)."""
         about = self.line_check.read_recording(stamp)
-        return bool(about) and about.get("mode") == "voiceover"
+        return bool(about) and mode_of(about.get("mode")) == "audio"
+
+    def _sound_changed(self) -> None:
+        """The run's recording of the mic has begun or ended: the screens are told (it is their REC in audio mode)."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        asyncio.ensure_future(self._recorder_changed())
 
     async def _handle_mode(self, request: web.Request | None) -> web.Response:
         return web.json_response({"mode": self.mode})
 
     async def _handle_mode_save(self, request: web.Request) -> web.Response:
-        """Video or voiceover. The cameras set up are kept either way; voiceover brings none of them up."""
+        """Video or audio. The cameras set up are kept either way; audio mode brings none of them up."""
         data = await self._recorder_body(request)
         if data is None or data.get("mode") not in MODES:
-            return web.json_response({"error": "The mode is video or voiceover"}, status=400)
+            return web.json_response({"error": "The mode is video or audio"}, status=400)
         if self.is_prompting:
             return web.json_response({"error": "Stop the prompter first"}, status=409)
         config = load_config()
         config["mode"] = data["mode"]
-        if data["mode"] == "voiceover":
-            # The run's whole recording is the voiceover
+        if data["mode"] == "audio":
+            # The run's whole recording is what is being made
             takes = dict(config.get("line_check") or {})
             takes["keep_audio"] = True
             config["line_check"] = takes

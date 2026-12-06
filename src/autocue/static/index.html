@@ -483,6 +483,14 @@
         .sb-btn.go { background: var(--highlight-color); border-color: var(--highlight-color); color: #000; }
         .sb-btn.red { border-color: #ff4d4d; color: #ff4d4d; }
         .sb-btn[hidden] { display: none; }
+        /* Two buttons joined as one switch: the one that is on is filled */
+        .sb-seg { display: inline-flex; }
+        .sb-seg .sb-btn { border-radius: 0; }
+        .sb-seg .sb-btn:first-child { border-radius: 0.8vw 0 0 0.8vw; }
+        .sb-seg .sb-btn:last-child { border-radius: 0 0.8vw 0.8vw 0; border-left-width: 0; }
+        .sb-seg .sb-btn.on { background: #fff; border-color: #fff; color: #000; }
+        #sb-status [hidden] { display: none; }
+        #menu-nav [hidden] { display: none; }
         #sb-remote { display: flex; align-items: center; gap: 1.2vw; font-size: 1.6vw; color: #9a9a9a; text-align: right; }
         #sb-remote b { color: #fff; font-weight: 400; }
         #sb-qr { width: 9vw; height: 9vw; background: #fff; border-radius: 0.5vw; }
@@ -1174,9 +1182,9 @@
                 <div id="sb-sub"></div>
                 <div id="sb-status">
                     <span class="sb-dot" id="sb-mic-dot"></span><span class="sb-what">Microphone</span><span class="sb-val" id="sb-mic"></span>
-                    <span class="sb-dot" id="sb-cam-dot"></span><span class="sb-what">Camera</span><span class="sb-val" id="sb-cam"></span>
+                    <span class="sb-dot" id="sb-cam-dot"></span><span class="sb-what" id="sb-cam-what">Camera</span><span class="sb-val" id="sb-cam"></span>
                     <span class="sb-dot" id="sb-redo-dot"></span><span class="sb-what">Retakes</span><span class="sb-val" id="sb-redo"></span>
-                    <span class="sb-dot off" id="sb-foot-dot"></span><span class="sb-what">Footage</span><span class="sb-val" id="sb-foot-val"></span>
+                    <span class="sb-dot off" id="sb-foot-dot"></span><span class="sb-what" id="sb-foot-what">Footage</span><span class="sb-val" id="sb-foot-val"></span>
                     <span class="sb-dot off" id="sb-edit-dot"></span><span class="sb-what">Edit</span><span class="sb-val" id="sb-edit-val"></span>
                 </div>
                 <div id="sb-foot">
@@ -1186,7 +1194,10 @@
                         <button class="sb-btn" id="sb-review-btn" onclick="standbyReview(true)" hidden>Review</button>
                         <button class="sb-btn" id="sb-footage-btn" onclick="standbyFootage(true)">Footage</button>
                         <button class="sb-btn" onclick="standbyScripts(true)">Scripts</button>
-                        <button class="sb-btn" id="sb-mode" onclick="standbyMode()">Switch to voiceover</button>
+                        <span class="sb-seg" id="sb-mode">
+                            <button class="sb-btn" data-mode="video" onclick="standbyMode('video')">Video</button>
+                            <button class="sb-btn" data-mode="audio" onclick="standbyMode('audio')">Audio</button>
+                        </span>
                         <button class="sb-btn" onclick="standbyShow(false)">Settings</button>
                     </div>
                     <div id="sb-remote"><div>Control from a phone<br><b id="sb-url"></b></div><img id="sb-qr" alt="" hidden></div>
@@ -1481,6 +1492,10 @@ Ready when you are."></textarea>
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[S]</span>
                     <span class="setting-label">Settings while prompting</span>
                 </div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">[+] / [-]</span>
+                    <span class="setting-label">Text bigger / smaller</span>
+                </div>
             </div>
 
             <div class="settings-section" data-group="help">
@@ -1500,6 +1515,14 @@ Ready when you are."></textarea>
                 <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">LT / RT</span>
                     <span class="setting-label">Scroll back / forward by hand (press harder = faster)</span>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">D-pad ◀ ▶</span>
+                    <span class="setting-label">Text smaller / bigger, while reading</span>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">Right stick</span>
+                    <span class="setting-label">Reading line up / down, text narrower / wider, while reading</span>
                 </div>
                 <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">Menu / View</span>
@@ -1922,9 +1945,11 @@ Ready when you are."></textarea>
                 case 'recorder_state': {
                     const badge = document.getElementById('rec-badge');
                     const rolling = (data.cameras || []).filter(c => c.recording === true).length;
-                    badge.hidden = !rolling;
-                    badge.textContent = data.recording ? '● REC' : `REC ${rolling}/${(data.cameras || []).length}`;
-                    badge.className = data.recording ? 'all' : 'part';
+                    // In audio mode there is no camera to say it: the run's own recording of the mic does
+                    const sound = data.mode === 'audio' && !!data.sound;
+                    badge.hidden = !rolling && !sound;
+                    badge.textContent = data.recording || sound ? '● REC' : `REC ${rolling}/${(data.cameras || []).length}`;
+                    badge.className = data.recording || sound ? 'all' : 'part';
                     break;
                 }
 
@@ -2274,6 +2299,7 @@ Ready when you are."></textarea>
             // Switch to prompter mode
             document.getElementById('editor-container').classList.add('hidden');
             document.getElementById('prompter-container').classList.add('active');
+            padNav.hintUntil = performance.now() + 8000;
 
             // Initial render using server-provided indexed HTML.
             // Build once now that the script has arrived; the container has
@@ -2456,6 +2482,13 @@ Ready when you are."></textarea>
             switch (e.key) {
                 case 'Escape':
                     exitPrompter();
+                    break;
+                case '+':
+                case '=':
+                    quickAdjust('fontSize', 1);
+                    break;
+                case '-':
+                    quickAdjust('fontSize', -1);
                     break;
                 case ' ':
                     e.preventDefault();
@@ -2797,9 +2830,52 @@ Ready when you are."></textarea>
                 padScroll(scope, scrollY, dt);
                 triggerValue = 0;
             }
+            if (!scope && prompterActive()) padQuick(pads, ts);
             padRenderHints(scope, ts);
             handleTriggerScroll(triggerValue, dt, ts);
             requestAnimationFrame(pollGamepads);
+        }
+
+        // Quick adjustments while reading, with no menu: like the seat and the
+        // wheel of a car, set in a moment to suit whoever has sat down.
+        const QUICK = {
+            fontSize: { id: 'setting-fontSize', step: 4, name: 'Text size' },
+            eyeLine: { id: 'setting-eyeLine', step: 2, name: 'Reading line', unit: '%' },
+            sideMargin: { id: 'setting-sideMargin', step: 1, name: 'Side margin', unit: '%' },
+        };
+        let quickSave = null;
+        function quickAdjust(what, way) {
+            const q = QUICK[what], input = document.getElementById(q.id);
+            const min = parseFloat(input.min), max = parseFloat(input.max);
+            const next = Math.min(max, Math.max(min, parseFloat(input.value) + way * q.step));
+            if (next !== parseFloat(input.value)) {
+                input.value = next;
+                // The way any change in the menu goes: redrawn here, and told to the other screens
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+                // A seat stays where it was put: kept for next time, a moment after the last nudge
+                clearTimeout(quickSave);
+                quickSave = setTimeout(saveConfig, 2000);
+            }
+            notice(q.name + ': ' + next + (q.unit || ''), 1500);
+        }
+        // D-pad left and right: the text smaller and bigger. Right stick: up
+        // and down move the reading line, left and right make the text
+        // narrower and wider. Held, it goes on stepping.
+        const quickHeld = { key: '', next: 0 };
+        function padQuick(pads, ts) {
+            let what = null, way = 0;
+            for (const pad of pads) {
+                const rx = pad.axes[2] || 0, ry = pad.axes[3] || 0;
+                if (pad.buttons[15] && pad.buttons[15].pressed) { what = 'fontSize'; way = 1; }
+                else if (pad.buttons[14] && pad.buttons[14].pressed) { what = 'fontSize'; way = -1; }
+                else if (Math.abs(ry) > STICK_DEADZONE && Math.abs(ry) >= Math.abs(rx)) { what = 'eyeLine'; way = Math.sign(ry); }
+                else if (Math.abs(rx) > STICK_DEADZONE) { what = 'sideMargin'; way = -Math.sign(rx); }
+                if (what) break;
+            }
+            const key = what ? what + way : '';
+            if (!key) { quickHeld.key = ''; return; }
+            if (key !== quickHeld.key) { quickHeld.key = key; quickHeld.next = ts + 400; quickAdjust(what, way); }
+            else if (ts >= quickHeld.next) { quickHeld.next = ts + 150; quickAdjust(what, way); }
         }
 
         function handleTriggerScroll(value, dt, ts) {
@@ -2911,6 +2987,7 @@ Ready when you are."></textarea>
             dir: null, dirSince: 0, lastRepeat: 0,
             scope: null,
             lastUse: -Infinity,
+            hintUntil: 0,      // the strip of hints shows while reading until then
             hints: '',
         };
 
@@ -3271,7 +3348,12 @@ Ready when you are."></textarea>
         function padRenderHints(scope, ts) {
             const bar = document.getElementById('pad-hints');
             let html = '';
-            // No bar of hints: what the buttons do is in the menu, under Buttons and keys
+            // In the menus, what the buttons do is under Buttons and keys. While reading: a strip at
+            // the start of the read and while paused, so the button for Pause is not one to hunt for
+            if (!scope && prompterActive() && (isPaused || ts < padNav.hintUntil)) {
+                html = `<b>☰</b> ${isPaused ? 'Resume' : 'Pause'} &nbsp; <b>◀ ▶</b> Text size &nbsp; ` +
+                    `<b>Right stick</b> Reading line, width &nbsp; <b>LT RT</b> Scroll &nbsp; <b>⧉</b> Menu`;
+            }
             if (html !== padNav.hints) {
                 padNav.hints = html;
                 bar.innerHTML = html;
@@ -3385,15 +3467,15 @@ Ready when you are."></textarea>
                 if (!rec) return '';
                 const names = { off: 'Off', sony_ble: 'Sony, over Bluetooth', usb: 'USB: the Pi records the feed', both: 'Sony and USB' };
                 const cams = rec.cameras || [];
-                const vo = rec.mode === 'voiceover';
+                const audio = rec.mode === 'audio';
                 const mode = mxCard('cameras', 'Mode', mxPick('mode', 'Record', rec.mode || 'video',
-                    [['video', 'Video: the cameras roll with the read'], ['voiceover', 'Voiceover: sound only, no cameras']]) +
-                    (vo ? mxSay('The cameras below are kept for video mode. None of them is used in voiceover mode.') : ''));
+                    [['video', 'Video: the cameras roll with the read'], ['audio', 'Audio: sound only, no cameras']]) +
+                    (audio ? mxSay('The cameras set up are kept for video mode.') : ''));
+                if (audio) return mode;
                 let body = mxPick('cam-backend', 'Roll cameras when the read starts', rec.backend || 'off',
                     (rec.backends || ['off']).map(b => [b, names[b] || b])) + mxSay(rec.problem, true) + mxSay(mx.busy);
-                let list = cams.map(c => mxFact(c.name, vo ? 'Not used in voiceover mode'
-                    : !c.connected ? (c.address === 'usb' ? 'No camera on USB' : 'Not connected')
-                    : c.recording === true ? 'Recording' : c.error || 'Connected', !vo && (!c.connected || !!c.error)) +
+                let list = cams.map(c => mxFact(c.name, !c.connected ? (c.address === 'usb' ? 'No camera on USB' : 'Not connected')
+                    : c.recording === true ? 'Recording' : c.error || 'Connected', !c.connected || !!c.error) +
                     (c.address === 'usb' ? '' : mxBtns(mxBtn('cam-forget', 'Forget ' + c.name, c.address)))).join('');
                 if (!cams.length && rec.backend && rec.backend !== 'off') list = mxSay('No camera added yet');
                 let found = '';
@@ -3692,7 +3774,7 @@ Ready when you are."></textarea>
             if (data.samples) standby.samples = data.samples;
             if ('loadedScript' in data) standby.loaded = data.loadedScript || null;
             if (data.type === 'recorder_state') { standby.cameras = data.cameras || []; standby.backend = data.backend || 'off'; }
-            if ((data.type === 'recorder_state' || data.type === 'init') && data.mode) standby.mode = data.mode;
+            if ((data.type === 'recorder_state' || data.type === 'init') && data.mode) { standby.mode = data.mode; menuForMode(); }
             if (data.type === 'review') applyReview(data);
             if (data.type === 'init') { applyReview(data.review); wasPrompting = !!data.prompting; }
             if (data.type === 'retakes') setTimeout(renderReview, 0);
@@ -3702,6 +3784,11 @@ Ready when you are."></textarea>
                 wasPrompting = !!data.prompting;
             }
             setTimeout(renderStandby, 0);
+        }
+        // Audio mode has no footage to bring in: its group is not in the menu
+        function menuForMode() {
+            const audio = standby.mode === 'audio';
+            document.querySelector('#menu-nav [data-menu="footage"]').hidden = audio;
         }
         function standbyAll() {
             const s = standby.samples || {};
@@ -3730,11 +3817,11 @@ Ready when you are."></textarea>
             const micGone = !!missingAudioName || !audioDevices.length;
             set('sb-mic', missingAudioName ? 'Not plugged in' : !audioDevices.length ? 'None found' : mic ? mic.name.replace(/[(]hw:.*$/, '').trim() : 'System default', micGone);
             dot('sb-mic-dot', micGone ? 'bad' : '');
-            // The cameras: none in voiceover mode
-            const vo = standby.mode === 'voiceover';
+            // The cameras: none in audio mode, and no row for them
+            const audio = standby.mode === 'audio';
+            ['sb-cam-dot', 'sb-cam-what', 'sb-cam'].forEach(id => { document.getElementById(id).hidden = audio; });
             const cams = standby.cameras, there = cams.filter(c => c.connected !== false);
-            if (vo) { set('sb-cam', 'Sound only', false); dot('sb-cam-dot', 'off'); }
-            else if (standby.backend === 'off' || !cams.length) { set('sb-cam', 'Not set up', false); dot('sb-cam-dot', 'off'); }
+            if (standby.backend === 'off' || !cams.length) { set('sb-cam', 'Not set up', false); dot('sb-cam-dot', 'off'); }
             else {
                 const gone = there.length < cams.length;
                 set('sb-cam', gone ? `${there.length} of ${cams.length} connected` : cams.map(c => c.model || c.name).join(' + ') + ' connected', gone);
@@ -3751,9 +3838,11 @@ Ready when you are."></textarea>
             // so, and the Microphone row above is the one place it is reported
             document.getElementById('sb-start').disabled = !hasScript;
             document.getElementById('sb-start').textContent = micGone ? '▶ Start, manual scroll' : '▶ Start';
-            const kicker = hasScript ? (vo ? 'Voiceover' : 'Ready') : 'No script';
+            const kicker = hasScript ? (audio ? 'Ready: sound only' : 'Ready') : 'No script';
             set('sb-kicker', kicker, kicker === 'No script');
-            document.getElementById('sb-mode').textContent = vo ? 'Switch to video' : 'Switch to voiceover';
+            document.querySelectorAll('#sb-mode button').forEach(b => b.classList.toggle('on', b.dataset.mode === standby.mode));
+            // The Footage pane is for clips: sound gets a pane of its own
+            document.getElementById('sb-footage-btn').hidden = audio;
             standbyRows();
         }
         function standbyRows() {
@@ -3761,15 +3850,17 @@ Ready when you are."></textarea>
             document.getElementById('sb-main').classList.toggle('two-rows', row.offsetHeight > first.offsetHeight * 1.5);
         }
         window.addEventListener('resize', standbyRows);
-        // Video (the cameras roll) or voiceover (sound only)
-        async function standbyMode() {
+        // Video (the cameras roll) or audio (sound only)
+        async function standbyMode(mode) {
+            if (mode === standby.mode) return;
             try {
                 const r = await fetch('/mode', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ mode: standby.mode === 'voiceover' ? 'video' : 'voiceover' }) });
+                    body: JSON.stringify({ mode }) });
                 const answer = await r.json().catch(() => ({}));
                 if (!r.ok) { notice(answer.error || 'That did not work', 6000); return; }
                 standby.mode = answer.mode;
-                notice(answer.mode === 'voiceover' ? 'Voiceover mode: sound only, the cameras stay off' : 'Video mode: the cameras roll with the read', 4000);
+                menuForMode();
+                notice(answer.mode === 'audio' ? 'Audio mode: sound only, the cameras stay off' : 'Video mode: the cameras roll with the read', 4000);
             } catch (e) { notice('The prompter did not answer', 4000); }
             renderStandby();
             renderFootage();
@@ -3845,7 +3936,12 @@ Ready when you are."></textarea>
             const ingest = stage("ingest"), conform = stage("conform"), deliver = stage("deliver");
             const w = f && f.wifi;
             let footage, bad = false, off = false;
-            if (standby.mode === "voiceover") { footage = "None needed: sound only"; off = true; }
+            if (standby.mode === "audio") {
+                // The Sound row: what has been kept of the read
+                const lines = open ? open.lines || 0 : 0;
+                footage = open ? "Recorded: " + lines + " line" + (lines === 1 ? "" : "s") : "Nothing recorded yet";
+                off = !open;
+            }
             else if (!f) { footage = "Checking"; off = true; }
             else if (f.problem) { footage = f.problem; bad = true; }
             else if (ingest.state === "running") footage = "Copying" + pct(ingest) + ": leave the camera plugged in";
@@ -3872,6 +3968,7 @@ Ready when you are."></textarea>
             const n = footageNow();
             const set = (id, text, bad) => { const el = document.getElementById(id); el.textContent = text; el.classList.toggle("bad", !!bad); };
             const dot = (id, state) => { document.getElementById(id).className = "sb-dot" + (state ? " " + state : ""); };
+            document.getElementById("sb-foot-what").textContent = standby.mode === "audio" ? "Sound" : "Footage";
             set("sb-foot-val", n.footage, n.bad);
             dot("sb-foot-dot", n.bad ? "bad" : n.off ? "off" : "");
             set("sb-edit-val", n.edit + (n.deliver.state !== "waiting" || n.deliver.asked ? "  ·  " + n.sent : ""), n.editBad);

@@ -88,7 +88,7 @@ class Config(TypedDict):
     # Take logging
     takes_dir: str
     tc_fps: int
-    # video: the cameras roll with the read; voiceover: sound only
+    # video: the cameras roll with the read; audio: sound only
     mode: str
     # Scripts folder (optional)
     scripts_folder: str | None
@@ -107,8 +107,15 @@ class Config(TypedDict):
     tracking: TrackingSettings
 
 
-# What the prompter is for: video (the cameras roll with the read) or voiceover (sound only)
-MODES = ("video", "voiceover")
+# What is being made: video (the cameras roll with the read) or audio (sound only)
+MODES = ("video", "audio")
+
+
+def mode_of(value: object) -> str:
+    """A saved mode as one of MODES. Audio mode was saved as "voiceover" for a day; anything else is video."""
+    if value == "voiceover":
+        return "audio"
+    return value if value in MODES else "video"
 
 # Default configuration values
 DEFAULT_CONFIG: Config = {
@@ -131,7 +138,7 @@ DEFAULT_CONFIG: Config = {
     "chunk_ms": 100,
     "takes_dir": "takes",
     "tc_fps": 25,
-    # video: the cameras roll with the read; voiceover: sound only, no cameras
+    # video: the cameras roll with the read; audio: sound only, no cameras
     "mode": "video",
     # Where recordings, their sound and footage are kept: None is takes_dir;
     # a folder on a plugged-in drive otherwise (chosen in the remote)

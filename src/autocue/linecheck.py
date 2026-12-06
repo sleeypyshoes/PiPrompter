@@ -411,7 +411,8 @@ class LineCheck:
         self.master: Any = None
         self.masters: list[dict[str, Any]] = []     # {"file", "rate", "seconds", "started": time of day of its first sample}
         self.recorder: dict[str, Any] = {}          # backend, cameras and clock, as the server gives them
-        self.mode = "video"                         # or voiceover (sound only): noted in the session file
+        self.mode = "video"                         # or audio (sound only): noted in the session file
+        self.master_changed: Callable[[], None] | None = None      # told when a run's recording begins or ends
         self.script_ref: dict[str, str] | None = None   # the script file on screen (set by the server)
         self.script_name = ""                   # and what it is called
         self._text = ""                         # the script the takes in hand are of
@@ -913,10 +914,14 @@ class LineCheck:
 
     def begin_master(self, tape: Any) -> None:
         self.master = tape
+        if self.master_changed is not None:
+            self.master_changed()
 
     def end_master(self) -> None:
         """The run's master is finished (closed by the audio side): note it, or drop it if no take is in it."""
         tape, self.master = self.master, None
+        if tape is not None and self.master_changed is not None:
+            self.master_changed()
         if tape is None or self.audio_dir is None:
             return
         name = f"{self.audio_dir.name}/{tape.path.name}"
