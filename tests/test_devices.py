@@ -128,11 +128,76 @@ class TestBluetooth:
 
     async def test_what_went_wrong_is_said(self):
         ctl = FakeCtl()
-        ctl.fail = "Failed to pair: org.bluez.Error.AuthenticationFailed"
+        ctl.fail = "Request passkey\n[agent] Enter passkey (number in 0-999999):\nFailed to pair: org.bluez.Error.AuthenticationFailed"
         assert await ctl.pair("11:22:33:44:55:66") == "It wants a code typed on it, which cannot be done from here"
-        ctl.fail = "Device 11:22:33:44:55:66 not available"
-        assert await ctl.pair("11:22:33:44:55:66") == "It did not pair. Is it still in pairing mode?"
-        assert [a[0] for a in ctl.asked] == ["pair", "pair"]
+        # Failing without asking for a code is not a code: it was not in pairing mode, or turned it down
+        ctl.fail = "Failed to pair: org.bluez.Error.AuthenticationFailed"
+        assert await ctl.pair("11:22:33:44:55:66") == "It did not pair. Is it still in pairing mode (its light flashing quickly)?"
+        ctl.fail = "Attempting to pair\nIt took too long"
+        assert await ctl.pair("11:22:33:44:55:66") == "It did not answer in time. Is it still in pairing mode?"
+        assert [a[0] for a in ctl.asked] == ["pair", "pair", "pair"]
+
+
+# A stand-in for bluetoothctl run as a session: it answers what it is told on its input as the real one does
+SESSION = r"""
+import sys
+script = sys.argv[1]
+agent = False
+for line in sys.stdin:
+    word = line.split()
+    if not word:
+        continue
+    if word[0] == "agent":
+        agent = True
+        print("Agent registered", flush=True)
+    elif word[0] == "pair":
+        print("Attempting to pair with " + word[1], flush=True)
+        if script == "confirm":
+            print("[agent] Confirm passkey 123456 (yes/no): ", end="", flush=True)
+            answer = sys.stdin.readline().strip()
+            print("Pairing successful" if agent and answer == "yes" else "Failed to pair: org.bluez.Error.AuthenticationFailed", flush=True)
+        elif script == "fail":
+            print("Failed to pair: org.bluez.Error.AuthenticationFailed", flush=True)
+        elif script == "silent":
+            pass
+    elif word[0] == "quit":
+        break
+"""
+
+
+class TestThePairingSession:
+    """Pairing is a session of bluetoothctl's own, so it has an agent to confirm the pairing with."""
+
+    def ctl(self, tmp_path, script):
+        import sys
+        program = tmp_path / "fake_btctl.py"
+        program.write_text(SESSION, encoding="utf-8")
+        launcher = tmp_path / ("btctl.cmd" if sys.platform == "win32" else "btctl")
+        if sys.platform == "win32":
+            launcher.write_text(f'@"{sys.executable}" "{program}" {script}\r\n', encoding="utf-8")
+        else:
+            launcher.write_text(f'#!/bin/sh\nexec \"{sys.executable}\" \"{program}\" {script}\n', encoding="utf-8")
+            launcher.chmod(0o755)
+        ctl = Bluetooth()
+        ctl.tool = str(launcher)
+        return ctl
+
+    async def test_a_controller_that_asks_for_a_confirm_is_paired(self, tmp_path):
+        """The Xbox controller asks the Pi to confirm; run as one command bluetoothctl could not, and it failed."""
+        code, said = await self.ctl(tmp_path, "confirm")._pair_session("02:00:00:00:00:12", 10)
+        assert code == 0 and "Pairing successful" in said
+
+    async def test_a_failure_is_passed_on(self, tmp_path):
+        code, said = await self.ctl(tmp_path, "fail")._pair_session("02:00:00:00:00:12", 10)
+        assert code == 1 and "Failed to pair" in said
+
+    async def test_one_that_never_answers_is_given_up_on(self, tmp_path):
+        code, said = await self.ctl(tmp_path, "silent")._pair_session("02:00:00:00:00:12", 2)
+        assert code == 1 and said.endswith("It took too long")
+
+    async def test_pair_goes_through_it(self, tmp_path):
+        ctl = self.ctl(tmp_path, "fail")
+        assert await ctl.pair("02:00:00:00:00:12") == "It did not pair. Is it still in pairing mode (its light flashing quickly)?"
 
     async def test_only_a_device_address_is_ever_passed_on(self):
         ctl = FakeCtl()

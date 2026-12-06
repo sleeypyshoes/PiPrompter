@@ -16,6 +16,7 @@ PlayStation and Switch controllers, by cable or by Bluetooth.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 import shutil
 from pathlib import Path
@@ -66,6 +67,8 @@ class Bluetooth:
         return shutil.which(self.tool) is not None
 
     async def _ask(self, *args: str, wait: float = 20.0) -> tuple[int, str]:
+        if args[0] == "pair":
+            return await self._pair_session(args[1], wait)
         child = await asyncio.create_subprocess_exec(
             self.tool, *args, stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
@@ -75,6 +78,58 @@ class Bluetooth:
             child.kill()
             return 1, "It took too long"
         return child.returncode or 0, re.sub(r"\x1b\[[0-9;]*m|\x01|\x02", "", out.decode("utf-8", "replace"))
+
+    async def _pair_session(self, address: str, wait: float) -> tuple[int, str]:
+        """
+        Pair in a bluetoothctl session of its own. Run as one command,
+        bluetoothctl has no agent, and a game controller (the Xbox one, and
+        most that pair by Bluetooth LE) asks to have the pairing confirmed:
+        with nobody to answer, it fails as "AuthenticationFailed". In a
+        session bluetoothctl registers its agent; a yes/no question it puts
+        is answered yes (pairing was asked for here, by a person).
+        """
+        child = await asyncio.create_subprocess_exec(
+            self.tool, stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        assert child.stdin is not None and child.stdout is not None
+
+        async def say(line: str) -> None:
+            child.stdin.write((line + "\n").encode())
+            await child.stdin.drain()
+        said = ""
+        code = 1
+        try:
+            await say("agent on")
+            await say("default-agent")
+            await say("pair " + address)
+            loop = asyncio.get_running_loop()
+            end = loop.time() + wait
+            while loop.time() < end:
+                try:
+                    chunk = await asyncio.wait_for(child.stdout.read(1024), 1.0)
+                except asyncio.TimeoutError:
+                    continue
+                if not chunk:
+                    break
+                said += re.sub(r"\x1b\[[0-9;]*m|\x01|\x02|\r", "", chunk.decode("utf-8", "replace"))
+                if re.search(r"\(yes/no\)", said[-400:]):
+                    await say("yes")
+                    said += "\n"
+                if "Pairing successful" in said or "AlreadyExists" in said:
+                    code = 0
+                    break
+                if "Failed to pair" in said or "not available" in said:
+                    break
+            else:
+                said += "\nIt took too long"
+            with contextlib.suppress(OSError, RuntimeError):
+                await say("quit")
+                await asyncio.wait_for(child.wait(), 3)
+        finally:
+            if child.returncode is None:
+                child.kill()
+                await child.wait()
+        return code, said
 
     async def _list(self, *which: str) -> dict[str, str]:
         _, out = await self._ask("devices", *which)
@@ -122,9 +177,12 @@ class Bluetooth:
         try:
             code, out = await self._ask("pair", address, wait=45)
             if code and "AlreadyExists" not in out:
-                if "AuthenticationFailed" in out or "passkey" in out.lower() or "PIN" in out:
+                # Asked for a code to be typed or read off (a keyboard): there is nothing here to type it on
+                if re.search(r"Enter (PIN code|passkey)|Passkey: \d", out):
                     return "It wants a code typed on it, which cannot be done from here"
-                return "It did not pair. Is it still in pairing mode?"
+                if "took too long" in out:
+                    return "It did not answer in time. Is it still in pairing mode?"
+                return "It did not pair. Is it still in pairing mode (its light flashing quickly)?"
             await self._ask("trust", address)
             await self._ask("connect", address, wait=30)
             return ""

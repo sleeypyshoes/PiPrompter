@@ -239,8 +239,8 @@ class TestPairingAControllerThatCannotPressPair:
         ctl = FakeCtl()
         ctl.seen["AA:BB:CC:00:00:01"] = "Pad"
         ctl.icons["AA:BB:CC:00:00:01"] = "input-gaming"
-        ctl.fail = "Failed to pair: org.bluez.Error.AuthenticationFailed"
-        assert await ctl.auto() == ("", "It wants a code typed on it, which cannot be done from here")
+        ctl.fail = "Attempting to pair\nFailed to pair: org.bluez.Error.AuthenticationFailed"
+        assert await ctl.auto() == ("", "It did not pair. Is it still in pairing mode (its light flashing quickly)?")
 
     async def test_only_a_kind_of_device_can_be_asked_for(self):
         ctl = FakeCtl()
