@@ -120,7 +120,7 @@ class TestStartWithNoMicrophone:
         ready = between(index, "function renderStandby() {", "function standbyShow(on) {")
         assert "'None found'" in ready and "'Not plugged in'" in ready       # the row
         assert "'No microphone'" not in ready                                # and not the heading as well
-        assert "const kicker = hasScript ? 'Ready' : 'No script';" in ready
+        assert "const kicker = hasScript ? (vo ? 'Voiceover' : 'Ready') : 'No script';" in ready
 
     def test_start_says_it_will_run_with_manual_scroll(self):
         index = page("index.html")

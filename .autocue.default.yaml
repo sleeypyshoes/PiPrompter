@@ -18,6 +18,9 @@ port: 8000
 audio_device: null
 chunk_ms: 500
 
+# video: the cameras roll with the read; voiceover: sound only, no cameras
+mode: video
+
 # Scripts folder (optional) - set to a folder path to show extra scripts in the UI
 # Example: scripts_folder: C:\Users\YourName\Documents\Scripts
 scripts_folder: null

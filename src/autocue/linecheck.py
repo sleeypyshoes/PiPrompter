@@ -411,6 +411,7 @@ class LineCheck:
         self.master: Any = None
         self.masters: list[dict[str, Any]] = []     # {"file", "rate", "seconds", "started": time of day of its first sample}
         self.recorder: dict[str, Any] = {}          # backend, cameras and clock, as the server gives them
+        self.mode = "video"                         # or voiceover (sound only): noted in the session file
         self.script_ref: dict[str, str] | None = None   # the script file on screen (set by the server)
         self.script_name = ""                   # and what it is called
         self._text = ""                         # the script the takes in hand are of
@@ -1409,7 +1410,7 @@ class LineCheck:
             about = {"version": 1, "name": self.script_name or "Untitled", "script": self.script_ref,
                      "text": self._text, "updated": self.wall(), "takes": len(results),
                      "lines": len({r["sentence"] for r in results if r["sentence"] >= 0}),
-                     "fps": 25, **self.recorder, "events": self.events, "masters": self.masters,
+                     "fps": 25, "mode": self.mode, **self.recorder, "events": self.events, "masters": self.masters,
                      "files": {"lines": self.file.name if self.file else None,
                                "cutlist": self.cutlist.name if self.cutlist else None,
                                "audio": self.audio_dir.name + "/" if self.audio_dir else None}}

@@ -88,6 +88,8 @@ class Config(TypedDict):
     # Take logging
     takes_dir: str
     tc_fps: int
+    # video: the cameras roll with the read; voiceover: sound only
+    mode: str
     # Scripts folder (optional)
     scripts_folder: str | None
     # Google Drive sync into scripts_folder (optional)
@@ -104,6 +106,9 @@ class Config(TypedDict):
     display: DisplaySettings
     tracking: TrackingSettings
 
+
+# What the prompter is for: video (the cameras roll with the read) or voiceover (sound only)
+MODES = ("video", "voiceover")
 
 # Default configuration values
 DEFAULT_CONFIG: Config = {
@@ -126,6 +131,8 @@ DEFAULT_CONFIG: Config = {
     "chunk_ms": 100,
     "takes_dir": "takes",
     "tc_fps": 25,
+    # video: the cameras roll with the read; voiceover: sound only, no cameras
+    "mode": "video",
     # Where recordings, their sound and footage are kept: None is takes_dir;
     # a folder on a plugged-in drive otherwise (chosen in the remote)
     "media": {"folder": None},

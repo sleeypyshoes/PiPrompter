@@ -436,6 +436,8 @@
             position: absolute; right: 0; bottom: 9.5vw; width: 23vw; flex-direction: column-reverse; align-items: center;
             gap: 0.8vw; text-align: center; font-size: 1.6vw; font-weight: 700; line-height: 1.3;
         }
+        /* With every button showing they take two rows: the phone's code goes up out of their way */
+        #sb-main.two-rows #sb-remote { bottom: 17vw; }
         #sb-main #sb-remote b { font-size: 1.6vw; white-space: nowrap; }
         #sb-main #sb-remote { white-space: nowrap; }
         #sb-main #sb-qr { width: 12vw; height: 12vw; }
@@ -1184,6 +1186,7 @@
                         <button class="sb-btn" id="sb-review-btn" onclick="standbyReview(true)" hidden>Review</button>
                         <button class="sb-btn" id="sb-footage-btn" onclick="standbyFootage(true)">Footage</button>
                         <button class="sb-btn" onclick="standbyScripts(true)">Scripts</button>
+                        <button class="sb-btn" id="sb-mode" onclick="standbyMode()">Switch to voiceover</button>
                         <button class="sb-btn" onclick="standbyShow(false)">Settings</button>
                     </div>
                     <div id="sb-remote"><div>Control from a phone<br><b id="sb-url"></b></div><img id="sb-qr" alt="" hidden></div>
@@ -3382,10 +3385,15 @@ Ready when you are."></textarea>
                 if (!rec) return '';
                 const names = { off: 'Off', sony_ble: 'Sony, over Bluetooth', usb: 'USB: the Pi records the feed', both: 'Sony and USB' };
                 const cams = rec.cameras || [];
+                const vo = rec.mode === 'voiceover';
+                const mode = mxCard('cameras', 'Mode', mxPick('mode', 'Record', rec.mode || 'video',
+                    [['video', 'Video: the cameras roll with the read'], ['voiceover', 'Voiceover: sound only, no cameras']]) +
+                    (vo ? mxSay('The cameras below are kept for video mode. None of them is used in voiceover mode.') : ''));
                 let body = mxPick('cam-backend', 'Roll cameras when the read starts', rec.backend || 'off',
                     (rec.backends || ['off']).map(b => [b, names[b] || b])) + mxSay(rec.problem, true) + mxSay(mx.busy);
-                let list = cams.map(c => mxFact(c.name, !c.connected ? (c.address === 'usb' ? 'No camera on USB' : 'Not connected')
-                    : c.recording === true ? 'Recording' : c.error || 'Connected', !c.connected || !!c.error) +
+                let list = cams.map(c => mxFact(c.name, vo ? 'Not used in voiceover mode'
+                    : !c.connected ? (c.address === 'usb' ? 'No camera on USB' : 'Not connected')
+                    : c.recording === true ? 'Recording' : c.error || 'Connected', !vo && (!c.connected || !!c.error)) +
                     (c.address === 'usb' ? '' : mxBtns(mxBtn('cam-forget', 'Forget ' + c.name, c.address)))).join('');
                 if (!cams.length && rec.backend && rec.backend !== 'off') list = mxSay('No camera added yet');
                 let found = '';
@@ -3396,7 +3404,7 @@ Ready when you are."></textarea>
                         : fresh.map(c => mxFact(c.name, c.pairing === false ? 'Not showing its pairing screen' : 'Ready to pair') +
                             mxBtns(mxBtn('cam-pair', 'Pair ' + c.name, c.address))).join('');
                 }
-                return mxCard('cameras', 'Camera control', body) +
+                return mode + mxCard('cameras', 'Camera control', body) +
                     mxCard('cameras', 'Cameras', list + mxBtns(mxBtn('cam-scan', 'Find cameras')) + found);
             },
             footage(d) {
@@ -3586,6 +3594,7 @@ Ready when you are."></textarea>
         // What each control does
         const MX_SET = {
             'cam-backend': v => ['cameras', '/recorder', { backend: v }],
+            'mode': v => ['cameras', '/mode', { mode: v }],
             'ft-card': v => ['footage', '/footage', { card: v }], 'ft-auto': v => ['footage', '/footage', { auto: v }],
             'ft-proxies': v => ['footage', '/footage', { proxies: v }], 'ft-ftp': v => ['footage', '/footage', { ftp: v }],
             'ft-edit': v => ['footage', '/footage', { edit: v }],
@@ -3678,11 +3687,12 @@ Ready when you are."></textarea>
         // What shows before the prompter starts: the script's name, whether the
         // mic and the camera are there, and a few big buttons, all sized by the
         // screen so they read from where the reader stands.
-        const standby = { samples: {}, loaded: null, cameras: [], backend: 'off' };
+        const standby = { samples: {}, loaded: null, cameras: [], backend: 'off', mode: 'video' };
         function standbySee(data) {
             if (data.samples) standby.samples = data.samples;
             if ('loadedScript' in data) standby.loaded = data.loadedScript || null;
             if (data.type === 'recorder_state') { standby.cameras = data.cameras || []; standby.backend = data.backend || 'off'; }
+            if ((data.type === 'recorder_state' || data.type === 'init') && data.mode) standby.mode = data.mode;
             if (data.type === 'review') applyReview(data);
             if (data.type === 'init') { applyReview(data.review); wasPrompting = !!data.prompting; }
             if (data.type === 'retakes') setTimeout(renderReview, 0);
@@ -3720,9 +3730,11 @@ Ready when you are."></textarea>
             const micGone = !!missingAudioName || !audioDevices.length;
             set('sb-mic', missingAudioName ? 'Not plugged in' : !audioDevices.length ? 'None found' : mic ? mic.name.replace(/[(]hw:.*$/, '').trim() : 'System default', micGone);
             dot('sb-mic-dot', micGone ? 'bad' : '');
-            // The cameras
+            // The cameras: none in voiceover mode
+            const vo = standby.mode === 'voiceover';
             const cams = standby.cameras, there = cams.filter(c => c.connected !== false);
-            if (standby.backend === 'off' || !cams.length) { set('sb-cam', 'Not set up', false); dot('sb-cam-dot', 'off'); }
+            if (vo) { set('sb-cam', 'Sound only', false); dot('sb-cam-dot', 'off'); }
+            else if (standby.backend === 'off' || !cams.length) { set('sb-cam', 'Not set up', false); dot('sb-cam-dot', 'off'); }
             else {
                 const gone = there.length < cams.length;
                 set('sb-cam', gone ? `${there.length} of ${cams.length} connected` : cams.map(c => c.model || c.name).join(' + ') + ' connected', gone);
@@ -3739,8 +3751,28 @@ Ready when you are."></textarea>
             // so, and the Microphone row above is the one place it is reported
             document.getElementById('sb-start').disabled = !hasScript;
             document.getElementById('sb-start').textContent = micGone ? '▶ Start, manual scroll' : '▶ Start';
-            const kicker = hasScript ? 'Ready' : 'No script';
-            set('sb-kicker', kicker, kicker !== 'Ready');
+            const kicker = hasScript ? (vo ? 'Voiceover' : 'Ready') : 'No script';
+            set('sb-kicker', kicker, kicker === 'No script');
+            document.getElementById('sb-mode').textContent = vo ? 'Switch to video' : 'Switch to voiceover';
+            standbyRows();
+        }
+        function standbyRows() {
+            const row = document.getElementById('sb-actions'), first = document.getElementById('sb-start');
+            document.getElementById('sb-main').classList.toggle('two-rows', row.offsetHeight > first.offsetHeight * 1.5);
+        }
+        window.addEventListener('resize', standbyRows);
+        // Video (the cameras roll) or voiceover (sound only)
+        async function standbyMode() {
+            try {
+                const r = await fetch('/mode', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mode: standby.mode === 'voiceover' ? 'video' : 'voiceover' }) });
+                const answer = await r.json().catch(() => ({}));
+                if (!r.ok) { notice(answer.error || 'That did not work', 6000); return; }
+                standby.mode = answer.mode;
+                notice(answer.mode === 'voiceover' ? 'Voiceover mode: sound only, the cameras stay off' : 'Video mode: the cameras roll with the read', 4000);
+            } catch (e) { notice('The prompter did not answer', 4000); }
+            renderStandby();
+            renderFootage();
         }
         function standbyShow(on) {
             const home = document.getElementById('editor-container');
@@ -3813,7 +3845,8 @@ Ready when you are."></textarea>
             const ingest = stage("ingest"), conform = stage("conform"), deliver = stage("deliver");
             const w = f && f.wifi;
             let footage, bad = false, off = false;
-            if (!f) { footage = "Checking"; off = true; }
+            if (standby.mode === "voiceover") { footage = "None needed: sound only"; off = true; }
+            else if (!f) { footage = "Checking"; off = true; }
             else if (f.problem) { footage = f.problem; bad = true; }
             else if (ingest.state === "running") footage = "Copying" + pct(ingest) + ": leave the camera plugged in";
             else if (ingest.state === "failed") { footage = ingest.message || "The copy failed"; bad = true; }

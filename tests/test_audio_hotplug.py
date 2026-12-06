@@ -280,7 +280,7 @@ class TestLevelMeter:
     def test_the_remote_has_the_meter_and_the_groups(self):
         from pathlib import Path
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
-        for needle in ('id="mic-check"', "fetch('/level')", "SET_GROUPS", "'Capture', ['Microphone', 'Camera Control', 'USB Webcam']",
+        for needle in ('id="mic-check"', "fetch('/level')", "SET_GROUPS", "'Capture', ['Microphone', 'Mode', 'Camera Control', 'USB Webcam']",
                        # Each section is a line that opens, some with their own switch; Footage is three of them
                        "const SEC_LINE", "'Card reader': { sw: 'ft-card'", "'Camera Wi-Fi': { sw: 'ft-ftp'",
                        '<div class="section-title">The edit</div>', "grid-template-columns: repeat(5, 1fr)"):

@@ -913,6 +913,11 @@
             <div class="status-line" id="lc-auto-status"></div>
             <div class="note">Optional, and it needs the internet. With a key saved, "Tidy" above the script has Claude go through the accurate transcript of each line against the script and cut the repeated starts and stumbles, keeping your last go at anything you said twice. Only the words are sent, never the sound. Each line it cut shows ✂: click that to put the words back.</div>
 
+            <div class="section-title"><span>Mode</span></div>
+            <div class="row"><span class="lbl">Record</span>
+                <select id="set-mode"><option value="video">Video: the cameras roll with the read</option><option value="voiceover">Voiceover: sound only, no cameras</option></select></div>
+            <div class="note">Voiceover mode records sound only: the cameras are not connected or rolled. The cameras set up below are kept for video mode.</div>
+
             <div class="section-title"><span>Camera Control</span><button class="small-btn" id="cam-scan" type="button">Find cameras</button></div>
             <div class="row"><span class="lbl">Roll cameras when the prompter starts</span>
                 <select id="cam-backend"><option value="off">Off</option><option value="sony_ble">Sony (Bluetooth): to the camera's card</option><option value="usb">USB: the Pi records the camera's feed</option><option value="both">Both: two cameras (a Sony will not do both at once)</option></select></div>
@@ -1746,6 +1751,7 @@
     function renderRec() {
         const cams = rec.cameras || [];
         $('cam-backend').value = rec.backend || 'off';
+        $('set-mode').value = rec.mode || 'video';
         const rolling = cams.filter(c => c.recording === true).length;
         const pill = $('rec-pill');
         pill.className = 'pill' + (rec.recording ? ' on' : rolling ? ' part' : '');
@@ -1833,6 +1839,9 @@
     pvShow();
 
     async function fetchRec() { const d = await recRequest('/recorder'); if (d) { rec = d; renderRec(); } }
+    $('set-mode').addEventListener('change', async e => {
+        if (await recRequest('/mode', { mode: e.target.value })) await fetchRec();
+    });
     $('cam-backend').addEventListener('change', async e => {
         const d = await recRequest('/recorder', { backend: e.target.value });
         if (d) { rec = d; renderRec(); }
@@ -2741,7 +2750,7 @@
     // at a time, what is needed on a shoot first. Each section (a title
     // and what follows it) is filed by its title.
     const SET_GROUPS = [
-        ['Capture', ['Microphone', 'Camera Control', 'USB Webcam']],
+        ['Capture', ['Microphone', 'Mode', 'Camera Control', 'USB Webcam']],
         ['Voice', ['Voice tracking', 'Speech model', 'What was said', 'Tidy with Claude']],
         ['Post', ['Card reader', 'Camera Wi-Fi', 'The edit', 'Delivery', 'Send to computer', 'Storage']],
         ['Display', ['Text', 'Layout', 'Glass', 'Colours']],
@@ -2750,7 +2759,7 @@
     // What a section's line says while it is shut: a switch that is the section's own (sw, or sel for a
     // choice with an "off"), and where its standing is read from (sum: a status line; opt: a choice)
     const SEC_LINE = {
-        'Microphone': { opt: 'audio-device' }, 'Camera Control': { sum: 'cam-status' }, 'Speech model': { opt: 'model-select' },
+        'Microphone': { opt: 'audio-device' }, 'Mode': { opt: 'set-mode' }, 'Camera Control': { sum: 'cam-status' }, 'Speech model': { opt: 'model-select' },
         'What was said': { sw: 'lc-enabled', sum: 'lc-status' },
         'Card reader': { sw: 'ft-card', sum: 'ft-status' }, 'Camera Wi-Fi': { sw: 'ft-ftp', sum: 'ft-wifi-status' },
         'The edit': { sw: 'ft-edit', on: 'Made by itself', off: 'When asked' },

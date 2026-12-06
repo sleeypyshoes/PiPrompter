@@ -31,7 +31,14 @@ from . import director as director_keys
 from . import online as online_keys
 from . import recorder as recorders
 from .audio import device_name, find_input, input_devices, rescan_devices
-from .config import DEFAULT_CONFIG, DisplaySettings, load_config, save_config, update_config_display
+from .config import (
+    DEFAULT_CONFIG,
+    MODES,
+    DisplaySettings,
+    load_config,
+    save_config,
+    update_config_display,
+)
 from .deliver import Delivery
 from .ftpin import Inbox
 from .ingest import Footage
@@ -452,6 +459,10 @@ class WebServer:
         self.delivery.eased = lambda: time.monotonic() - self.remote_seen < 25
         self.delivery.configure(load_config().get("delivery"))
         self.line_check.configure(load_config().get("line_check"))
+        # Video (the cameras roll with the read) or voiceover (sound only): each recording notes which
+        self.mode: str = load_config().get("mode") if load_config().get("mode") in MODES else "video"
+        self.line_check.mode = self.mode
+        self.footage.voiceover = self.voiceover
 
         # Optional: an accurate transcript of each take from a speech service
         self.online: Online = Online(self.broadcast)
@@ -646,6 +657,8 @@ class WebServer:
         self.app.router.add_get('/listen.wav', self._handle_listen)
         self.app.router.add_get('/level', self._handle_level)
         self.app.router.add_post('/recorder', self._handle_recorder_save)
+        self.app.router.add_get('/mode', self._handle_mode)
+        self.app.router.add_post('/mode', self._handle_mode_save)
         self.app.router.add_post('/recorder/scan', self._handle_recorder_scan)
         self.app.router.add_post('/recorder/pair', self._handle_recorder_pair)
         self.app.router.add_post('/recorder/forget', self._handle_recorder_forget)
@@ -1717,8 +1730,14 @@ class WebServer:
         return web.FileResponse(path, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     def _recorder_state(self) -> dict[str, Any]:
-        return {**self.recorder.state(), "backends": list(recorders.BACKENDS),
-                "press": self.recorder_settings.get("press") or "pair", "busy": self.recorder_busy}
+        state = {**self.recorder.state(), "backends": list(recorders.BACKENDS),
+                 "press": self.recorder_settings.get("press") or "pair", "busy": self.recorder_busy, "mode": self.mode}
+        if self.mode != "video":
+            # None is brought up: what is set up for video mode is shown as it is, not connected
+            state["backend"] = self.recorder_settings.get("backend") or "off"
+            state["cameras"] = [{"name": c.get("name", ""), "address": c.get("address", ""), "connected": False,
+                                 "recording": None, "error": ""} for c in self.recorder_settings.get("cameras") or []]
+        return state
 
     async def _recorder_changed(self) -> None:
         await self.broadcast({"type": "recorder_state", **self._recorder_state()})
@@ -1726,7 +1745,9 @@ class WebServer:
     async def _recorder_restart(self) -> None:
         """Bring up the recorder the settings ask for, in place of the one running."""
         await self.recorder.close()
-        self.recorder = recorders.make(self.recorder_settings, self._recorder_log, self._recorder_changed,
+        # In voiceover mode nothing is brought up: the cameras set up are kept for video mode
+        wanted = self.recorder_settings if self.mode == "video" else {**self.recorder_settings, "backend": "off"}
+        self.recorder = recorders.make(wanted, self._recorder_log, self._recorder_changed,
                                        self.line_check.clips_dir, link=self.recorder_link,
                                        **{"preview": self.preview, **self.recorder_usb})
         cameras = [{"name": c["name"], "address": c["address"]} for c in self.recorder.state()["cameras"]]
@@ -1753,6 +1774,38 @@ class WebServer:
 
     async def _handle_recorder(self, request: web.Request) -> web.Response:
         return web.json_response(self._recorder_state())
+
+    # ------------------------------------------------------------ the mode
+
+    def voiceover(self, stamp: str) -> bool:
+        """Whether a recording was made in voiceover mode (sound only)."""
+        about = self.line_check.read_recording(stamp)
+        return bool(about) and about.get("mode") == "voiceover"
+
+    async def _handle_mode(self, request: web.Request | None) -> web.Response:
+        return web.json_response({"mode": self.mode})
+
+    async def _handle_mode_save(self, request: web.Request) -> web.Response:
+        """Video or voiceover. The cameras set up are kept either way; voiceover brings none of them up."""
+        data = await self._recorder_body(request)
+        if data is None or data.get("mode") not in MODES:
+            return web.json_response({"error": "The mode is video or voiceover"}, status=400)
+        if self.is_prompting:
+            return web.json_response({"error": "Stop the prompter first"}, status=409)
+        config = load_config()
+        config["mode"] = data["mode"]
+        if data["mode"] == "voiceover":
+            # The run's whole recording is the voiceover
+            takes = dict(config.get("line_check") or {})
+            takes["keep_audio"] = True
+            config["line_check"] = takes
+            self.line_check.configure(takes)
+        if not save_config(config):
+            return web.json_response({"error": "Couldn't save the settings"}, status=500)
+        self.mode = self.line_check.mode = data["mode"]
+        self.line_check._save()         # the recording open is now this mode's
+        await self._recorder_restart()
+        return web.json_response({"mode": self.mode})
 
     async def _recorder_body(self, request: web.Request) -> dict[str, Any] | None:
         try:
@@ -2017,6 +2070,7 @@ class WebServer:
                 "loadedScript": self._loaded_script_info(),
                 "retakes": self._retakes(),
                 "review": self._review(),
+                "mode": self.mode,
             })
 
             async for msg in ws:
