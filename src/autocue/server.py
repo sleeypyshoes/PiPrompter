@@ -42,6 +42,8 @@ from .config import (
     update_config_display,
 )
 from .deliver import Delivery
+from .devices import Bluetooth
+from .devices import inputs as control_devices
 from .ftpin import Inbox
 from .ingest import Footage
 from .linecheck import LineCheck
@@ -469,6 +471,8 @@ class WebServer:
         self.cleaning: Cleaner = Cleaner(self.pipeline, self._masters)
         self.cleaning.configure(load_config().get("cleaning"))
         self.line_check.master_kept = self._master_kept
+        # Controllers, keyboards, clickers and headsets paired over Bluetooth
+        self.bluetooth: Bluetooth = Bluetooth()
         self.footage.sound_only = self.sound_only
 
         # Optional: an accurate transcript of each take from a speech service
@@ -664,6 +668,11 @@ class WebServer:
         self.app.router.add_get('/listen.wav', self._handle_listen)
         self.app.router.add_get('/level', self._handle_level)
         self.app.router.add_post('/recorder', self._handle_recorder_save)
+        self.app.router.add_get('/devices', self._handle_devices)
+        self.app.router.add_post('/devices/scan', self._handle_devices_scan)
+        self.app.router.add_post('/devices/pair', self._handle_devices_do)
+        self.app.router.add_post('/devices/connect', self._handle_devices_do)
+        self.app.router.add_post('/devices/forget', self._handle_devices_do)
         self.app.router.add_get('/cleaning', self._handle_cleaning)
         self.app.router.add_post('/cleaning', self._handle_cleaning_save)
         self.app.router.add_get('/mode', self._handle_mode)
@@ -1792,6 +1801,42 @@ class WebServer:
         """Whether a recording was made in audio mode (no cameras)."""
         about = self.line_check.read_recording(stamp)
         return bool(about) and mode_of(about.get("mode")) == "audio"
+
+    # ------------------------------------------- controllers and other devices
+
+    async def _devices_state(self) -> dict[str, Any]:
+        return {"inputs": control_devices(), "bluetooth": self.bluetooth.available(),
+                "paired": await self.bluetooth.paired(), "busy": self.bluetooth.busy}
+
+    async def _handle_devices(self, request: web.Request) -> web.Response:
+        """What is plugged in or paired to work the prompter by."""
+        return web.json_response(await self._devices_state(), headers={"Cache-Control": "no-store"})
+
+    async def _handle_devices_scan(self, request: web.Request) -> web.Response:
+        """Bluetooth devices in pairing mode nearby."""
+        if not self.bluetooth.available():
+            return web.json_response({"error": "There is no Bluetooth here"}, status=409)
+        if self.bluetooth.busy:
+            return web.json_response({"error": "Busy: " + self.bluetooth.busy}, status=409)
+        return web.json_response({"found": await self.bluetooth.scan(), **await self._devices_state()})
+
+    async def _handle_devices_do(self, request: web.Request) -> web.Response:
+        """Pair with, connect to or forget a Bluetooth device: {address}. Which, by the path."""
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        address = str(data.get("address") or "") if isinstance(data, dict) else ""
+        what = request.path.rsplit("/", 1)[-1]
+        if not self.bluetooth.available():
+            return web.json_response({"error": "There is no Bluetooth here"}, status=409)
+        if self.bluetooth.busy:
+            return web.json_response({"error": "Busy: " + self.bluetooth.busy}, status=409)
+        problem = await {"pair": self.bluetooth.pair, "connect": self.bluetooth.connect,
+                         "forget": self.bluetooth.forget}[what](address)
+        if problem:
+            return web.json_response({"error": problem}, status=409)
+        return web.json_response(await self._devices_state())
 
     # ------------------------------------------------------- sound cleaning
 

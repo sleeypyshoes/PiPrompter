@@ -698,7 +698,7 @@ class TestThePromptersMenu:
         tabs = set(re.findall(r'data-menu="([a-z]+)"', panel))
         drawn = set(re.findall(r'class="mx-group" id="mx-([a-z]+)"', panel))
         assert groups == {"reading", "text", "glass", "sound", "help", "system"}
-        assert drawn == {"cameras", "footage", "recordings", "delivery", "storage", "network", "words", "system"}
+        assert drawn == {"cameras", "devices", "footage", "recordings", "delivery", "storage", "network", "words", "system"}
         assert tabs == groups | drawn
 
     def test_it_covers_the_whole_screen(self):

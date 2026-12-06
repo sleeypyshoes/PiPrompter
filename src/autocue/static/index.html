@@ -1194,6 +1194,7 @@
                         <button class="sb-btn" id="sb-review-btn" onclick="standbyReview(true)" hidden>Review</button>
                         <button class="sb-btn" id="sb-footage-btn" onclick="standbyFootage(true)">Footage</button>
                         <button class="sb-btn" onclick="standbyScripts(true)">Scripts</button>
+                        <button class="sb-btn" id="sb-recordings-btn" onclick="standbyRecordings()">Recordings</button>
                         <span class="sb-seg" id="sb-mode">
                             <button class="sb-btn" data-mode="video" onclick="standbyMode('video')">Video</button>
                             <button class="sb-btn" data-mode="audio" onclick="standbyMode('audio')">Audio</button>
@@ -1273,6 +1274,7 @@ Ready when you are."></textarea>
                 <button type="button" data-menu="glass">Glass</button>
                 <button type="button" data-menu="sound">Microphone</button>
                 <button type="button" data-menu="cameras">Cameras</button>
+                <button type="button" data-menu="devices">Devices</button>
                 <button type="button" data-menu="footage">Footage</button>
                 <button type="button" data-menu="recordings">Recordings</button>
                 <button type="button" data-menu="delivery">Delivery</button>
@@ -1291,6 +1293,7 @@ Ready when you are."></textarea>
             </div>
             <div id="menu-body">
             <div class="mx-group" id="mx-cameras"></div>
+            <div class="mx-group" id="mx-devices"></div>
             <div class="mx-group" id="mx-footage"></div>
             <div class="mx-group" id="mx-recordings"></div>
             <div class="mx-group" id="mx-delivery"></div>
@@ -1499,6 +1502,10 @@ Ready when you are."></textarea>
             </div>
 
             <div class="settings-section" data-group="help">
+                <div class="settings-title">Clickers and pedals</div>
+                <div class="setting-row">
+                    <span class="setting-label">Any that sends Page Up / Page Down or the arrow keys works as it comes: back a line, on a line. Pair a Bluetooth one under Devices.</span>
+                </div>
                 <div class="settings-title">Controller</div>
                 <div class="setting-row">
                     <span class="setting-label" style="color: var(--highlight-color); font-weight: 700;">A / B</span>
@@ -2532,10 +2539,12 @@ Ready when you are."></textarea>
                 case 'S':
                     toggleSettingsOverlay();
                     break;
+                case 'ArrowLeft':
                 case 'ArrowUp':
                     e.preventDefault();
                     jumpToWordIndex(prevSentenceStart(currentWordIndex));
                     break;
+                case 'ArrowRight':
                 case 'ArrowDown':
                     e.preventDefault();
                     jumpToWordIndex(nextSentenceStart(currentWordIndex));
@@ -2865,6 +2874,8 @@ Ready when you are."></textarea>
         function padQuick(pads, ts) {
             let what = null, way = 0;
             for (const pad of pads) {
+                // Only one laid out the usual way: on another, a trigger at rest reads as a stick held over
+                if (pad.mapping !== 'standard') continue;
                 const rx = pad.axes[2] || 0, ry = pad.axes[3] || 0;
                 if (pad.buttons[15] && pad.buttons[15].pressed) { what = 'fontSize'; way = 1; }
                 else if (pad.buttons[14] && pad.buttons[14].pressed) { what = 'fontSize'; way = -1; }
@@ -3397,10 +3408,10 @@ Ready when you are."></textarea>
         const mx = { data: {}, html: {}, found: null, nets: null, armed: null, armTimer: null, typing: null, busy: '' };
         const MX_SOURCES = { recorder: '/recorder', footage: '/footage', delivery: '/delivery', handover: '/handover/settings',
             recordings: '/recordings', jobs: '/jobs', media: '/media', storage: '/storage', wifi: '/wifi',
-            linecheck: '/line-check', online: '/online', ups: '/ups' };
+            linecheck: '/line-check', online: '/online', ups: '/ups', devices: '/devices' };
         const MX_GROUPS = { cameras: ['recorder'], footage: ['footage'], delivery: ['delivery', 'handover'],
             recordings: ['recordings', 'jobs'], storage: ['media', 'storage'], network: ['wifi'],
-            words: ['linecheck', 'online'], system: ['ups'] };
+            words: ['linecheck', 'online'], system: ['ups'], devices: ['devices'] };
         const mxGb = n => (n / 1e9).toFixed(n < 1e10 ? 1 : 0) + ' GB';
         const mxE = v => escapeHtml(String(v == null ? '' : v)).replace(/"/g, '&quot;');
 
@@ -3551,6 +3562,31 @@ Ready when you are."></textarea>
                 }
                 return out;
             },
+            // What the prompter is worked by: controllers, keyboards, clickers, pedals, headsets
+            devices(d) {
+                const v = d.devices;
+                if (!v) return '';
+                const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
+                let now = v.inputs.length ? v.inputs.map(i => mxFact(i.kind, i.name)).join('') : mxSay('Nothing is plugged in or connected');
+                // Plugged in but not working, or not there at all: this tells them apart
+                now += mxFact('Controller, as this screen has it', pads.length ? pads[0].id.replace(/\s*\(.*$/, '') : 'None yet: press a button on it', !pads.length && v.inputs.some(i => i.kind === 'Game controller'));
+                let out = mxCard('devices', 'Connected now', now);
+                if (!v.bluetooth) return out + mxCard('devices', 'Bluetooth', mxSay('Only on the Pi'));
+                let paired = mxSay(mx.busy || v.busy);
+                v.paired.forEach(p => {
+                    paired += mxFact(p.name, p.kind + (p.connected ? ', connected' : ', not connected')) +
+                        mxBtns(p.connected ? '' : mxBtn('dev-connect', 'Connect', p.address), mxBtn('dev-forget', 'Forget', p.address));
+                });
+                if (!v.paired.length) paired += mxSay('Nothing paired yet');
+                out += mxCard('devices', 'Paired by Bluetooth', paired);
+                let found = mxSay('Put the controller, keyboard, clicker, pedal, mouse or headset in pairing mode, then look for it.') +
+                    mxBtns(mxBtn('dev-scan', 'Look for devices'));
+                if (mx.devFound) {
+                    found += mx.devFound.length ? mx.devFound.map(f => mxFact(f.name, f.kind) + mxBtns(mxBtn('dev-pair', 'Pair', f.address))).join('')
+                        : mxSay('None found. Is it in pairing mode?');
+                }
+                return out + mxCard('devices', 'Add a Bluetooth device', found);
+            },
             recordings(d) {
                 const list = (d.recordings || {}).recordings || [], jobs = (d.jobs || {}).jobs || [];
                 if (!d.recordings) return '';
@@ -3560,8 +3596,9 @@ Ready when you are."></textarea>
                 const ask = { clean: 'Clean sound', ingest: 'Copy footage', conform: 'Make edit', deliver: 'Send' };
                 return list.map(r => {
                     const job = jobs.find(j => j.stamp === r.stamp);
-                    let body = mxSay(`${r.lines} lines, ${r.takes} takes` + (r.current ? ', open now' : ''));
-                    const buttons = [r.current ? '' : mxBtn('rec-open', 'Open', r.stamp)];
+                    const when = r.updated ? new Date(r.updated * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ': ' : '';
+                    let body = mxSay(when + `${r.lines} lines, ${r.takes} takes` + (r.current ? ', open now' : ''));
+                    const buttons = [r.current ? '' : mxBtn('rec-open', 'Carry on with this one', r.stamp)];
                     if (job) {
                         Object.entries(job.stages || {}).forEach(([stage, s]) => {
                             const how = (stateNames[s.state] || s.state) + (s.progress != null && s.state === 'running' ? ` ${Math.round(s.progress * 100)}%` : '');
@@ -3699,7 +3736,12 @@ Ready when you are."></textarea>
             'ft-eject': arg => mxPost('footage', '/footage/eject', { dev: arg }),
             'dl-signin': () => mxPost('delivery', '/delivery/signin'),
             'dl-signout': () => { if (mxArmed('dl-signout:', 'delivery')) mxPost('delivery', '/delivery/signout'); },
-            'rec-open': arg => { if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ type: 'open_recording', stamp: arg })); notice('Opening'); setTimeout(() => mxLoad('recordings'), 1500); } },
+            // Opened, it is back to the start screen with its script and takes, ready for Start or Retakes
+            'rec-open': arg => { if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ type: 'open_recording', stamp: arg })); notice('Opening'); setTimeout(() => { mxLoad('recordings'); if (!prompterActive()) standbyShow(true); }, 1500); } },
+            'dev-scan': async () => { const d = await mxPost('devices', '/devices/scan', {}, 'Looking for devices (about 8 seconds)'); mx.devFound = d ? (d.found || []) : null; mxRender('devices'); },
+            'dev-pair': async arg => { if (await mxPost('devices', '/devices/pair', { address: arg }, 'Pairing (up to a minute)')) { mx.devFound = null; notice('Paired'); mxRender('devices'); } },
+            'dev-connect': arg => mxPost('devices', '/devices/connect', { address: arg }, 'Connecting'),
+            'dev-forget': arg => { if (mxArmed('dev-forget:' + arg, 'devices')) mxPost('devices', '/devices/forget', { address: arg }); },
             'job-clean': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'clean' }),
             'job-ingest': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'ingest' }),
             'job-conform': arg => mxPost('recordings', '/jobs', { stamp: arg, stage: 'conform' }),
@@ -3871,6 +3913,11 @@ Ready when you are."></textarea>
             home.classList.toggle('standby', on);
             home.classList.remove('scriptbox');
             if (on) { standbyScripts(false); renderStandby(); } else menuGroup('text');
+        }
+        // Recordings already made, to carry on with or retake: the menu's list of them
+        function standbyRecordings() {
+            standbyShow(false);
+            menuGroup('recordings');
         }
         // The menu shows one group of settings at a time, chosen down its left side
         function menuGroup(group) {
