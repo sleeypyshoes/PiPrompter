@@ -4811,7 +4811,7 @@ Ready when you are."></textarea>
             let html = '';
             where.title = '';
             if (view === 'recordings') {
-                where.textContent = 'Recordings';
+                where.textContent = 'Library';
                 const rows = recs.slice();
                 if (recOrder === 'name') rows.sort((a, b) => a.r.name.localeCompare(b.r.name, 'en', { sensitivity: 'base', numeric: true }) || newest(a, b));
                 else if (recOrder === 'safe') rows.sort((a, b) => rank[a.safe.cls] - rank[b.safe.cls] || newest(a, b));
@@ -4826,7 +4826,7 @@ Ready when you are."></textarea>
                 } else {
                     let items;
                     if (view === 'all') {
-                        where.textContent = 'Every script';
+                        where.textContent = 'Library';
                         items = scripts.slice().sort(order);
                     } else {
                         const depth = scriptPath.length, inside = scripts.filter(x => pathKey((x.path || []).slice(0, depth)) === pathKey(scriptPath));
