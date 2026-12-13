@@ -907,6 +907,8 @@ class WebServer:
         from .conform import apart, cli, media
         from .pipeline import Skip
         check, stamp = self.line_check, job["stamp"]
+        if self.sound_only(stamp):
+            return await self._voiceover_work(job, queue)
         footage = self.footage.target(stamp)
         if not footage.is_dir() or not any(p.suffix.lower() in media.VIDEO for p in footage.iterdir()):
             raise Skip("No footage to sync yet")
@@ -949,6 +951,45 @@ class WebServer:
         job.setdefault("facts", {})["session"] = str(root)
         return (f"{found} of {takes.group(1) if takes else '?'} takes found by sound in "
                 f"{clips} clip{'' if clips == 1 else 's'}" + (f" from {len(each)} cameras" if len(each) > 1 else ""))
+
+    async def _voiceover_work(self, job: dict[str, Any], queue: Pipeline) -> str:
+        """
+        The edit stage in audio mode: no footage to sync, so the session
+        folder is made here, for a sound editor (voiceover.make): the raw
+        and clean runs, the Audition XML, the finished voiceover.
+        """
+        import csv
+        import io
+
+        from . import voiceover
+        from .conform.cli import title
+        from .pipeline import Skip
+        check, stamp = self.line_check, job["stamp"]
+        if stamp != check.stamp or not check.results:
+            raise RuntimeError("Open this recording (Library, Recordings), then press Make")
+        queue.report(job, "conform", 0.1, "Gathering the takes")
+        cuts, runs, missing = check.voiceover_plan()
+        if not cuts:
+            raise Skip("No takes with sound")
+        name = title({"name": job.get("name") or check.script_name or ""}, Path(".")) or "Voiceover"
+        when = re.match(r"(\d{4}-\d\d-\d\d)_(\d\d)-(\d\d)", stamp)
+        root = Path(self.media_dir) / "sessions" / (f"{when.group(1)} {when.group(2)}{when.group(3)} {name}" if when else f"{stamp} {name}")
+        table = io.StringIO()
+        csv.writer(table).writerows(check.cutlist_rows())
+        texts = {f"{name}.srt": check.edit_subtitles(), f"{name} - cut list.csv": "\ufeff" + table.getvalue()}
+        check._save()
+        await check.settled()
+        session_files = [p for p in (check.out_dir / f"session_{stamp}.json", check.file) if p is not None]
+        queue.report(job, "conform", 0.3, "Cutting the voiceover")
+        made = await asyncio.to_thread(voiceover.make, root, name, check.fps, cuts, runs, texts, session_files,
+                                       lambda line: None)
+        job.setdefault("facts", {})["session"] = str(root)
+        told = f"{made['pieces']} lines, {made['seconds'] / 60:.1f} min"
+        if made["unclean"]:
+            told += f", {made['unclean']} run{'' if made['unclean'] == 1 else 's'} not cleaned"
+        if missing:
+            told += f", {missing} piece{'' if missing == 1 else 's'} with no recording left out"
+        return told
 
     def _remote_url(self, request: web.Request) -> str:
         """Where a phone on the same network finds the remote: this machine's own address there."""

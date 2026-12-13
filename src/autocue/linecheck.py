@@ -1274,6 +1274,51 @@ class LineCheck:
                 files.append(master["path"])
         return files
 
+    def voiceover_plan(self) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], int]:
+        """
+        The audio-mode edit as voiceover.make takes it: the cuts into the
+        runs (each on a frame of the run, as the video edit cuts them), the
+        runs by file name with their clean files and a label for each take,
+        and how many pieces had no run to cut into (left out).
+        """
+        from .cleaning import clean_path
+        runs: dict[str, dict[str, Any]] = {}
+
+        def run_of(take: dict[str, Any]) -> dict[str, Any] | None:
+            master = self._master_of(take)
+            if master is None:
+                return None
+            key = master["path"].name
+            if key not in runs:
+                clock = datetime.fromtimestamp(master["started"])
+                clean = clean_path(master["path"])
+                runs[key] = {"path": master["path"], "clean": clean if clean.is_file() else None,
+                             "seconds": master["seconds"], "rate": master["rate"], "bits": master.get("bits", 32),
+                             "tc": clock.hour * 3600 + clock.minute * 60 + clock.second + clock.microsecond / 1e6,
+                             "takes": []}
+            return runs[key]
+        cuts, missing = [], 0
+        for take, start, end, _numbers in self._edit_pieces():
+            run = run_of(take)
+            if run is None:
+                missing += 1
+                continue
+            if round((end - start) * self.fps) <= 0:
+                continue
+            first = max(0.0, round((take["masterAt"] + start) * self.fps) / self.fps)
+            cuts.append({"run": run["path"].name, "name": f"Line {take['sentence']} take {take['take']}",
+                         "start": first, "seconds": end - start})
+        # Every take of every run is marked on the Takes timeline, used or not
+        for record in sorted(self.results, key=lambda r: r.get("id", 0)):
+            run = run_of(record)
+            if run is None or record.get("sentence", 0) < 0:
+                continue
+            how = (" false start" if record.get("falseStart") else " good" if record.get("rating") == "good"
+                   else " no good" if record.get("rating") == "bad" else "")
+            run["takes"].append({"label": f"L{record['sentence']} T{record['take']}{how}",
+                                 "at": record["masterAt"] + record.get("audioLead", 0.0)})
+        return cuts, runs, missing
+
     def edit_pieces(self) -> list[dict[str, Any]]:
         """The edit as numbers, for a tool that puts pictures to it: each piece by its take, in seconds."""
         out, at = [], 0.0

@@ -1,0 +1,235 @@
+"""
+The edit of a recording made in audio mode (no footage to sync): a session
+folder with the raw and clean runs, an Audition XML (the Cutdown, clean over
+raw), a Takes XML with a marker on each take, the finished voiceover as a WAV
+(clean and raw), the subtitles and the cut list. Before this, audio mode's
+edit stage skipped ("No footage to sync yet") and the upload then failed
+("Make the edit first").
+"""
+
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from autocue import voiceover
+from autocue.wavs import read_wav, wav_header, wav_info
+
+RATE = 48000
+
+
+def write_wav(path: Path, sound: np.ndarray, bits: int = 32, rate: int = RATE) -> Path:
+    """A WAV of float (32) or 24-bit whole numbers, as the masters and the clean files are."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(wav_header(rate, len(sound), 1, bits))
+        if bits == 32:
+            f.write(sound.astype("<f4").tobytes())
+        else:
+            whole = np.round(np.clip(sound, -1, 1 - 1 / 8388608) * 8388607).astype("<i4")
+            f.write(whole.view(np.uint8).reshape(-1, 4)[:, :3].tobytes())
+    return path
+
+
+def ramp(seconds: float, rate: int = RATE, scale: float = 0.5) -> np.ndarray:
+    """A run whose every sample says where it is: easy to check a cut landed where it should."""
+    n = round(seconds * rate)
+    return (np.arange(n, dtype=np.float64) / n * scale).astype(np.float32)
+
+
+def run(tmp: Path, name: str, seconds: float, cleaned: bool = True, rate: int = RATE) -> dict:
+    raw = write_wav(tmp / "takes" / "audio_x" / f"{name}.wav", ramp(seconds, rate), 32, rate)
+    clean = write_wav(raw.with_name("clean_" + raw.name), ramp(seconds, rate, 0.25), 24, rate) if cleaned else None
+    return {"path": raw, "clean": clean, "seconds": seconds, "rate": rate, "bits": 32, "tc": 20 * 3600,
+            "takes": [{"label": "L1 T1", "at": 0.5}, {"label": "L1 T2 good", "at": 2.0}]}
+
+
+@pytest.fixture
+def made(tmp_path):
+    runs = {"run_01.wav": run(tmp_path, "run_01", 4.0), "run_02.wav": run(tmp_path, "run_02", 3.0)}
+    cuts = [{"run": "run_01.wav", "name": "Line 1 take 2", "start": 2.0, "seconds": 1.0},
+            {"run": "run_02.wav", "name": "Line 2 take 1", "start": 0.4, "seconds": 0.8}]
+    root = tmp_path / "sessions" / "2026-12-13 2016 My VO"
+    said = []
+    out = voiceover.make(root, "My VO", 25, cuts, runs, {"My VO.srt": "1\n", "My VO - cut list.csv": "a,b\n"},
+                         [], say=said.append)
+    return root, out, runs, cuts
+
+
+class TestTheSessionFolder:
+    def test_it_has_the_raw_and_clean_runs_the_xml_the_voiceovers_and_the_texts(self, made):
+        root, out, *_ = made
+        names = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+        assert {"Audio/Raw/run_01.wav", "Audio/Raw/run_02.wav", "Audio/Clean/clean_run_01.wav",
+                "Audio/Clean/clean_run_02.wav", "My VO - Audition.xml", "My VO - Takes.xml",
+                "My VO - Voiceover.wav", "My VO - Voiceover raw.wav", "My VO.srt", "My VO - cut list.csv",
+                "READ ME FIRST.txt"} <= names
+        assert out == {"seconds": 1.8, "pieces": 2, "runs": 2, "unclean": 0}
+        assert not any(n.endswith(".part") for n in names)
+
+    def test_the_raw_is_copied_untouched(self, made):
+        root, _out, runs, _cuts = made
+        assert (root / "Audio" / "Raw" / "run_01.wav").read_bytes() == runs["run_01.wav"]["path"].read_bytes()
+
+    def test_the_read_me_says_how_to_open_it_in_audition(self, made):
+        text = (made[0] / "READ ME FIRST.txt").read_text(encoding="utf-8")
+        assert '"My VO - Audition.xml"' in text and "Audio/Clean" in text and "—" not in text
+        assert "Not cleaned" not in text
+
+
+class TestTheVoiceover:
+    def test_it_is_the_cuts_end_to_end_at_24_bits(self, made):
+        root, *_ = made
+        rate, seconds = wav_info(root / "My VO - Voiceover.wav")
+        assert rate == RATE and seconds == pytest.approx(1.8, abs=1e-6)
+        head = (root / "My VO - Voiceover.wav").read_bytes()[:44]
+        assert head[34:36] == (24).to_bytes(2, "little")
+
+    def test_each_piece_is_its_own_stretch_of_the_clean_run(self, made):
+        root, *_ = made
+        _rate, sound = read_wav(root / "My VO - Voiceover.wav")
+        # The middle of the first piece: 2.5 s into the 4 s clean run (a ramp to 0.25)
+        assert sound[RATE // 2] == pytest.approx(2.5 / 4 * 0.25, abs=1e-4)
+        # The middle of the second: 0.8 s into the 3 s clean run
+        assert sound[RATE + int(0.4 * RATE)] == pytest.approx(0.8 / 3 * 0.25, abs=1e-4)
+
+    def test_the_raw_one_is_from_the_raw_runs(self, made):
+        root, *_ = made
+        _rate, sound = read_wav(root / "My VO - Voiceover raw.wav")
+        assert sound[RATE // 2] == pytest.approx(2.5 / 4 * 0.5, abs=1e-4)
+
+    def test_each_cut_fades_so_it_does_not_click(self, made):
+        root, *_ = made
+        _rate, sound = read_wav(root / "My VO - Voiceover.wav")
+        assert sound[0] == 0.0 and abs(sound[RATE - 1]) < 1e-3 and abs(sound[RATE]) < 1e-3
+        assert abs(sound[480]) > 0.1        # 10 ms in, at full level
+
+    def test_a_run_at_another_rate_is_brought_to_the_first_ones(self, tmp_path):
+        runs = {"a.wav": run(tmp_path, "a", 2.0), "b.wav": run(tmp_path, "b", 2.0, rate=44100)}
+        cuts = [{"run": "a.wav", "name": "1", "start": 0, "seconds": 0.5},
+                {"run": "b.wav", "name": "2", "start": 1.0, "seconds": 0.5}]
+        target = tmp_path / "out.wav"
+        assert voiceover.render(cuts, runs, target, clean=True) == pytest.approx(1.0)
+        rate, sound = read_wav(target)
+        assert rate == RATE and len(sound) == RATE
+        assert sound[RATE // 2 + RATE // 4] == pytest.approx(1.25 / 2 * 0.25, abs=1e-3)
+
+
+class TestAudition:
+    def test_the_cutdown_is_clean_on_track_1_and_raw_on_track_2_switched_off(self, made):
+        xml = (made[0] / "My VO - Audition.xml").read_text(encoding="utf-8")
+        tracks = re.findall(r"<track><enabled>(TRUE|FALSE)</enabled>.*?</track>", xml)
+        assert tracks == ["TRUE", "FALSE"]
+        clean, raw = re.findall(r"<track><enabled>.*?</track>", xml)[:2]
+        assert "clean_run_01.wav" in clean and "clean_run" not in raw and "run_01.wav" in raw
+
+    def test_both_tracks_cut_at_the_same_frames_into_the_whole_runs(self, made):
+        xml = (made[0] / "My VO - Audition.xml").read_text(encoding="utf-8")
+        cuts = re.findall(r"<start>(\d+)</start><end>(\d+)</end><in>(\d+)</in><out>(\d+)</out>", xml)
+        # Clean then raw, each: line 1 is 2 s to 3 s into run 1, line 2 0.4 s to 1.2 s into run 2
+        assert cuts == [("0", "25", "50", "75"), ("25", "45", "10", "30")] * 2
+        assert "<duration>100</duration>" in xml        # the whole run is there to pull an end out
+
+    def test_the_takes_timeline_has_every_run_whole_with_a_marker_on_each_take(self, made):
+        xml = (made[0] / "My VO - Takes.xml").read_text(encoding="utf-8")
+        marks = re.findall(r"<marker><name>([^<]+)</name><comment></comment><in>(\d+)</in>", xml)
+        # Run 2 starts after run 1 (100 frames) and a second's gap (25)
+        assert marks == [("L1 T1", "12"), ("L1 T2 good", "50"), ("L1 T1", "137"), ("L1 T2 good", "175")]
+
+    def test_files_are_named_bare_with_their_time_of_day(self, made):
+        xml = (made[0] / "My VO - Audition.xml").read_text(encoding="utf-8")
+        assert "<pathurl>clean_run_01.wav</pathurl>" in xml and "<string>20:00:00:00</string>" in xml
+
+
+class TestARunNotCleaned:
+    def test_the_raw_stands_in_and_the_read_me_says_so(self, tmp_path):
+        runs = {"run_01.wav": run(tmp_path, "run_01", 2.0, cleaned=False)}
+        cuts = [{"run": "run_01.wav", "name": "Line 1 take 1", "start": 0.0, "seconds": 1.0}]
+        root = tmp_path / "s"
+        out = voiceover.make(root, "VO", 25, cuts, runs, {}, [], say=lambda line: None)
+        assert out["unclean"] == 1
+        assert not any((root / "Audio" / "Clean").iterdir())
+        xml = (root / "VO - Audition.xml").read_text(encoding="utf-8")
+        assert "clean_" not in xml
+        _rate, sound = read_wav(root / "VO - Voiceover.wav")
+        assert sound[RATE // 2] == pytest.approx(0.5 / 2 * 0.5, abs=1e-4)      # the raw level
+        assert "Not cleaned" in (root / "READ ME FIRST.txt").read_text(encoding="utf-8")
+
+
+class TestThePlan:
+    """What the recording gives voiceover.make: each piece as a cut into its run, on a frame."""
+
+    def test_cuts_and_runs_and_take_markers(self, tmp_path, monkeypatch):
+        from autocue.linecheck import LineCheck
+        async def notify(message):
+            pass
+        check = LineCheck(tmp_path, notify)
+        master = write_wav(tmp_path / "audio_x" / "run_01_2016.wav", ramp(10.0))
+        write_wav(master.with_name("clean_" + master.name), ramp(10.0, scale=0.25), 24)
+        take = {"id": 3, "sentence": 2, "take": 1, "masterAt": 4.0, "audioLead": 0.3}
+        other = {"id": 2, "sentence": 2, "take": 0, "masterAt": 1.0, "audioLead": 0.2, "falseStart": True}
+        lost = {"id": 4, "sentence": 3, "take": 1}
+        check.results = [take, other, lost]
+        info = {"path": master, "seconds": 10.0, "rate": RATE, "bits": 32, "started": 1765656960.0}
+        monkeypatch.setattr(check, "_master_of", lambda t: info if "masterAt" in t else None)
+        monkeypatch.setattr(check, "_edit_pieces", lambda: [(take, 0.12, 1.52, [0]), (lost, 0.0, 1.0, [0])])
+        cuts, runs, missing = check.voiceover_plan()
+        assert missing == 1
+        assert cuts == [{"run": master.name, "name": "Line 2 take 1", "start": 4.12, "seconds": pytest.approx(1.4)}]
+        got = runs[master.name]
+        assert got["clean"] == master.with_name("clean_" + master.name) and got["rate"] == RATE
+        assert got["takes"] == [{"label": "L2 T0 false start", "at": pytest.approx(1.2)},
+                                {"label": "L2 T1", "at": pytest.approx(4.3)}]
+
+
+class TestTheEditStageInAudioMode:
+    @pytest.fixture
+    def server(self, tmp_path, monkeypatch):
+        import autocue.server as srv
+        monkeypatch.setattr(srv, "load_config", lambda: {})
+        monkeypatch.setattr(srv, "save_config", lambda c: True)
+        server = srv.WebServer(takes_dir=str(tmp_path / "takes"), media_dir=str(tmp_path / "ssd"))
+
+        async def quiet(message):
+            pass
+        server.broadcast = quiet
+        return server
+
+    async def test_it_makes_the_voiceover_folder_and_tells_the_upload_where(self, server, tmp_path, monkeypatch):
+        A = "2026-12-13_20-16-11"
+        runs = {"run_01.wav": run(tmp_path, "run_01", 4.0)}
+        cuts = [{"run": "run_01.wav", "name": "Line 1 take 1", "start": 1.0, "seconds": 2.0}]
+        monkeypatch.setattr(server, "sound_only", lambda stamp: True)
+        monkeypatch.setattr(type(server.line_check), "stamp", property(lambda self: A))
+        server.line_check.results = [{"id": 1}]
+        monkeypatch.setattr(server.line_check, "voiceover_plan", lambda: (cuts, runs, 0))
+        monkeypatch.setattr(server.line_check, "cutlist_rows", lambda: [["Line", "Take"], [1, 1]])
+        monkeypatch.setattr(server.line_check, "edit_subtitles", lambda: "1\n00:00:00,000 --> 00:00:01,000\nHello\n")
+        job = {"stamp": A, "name": "My VO", "facts": {},
+               "stages": {"conform": {"state": "running", "asked": True, "progress": None, "message": ""}}}
+        said = await server._conform_work(job, server.pipeline)
+        root = Path(job["facts"]["session"])
+        assert said == "1 lines, 0.0 min"
+        assert root == tmp_path / "ssd" / "sessions" / "2026-12-13 2016 My VO"
+        assert (root / "My VO - Voiceover.wav").is_file() and (root / "My VO - Audition.xml").is_file()
+
+    async def test_the_upload_then_finds_the_edit(self, server, tmp_path, monkeypatch):
+        """It stopped at "Make the edit first" before: with the folder made, it gets past that."""
+        job = {"stamp": "x", "name": "My VO", "stages": {}, "facts": {"session": str(tmp_path)}}
+        d = server.delivery
+        monkeypatch.setattr(d, "_command", lambda: ["rclone"])
+        monkeypatch.setattr(d, "signed_in", lambda: True)
+        d.settings["destination"] = "drive"
+
+        async def offline():
+            raise RuntimeError("got past the edit")
+        monkeypatch.setattr(d, "online", offline)
+        with pytest.raises(RuntimeError, match="got past the edit"):
+            await d.work(job, server.pipeline)
+
+    async def test_video_mode_still_wants_footage(self, server, monkeypatch):
+        from autocue.pipeline import Skip
+        monkeypatch.setattr(server, "sound_only", lambda stamp: False)
+        with pytest.raises(Skip, match="No footage"):
+            await server._conform_work({"stamp": "2026-12-13_20-16-11", "stages": {}, "facts": {}}, server.pipeline)
