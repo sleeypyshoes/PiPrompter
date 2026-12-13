@@ -233,3 +233,51 @@ class TestTheEditStageInAudioMode:
         monkeypatch.setattr(server, "sound_only", lambda stamp: False)
         with pytest.raises(Skip, match="No footage"):
             await server._conform_work({"stamp": "2026-12-13_20-16-11", "stages": {}, "facts": {}}, server.pipeline)
+
+
+class TestTheAuditionLauncher:
+    """Like Premiere's: double-clicked, it points the session at the sound where it now lies and opens it in Audition."""
+
+    def test_it_is_in_the_folder_as_a_windows_batch_file(self, made):
+        raw = (made[0] / "Open in Audition (Windows).bat").read_bytes()
+        assert raw.startswith(b"@echo off\r\n") and b"#POWERSHELL#" in raw and raw.count(b"\n") == raw.count(b"\r\n")
+        text = raw.decode("ascii")
+        assert "setting up this folder for Audition" in text and "'* - Audition.xml'" in text
+        assert "Open in Audition (Windows).bat" in (made[0] / "READ ME FIRST.txt").read_text(encoding="utf-8")
+
+    def test_premieres_is_as_it_was(self):
+        from autocue.conform.launcher import PREMIERE_BAT
+        assert "setting up this folder for Premiere Pro" in PREMIERE_BAT and "@APP@" not in PREMIERE_BAT
+        assert "Audition" not in PREMIERE_BAT and "'* - Premiere.xml'" in PREMIERE_BAT
+
+    @pytest.mark.skipif(not __import__("sys").platform.startswith("win"), reason="the launcher is for Windows")
+    def test_run_for_real_it_points_both_timelines_and_opens_the_newest_audition(self, made, tmp_path_factory, monkeypatch):
+        import shutil
+        import subprocess
+        from urllib.parse import unquote
+        root = made[0]
+        moved = tmp_path_factory.mktemp("down loads & more") / "My VO (1)"
+        shutil.copytree(root, moved)
+        programs = tmp_path_factory.mktemp("programs")
+        for year in ("2026", "2027"):
+            exe = programs / "Adobe" / f"Adobe Audition {year}" / "Adobe Audition.exe"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"")
+        script = (moved / "Open in Audition (Windows).bat").read_text(encoding="ascii").split("#POWERSHELL#")[-1]
+        # Nothing opened on the desktop of whoever runs the tests: what would be opened is said instead
+        script = ("function Start-Process { param($FilePath, $ArgumentList) Write-Host ('START ' + $FilePath + ' ' + $ArgumentList) }"
+                  + chr(10) + script)
+        (moved / "run.ps1").write_text(script, encoding="utf-8")
+        monkeypatch.setenv("AUTOCUE_SELF", str(moved / "Open in Audition (Windows).bat"))
+        monkeypatch.setenv("AUTOCUE_PROGRAMS", str(programs))
+        done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(moved / "run.ps1")],
+                              capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, done.stderr
+        assert "Timelines pointed at them: 2." in done.stdout and "NOT FOUND" not in done.stdout
+        assert f"START {programs / 'Adobe' / 'Adobe Audition 2027' / 'Adobe Audition.exe'}" in done.stdout
+        assert '"' + str(moved / "My VO - Audition.xml") + '"' in done.stdout
+        for name in ("My VO - Audition.xml", "My VO - Takes.xml"):
+            urls = re.findall(r"<pathurl>([^<]+)</pathurl>", (moved / name).read_text(encoding="utf-8"))
+            there = [Path(unquote(u.replace("&amp;", "&")[len("file://localhost/"):])) for u in urls]
+            assert there and all(p.is_file() and moved in p.parents for p in there)
+            assert {p.parent.name for p in there} == {"Clean", "Raw"}

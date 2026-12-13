@@ -16,8 +16,10 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 from xml.sax.saxutils import escape, unescape
 
-PREMIERE_BAT = r'''@echo off
-rem Autocue: sets this folder up for Adobe Premiere Pro. Double-click it.
+# The start of each launcher: it finds every media file in the folder and
+# points the timelines at them. @APP@ is the program it is for.
+_POINT = r'''@echo off
+rem Autocue: sets this folder up for Adobe @APP@. Double-click it.
 set "AUTOCUE_SELF=%~f0"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$t = [IO.File]::ReadAllText($env:AUTOCUE_SELF); iex $t.Substring($t.LastIndexOf('#POWERSHELL#') + 12)"
 echo.
@@ -27,7 +29,7 @@ exit /b
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $env:AUTOCUE_SELF
 Write-Host ''
-Write-Host 'Autocue: setting up this folder for Premiere Pro'
+Write-Host 'Autocue: setting up this folder for @APP@'
 Write-Host ('  ' + $root)
 Write-Host ''
 
@@ -68,7 +70,9 @@ if ($script:missing.Count) {
     $script:missing.Keys | Sort-Object | ForEach-Object { Write-Host ('  ' + $_) -ForegroundColor Yellow }
     Write-Host 'Run this again once they are here.' -ForegroundColor Yellow
 }
+'''
 
+PREMIERE_BAT = _POINT.replace("@APP@", "Premiere Pro") + r'''
 $import = Get-ChildItem -LiteralPath $root -Recurse -File -Filter '* - Premiere.xml' | Select-Object -First 1
 $project = Get-ChildItem -LiteralPath $root -Recurse -File -Filter *.prproj | Where-Object { $_.FullName -notmatch 'Auto-Save' } | Select-Object -First 1
 Write-Host ''
@@ -86,6 +90,32 @@ if ($import) {
     Write-Host 'or drag it from the window that has just opened into the Project panel.'
     Write-Host 'It brings in the footage, the sound and both timelines, in their own bins.'
 }
+'''
+
+# A voiceover (audio mode): the Cutdown opened in the newest Audition there is
+AUDITION_BAT = _POINT.replace("@APP@", "Audition") + r'''
+$cut = Get-ChildItem -LiteralPath $root -File -Filter '* - Audition.xml' | Select-Object -First 1
+$programs = if ($env:AUTOCUE_PROGRAMS) { $env:AUTOCUE_PROGRAMS } else { $env:ProgramFiles }    # the tests' stand-in, if any
+$app = Get-ChildItem -LiteralPath (Join-Path $programs 'Adobe') -Directory -Filter 'Adobe Audition*' -ErrorAction SilentlyContinue |
+    Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'Adobe Audition.exe' } |
+    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+Write-Host ''
+if (-not $cut) {
+    Write-Host 'No "... - Audition.xml" in this folder: is the download finished?' -ForegroundColor Yellow
+} elseif ($app) {
+    Write-Host ('Opening in ' + (Split-Path -Leaf (Split-Path -Parent $app)) + ': ' + $cut.Name)
+    Start-Process -FilePath $app -ArgumentList ('"' + $cut.FullName + '"')
+    Write-Host ''
+    Write-Host 'If Audition opens with nothing in it: File, Open (Ctrl+O) and choose'
+    Write-Host ('  ' + $cut.Name) -ForegroundColor Cyan
+} else {
+    Start-Process explorer.exe -ArgumentList ('/select,"' + $cut.FullName + '"')
+    Write-Host 'Audition was not found in Program Files. Open it, then File, Open and choose'
+    Write-Host ('  ' + $cut.Name) -ForegroundColor Cyan
+}
+Write-Host ''
+Write-Host 'Track 1 is the clean sound, track 2 the raw (switched off).'
+Write-Host '"... - Takes.xml" opens every run whole, with a marker on each take.'
 '''
 
 
@@ -131,9 +161,10 @@ def point(root: Path) -> tuple[int, set[str]]:
     return changed, missing
 
 
-def write(root: Path) -> list[Path]:
-    """Put the launchers in a session folder. Returns what was written."""
-    target = Path(root) / "Open in Premiere (Windows).bat"
+def write(root: Path, audition: bool = False) -> list[Path]:
+    """Put the launcher in a session folder (Premiere's, or Audition's for a voiceover). Returns what was written."""
+    target = Path(root) / ("Open in Audition (Windows).bat" if audition else "Open in Premiere (Windows).bat")
+    text = AUDITION_BAT if audition else PREMIERE_BAT
     # A .bat is read by Windows in its own line endings
-    target.write_bytes(PREMIERE_BAT.replace("\r\n", "\n").replace("\n", "\r\n").encode("ascii"))
+    target.write_bytes(text.replace("\r\n", "\n").replace("\n", "\r\n").encode("ascii"))
     return [target]

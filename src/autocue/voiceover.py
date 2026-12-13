@@ -43,6 +43,10 @@ READ_ME = """READ ME FIRST
 
 This folder is one voiceover from the Autocue prompter, ready to use or to edit.
 
+0. The quick way, on Windows with Adobe Audition: double-click
+   "Open in Audition (Windows).bat". It points the session at the sound files
+   wherever you have put this folder and opens the Cutdown in Audition.
+
 1. Ready to use, no editor needed:
      "{name} - Voiceover.wav"      the take the reader chose of each line, cut
                                    together in script order, cleaned.
@@ -229,6 +233,8 @@ def make(root: Path, name: str, fps: float, cuts: list[dict[str, Any]], runs: di
     for path in session_files:
         if path.is_file():
             shutil.copy2(path, session / path.name)
+    from .conform import launcher
+    launcher.write(root, audition=True)
     note = ("\nNot cleaned (the raw sound stands in on the clean track and in the clean voiceover):\n" +
             "".join(f"     {key}\n" for key in unclean)) if unclean else ""
     (root / "READ ME FIRST.txt").write_text(READ_ME.format(name=name, unclean=note), encoding="utf-8")
