@@ -281,3 +281,76 @@ class TestTheAuditionLauncher:
             there = [Path(unquote(u.replace("&amp;", "&")[len("file://localhost/"):])) for u in urls]
             assert there and all(p.is_file() and moved in p.parents for p in there)
             assert {p.parent.name for p in there} == {"Clean", "Raw"}
+
+
+class TestNewTakesAfterTheEdit:
+    """A line added to a voiceover already edited and uploaded: the edit and the upload are done again."""
+
+    A = "2026-12-13_20-16-11"
+
+    @pytest.fixture
+    def server(self, tmp_path, monkeypatch):
+        import autocue.server as srv
+        monkeypatch.setattr(srv, "load_config", lambda: {})
+        monkeypatch.setattr(srv, "save_config", lambda c: True)
+        server = srv.WebServer(takes_dir=str(tmp_path / "takes"), media_dir=str(tmp_path / "ssd"))
+
+        async def quiet(message=None):
+            pass
+        server.broadcast = quiet
+        monkeypatch.setattr(server, "_jobs_changed", quiet)
+        monkeypatch.setattr(server.pipeline, "sync", lambda recordings: None)
+        monkeypatch.setattr(type(server.line_check), "stamp", property(lambda s: self.A))
+        monkeypatch.setattr(server, "sound_only", lambda stamp: True)
+        for stage in ("clean", "conform", "deliver"):
+            server.pipeline.workers.setdefault(stage, lambda job, q: None)
+        done = {"state": "done", "asked": False, "progress": 1.0, "message": ""}
+        server.pipeline.jobs[self.A] = {"stamp": self.A, "name": "VO", "facts": {}, "stages": {
+            "clean": dict(done), "ingest": {"state": "skipped", "asked": False, "progress": None, "message": ""},
+            "conform": dict(done), "deliver": dict(done)}}
+        return server
+
+    def stages(self, server):
+        return {n: (s["state"], s["asked"]) for n, s in server.pipeline.jobs[self.A]["stages"].items()}
+
+    async def test_with_upload_by_itself_the_run_is_cleaned_edited_and_sent_again(self, server):
+        server.pipeline.auto.discard("conform")         # "Make the edit by itself" off, as on the user's screen
+        server.pipeline.auto.add("deliver")
+        server.delivery.settings["destination"] = "drive"
+        server.cleaning.settings["auto"] = True
+        server._master_kept()
+        assert self.stages(server) == {"clean": ("waiting", True), "ingest": ("skipped", False),
+                                       "conform": ("waiting", True), "deliver": ("waiting", True)}
+        # The queue takes them in that order: the new run is cleaned before the edit is made
+        assert server.pipeline._next()[1] == "clean"
+
+    async def test_with_only_the_edit_by_itself_it_is_edited_and_not_sent(self, server):
+        server.pipeline.auto.add("conform")
+        server.pipeline.auto.discard("deliver")
+        server._master_kept()
+        got = self.stages(server)
+        assert got["conform"] == ("waiting", True) and got["deliver"] == ("waiting", False)
+        assert server.pipeline.jobs[self.A]["stages"]["deliver"]["message"] == "New takes since the upload"
+
+    async def test_with_neither_it_says_so_and_continue_does_both(self, server):
+        server.pipeline.auto.discard("conform")
+        server.pipeline.auto.discard("deliver")
+        server.cleaning.settings["auto"] = False
+        server._master_kept()
+        job = server.pipeline.jobs[self.A]["stages"]
+        assert job["conform"]["message"] == "New takes since the edit" and not job["conform"]["asked"]
+        # Continue asks for the upload: the edit is no longer "done", so it is made again first
+        assert server.pipeline.ask(self.A, "deliver") == ""
+        assert self.stages(server)["conform"] == ("waiting", True)
+
+    async def test_before_any_edit_nothing_changes(self, server):
+        server.pipeline.jobs[self.A]["stages"]["conform"].update(state="waiting", asked=False)
+        server.pipeline.jobs[self.A]["stages"]["deliver"].update(state="waiting", asked=False)
+        server.pipeline.auto.add("deliver")
+        assert server._edit_out_of_date(self.A) is False
+        assert self.stages(server)["deliver"] == ("waiting", False)
+
+    async def test_video_mode_is_left_alone(self, server, monkeypatch):
+        monkeypatch.setattr(server, "sound_only", lambda stamp: False)
+        assert server._edit_out_of_date(self.A) is False
+        assert self.stages(server)["conform"] == ("done", False)

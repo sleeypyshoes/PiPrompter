@@ -2066,15 +2066,43 @@ class WebServer:
         return found
 
     def _master_kept(self) -> None:
-        """A run has finished and its recording is kept: it is cleaned by itself, if that is on."""
-        if not self.cleaning.settings["auto"]:
-            return
+        """
+        A run has finished and its recording is kept: it is cleaned by
+        itself, if that is on, and an edit already made of the recording is
+        out of date (see _edit_out_of_date).
+        """
+        stamp = self.line_check.stamp
         self.pipeline.sync(self.line_check.recordings())
-        if self.pipeline.ask(self.line_check.stamp, "clean"):
+        changed = bool(self.cleaning.settings["auto"]) and not self.pipeline.ask(stamp, "clean")
+        changed = self._edit_out_of_date(stamp) or changed
+        if not changed:
             return
         with contextlib.suppress(RuntimeError):
             asyncio.get_running_loop()
             asyncio.ensure_future(self._jobs_changed())
+
+    def _edit_out_of_date(self, stamp: str) -> bool:
+        """
+        New takes on a voiceover whose edit was made: the edit and what was
+        uploaded no longer have them. Both are marked to be done again, and
+        are asked for at once if uploading or making the edit is by itself
+        (the queue cleans the new run first). Else Make or Continue does it.
+        Video mode is left alone: its edit waits on footage for the new takes.
+        """
+        job = self.pipeline.jobs.get(stamp)
+        if job is None or job["stages"]["conform"]["state"] != "done" or not self.sound_only(stamp):
+            return False
+        job["stages"]["conform"].update(state="waiting", asked=False, progress=None, message="New takes since the edit")
+        if job["stages"]["deliver"]["state"] in ("done", "failed"):
+            job["stages"]["deliver"].update(state="waiting", asked=False, progress=None,
+                                            message="New takes since the upload")
+        if "deliver" in self.pipeline.auto and self.delivery.settings["destination"] != "none":
+            self.pipeline.ask(stamp, "deliver")         # the edit is queued before it
+        elif "conform" in self.pipeline.auto:
+            self.pipeline.ask(stamp, "conform")
+        else:
+            self.pipeline.save()
+        return True
 
     async def _handle_cleaning(self, request: web.Request) -> web.Response:
         return web.json_response(self.cleaning.state(), headers={"Cache-Control": "no-store"})
