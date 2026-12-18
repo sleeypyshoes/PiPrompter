@@ -70,6 +70,21 @@
     .ups-line { padding: 0 16px 12px; font-size: 13px; color: var(--dim); line-height: 1.5; }
     .ups-line:empty { display: none; }
     .ups-line .low { color: var(--red); }
+    /* The V-lock battery the box runs from: a pill in the header, a tap opens its settings */
+    #batt-pill { display: none; position: relative; cursor: pointer; }
+    #batt-pill.on { display: inline-block; }
+    #batt-pill::before { content: ''; position: absolute; inset: -12px -4px; }  /* a finger-sized target */
+    #batt-pill.low { color: #1a1a1a; background: #ffb020; border-color: #ffb020; }
+    #batt-pill.critical { color: var(--bg); background: var(--red); border-color: var(--red); }
+    #batt-pill.missing { opacity: .55; }
+    #batt-banner { display: none; align-items: center; gap: 10px; background: var(--red); color: #FFF; font-weight: 700; padding: 8px 12px; }
+    #batt-banner.show { display: flex; }
+    #batt-banner span { flex: 1; }
+    #batt-banner button { background: transparent; color: #FFF; border: 1px solid #FFF; padding: 8px 14px; min-height: 44px; font: inherit; }
+    .batt-facts { padding: 4px 16px 10px; font-size: 13px; color: var(--dim); line-height: 1.6; }
+    .batt-facts b { color: var(--fg, inherit); font-weight: normal; }
+    .batt-facts .low { color: #ffb020; }
+    .batt-facts .critical, .batt-facts .missing { color: var(--red); }
 
     /* -------------------------------------------------------------- tabs */
     main { flex: 1; min-height: 0; position: relative; }
@@ -641,10 +656,12 @@
     <span class="dot" id="conn-dot" title="Connection"></span>
     <span class="title" id="script-title">Autocue</span>
     <span class="pill" id="rec-pill" title="Cameras recording (as each camera itself reports)"></span>
+    <span class="pill" id="batt-pill" title="V-lock battery: tap for its settings" role="button" tabindex="0"></span>
     <span class="pill" id="ups-pill" title="Battery under the Pi"></span>
     <span class="pill" id="state-pill">Idle</span>
 </header>
 <div id="conn-bar" role="status">Reconnecting to the prompter</div>
+<div id="batt-banner" role="alert"><span id="batt-banner-text"></span><button type="button" id="batt-banner-ok">OK</button></div>
 
 <main>
     <!-- ============================================================ LIVE -->
@@ -840,6 +857,21 @@
             <div id="dv-now"></div>
             <div class="note">The prompter's speaker or headset, and hearing the mic through it: under Microphone.</div>
             <div id="dv-bt"></div>
+
+            <div class="section-title">Battery</div>
+            <div class="status-line" id="bt-status"></div>
+            <div class="batt-facts" id="bt-facts"></div>
+            <div class="row"><span class="lbl">Read it from</span>
+                <select id="bt-source"><option value="vlock_ble">The V-lock battery, over Bluetooth</option><option value="ina219">The wired monitor (not fitted yet)</option><option value="off">Nowhere: don't show it</option></select></div>
+            <div class="row"><span class="lbl">Check every (seconds)</span>
+                <input type="number" id="bt-interval" min="15" max="3600" step="5" style="width: 5em;"></div>
+            <div class="row"><span class="lbl">Low at (%)</span>
+                <input type="number" id="bt-low" min="1" max="99" step="1" style="width: 5em;"></div>
+            <div class="row"><span class="lbl">Critical at (%)</span>
+                <input type="number" id="bt-critical" min="0" max="98" step="1" style="width: 5em;"></div>
+            <div class="row"><span class="lbl" id="bt-which">Battery</span>
+                <button class="small-btn" type="button" id="bt-forget">Forget battery</button></div>
+            <div class="note">The Pi reads the battery for a moment each time and lets go, so the SmallGoGo app can still connect. Forget it to use another SmallRig battery: the next one seen is taken.</div>
 
             <div class="section-title">System</div>
             <div class="power-row">
@@ -2826,7 +2858,7 @@
         ['Voice', ['Voice tracking', 'Speech model', 'What was said', 'Tidy with Claude']],
         ['Post', ['Sound cleaning', 'Card reader', 'Camera Wi-Fi', 'The edit', 'Delivery', 'Send to computer', 'Storage']],
         ['Display', ['Text', 'Layout', 'Glass', 'Colours']],
-        ['System', ['Devices', 'Wi-Fi', 'System']],
+        ['System', ['Battery', 'Devices', 'Wi-Fi', 'System']],
     ];
     // What a section's line says while it is shut: a switch that is the section's own (sw, or sel for a
     // choice with an "off"), and where its standing is read from (sum: a status line; opt: a choice)
@@ -2838,6 +2870,7 @@
         'Delivery': { sel: 'dl-dest', none: 'none', sum: 'dl-status', off: 'Kept on the prompter' },
         'Send to computer': { sw: 'ho-on', sum: 'ho-status' },
         'Storage': { sum: 'media-status' }, 'Wi-Fi': { sum: 'wifi-status' }, 'System': { sum: 'ups-line' },
+        'Battery': { sum: 'bt-status' },
         'Sound cleaning': { sw: 'cl-auto', opt: 'cl-preset' }, 'Devices': { sum: 'dv-status' },
     };
     (function groupSettings() {
@@ -4240,10 +4273,79 @@
     }
     function fetchUps() { fetch('/ups').then(r => r.json()).then(renderUps).catch(() => {}); }
 
+    // ============================================================ battery
+    // The V-lock battery the box runs from (battery.py). Hidden when its source is off.
+    let battery = null, battDismissed = false;
+    const battAgo = t => {
+        if (!t) return 'not yet';
+        const s = Date.now() / 1000 - t;
+        return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago';
+    };
+    function renderBattery(b) {
+        if (b) battery = b;
+        b = battery;
+        const pill = $('batt-pill');
+        if (!b || !b.available) {
+            pill.className = 'pill';
+            $('bt-status').textContent = !b ? '' : b.source === 'off' ? 'Off' : 'No Bluetooth here';
+            $('bt-facts').innerHTML = '';
+        } else {
+            const missing = b.level === 'missing';
+            pill.textContent = 'V-lock ' + (missing ? '?' : b.percent != null ? b.percent + '%' : '...');
+            pill.className = 'pill on' + (['low', 'critical', 'missing'].includes(b.level) ? ' ' + b.level : '');
+            pill.title = missing ? 'V-lock battery not found: tap for its settings' : 'V-lock battery: tap for its settings';
+            $('bt-status').textContent = missing ? 'Not found' : b.percent != null ? b.percent + '%' : 'Looking for it';
+            const facts = [];
+            if (missing) facts.push('<span class="missing">Not found. ' + escapeHtml(b.error || '') + '</span>');
+            if (b.percent != null) facts.push('<span class="' + escapeHtml(b.level) + '">' + b.percent + '%</span>'
+                + (b.temp_c != null ? ', ' + b.temp_c.toFixed(1) + ' &deg;C' : ''));
+            if (b.name) facts.push('<b>' + escapeHtml(b.name) + '</b>' + (b.address ? ' (' + escapeHtml(b.address) + ')' : ''));
+            facts.push('Last read ' + battAgo(b.updated) + '. Read from ' + (b.source === 'vlock_ble' ? 'the battery over Bluetooth' : 'the wired monitor') + '.');
+            $('bt-facts').innerHTML = facts.join('<br>');
+        }
+        const s = (b && b.settings) || {};
+        const set = (id, v) => { const el = $(id); if (el && document.activeElement !== el && v != null) el.value = v; };
+        set('bt-source', s.source); set('bt-interval', s.interval_s); set('bt-low', s.low_percent); set('bt-critical', s.critical_percent);
+        $('bt-which').textContent = s.address ? 'Battery ' + s.address : 'No battery chosen yet: the first one seen';
+        $('bt-forget').disabled = !s.address;
+        // The banner at critical stays until it is dismissed; it comes back if the level does
+        const critical = !!b && b.level === 'critical';
+        if (!critical) battDismissed = false;
+        $('batt-banner-text').textContent = critical ? 'V-lock battery ' + b.percent + '%: change it soon' : '';
+        $('batt-banner').classList.toggle('show', critical && !battDismissed);
+    }
+    function fetchBattery() { fetch('/battery').then(r => r.json()).then(renderBattery).catch(() => {}); }
+    function saveBattery(change) {
+        fetch('/battery', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) })
+            .then(r => r.json()).then(renderBattery).catch(() => flash("Couldn't save the battery settings", 'ng'));
+    }
+    $('bt-source').addEventListener('change', e => saveBattery({ source: e.target.value }));
+    [['bt-interval', 'interval_s'], ['bt-low', 'low_percent'], ['bt-critical', 'critical_percent']].forEach(([id, key]) =>
+        $(id).addEventListener('change', e => saveBattery({ [key]: parseInt(e.target.value, 10) })));
+    $('bt-forget').addEventListener('click', () => fetch('/battery/forget', { method: 'POST' })
+        .then(r => r.json()).then(renderBattery).catch(() => {}));
+    $('batt-banner-ok').addEventListener('click', () => { battDismissed = true; renderBattery(); });
+    function openBatterySettings() {
+        const tab = document.querySelector('nav button[data-tab="settings"]');
+        if (tab) tab.click();
+        const sec = document.querySelector('.set-sec[data-sec="Battery"]');
+        if (!sec) return;
+        const box = sec.closest('.set-group');
+        const nav = $('set-nav');
+        if (box && nav) { const i = [...box.parentElement.querySelectorAll('.set-group')].indexOf(box); if (nav.children[i]) nav.children[i].click(); }
+        sec.classList.add('open');
+        setTimeout(() => sec.scrollIntoView({ block: 'start' }), 50);
+    }
+    $('batt-pill').addEventListener('click', openBatterySettings);
+    $('batt-pill').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openBatterySettings(); } });
+    setInterval(() => { if (battery) renderBattery(); }, 30000);   // keeps "last read" honest
+
     // ========================================================== connection
     function handleMessage(data) {
         switch (data.type) {
             case 'init':
+                if (data.battery) renderBattery(data.battery);
+                if (data.ups) renderUps(data.ups);
                 state.settings = data.settings || {};
                 state.samples = data.samples || { samples: [], extras: [] };
                 state.prompting = !!data.prompting;
@@ -4382,6 +4484,13 @@
             case 'ups_warning':
                 flash(data.message, 'ng', 8000);
                 break;
+            case 'battery':
+                renderBattery(data);
+                break;
+            case 'battery_warning':
+                battDismissed = false;
+                renderBattery();
+                break;
             case 'line_check_state':
                 lineCheck = { ...lineCheck, ...data };
                 renderLineCheck(); renderLines(); renderSaid(); scheduleTimeline(); scheduleRecordings();
@@ -4485,7 +4594,7 @@
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const sock = new WebSocket(`${proto}://${location.host}/ws`);
         ws = sock;
-        sock.onopen = () => { $('conn-dot').classList.add('ok'); document.body.classList.remove('offline'); renderState(); here(); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchRecordings(); fetchMedia(); fetchStorage(); fetchFootage(); fetchDelivery(); fetchDevices(); fetchCleaning(); };
+        sock.onopen = () => { $('conn-dot').classList.add('ok'); document.body.classList.remove('offline'); renderState(); here(); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchBattery(); fetchRecordings(); fetchMedia(); fetchStorage(); fetchFootage(); fetchDelivery(); fetchDevices(); fetchCleaning(); };
         sock.onclose = () => {
             if (ws !== sock) return;  // an older socket
             $('conn-dot').classList.remove('ok');

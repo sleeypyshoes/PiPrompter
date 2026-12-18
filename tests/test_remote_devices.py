@@ -44,7 +44,7 @@ class TestTheDevicesSection:
     def test_it_has_a_group_and_a_line(self):
         """Filed under System, and its line says how it stands while it is shut."""
         page = remote()
-        assert "['System', ['Devices', 'Wi-Fi', 'System']]," in page
+        assert "['System', ['Battery', 'Devices', 'Wi-Fi', 'System']]," in page
         assert "'Devices': { sum: 'dv-status' }" in between(page, "const SEC_LINE", "(function groupSettings")
 
     def test_it_is_read_from_the_prompter(self):

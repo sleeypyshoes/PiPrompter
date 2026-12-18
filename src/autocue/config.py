@@ -102,6 +102,8 @@ class Config(TypedDict):
     online: dict[str, Any]
     # PiSugar UPS: battery warnings and shutdown (see ups.py)
     ups: dict[str, Any]
+    # The V-lock battery the box runs from (see battery.py)
+    battery: dict[str, Any]
     # UI settings
     display: DisplaySettings
     tracking: TrackingSettings
@@ -215,6 +217,16 @@ DEFAULT_CONFIG: Config = {
     "ups": {
         "warn_at": [20, 10],
         "shutdown_at": 5,
+    },
+
+    # The V-lock battery the box runs from (see battery.py): read over
+    # Bluetooth for now; ina219 (a wired monitor) later; or off
+    "battery": {
+        "source": "vlock_ble",
+        "address": "",
+        "interval_s": 60,
+        "low_percent": 20,
+        "critical_percent": 10,
     },
 
     # UI display settings

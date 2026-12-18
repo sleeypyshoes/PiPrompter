@@ -26,6 +26,7 @@ from typing import Any
 
 from aiohttp import web
 
+from . import battery as batteries
 from . import debug_log, handover, storage
 from . import director as director_keys
 from . import online as online_keys
@@ -548,6 +549,11 @@ class WebServer:
                             settings=load_config().get("ups"))
         self.ups_task: asyncio.Task[None] | None = None
 
+        # The V-lock battery the box runs from (only where there is Bluetooth)
+        self.battery = batteries.Battery(self.broadcast, settings=load_config().get("battery"),
+                                         remember=self._battery_remember)
+        self.battery_task: asyncio.Task[None] | None = None
+
         # PIN-protected entrance for the internet (Tailscale Funnel)
         self.gate: PinGate | None = make_gate(
             remote_access, Path.home() / ".autocue-session-key")
@@ -660,6 +666,9 @@ class WebServer:
         self.app.router.add_get('/system', self._handle_system_info)
         self.app.router.add_post('/system/{action}', self._handle_system_action)
         self.app.router.add_get('/ups', self._handle_ups)
+        self.app.router.add_get('/battery', self._handle_battery)
+        self.app.router.add_post('/battery', self._handle_battery_save)
+        self.app.router.add_post('/battery/forget', self._handle_battery_forget)
         self.app.router.add_get('/line-check', self._handle_line_check)
         self.app.router.add_get('/line-check/cutlist.csv', self._handle_cutlist)
         self.app.router.add_get('/line-check/subtitles.srt', self._handle_subtitles)
@@ -810,6 +819,36 @@ class WebServer:
 
     async def _handle_ups(self, request: web.Request) -> web.Response:
         return web.json_response(self.ups.state())
+
+    # ------------------------------------------------------- the V-lock battery
+
+    def _battery_remember(self, settings: dict[str, Any]) -> None:
+        config = load_config()
+        config["battery"] = settings
+        if not save_config(config):
+            print("[BATTERY] Couldn't save the battery settings")
+
+    async def _handle_battery(self, request: web.Request) -> web.Response:
+        return web.json_response(self.battery.state())
+
+    async def _handle_battery_save(self, request: web.Request) -> web.Response:
+        try:
+            change = await request.json()
+        except ValueError:
+            change = None
+        if not isinstance(change, dict):
+            return web.json_response({"error": "Send the settings as an object"}, status=400)
+        state = await self.battery.configure(change)
+        self._battery_start()
+        return web.json_response(state)
+
+    async def _handle_battery_forget(self, request: web.Request) -> web.Response:
+        return web.json_response(await self.battery.forget())
+
+    def _battery_start(self) -> None:
+        if self.battery_task is None and batteries.radio_present():
+            self.battery.active = True
+            self.battery_task = asyncio.create_task(self.battery.run())
 
     async def _handle_system_action(self, request: web.Request) -> web.Response:
         try:
@@ -2241,7 +2280,8 @@ class WebServer:
         """Start (or stop) the cameras, and say so by name if one does not confirm."""
         if self.recorder.name == "off":
             return
-        missed = await (self.recorder.roll() if rolling else self.recorder.cut())
+        async with self.battery.hold():     # the battery keeps off the radio meanwhile
+            missed = await (self.recorder.roll() if rolling else self.recorder.cut())
         for name in missed:
             await self.broadcast({"type": "recorder_warning", "camera": name, "message":
                                   f"Camera {name} is not recording" if rolling else f"Camera {name} did not stop: check it"})
@@ -2420,6 +2460,8 @@ class WebServer:
                 "retakes": self._retakes(),
                 "review": self._review(),
                 "mode": self.mode,
+                "battery": self.battery.state(),
+                "ups": self.ups.state(),
             })
 
             async for msg in ws:
@@ -3433,6 +3475,7 @@ class WebServer:
 
         if self.ups_task is None and (self.power.available or Board.present()):
             self.ups_task = asyncio.create_task(self.ups.run())
+        self._battery_start()
 
         # Give event loop a moment to start accepting connections
         print("[SERVER] Yielding to event loop...")
@@ -3454,6 +3497,9 @@ class WebServer:
         if self.ups_task:
             self.ups_task.cancel()
             self.ups_task = None
+        if self.battery_task:
+            self.battery_task.cancel()
+            self.battery_task = None
 
         if self.runner:
             await self.runner.cleanup()

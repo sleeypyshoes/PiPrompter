@@ -44,3 +44,13 @@ tracking:
   backtrack_threshold: 4
   max_jump_distance: 80
   max_skip_distance: 2
+
+# The V-lock battery the box runs from, shown on every screen (see battery.py).
+# source: vlock_ble (the SmallRig battery over Bluetooth), ina219 (not built yet) or off.
+# address: blank takes the first SmallRig battery seen, then remembers it.
+battery:
+  source: vlock_ble
+  address: ""
+  interval_s: 60
+  low_percent: 20
+  critical_percent: 10

@@ -469,6 +469,24 @@
             background: rgba(0, 0, 0, 0.75); font-family: var(--ui-font); font-size: 1.6vw; font-weight: 700; color: #ddd; pointer-events: none; }
         #mon-float[hidden] { display: none; }
         #mon-float .lvl { margin: 0.6vh 0 0; }
+        /* The batteries: always in the bottom right corner, small, never taking a tap */
+        #batt-float { position: fixed; right: 1.2vw; bottom: 1.6vh; z-index: 2900; display: flex; flex-direction: column;
+            gap: 0.5vh; padding: 0.7vh 0.9vw; border-radius: 0.9vh; background: rgba(0, 0, 0, 0.6);
+            font-family: var(--ui-font); font-size: 1.6vw; font-weight: 700; color: #d8d8d8; pointer-events: none; }
+        #batt-float[hidden], #batt-float .bf-row[hidden] { display: none; }
+        #batt-float.mh { transform: scaleX(-1); }
+        #batt-float.mv { transform: scaleY(-1); }
+        #batt-float.mh.mv { transform: scale(-1, -1); }
+        .bf-row { display: flex; align-items: center; gap: 0.55vw; white-space: nowrap; }
+        .bf-name { min-width: 5vw; color: #9a9a9a; font-weight: 600; }
+        .bf-icon { position: relative; width: 2.6vw; height: 1.3vw; border: 0.15vw solid currentColor; border-radius: 0.22vw; box-sizing: border-box; }
+        .bf-icon::after { content: ''; position: absolute; right: -0.36vw; top: 25%; height: 50%; width: 0.2vw;
+            background: currentColor; border-radius: 0 0.1vw 0.1vw 0; }
+        .bf-fill { position: absolute; left: 0.1vw; top: 0.1vw; bottom: 0.1vw; background: currentColor;
+            width: calc((100% - 0.2vw) * var(--p, 0) / 100); }
+        .bf-row.low { color: #ffb020; }
+        .bf-row.critical { color: #ff4a4a; }
+        .bf-row.missing { opacity: 0.5; }
         .sb-line.playing { background: rgba(255, 215, 0, 0.12); border-left-color: var(--highlight-color) !important; }
         .sb-line.playing::before { content: '\25B6\00a0'; color: var(--highlight-color); }
         .sb-line.pad-focus { outline-width: 0.4vw !important; }
@@ -1351,6 +1369,10 @@
     </style>
 </head>
 <body>
+    <div id="batt-float" hidden>
+        <div class="bf-row" id="bf-vlock" hidden><span class="bf-name">V-lock</span><span class="bf-icon"><span class="bf-fill"></span></span><span class="bf-pct"></span></div>
+        <div class="bf-row" id="bf-pi" hidden><span class="bf-name">Pi</span><span class="bf-icon"><span class="bf-fill"></span></span><span class="bf-pct"></span></div>
+    </div>
     <div id="mon-float" class="lvl-box" hidden>&#127911; Mic, heard here<div class="lvl"><div class="lvl-bar"></div><div class="lvl-peak"></div></div></div>
     <!-- Editor Mode -->
     <div id="editor-container" class="standby">
@@ -2032,6 +2054,9 @@ Ready when you are."></textarea>
                     settings = data.settings || {};
                     applySettings(settings);
                     applyRetakes(data.retakes);
+                    battVlock = data.battery || null;
+                    battUps = data.ups || null;
+                    battRender();
                     // Where the script was left, to carry on from
                     if (!prompterActive()) currentWordIndex = data.wordIndex || 0;
                     // Populate sample scripts dropdown
@@ -2221,6 +2246,21 @@ Ready when you are."></textarea>
                 case 'ups_warning':
                     // The battery under the Pi is running low
                     notice(data.message, 10000);
+                    break;
+
+                case 'ups_state':
+                    battUps = data;
+                    battRender();
+                    break;
+
+                case 'battery':
+                    battVlock = data;
+                    battRender();
+                    break;
+
+                case 'battery_warning':
+                    // Once, as the V-lock battery reaches critical: it fades, it doesn't flash
+                    notice(data.message, 6000);
                     break;
 
                 case 'tracking_settings_updated':
@@ -3692,6 +3732,45 @@ Ready when you are."></textarea>
         setInterval(hintsRender, 500);
 
         let noticeTimer = null;
+        // The batteries in the corner: the V-lock the box runs from, and the PiSugar under the Pi
+        let battVlock = null, battUps = null;
+        function battRow(id, shown, percent, level, text) {
+            const row = document.getElementById(id);
+            row.hidden = !shown;
+            if (!shown) return false;
+            row.className = 'bf-row ' + level;
+            row.querySelector('.bf-fill').style.setProperty('--p', percent == null ? 0 : percent);
+            row.querySelector('.bf-pct').textContent = text;
+            return true;
+        }
+        function battRender() {
+            const v = battVlock, u = battUps;
+            const vShown = !!v && !!v.available;
+            const vMissing = vShown && v.level === 'missing';
+            let vText = '...';
+            if (vMissing) vText = '?';
+            else if (vShown && v.percent != null) vText = v.percent + '%';
+            const vLevel = vMissing ? 'missing' : (vShown && v.level !== 'unknown' ? v.level : '');
+            const a = battRow('bf-vlock', vShown, vMissing ? null : (v && v.percent), vLevel, vText);
+            const uShown = !!u && !!u.available && u.battery != null;
+            let uLevel = '';
+            if (uShown && u.plugged === false && u.battery <= 10) uLevel = 'critical';
+            else if (uShown && u.low) uLevel = 'low';
+            const b = battRow('bf-pi', uShown, uShown ? u.battery : null, uLevel,
+                uShown ? u.battery + '%' + (u.plugged ? ' \u26A1' : '') : '');
+            document.getElementById('batt-float').hidden = !(a || b);
+            battMirror();
+        }
+        // Read through the glass like whatever is on screen: the text while reading, the menus otherwise
+        function battMirror() {
+            const box = document.getElementById('batt-float');
+            const reading = prompterActive() || previewing;
+            const s = settings || {};
+            box.classList.toggle('mh', !!s.mirrorHorizontal && (reading || !!s.mirrorMenus));
+            box.classList.toggle('mv', !!s.mirrorVertical && (reading || !!s.mirrorMenus));
+        }
+        setInterval(battMirror, 1000);
+
         function notice(text, ms = 2200) {
             const el = document.getElementById('notice');
             el.textContent = text;
