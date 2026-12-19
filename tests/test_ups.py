@@ -280,6 +280,40 @@ class TestBattery:
             await w.ups.poll()
         assert w.shutdowns == 0
 
+    async def _volts(self, w, volts):
+        for v in volts:
+            w.service.answers["get battery_v"] = str(v)
+            await w.ups.poll()
+
+    async def test_no_shutdown_while_the_voltage_rises(self):
+        """The charger flag says out, but the battery is gaining: stay up (2026-12-19)."""
+        w = World(battery="3", plugged="false")
+        await self._volts(w, [3.5436, 3.5401, 3.5455, 3.5506, 3.5415, 3.5485, 3.5626,
+                              3.5659, 3.5601, 3.5645, 3.5700, 3.5783])
+        assert w.shutdowns == 0
+
+    async def test_a_falling_voltage_still_shuts_down(self):
+        """Really on battery: down once there are enough readings to tell."""
+        w = World(battery="4", plugged="false")
+        await self._volts(w, [3.30 - 0.002 * i for i in range(7)])
+        assert w.shutdowns == 0
+        await self._volts(w, [3.286])
+        assert w.shutdowns == 1
+
+    async def test_a_steady_voltage_still_shuts_down(self):
+        """Wobble is not charging."""
+        w = World(battery="4", plugged="false")
+        await self._volts(w, [3.300, 3.303, 3.299, 3.302, 3.298, 3.301, 3.300, 3.302])
+        assert w.shutdowns == 1
+
+    async def test_shuts_down_when_the_charging_stops(self):
+        """It was gaining, then the supply went: the protection is still there."""
+        w = World(battery="4", plugged="false")
+        await self._volts(w, [3.30 + 0.01 * i for i in range(8)])
+        assert w.shutdowns == 0
+        await self._volts(w, [3.36 - 0.01 * i for i in range(8)])
+        assert w.shutdowns == 1
+
     async def test_shutdown_can_be_turned_off(self):
         """shutdown_at: 0 only warns."""
         w = World(battery="2", plugged="false", settings={"shutdown_at": 0})

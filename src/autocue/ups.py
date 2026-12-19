@@ -18,7 +18,8 @@ right, and PiSugar's service, which runs as root, is asked to set the system
 clock from it. Timecodes in the cut list depend on this.
 
 When the battery runs low with no charger, the screens are warned, and
-before it runs flat the Pi is shut down cleanly.
+before it runs flat the Pi is shut down cleanly. The board can miss a charger
+that is in, so a battery whose voltage is rising is never shut down on.
 """
 
 from __future__ import annotations
@@ -46,6 +47,8 @@ CLOCK_SETTLED = 3600.0  # and after that
 FLAT_POLLS = 3          # low readings in a row before shutting down
 STEADY = 3              # battery readings the level is the middle one of
 UNPLUGGED_POLLS = 3     # readings in a row without the charger before it counts as out
+RISE_POLLS = 6          # battery voltages looked at to see whether it is charging
+RISE = 0.003            # volts up across them that count as charging
 
 DEFAULTS: dict[str, Any] = {
     "warn_at": [20, 10],    # percent, on battery: tell the screens
@@ -227,6 +230,7 @@ class Ups:
         self.plugged: bool | None = None
         self.clock_state = ""               # in words, for the settings screen
         self._levels: deque[float] = deque(maxlen=STEADY)
+        self._volts: deque[float] = deque(maxlen=RISE_POLLS)
         self._no_charger = 0
         self._warned: set[int] = set()
         self._flat = 0
@@ -243,13 +247,32 @@ class Ups:
 
     # ---------------------------------------------------------------- battery
 
+    def _charging(self) -> bool | None:
+        """
+        Is the battery gaining, whatever the charger flag says? On 2026-12-19
+        the flag said "no charger" in 8 readings of 10 while the voltage
+        climbed. The voltage wobbles by about 5 mV, so the middle of the
+        newest half is set against the middle of the oldest half. None while
+        there are too few readings to tell.
+        """
+        if len(self._volts) < RISE_POLLS:
+            return None
+        volts = list(self._volts)
+        half = RISE_POLLS // 2
+        return statistics.median(volts[half:]) - statistics.median(volts[:half]) >= RISE
+
     async def check_battery(self) -> None:
         level = await self.ask("get battery")
         plug = await self.ask("get battery_power_plugged")
+        volts = await self.ask("get battery_v")
         try:
             reading = float(level) if level is not None else None
         except ValueError:
             reading = None
+        try:
+            self._volts.append(float(volts or ""))
+        except ValueError:
+            self._volts.clear()     # no voltage: go by the charger flag alone
         self.available = reading is not None
         if reading is None:
             return
@@ -276,6 +299,10 @@ class Ups:
             await self.notify({"type": "ups_warning", "battery": battery,
                                "message": f"Battery {battery}%: plug in the charger"})
         if self.shutdown_at and battery <= self.shutdown_at:
+            charging = self._charging()
+            if charging or (charging is None and self._volts):
+                self._flat = 0      # gaining, or just started: look a little longer
+                return
             self._flat += 1
             if self._flat >= FLAT_POLLS and not self._shut and self.shutdown is not None:
                 self._shut = True
