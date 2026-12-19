@@ -474,7 +474,7 @@ class TestServerRoute:
         assert ("GET", "/ups") in {(r.method, r.resource.canonical) for r in srv.app.router.routes()}
         state = json.loads((await srv._handle_ups(None)).body)
         assert state == {"available": False, "battery": None, "plugged": None,
-                         "low": False, "clock": ""}
+                         "low": False, "clock": "", "minutes_left": None}
         srv.power.available = False
         with pytest.raises(ValueError):
             srv.ups.shutdown()

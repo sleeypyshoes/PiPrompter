@@ -217,6 +217,7 @@ DEFAULT_CONFIG: Config = {
     "ups": {
         "warn_at": [20, 10],
         "shutdown_at": 5,
+        "usual_per_hour": 0,    # learned: percent an hour on battery
     },
 
     # The V-lock battery the box runs from (see battery.py): read over
@@ -227,6 +228,7 @@ DEFAULT_CONFIG: Config = {
         "interval_s": 60,
         "low_percent": 20,
         "critical_percent": 10,
+        "usual_w": 0,           # learned: the watts the box draws
     },
 
     # UI display settings

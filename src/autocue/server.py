@@ -546,12 +546,12 @@ class WebServer:
         # PiSugar UPS: battery level, low-battery shutdown, and its clock
         # for when there is no internet time (only on the Pi)
         self.ups: Ups = Ups(self.broadcast, shutdown=lambda: self.power.request("shutdown"),
-                            settings=load_config().get("ups"))
+                            settings=load_config().get("ups"), remember=self._ups_remember)
         self.ups_task: asyncio.Task[None] | None = None
 
         # The V-lock battery the box runs from (only where there is Bluetooth)
         self.battery = batteries.Battery(self.broadcast, settings=load_config().get("battery"),
-                                         remember=self._battery_remember)
+                                         remember=self._battery_remember, powered=lambda: self.ups.power)
         self.battery_task: asyncio.Task[None] | None = None
 
         # PIN-protected entrance for the internet (Tailscale Funnel)
@@ -821,6 +821,12 @@ class WebServer:
         return web.json_response(self.ups.state())
 
     # ------------------------------------------------------- the V-lock battery
+
+    def _ups_remember(self, per_hour: float) -> None:
+        config = load_config()
+        config["ups"] = {**(config.get("ups") or {}), "usual_per_hour": per_hour}
+        if not save_config(config):
+            print("[UPS] Couldn't save how fast the battery falls")
 
     def _battery_remember(self, settings: dict[str, Any]) -> None:
         config = load_config()

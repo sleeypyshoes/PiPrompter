@@ -4255,27 +4255,35 @@
     }).catch(() => {});
 
     // ================================================================= ups
+    let battery = null;     // the V-lock's, below: the Pi's line says when the box is on AC power
     // The battery under the Pi (a PiSugar UPS). Nothing shows without one.
+    const battTime = m => m >= 60 ? Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm' : m + 'm';
+    let ups = null;
     function renderUps(u) {
+        if (u) ups = u;
+        u = ups;
         const pill = $('ups-pill'), line = $('ups-line');
         if (!u || !u.available || u.battery == null) {
             pill.className = 'pill';
             line.textContent = '';
             return;
         }
-        const charging = u.plugged !== false;
-        pill.textContent = (charging ? '⚡ ' : '') + u.battery + '%';
+        const charging = u.plugged === true;
+        const how = u.plugged == null ? 'working out whether power is coming in'
+            : charging ? (battery && battery.on_mains ? 'on AC power' : 'power coming in')
+            : 'running on its own battery' + (u.minutes_left != null ? ', about ' + battTime(u.minutes_left) + ' left' : '');
+        pill.textContent = (charging ? '⚡ ' : '') + u.battery + '%' + (!charging && u.minutes_left != null ? ' ~' + battTime(u.minutes_left) : charging && battery && battery.on_mains ? ' AC' : '');
         pill.className = 'pill on' + (u.low ? ' low' : '');
-        pill.title = charging ? 'Battery under the Pi: charger in' : 'Battery under the Pi: running on battery';
+        pill.title = 'Battery under the Pi: ' + how;
         line.innerHTML = '<span' + (u.low ? ' class="low"' : '') + '>Battery ' + u.battery + '%, '
-            + (charging ? 'charger in' : 'running on battery') + '.</span>'
+            + how + '.</span>'
             + (u.clock ? ' ' + escapeHtml(u.clock) + '.' : '');
     }
     function fetchUps() { fetch('/ups').then(r => r.json()).then(renderUps).catch(() => {}); }
 
     // ============================================================ battery
     // The V-lock battery the box runs from (battery.py). Hidden when its source is off.
-    let battery = null, battDismissed = false;
+    let battDismissed = false;
     const battAgo = t => {
         if (!t) return 'not yet';
         const s = Date.now() / 1000 - t;
@@ -4284,6 +4292,7 @@
     function renderBattery(b) {
         if (b) battery = b;
         b = battery;
+        if (ups) renderUps();
         const pill = $('batt-pill');
         if (!b || !b.available) {
             pill.className = 'pill';
@@ -4291,7 +4300,7 @@
             $('bt-facts').innerHTML = '';
         } else {
             const missing = b.level === 'missing';
-            pill.textContent = 'V-lock ' + (missing ? '?' : b.percent != null ? b.percent + '%' : '...');
+            pill.textContent = 'V-lock ' + (missing ? '?' : b.percent != null ? b.percent + '%' + (b.minutes_left != null ? ' ~' + battTime(b.minutes_left) : '') : '...');
             pill.className = 'pill on' + (['low', 'critical', 'missing'].includes(b.level) ? ' ' + b.level : '');
             pill.title = missing ? 'V-lock battery not found: tap for its settings' : 'V-lock battery: tap for its settings';
             $('bt-status').textContent = missing ? 'Not found' : b.percent != null ? b.percent + '%' : 'Looking for it';
@@ -4299,6 +4308,9 @@
             if (missing) facts.push('<span class="missing">Not found. ' + escapeHtml(b.error || '') + '</span>');
             if (b.percent != null) facts.push('<span class="' + escapeHtml(b.level) + '">' + b.percent + '%</span>'
                 + (b.temp_c != null ? ', ' + b.temp_c.toFixed(1) + ' &deg;C' : ''));
+            if (!missing && b.minutes_left != null) facts.push('About ' + battTime(b.minutes_left) + ' left, drawing about ' + b.watts + ' W on average. Worked out from how fast it falls.');
+            else if (b.on_mains) facts.push('The box is on AC power, not this battery.');
+            else if (!missing && b.percent != null && b.on_mains == null) facts.push('Time left: working it out. It needs the level to fall a little first.');
             if (b.name) facts.push('<b>' + escapeHtml(b.name) + '</b>' + (b.address ? ' (' + escapeHtml(b.address) + ')' : ''));
             facts.push('Last read ' + battAgo(b.updated) + '. Read from ' + (b.source === 'vlock_ble' ? 'the battery over Bluetooth' : 'the wired monitor') + '.');
             $('bt-facts').innerHTML = facts.join('<br>');

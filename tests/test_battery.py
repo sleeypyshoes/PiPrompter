@@ -139,7 +139,8 @@ class TestLevels:
 class TestSettings:
     def test_defaults(self):
         s = b.settings_of(None)
-        assert s == {"source": "vlock_ble", "address": "", "interval_s": 60, "low_percent": 20, "critical_percent": 10}
+        assert s == {"source": "vlock_ble", "address": "", "interval_s": 60, "low_percent": 20, "critical_percent": 10,
+                     "usual_w": 0}
 
     def test_nonsense_is_put_right(self):
         """A source that does not exist, numbers out of range, critical above low."""

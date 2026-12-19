@@ -54,3 +54,4 @@ battery:
   interval_s: 60
   low_percent: 20
   critical_percent: 10
+  usual_w: 0   # learned: the watts the box draws, for the time left

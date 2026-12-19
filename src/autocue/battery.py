@@ -38,6 +38,10 @@ FIND_SECONDS = 10.0
 CONNECT_SECONDS = 15.0
 POLL_LIMIT = 40.0       # a whole poll, however Bluetooth behaves
 MISSES = 2              # failed polls in a row before the battery counts as missing
+GONE = 3                # and before the box, if it has power, must be on USB-C
+CAPACITY_WH = 99.0      # the SmallRig X99's
+STEADY_S = 20 * 60.0    # no fall for this long: something else is powering the box (1% lasts 15 min at 4 W)
+WINDOW_S = 45 * 60.0    # how far back the watts are worked out from
 
 DEFAULTS: dict[str, Any] = {
     "source": "vlock_ble",
@@ -45,6 +49,7 @@ DEFAULTS: dict[str, Any] = {
     "interval_s": 60,
     "low_percent": 20,
     "critical_percent": 10,
+    "usual_w": 0,           # what the box drew last time, learned: the time left before there is a fall to go by
 }
 
 Notify = Callable[[dict[str, Any]], Awaitable[None]]
@@ -88,8 +93,71 @@ def settings_of(saved: dict[str, Any] | None, change: dict[str, Any] | None = No
             merged[key] = max(least, min(most, int(merged[key])))
         except (TypeError, ValueError):
             merged[key] = DEFAULTS[key]
+    try:
+        merged["usual_w"] = max(0, min(200, round(float(merged["usual_w"]))))
+    except (TypeError, ValueError, OverflowError):
+        merged["usual_w"] = 0
     merged["critical_percent"] = min(merged["critical_percent"], merged["low_percent"] - 1)
     return merged
+
+
+# --------------------------------------------------------------- time left
+
+class Drain:
+    """
+    The watts and the time left, from how fast the level falls.
+
+    The battery says only a whole percent, so the moments it changes are what
+    is timed: each 1% is about 1 Wh. An average over the last while, then, and
+    never this second's figure. A level that climbs, or stands still for
+    longer than the box could make it, means the box is not running from it.
+    """
+
+    def __init__(self, usual_w: float = 0) -> None:
+        self.usual_w = usual_w
+        self.reset()
+
+    def reset(self) -> None:
+        self.marks: list[tuple[float, int]] = []    # (when, percent) at each fall
+        self.low: int | None = None
+        self.high = 0
+        self.rising = False
+        self.since = 0.0                            # when it last fell, or was first seen
+
+    def see(self, percent: int, at: float) -> None:
+        if self.low is None:
+            self.low, self.high, self.since = percent, percent, at
+        elif self.rising:
+            self.high = max(self.high, percent)
+            if percent < self.high:
+                self.rising, self.low, self.since, self.marks = False, percent, at, [(at, percent)]
+        elif percent >= self.low + 2:       # one up is only a wobble
+            self.rising, self.high, self.marks = True, percent, []
+        elif percent < self.low:
+            if at - self.since > STEADY_S:
+                self.marks = []
+            self.marks = [m for m in self.marks if at - m[0] <= WINDOW_S] + [(at, percent)]
+            self.low, self.since = percent, at
+
+    def measured_w(self, at: float) -> float | None:
+        if len(self.marks) < 2:
+            return None
+        (first, top), (last, bottom) = self.marks[0], self.marks[-1]
+        if len(self.marks) < 3 and last - first < 8 * 60:
+            return None
+        fall = (top - bottom) / (last - first)
+        # Longer than usual since the last fall: it is drawing less now
+        fall = min(fall, (top - bottom + 1) / (at - first))
+        return fall * 3600 * CAPACITY_WH / 100
+
+    def watts(self, at: float) -> float | None:
+        return self.measured_w(at) or self.usual_w or None
+
+    def supplying(self, at: float) -> bool | None:
+        """Whether the box runs from it; None until a fall has been seen."""
+        if self.rising or (self.low is not None and at - self.since > STEADY_S):
+            return False
+        return True if self.marks else None
 
 
 # ----------------------------------------------------------------- sources
@@ -184,6 +252,7 @@ class Battery:
         settings: `battery:` from the config file
         remember: saves the settings (the address, once a battery is found)
         source: replaces the one the settings name (tests)
+        powered: whether the PiSugar under the Pi has power coming in (None: not known)
 
     The cameras share the Pi's Bluetooth. `hold()` is taken around telling
     them to start or stop: it calls off a poll under way and none starts
@@ -193,11 +262,16 @@ class Battery:
     def __init__(self, notify: Notify, settings: dict[str, Any] | None = None,
                  remember: Callable[[dict[str, Any]], Any] | None = None,
                  source: Any = None,
-                 now: Callable[[], float] = time.time) -> None:
+                 now: Callable[[], float] = time.time,
+                 clock: Callable[[], float] = time.monotonic,
+                 powered: Callable[[], bool | None] | None = None) -> None:
         self.notify = notify
         self.remember = remember
         self.now = now
         self.settings = settings_of(settings)
+        self.clock = clock
+        self.powered = powered or (lambda: None)
+        self.drain = Drain(self.settings["usual_w"])
         self.source = source if source is not None else make_source(self.settings)
         self.reading: dict[str, Any] = {}
         self.error = ""
@@ -210,6 +284,28 @@ class Battery:
         self._held = 0
         self.active = False             # whether anything is reading it (the server sets it)
         self._poll_task: asyncio.Task[None] | None = None
+
+    def _power(self) -> dict[str, Any]:
+        """On USB-C power or not, the watts drawn and the minutes left (None: not known)."""
+        at, powered, percent = self.clock(), self.powered(), self.reading.get("percent")
+        out: dict[str, Any] = {"on_mains": None, "watts": None, "minutes_left": None}
+        if self.misses >= GONE or (self.polls >= GONE and not self.reading):
+            out["on_mains"] = powered
+            return out
+        supplying = self.drain.supplying(at)
+        if powered is False:
+            out["on_mains"] = False     # nothing comes in: the PiSugar alone, whatever is on the plate
+            return out
+        if supplying is False:
+            out["on_mains"] = powered
+            return out
+        if supplying:
+            out["on_mains"] = False
+        watts = self.drain.watts(at)
+        if watts and percent is not None:
+            out["watts"] = max(1, round(watts))
+            out["minutes_left"] = int(5 * round(percent / 100 * CAPACITY_WH / watts * 60 / 5))
+        return out
 
     def state(self) -> dict[str, Any]:
         s = self.settings
@@ -231,8 +327,8 @@ class Battery:
             "level": level,
             "updated": r.get("updated"),
             "error": self.error if level == "missing" else "",
-            # Only the wired monitor will know these
-            "volts": None, "watts": None, "on_mains": None, "minutes_left": None,
+            "volts": None,              # only the wired monitor will know
+            **self._power(),            # worked out from the level falling
             "settings": dict(s),
         }
 
@@ -257,6 +353,16 @@ class Battery:
         else:
             self.misses, self.error = 0, ""
             self.reading = {**reading, "updated": self.now()}
+            at = self.clock()
+            if self.powered() is False:
+                self.drain.reset()      # unplugged from the box: its level says nothing about the box
+            self.drain.see(reading["percent"], at)
+            watts = self.drain.measured_w(at)
+            if (watts and len(self.drain.marks) >= 4 and self.settings["address"]
+                    and abs(watts - self.settings["usual_w"]) > 0.2 * watts):
+                self.settings["usual_w"] = self.drain.usual_w = round(watts)
+                if self.remember is not None:
+                    self.remember(dict(self.settings))
             if not self.settings["address"] and reading.get("address"):
                 # Stick to this battery: another SmallRig nearby must not be taken for it
                 self.settings["address"] = reading["address"]
@@ -285,6 +391,7 @@ class Battery:
         if (self.settings["source"], self.settings["address"]) != (before["source"], before["address"]):
             self.source = make_source(self.settings)
             self.reading, self.error, self.misses, self.polls = {}, "", 0, 0
+            self.drain.reset()
         if self.remember is not None:
             self.remember(dict(self.settings))
         self._wake.set()

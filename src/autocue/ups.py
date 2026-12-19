@@ -49,10 +49,16 @@ STEADY = 3              # battery readings the level is the middle one of
 UNPLUGGED_POLLS = 3     # readings in a row without the charger before it counts as out
 RISE_POLLS = 6          # battery voltages looked at to see whether it is charging
 RISE = 0.003            # volts up across them that count as charging
+TRAIL = 15              # voltages looked at to see whether power is coming in at all
+TREND = 0.006           # volts up or down across those that count
+NO_FLAG = 9             # readings without the charger flag before a falling voltage is believed
+LEARN_S = 5 * 60.0      # on battery for this long before the time left is worked out afresh
+WINDOW_S = 20 * 60.0    # how far back it is worked out from
 
 DEFAULTS: dict[str, Any] = {
     "warn_at": [20, 10],    # percent, on battery: tell the screens
     "shutdown_at": 5,       # percent, on battery: shut down (0 = never)
+    "usual_per_hour": 0,    # percent an hour it fell last time, learned
 }
 
 Ask = Callable[[str], Awaitable[str | None]]
@@ -212,13 +218,20 @@ class Ups:
                  settings: dict[str, Any] | None = None, ask: Ask | None = None,
                  board: Any = None, synced: Callable[[], Awaitable[bool]] | None = None,
                  now: Callable[[], float] = time.time,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic,
+                 remember: Callable[[float], Any] | None = None) -> None:
         self.notify = notify
         self.shutdown = shutdown
         merged = dict(DEFAULTS)
         merged.update({k: v for k, v in (settings or {}).items() if k in DEFAULTS})
         self.warn_at = sorted((int(x) for x in merged["warn_at"] or []), reverse=True)
         self.shutdown_at = int(merged["shutdown_at"] or 0)
+        try:
+            self.usual = max(0.0, float(merged["usual_per_hour"] or 0))
+        except (TypeError, ValueError):
+            self.usual = 0.0
+        self.remember = remember            # saves percent an hour, once learned
+        self.power: bool | None = None      # is power coming in: steadier than the charger flag
         self.ask = ask or ask_pisugar
         self.board = board if board is not None else (Board() if Board.present() else None)
         self.synced = synced or internet_time
@@ -231,6 +244,9 @@ class Ups:
         self.clock_state = ""               # in words, for the settings screen
         self._levels: deque[float] = deque(maxlen=STEADY)
         self._volts: deque[float] = deque(maxlen=RISE_POLLS)
+        self._trail: deque[float] = deque(maxlen=TRAIL)
+        self._no_flag = 0
+        self._falls: list[tuple[float, float]] = []     # (when, percent) since the power went
         self._no_charger = 0
         self._warned: set[int] = set()
         self._flat = 0
@@ -240,10 +256,69 @@ class Ups:
         self._sent: dict[str, Any] | None = None
 
     def state(self) -> dict[str, Any]:
-        low = bool(self.warn_at) and self.plugged is False and (
+        low = bool(self.warn_at) and self.power is False and (
             self.battery is not None and self.battery <= self.warn_at[0])
         return {"available": self.available, "battery": self.battery,
-                "plugged": self.plugged, "low": low, "clock": self.clock_state}
+                "plugged": self.power, "low": low, "clock": self.clock_state,
+                "minutes_left": self.minutes_left()}
+
+    # -------------------------------------------------------- power and time left
+
+    def _see_power(self, flag: bool, volts: float | None) -> None:
+        """
+        Is power coming in? The charger flag alone will not do: with a charger
+        in, it reads false most of the time. Seen once, there is power. There
+        is none when it has not been seen for a while and the voltage falls.
+        """
+        self._no_flag = 0 if flag else self._no_flag + 1
+        if volts is None:
+            self._trail.clear()
+            power = self.plugged
+        else:
+            self._trail.append(volts)
+            power = self.power
+            if flag:
+                power = True
+            elif len(self._trail) == TRAIL:
+                trail = list(self._trail)
+                change = statistics.median(trail[-3:]) - statistics.median(trail[:3])
+                if change >= TREND:
+                    power = True
+                elif change <= -TREND and self._no_flag >= NO_FLAG:
+                    power = False
+        if power != self.power:
+            self._falls = []
+        self.power = power
+
+    def _measured(self) -> float | None:
+        """Percent an hour, the straight line through the levels since the power went."""
+        falls = self._falls
+        if len(falls) < 3 or falls[-1][0] - falls[0][0] < LEARN_S:
+            return None
+        rate = -3600 * statistics.linear_regression([f[0] for f in falls], [f[1] for f in falls]).slope
+        # Less than 2% down in all is lost in the wobble of the readings
+        return rate if rate / 3600 * (falls[-1][0] - falls[0][0]) >= 2 else None
+
+    def minutes_left(self) -> int | None:
+        """On its own battery: minutes until the Pi shuts itself down."""
+        if self.power is not False or self.battery is None:
+            return None
+        rate = self._measured() or self.usual
+        if not rate:
+            return None
+        minutes = max(0, self.battery - self.shutdown_at) / rate * 60
+        return int(5 * round(minutes / 5)) if minutes > 30 else round(minutes)
+
+    def _learn(self, reading: float) -> None:
+        if self.power is not False:
+            return
+        at = self.clock()
+        self._falls = [f for f in self._falls if at - f[0] <= WINDOW_S] + [(at, reading)]
+        rate = self._measured()
+        if rate and at - self._falls[0][0] >= 2 * LEARN_S and abs(rate - self.usual) > 0.2 * rate:
+            self.usual = round(rate, 1)
+            if self.remember is not None:
+                self.remember(self.usual)
 
     # ---------------------------------------------------------------- battery
 
@@ -289,12 +364,15 @@ class Ups:
             if plug == "true" or self.plugged is None or self._no_charger >= UNPLUGGED_POLLS:
                 self.plugged = plug == "true"
 
+        self._see_power(plug == "true", self._volts[-1] if self._volts else None)
+        self._learn(reading)
+
         if self.plugged is not False:
             self._warned.clear()
             self._flat = 0
             return
         passed = {x for x in self.warn_at if battery <= x}
-        if passed - self._warned:
+        if passed - self._warned and self.power is not True:
             self._warned |= passed
             await self.notify({"type": "ups_warning", "battery": battery,
                                "message": f"Battery {battery}%: plug in the charger"})
