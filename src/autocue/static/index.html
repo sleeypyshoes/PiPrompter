@@ -3562,8 +3562,10 @@ Ready when you are."></textarea>
             }
         }
 
-        // Directions as the presenter sees them: through mirrored glass,
-        // screen left is their right
+        // Which way round a menu is drawn. It is read in the glass, which turns
+        // it back the right way: up on the controller is up in the reflection,
+        // just as it is with nothing flipped. So no direction is ever swapped;
+        // only places on the panel, measured flipped, are turned back (padRect).
         function padFlip(scope) {
             if (scope && scope.id === 'takes-panel') {
                 const p = document.getElementById('prompter-container').classList;
@@ -3571,6 +3573,14 @@ Ready when you are."></textarea>
             }
             const b = document.body.classList;
             return { h: b.contains('menus-mirror-h'), v: b.contains('menus-mirror-v') };
+        }
+
+        // Where a control is as the reader sees it in the glass
+        function padRect(el) {
+            const r = el.getBoundingClientRect(), flip = padFlip(menuScope());
+            const [left, right] = flip.h ? [-r.right, -r.left] : [r.left, r.right];
+            const [top, bottom] = flip.v ? [-r.bottom, -r.top] : [r.top, r.bottom];
+            return { left, right, top, bottom, width: r.width, height: r.height };
         }
 
         function padDirection(pad) {
@@ -3600,9 +3610,6 @@ Ready when you are."></textarea>
         function padStep(dir) {
             const scope = menuScope();
             if (!scope) return;
-            const flip = padFlip(scope);
-            if (flip.h && (dir === 'left' || dir === 'right')) dir = dir === 'left' ? 'right' : 'left';
-            if (flip.v && (dir === 'up' || dir === 'down')) dir = dir === 'up' ? 'down' : 'up';
             if (padNav.editing) {
                 padAdjust(dir === 'right' || dir === (padNav.editing.tagName === 'SELECT' ? 'down' : 'up') ? 1 : -1);
                 return;
@@ -3642,11 +3649,11 @@ Ready when you are."></textarea>
                 return true;
             }
             // Left and right: the nearest control on the same row, if there is one
-            const a = cur.getBoundingClientRect();
+            const a = padRect(cur);
             let best = null, gap = Infinity;
             body.forEach(el => {
                 if (el === cur) return;
-                const r = el.getBoundingClientRect();
+                const r = padRect(el);
                 if (Math.min(a.bottom, r.bottom) - Math.max(a.top, r.top) < Math.min(a.height, r.height) / 2) return;
                 const along = dir === 'right' ? r.left - a.right : a.left - r.right;
                 if (along > -2 && along < gap) { gap = along; best = el; }
@@ -3664,12 +3671,12 @@ Ready when you are."></textarea>
             if (!cur || !items.includes(cur)) { padFocus(padDefault(scope, items)); return; }
             if (scope.id === 'osk') { oskMove(cur, dir); return; }
             if (padMenuMove(items, cur, dir)) return;
-            const a = cur.getBoundingClientRect();
+            const a = padRect(cur);
             const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
             let best = null, bestScore = Infinity;
             for (const el of items) {
                 if (el === cur) continue;
-                const r = el.getBoundingClientRect();
+                const r = padRect(el);
                 const bx = r.left + r.width / 2, by = r.top + r.height / 2;
                 // Gaps between the boxes, not their centres: a full-width
                 // list right below a small box is still "right below"
@@ -3849,8 +3856,7 @@ Ready when you are."></textarea>
                 box = box.parentElement;
             }
             if (!box || box === document.body) box = scope;
-            const flip = padFlip(scope).v ? -1 : 1;
-            box.scrollTop += flip * value * 1200 * dt;
+            box.scrollTop += value * 1200 * dt;
         }
 
         // In the menus, what the buttons do is under Buttons and keys. With the
