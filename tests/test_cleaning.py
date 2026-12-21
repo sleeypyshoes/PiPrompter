@@ -347,7 +347,7 @@ class FakeTakes:
     def lines_in_runs(self, stamp):
         return {}
 
-    def note_breaths(self, stamp, run, breaths):
+    def note_breaths(self, stamp, run, breaths, how=""):
         self.breaths[run] = breaths
         return True
 

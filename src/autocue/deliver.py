@@ -55,7 +55,9 @@ DEFAULTS: dict[str, Any] = {
     "limit": 0.0,               # the most to send, in megabytes a second (0: no limit)
     "emails": [],               # who each recording's folder is shared with as soon as its edit is up
     "role": "reader",           # what they may do there: reader (look and download) or writer (add and change)
+    "versions": "all",          # which sound goes in the edit, and so is sent: all, processed (clean and enhanced) or raw
 }
+VERSIONS = ("all", "processed", "raw")
 
 
 def _private(path: Path, text: str) -> None:
@@ -130,7 +132,7 @@ class Delivery:
             elif key == "emails":
                 given = EMAIL.findall(value) if isinstance(value, str) else [str(v).strip() for v in value] if isinstance(value, list) else []
                 merged[key] = list(dict.fromkeys(e for e in given if EMAIL.fullmatch(e)))[:10]
-            elif key == "role" and value in ROLES:
+            elif key == "role" and value in ROLES or key == "versions" and value in VERSIONS:
                 merged[key] = value
         self.settings = merged
         on = merged["auto"] and merged["destination"] != "none"

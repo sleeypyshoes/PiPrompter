@@ -65,7 +65,7 @@ class TestTheSessionFolder:
                 "Audio/Clean/clean_run_02.wav", "My VO - Audition.xml", "My VO - Takes.xml",
                 "My VO - Voiceover.wav", "My VO - Voiceover raw.wav", "My VO.srt", "My VO - cut list.csv",
                 "READ ME FIRST.txt"} <= names
-        assert out == {"seconds": 1.8, "pieces": 2, "runs": 2, "unclean": 0}
+        assert out == {"seconds": 1.8, "pieces": 2, "runs": 2, "unclean": 0, "enhanced": 0, "versions": ["clean", "raw"]}
         assert not any(n.endswith(".part") for n in names)
 
     def test_the_raw_is_copied_untouched(self, made):
@@ -110,7 +110,7 @@ class TestTheVoiceover:
         cuts = [{"run": "a.wav", "name": "1", "start": 0, "seconds": 0.5},
                 {"run": "b.wav", "name": "2", "start": 1.0, "seconds": 0.5}]
         target = tmp_path / "out.wav"
-        assert voiceover.render(cuts, runs, target, clean=True) == pytest.approx(1.0)
+        assert voiceover.render(cuts, runs, target, "clean") == pytest.approx(1.0)
         rate, sound = read_wav(target)
         assert rate == RATE and len(sound) == RATE
         assert sound[RATE // 2 + RATE // 4] == pytest.approx(1.25 / 2 * 0.25, abs=1e-3)
@@ -354,3 +354,143 @@ class TestNewTakesAfterTheEdit:
         monkeypatch.setattr(server, "sound_only", lambda stamp: False)
         assert server._edit_out_of_date(self.A) is False
         assert self.stages(server)["conform"] == ("done", False)
+
+
+# ------------------------------------------- three versions (HANDOVER-sound.md, Part H)
+
+def enhanced_run(tmp: Path, name: str, seconds: float, enhanced: bool = True) -> dict:
+    r = run(tmp, name, seconds)
+    if enhanced:
+        r["enhanced"] = write_wav(r["path"].with_name("enhanced_" + r["path"].name), ramp(seconds, RATE, 0.125), 24)
+    r["breaths"], r["breaths_how"] = [[1.0, 1.3]], "reduced 10 dB"
+    return r
+
+
+def three(tmp_path, versions="all", second_enhanced=True):
+    runs = {"run_01.wav": enhanced_run(tmp_path, "run_01", 4.0), "run_02.wav": enhanced_run(tmp_path, "run_02", 3.0, second_enhanced)}
+    cuts = [{"run": "run_01.wav", "name": "Line 1 take 2", "start": 2.0, "seconds": 1.0},
+            {"run": "run_02.wav", "name": "Line 2 take 1", "start": 0.4, "seconds": 0.8}]
+    root = tmp_path / "s"
+    out = voiceover.make(root, "VO", 25, cuts, runs, {}, [], say=lambda line: None, versions=versions)
+    return root, out
+
+
+def names_in(root):
+    return {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+
+
+def tracks(xml: str) -> list[tuple[bool, list[str]]]:
+    """Each audio track: whether it is on, and the files its items use."""
+    out = []
+    for body in re.findall(r"<track><enabled>(TRUE|FALSE)</enabled><locked>FALSE</locked>(.*?)</track>", xml, re.S):
+        out.append((body[0] == "TRUE", re.findall(r"<pathurl>([^<]+)</pathurl>|<file id=\"(file-\d+)\"/>", body[1])))
+    return out
+
+
+class TestThreeVersions:
+    def test_raw_clean_and_enhanced_all_go_in_out_of_the_box(self, tmp_path):
+        root, out = three(tmp_path)
+        names = names_in(root)
+        assert {"Audio/Raw/run_01.wav", "Audio/Clean/clean_run_01.wav", "Audio/Enhanced/enhanced_run_01.wav",
+                "VO - Voiceover.wav", "VO - Voiceover clean.wav", "VO - Voiceover raw.wav"} <= names
+        assert out["versions"] == ["enhanced", "clean", "raw"] and out["enhanced"] == 2
+
+    def test_the_enhanced_is_on_top_and_the_others_under_it_switched_off(self, tmp_path):
+        root, _ = three(tmp_path)
+        xml = (root / "VO - Audition.xml").read_text()
+        on = re.findall(r"<track><enabled>(TRUE|FALSE)</enabled>", xml)
+        assert on == ["TRUE", "FALSE", "FALSE"]
+        first = xml.index("enhanced_run_01.wav"), xml.index("clean_run_01.wav"), xml.index(">run_01.wav<")
+        assert first == tuple(sorted(first))
+        # All cut at the same frames
+        ins = re.findall(r"<start>(\d+)</start><end>(\d+)</end><in>(\d+)</in><out>(\d+)</out>", xml)
+        assert ins[:2] == ins[2:4] == ins[4:6]
+
+    def test_the_voiceover_is_made_from_the_best_version(self, tmp_path):
+        root, _ = three(tmp_path)
+        _, best = read_wav(root / "VO - Voiceover.wav")
+        _, clean = read_wav(root / "VO - Voiceover clean.wav")
+        _, raw = read_wav(root / "VO - Voiceover raw.wav")
+        mid = len(best) // 4         # inside the first piece, away from its fades
+        assert best[mid] == pytest.approx(clean[mid] / 2, abs=1e-4) == pytest.approx(raw[mid] / 4, abs=1e-4)
+
+    def test_a_run_not_enhanced_has_its_clean_sound_standing_in(self, tmp_path):
+        root, out = three(tmp_path, second_enhanced=False)
+        assert out["enhanced"] == 1
+        assert not (root / "Audio" / "Enhanced" / "clean_run_02.wav").exists()       # pointed at, not copied again
+        assert "clean_run_02.wav" in (root / "VO - Audition.xml").read_text()
+        assert "Not enhanced" in (root / "READ ME FIRST.txt").read_text()
+
+    def test_clean_and_enhanced_only(self, tmp_path):
+        root, out = three(tmp_path, versions="processed")
+        names = names_in(root)
+        assert not any(n.startswith("Audio/Raw/") for n in names) and "VO - Voiceover raw.wav" not in names
+        assert out["versions"] == ["enhanced", "clean"]
+        assert ">run_01.wav<" not in (root / "VO - Audition.xml").read_text()
+
+    def test_raw_only(self, tmp_path):
+        root, out = three(tmp_path, versions="raw")
+        names = names_in(root)
+        assert out["versions"] == ["raw"]
+        assert not any(n.startswith(("Audio/Clean/", "Audio/Enhanced/")) for n in names)
+        assert {"VO - Voiceover.wav"} <= names and "VO - Voiceover raw.wav" not in names
+        _, best = read_wav(root / "VO - Voiceover.wav")
+        assert best[len(best) // 4] > 0.2          # the raw ramp (0.5 at the end), not the clean one
+
+    def test_without_any_enhanced_it_is_as_before(self, tmp_path):
+        runs = {"run_01.wav": run(tmp_path, "run_01", 4.0)}
+        root = tmp_path / "s"
+        out = voiceover.make(root, "VO", 25, [{"run": "run_01.wav", "name": "1", "start": 0, "seconds": 1}], runs, {}, [],
+                             say=lambda line: None)
+        assert out["versions"] == ["clean", "raw"] and not (root / "Audio" / "Enhanced").exists()
+        assert not (root / "VO - Voiceover clean.wav").exists()
+
+    def test_the_read_me_names_the_tracks(self, tmp_path):
+        root, _ = three(tmp_path)
+        text = (root / "READ ME FIRST.txt").read_text()
+        assert "Track 1  the enhanced sound" in text and "Track 3  the raw sound, as recorded (switched off)" in text
+        assert "Audio/Enhanced/" in text and "—" not in text
+
+
+class TestBreathMarkers:
+    def test_each_breath_is_marked_on_the_takes_timeline(self, tmp_path):
+        root, _ = three(tmp_path)
+        xml = (root / "VO - Takes.xml").read_text()
+        marks = re.findall(r"<marker><name>([^<]+)</name><comment></comment><in>(\d+)</in>", xml)
+        breaths = [(n, int(at)) for n, at in marks if n.startswith("breath")]
+        assert breaths[0] == ("breath, reduced 10 dB", 25)        # 1.0 s into the first run
+        assert len(breaths) == 2
+        assert [int(at) for _, at in marks] == sorted(int(at) for _, at in marks)
+
+    def test_where_the_breaths_are_comes_from_the_clean_files_note(self, tmp_path):
+        import json
+
+        from autocue.cleaning import breaths_of, note_path
+        master = write_wav(tmp_path / "run_01.wav", ramp(2.0))
+        assert breaths_of(master) == ([], "")
+        note_path(master).write_text(json.dumps({"report": {"breaths": {"at": [[1.0, 1.25]], "how": "reduce", "db": 10, "treated": 1}}}))
+        assert breaths_of(master) == ([[1.0, 1.25]], "reduced 10 dB")
+        note_path(master).write_text(json.dumps({"report": {"breaths": {"at": [[1.0, 1.25]], "how": "replace", "treated": 1}}}))
+        assert breaths_of(master)[1] == "replaced with the room"
+        note_path(master).write_text(json.dumps({"report": {"breaths": {"at": [[1.0, 1.25]], "how": "leave", "treated": 0}}}))
+        assert breaths_of(master)[1] == "left as it is"
+
+
+class TestVersionsToSend:
+    def test_a_delivery_setting_all_out_of_the_box(self, tmp_path):
+        from autocue.deliver import Delivery
+        from autocue.pipeline import Pipeline
+        d = Delivery(Pipeline(tmp_path), lambda stamp: tmp_path, None, tmp_path / "rc.conf", tmp_path / "client", rclone=["rclone"])
+        assert d.settings["versions"] == "all"
+        d.configure({"versions": "raw"})
+        assert d.settings["versions"] == "raw" and d.state()["versions"] == "raw"
+        d.configure({"versions": "everything"})
+        assert d.settings["versions"] == "all"
+
+    def test_on_both_screens(self):
+        root = Path(__file__).parents[1] / "src" / "autocue" / "static"
+        remote, prompter = (root / "remote.html").read_text(encoding="utf-8"), (root / "index.html").read_text(encoding="utf-8")
+        assert 'id="dl-versions"' in remote and "deliveryPost('/delivery', { versions: e.target.value })" in remote
+        assert "mxPick('dl-versions'" in prompter and "'dl-versions': v => ['delivery', '/delivery', { versions: v }]" in prompter
+        for page in (remote, prompter):
+            assert "Clean and enhanced only" in page and "Raw only" in page

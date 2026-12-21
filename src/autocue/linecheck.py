@@ -1281,7 +1281,8 @@ class LineCheck:
         runs by file name with their clean files and a label for each take,
         and how many pieces had no run to cut into (left out).
         """
-        from .cleaning import clean_path
+        from .cleaning import breaths_of, clean_path
+        from .enhance import enhanced_path
         runs: dict[str, dict[str, Any]] = {}
 
         def run_of(take: dict[str, Any]) -> dict[str, Any] | None:
@@ -1291,8 +1292,11 @@ class LineCheck:
             key = master["path"].name
             if key not in runs:
                 clock = datetime.fromtimestamp(master["started"])
-                clean = clean_path(master["path"])
+                clean, enhanced = clean_path(master["path"]), enhanced_path(master["path"])
+                breaths, how = breaths_of(master["path"])
                 runs[key] = {"path": master["path"], "clean": clean if clean.is_file() else None,
+                             "enhanced": enhanced if enhanced.is_file() else None,
+                             "breaths": breaths, "breaths_how": how,
                              "seconds": master["seconds"], "rate": master["rate"], "bits": master.get("bits", 32),
                              "tc": clock.hour * 3600 + clock.minute * 60 + clock.second + clock.microsecond / 1e6,
                              "takes": []}
@@ -1589,7 +1593,7 @@ class LineCheck:
             out.setdefault(run, []).append((float(at) + float(take.get("audioLead") or 0.0), words))
         return {run: sorted(found) for run, found in out.items()}
 
-    def note_breaths(self, stamp: object, run: str, breaths: list[list[float]]) -> bool:
+    def note_breaths(self, stamp: object, run: str, breaths: list[list[float]], how: str = "") -> bool:
         """
         Keep where a run's breaths are (seconds) in its entry in the
         recording's session file, for the edit to mark them. Returns
@@ -1602,7 +1606,7 @@ class LineCheck:
             entry = next((m for m in self.masters if m.get("file") == run), None)
             if entry is None:
                 return False
-            entry["breaths"] = spans
+            entry["breaths"], entry["breathsHow"] = spans, how
             self._save()
             return True
         about = self.read_recording(stamp)
@@ -1611,7 +1615,7 @@ class LineCheck:
         entry = next((m for m in about.get("masters") or [] if isinstance(m, dict) and m.get("file") == run), None)
         if entry is None:
             return False
-        entry["breaths"] = spans
+        entry["breaths"], entry["breathsHow"] = spans, how
         try:
             write_safely(self.out_dir / f"session_{stamp}.json", json.dumps(about, ensure_ascii=False), "utf-8", None)
         except OSError as e:

@@ -178,6 +178,23 @@ def sound_of(settings: dict[str, Any]) -> dict[str, Any]:
     return {key: settings[key] for key in SOUND}
 
 
+def breaths_of(master: Path) -> tuple[list[list[float]], str]:
+    """Where a run's breaths are (seconds) and what was done to them, from its clean file's note: for markers in the edit."""
+    try:
+        b = json.loads(note_path(master).read_text(encoding="utf-8"))["report"]["breaths"]
+        at = [[float(x), float(y)] for x, y in b.get("at") or []]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return [], ""
+    return at, breath_label(b)
+
+
+def breath_label(b: dict[str, Any]) -> str:
+    """What was done to the breaths, as a marker in the edit says it."""
+    how = str(b.get("how", ""))
+    return ("left as it is" if how == "leave" or not b.get("treated") else f"reduced {b.get('db', 10)} dB"
+            if how.startswith("reduce") else "replaced with the room" if how == "replace" else how)
+
+
 def clean_path(master: Path) -> Path:
     """Where a master's clean file goes: beside it. (Not run_*: nothing takes it for a master.)"""
     return master.with_name("clean_" + master.name)
@@ -782,7 +799,8 @@ class Cleaner:
                 {"settings": sound_of(settings), "size": master.stat().st_size, "report": report}, indent=1), encoding="utf-8")
             if self.takes is not None:
                 with contextlib.suppress(Exception):
-                    self.takes.note_breaths(stamp, run, (report.get("breaths") or {}).get("at") or [])
+                    found = report.get("breaths") or {}
+                    self.takes.note_breaths(stamp, run, found.get("at") or [], breath_label(found))
             made += 1
         job.setdefault("facts", {})["clean"] = len(self.cleaned(stamp))
         return f"{made} run{'' if made == 1 else 's'} cleaned" if made else "Already clean"

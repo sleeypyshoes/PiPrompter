@@ -376,6 +376,23 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
         return tuple(range(first, first + min(2, channels)))
     mic = len(cameras) * 2 + 1          # the Pi's own recording of each take, under the cameras' sound
 
+    # ---- which versions of the mic's runs go in: the enhanced and clean ones beside a run in the
+    # bundle, and the raw unless "Versions to send" leaves it out. One track each, best first, the
+    # best one heard and the others under it switched off, all cut at the same points.
+    numbers = sorted(bundle.glob("edit_*.json"))
+    told = json.loads(numbers[-1].read_text(encoding="utf-8")) if numbers else {}
+    run_files = {p for p in wavs.values() if p.name.startswith("run_")}
+
+    def sibling(path: Path, kind: str) -> Path | None:
+        other = path.with_name(f"{kind}_{path.name}")
+        return other if other.is_file() else None
+    kinds = [k for k in ("enhanced", "clean") if any(sibling(p, k) for p in run_files)]
+    if told.get("versions") != "processed" or not kinds:
+        kinds.append("raw")
+    track_of = {k: mic + i for i, k in enumerate(kinds)}
+    raw_track = track_of.get("raw", mic)
+    versions: dict[Path, dict[str, Source]] = {}       # the run's own file -> its other versions, as the edit uses them
+
     # ---- the Pi's sound, laid out to each clip's length so it stays in step to the sample
     rate = int(next((t.get("audioRate") for t in takes if t.get("audioRate")), 16000))
     laid: dict[Path, Source] = {}
@@ -417,7 +434,17 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
                 target = audio_dir / path.name
                 if target.resolve() == path.resolve():
                     target = audio_dir / f"{path.stem} in step.wav"
-                pad_wav(path, target, ahead)
+                for kind in kinds[:-1] if "raw" in kinds else kinds:
+                    other = sibling(path, kind)
+                    if other is not None:
+                        folder = audio_dir / kind.capitalize()
+                        folder.mkdir(parents=True, exist_ok=True)
+                        pad_wav(other, folder / other.name, ahead)
+                        versions.setdefault(path, {})[kind] = Source(folder / other.name, used.seconds + ahead,
+                                                                      max(0.0, used.timecode - ahead), channels=1,
+                                                                      sample_rate=used.sample_rate)
+                if "raw" in kinds or path not in versions:      # a run with no other version keeps its raw, whatever was asked
+                    pad_wav(path, target, ahead)
                 used = Source(target, used.seconds + ahead, max(0.0, used.timecode - ahead), channels=1,
                               sample_rate=used.sample_rate)
                 stepped[path] = (item, frame)
@@ -434,18 +461,48 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
                 audio_dir.mkdir(parents=True, exist_ok=True)
                 target = audio_dir / run.path.name
                 if target.resolve() != run.path.resolve():
-                    shutil.copyfile(run.path, target)
+                    if "raw" in kinds:
+                        shutil.copyfile(run.path, target)
                     used = Source(target, run.seconds, run.timecode, channels=1, sample_rate=run.sample_rate)
+                for kind in kinds:
+                    other = sibling(run.path, kind) if kind != "raw" else None
+                    if other is not None:
+                        folder = audio_dir / kind.capitalize()
+                        folder.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(other, folder / other.name)
+                        versions.setdefault(run.path, {})[kind] = Source(folder / other.name, run.seconds, run.timecode,
+                                                                          channels=1, sample_rate=run.sample_rate)
             runs[run.path] = (used, take["at"] - take.get("duration", 0.0) - take.get("audioLead", 0.0)
                                  - take["masterAt"])
 
     # ---- everything, in step
     zero = min([p.started for p in known] + [began for _, began in runs.values()])
     pieces, markers = [], []
-    for run, began in runs.values():
-        pieces.append(Piece(run, began - zero, 0.0, run.seconds, "Prompter mic", audio=(mic,)))
 
-    def mic_piece(take_id: int, piece: dict[str, Any], item: Placed | None = None, inside: float = 0.0) -> Piece:
+    def version(path: Path, kind: str, raw: Source) -> Source:
+        """A run's version as the edit uses it; one it lacks has the next best standing in."""
+        have = versions.get(path, {})
+        for k in kinds[kinds.index(kind):]:
+            if k == "raw":
+                return raw
+            if k in have:
+                return have[k]
+        return have.get("clean") or raw
+
+    def all_versions(path: Path, piece: Piece) -> list[Piece]:
+        """The same piece of the mic in each version going in, a track each, the first heard."""
+        return [replace(piece, source=version(path, kind, piece.source), audio=(track_of[kind],), enabled=(i == 0),
+                        name=piece.name + ("" if kind == "raw" or piece.name != "Prompter mic" else f" {kind}"))
+                for i, kind in enumerate(kinds)]
+    for path, (run, began) in runs.items():
+        pieces += all_versions(path, Piece(run, began - zero, 0.0, run.seconds, "Prompter mic", audio=(mic,)))
+        # Each breath the cleaning found in the run, marked where it is
+        entry = next((m for m in session.get("masters") or [] if Path(str(m.get("file"))).name == path.name), {})
+        lead = run.seconds - whole[path].seconds if path in whole else 0.0
+        for start, _end in entry.get("breaths") or []:
+            markers.append((began - zero + lead + float(start), f"breath, {entry.get('breathsHow') or 'found'}", ""))
+
+    def mic_piece(take_id: int, piece: dict[str, Any], item: Placed | None = None, inside: float = 0.0) -> list[Piece]:
         """A cut into the run's whole recording, at the same moment as the picture's: either end can be pulled out."""
         path = wavs[take_id]
         used = runs[path][0] if path in runs else master(take_id)
@@ -453,13 +510,13 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
             start = inside - stepped[path][1] / item.clip.fps      # the picture's own frame, counted from where the run begins
         else:
             start = by_id[take_id]["masterAt"] + piece["start"] + (used.seconds - whole[path].seconds)
-        return Piece(used, piece["at"], max(0.0, start), piece["seconds"], piece["name"], audio=(mic,))
+        return all_versions(path, Piece(used, piece["at"], max(0.0, start), piece["seconds"], piece["name"], audio=(mic,)))
     for item in known:
         pieces.append(Piece(source(item), item.started - zero, 0.0, item.clip.seconds, item.clip.path.name,
                             video=cameras.index(item.camera) + 1, audio=tracks(item.camera, item.clip.channels)))
         if item.clip.path in laid:
             pieces.append(Piece(laid[item.clip.path], item.started - zero, 0.0, item.clip.seconds,
-                                "Prompter mic", audio=(mic,)))
+                                "Prompter mic", audio=(raw_track,)))
     seen: set[int] = set()
     for item in known:
         for take_id, at in sorted(item.takes.items(), key=lambda x: x[1]):
@@ -476,7 +533,6 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
     synced_for = max((p.at + p.seconds for p in pieces), default=0.0)
 
     # ---- the takes in use, cut together: the Pi's edit, with the cameras' pictures put to it
-    numbers = sorted(bundle.glob("edit_*.json"))
     if numbers:     # the Pi's edit as numbers (its XML cuts into the masters, and no longer names the takes)
         cut = json.loads(numbers[-1].read_text(encoding="utf-8")).get("pieces") or []
     else:
@@ -501,21 +557,22 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
                                         audio=tracks(item.camera, item.clip.channels)))
                     long = master(take_id)
                     if long is not None and not there:
-                        pieces.append(mic_piece(take_id, piece, item, inside))
+                        pieces += mic_piece(take_id, piece, item, inside)
                     elif item.clip.path in laid and not there:
                         pieces.append(Piece(laid[item.clip.path], piece["at"], inside, piece["seconds"],
-                                            piece["name"], audio=(mic,)))
+                                            piece["name"], audio=(raw_track,)))
                     there = True
         if not there:
             if take_id in by_id and master(take_id) is not None:
-                pieces.append(mic_piece(take_id, piece))
+                pieces += mic_piece(take_id, piece)
             elif take_id in wavs:     # no picture for it: its own sound at least
-                pieces.append(Piece(wav(take_id), piece["at"], piece["start"], piece["seconds"], piece["name"], audio=(mic,)))
+                pieces.append(Piece(wav(take_id), piece["at"], piece["start"], piece["seconds"], piece["name"], audio=(raw_track,)))
             missing.append(piece["name"])
     if cut:
         (xml_dir / f"{name} - Cutdown.xml").write_text(sequence(f"{name} - Cutdown", fps, size, pieces), encoding="utf-8")
         if len(cameras) > 1:
-            sound = [replace(p, audio=(1,)) for p in pieces if not p.video and p.audio == (mic,)]
+            sound = [replace(p, audio=(p.audio[0] - mic + 1,)) for p in pieces
+                     if not p.video and len(p.audio) == 1 and p.audio[0] >= mic]
             timelines.append((f"{name} - Cutdown", nested + sound, []))
         else:
             timelines.append((f"{name} - Cutdown", pieces, []))
@@ -573,6 +630,11 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
     report.append(f"  {short(subs_dir)}: a .srt for each camera clip, on the clip's own time")
     report.append(f"  {short(audio_dir)}: " + ("the prompter mic, each run whole and in step with the picture: the edits cut into these"
                                                  if runs else "the prompter mic's takes, laid out to each clip"))
+    if runs:
+        said = {"enhanced": "enhanced (cleaned online, in Enhanced)", "clean": "clean (cleaned on the prompter, in Clean)",
+                "raw": "raw (as recorded)"}
+        report.append("  The mic's tracks, from the top: " + ", ".join(said[k] for k in kinds) +
+                      (". Only the top one is switched on." if len(kinds) > 1 else "."))
     where["report"].parent.mkdir(parents=True, exist_ok=True)
     where["report"].write_text("\n".join(report) + "\n", encoding="utf-8")
     return report

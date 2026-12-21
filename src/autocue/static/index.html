@@ -4104,6 +4104,10 @@ Ready when you are."></textarea>
                 let out = mxCard('delivery', 'Where finished recordings go',
                     mxSay('A finished recording is its sound, its footage and the edit made of them. It can be uploaded to Google Drive, fetched by a computer on this network, or both. Open one to set it up.'));
                 if (v) {
+                    out += mxCard('delivery', 'Versions of the sound',
+                        mxPick('dl-versions', 'Versions to send', v.versions || 'all',
+                            [['all', 'All: raw, clean and enhanced'], ['processed', 'Clean and enhanced only'], ['raw', 'Raw only']]) +
+                        mxSay('What goes in the edit, and so to Google Drive and to a computer. It applies to the next edit made.'));
                     const on = v.destination === 'drive';
                     const wrong = v.problem || (!v.rclone ? 'rclone is not installed on the prompter yet'
                         : !v.clientSaved ? 'The Google client ID and secret are not saved yet' : '');
@@ -4360,7 +4364,7 @@ Ready when you are."></textarea>
             'ft-card': v => ['footage', '/footage', { card: v }], 'ft-auto': v => ['footage', '/footage', { auto: v }],
             'ft-proxies': v => ['footage', '/footage', { proxies: v }], 'ft-ftp': v => ['footage', '/footage', { ftp: v }],
             'ft-edit': v => ['footage', '/footage', { edit: v }],
-            'dl-dest': v => ['delivery', '/delivery', { destination: v }], 'dl-byscript': v => ['delivery', '/delivery', { by_script: v }],
+            'dl-dest': v => ['delivery', '/delivery', { destination: v }], 'dl-versions': v => ['delivery', '/delivery', { versions: v }], 'dl-byscript': v => ['delivery', '/delivery', { by_script: v }],
             'dl-on': v => ['delivery', '/delivery', { destination: v ? 'drive' : 'none' }],
             'cl-auto': v => ['cleaning', '/cleaning', { auto: v }], 'cl-learn': v => ['cleaning', '/cleaning', { learn: v }],
             'cl-clicks': v => ['cleaning', '/cleaning', { clicks: v }], 'cl-preset': v => ['cleaning', '/cleaning', { preset: v }],

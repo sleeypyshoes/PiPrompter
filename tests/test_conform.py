@@ -526,6 +526,76 @@ class TestMasters:
         assert {(n["in"], n["out"] - n["in"]) for n in first} == {(75, 100), (100, 100)}
         assert text.count("take_0001.wav") == 0 and "run_01_01-00-00.wav" in text
 
+    def with_versions(self, folder, rolled, takes, versions=None):
+        """The run's clean and enhanced files beside it (quieter copies), its breaths in the session file."""
+        from autocue.wavs import read_wav, wav_header
+        self.with_master(folder, rolled, takes)
+        _, raw = read_wav(folder / "run_01_01-00-00.wav")
+        for kind, scale in (("clean", 0.5), ("enhanced", 0.25)):
+            (folder / f"{kind}_run_01_01-00-00.wav").write_bytes(wav_header(RATE, len(raw)) + (raw * scale).astype("<f4").tobytes())
+        about = folder / "session_2026-12-04_01-00-00.json"
+        session = json.loads(about.read_text(encoding="utf-8"))
+        session["masters"][0].update(breaths=[[2.0, 2.3]], breathsHow="reduced 10 dB")
+        about.write_text(json.dumps(session), encoding="utf-8")
+        if versions:
+            edit = folder / "edit_2026-12-04_01-00-00.json"
+            edit.write_text(json.dumps({**json.loads(edit.read_text(encoding="utf-8")), "versions": versions}), encoding="utf-8")
+
+    @staticmethod
+    def mic_tracks(text):
+        """The audio tracks holding the prompter mic: (switched on, the files on it)."""
+        out = []
+        for body in re.findall(r"<track>(.*?)</track>", text.split("<audio>", 1)[-1], re.S):
+            files = set(re.findall(r"<name>([^<]*run_01_01-00-00\.wav)</name>", body))
+            if files:
+                out.append(("<enabled>FALSE</enabled>" not in body[:30], files))
+        return out
+
+    def test_the_clean_and_enhanced_runs_go_above_the_raw_one_switched_off(self, session):
+        folder, rolled, takes = session
+        self.with_versions(folder, rolled, takes)
+        assert cli.main([str(folder)]) == 0
+        audio = folder / "Audio"
+        assert (audio / "run_01_01-00-00.wav").is_file()
+        assert (audio / "Clean" / "clean_run_01_01-00-00.wav").is_file() and (audio / "Enhanced" / "enhanced_run_01_01-00-00.wav").is_file()
+        from autocue.wavs import read_wav
+        _, raw = read_wav(audio / "run_01_01-00-00.wav")
+        _, enh = read_wav(audio / "Enhanced" / "enhanced_run_01_01-00-00.wav")
+        assert len(enh) == len(raw) and np.allclose(enh, raw * 0.25, atol=1e-6)      # padded the same: in step with the picture
+        for name in ("Show - Synced.xml", "Show - Cutdown.xml"):
+            text = (folder / name).read_text(encoding="utf-8")
+            tracks = self.mic_tracks(text)
+            assert [on for on, _ in tracks] == [True, False, False], name
+            assert [f for _, f in tracks] == [{"enhanced_run_01_01-00-00.wav"}, {"clean_run_01_01-00-00.wav"}, {"run_01_01-00-00.wav"}]
+            spans = [re.findall(r"<start>(\d+)</start><end>(\d+)</end><in>(\d+)</in>", body)
+                     for body in re.findall(r"<track>(.*?)</track>", text.split("<audio>", 1)[-1], re.S) if "run_01_01" in body]
+            assert spans[0] == spans[1] == spans[2]        # all cut at the same points
+        report = (folder / "Report.txt").read_text(encoding="utf-8")
+        assert "from the top: enhanced" in report and "Only the top one is switched on" in report
+
+    def test_each_breath_is_marked_on_the_synced_timeline(self, session):
+        folder, rolled, takes = session
+        self.with_versions(folder, rolled, takes)
+        assert cli.main([str(folder)]) == 0
+        text = (folder / "Show - Synced.xml").read_text(encoding="utf-8")
+        marks = re.findall(r"<marker><name>(breath[^<]*)</name><comment>[^<]*</comment><in>(\d+)</in>", text)
+        assert marks == [("breath, reduced 10 dB", "50")]        # 2 s into the run, which sits at the timeline's start
+
+    def test_clean_and_enhanced_only_leaves_the_raw_out(self, session):
+        folder, rolled, takes = session
+        self.with_versions(folder, rolled, takes, versions="processed")
+        assert cli.main([str(folder)]) == 0
+        assert not (folder / "Audio" / "run_01_01-00-00.wav").exists()
+        tracks = self.mic_tracks((folder / "Show - Cutdown.xml").read_text(encoding="utf-8"))
+        assert [f for _, f in tracks] == [{"enhanced_run_01_01-00-00.wav"}, {"clean_run_01_01-00-00.wav"}]
+
+    def test_with_no_other_versions_it_is_as_before(self, session):
+        folder, rolled, takes = session
+        self.with_master(folder, rolled, takes)
+        assert cli.main([str(folder)]) == 0
+        text = (folder / "Show - Synced.xml").read_text(encoding="utf-8")
+        assert "<enabled>FALSE</enabled>" not in text and not (folder / "Audio" / "Clean").exists()
+
     def test_a_zip_puts_the_runs_with_the_sound(self, session, tmp_path_factory, monkeypatch):
         folder, rolled, takes = session
         self.with_master(folder, rolled, takes)

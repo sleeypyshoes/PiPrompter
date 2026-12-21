@@ -44,6 +44,7 @@ class Piece:
     name: str = ""
     video: int = 0              # video track (1 up), 0 for none
     audio: tuple[int, ...] = () # audio tracks, one per channel of the source used
+    enabled: bool = True        # False: on a track that starts switched off (another version of the sound under the one heard)
 
 
 def url(path: Path) -> str:
@@ -107,6 +108,7 @@ class _Doc:
         # Each piece becomes one item per track it sits on, linked so they move as one
         video: dict[int, list[str]] = {}
         audio: dict[int, list[str]] = {}
+        heard: dict[int, bool] = {}     # an audio track is switched off when nothing on it is meant to be heard
         end = 0
         for piece in sorted(pieces, key=lambda p: p.at):
             first, length = frames(piece.at), frames(piece.at + piece.seconds) - frames(piece.at)
@@ -119,6 +121,7 @@ class _Doc:
                 self.items += 1
                 spots.append((f"clipitem-{self.items}", "video", piece.video, len(video.setdefault(piece.video, [])) + 1, 0))
             for channel, track in enumerate(piece.audio, start=1):
+                heard[track] = heard.get(track, False) or piece.enabled
                 self.items += 1
                 spots.append((f"clipitem-{self.items}", "audio", track, len(audio.setdefault(track, [])) + 1, channel))
             links = "".join(f'<link><linkclipref>{i}</linkclipref><mediatype>{kind}</mediatype>'
@@ -139,8 +142,9 @@ class _Doc:
                         f'{what}{source}{links}</clipitem>')
                 (video if kind == "video" else audio)[track].append(text)
 
-        def tracks(found: dict[int, list[str]]) -> str:
-            return "".join(f'<track>{"".join(found.get(n, []))}</track>' for n in range(1, max(found, default=1) + 1))
+        def tracks(found: dict[int, list[str]], heard: dict[int, bool] | None = None) -> str:
+            return "".join(f'<track>{"<enabled>FALSE</enabled>" if heard and heard.get(n) is False else ""}'
+                           f'{"".join(found.get(n, []))}</track>' for n in range(1, max(found, default=1) + 1))
 
         marks = "".join(f'<marker><name>{escape(label)}</name><comment>{escape(comment)}</comment>'
                         f'<in>{frames(at)}</in><out>-1</out></marker>' for at, label, comment in markers)
@@ -150,7 +154,7 @@ class _Doc:
                 f'<media><video><format><samplecharacteristics>{rate}<width>{size[0]}</width><height>{size[1]}</height>'
                 f'<pixelaspectratio>square</pixelaspectratio></samplecharacteristics></format>{tracks(video)}</video>'
                 f'<audio><numOutputChannels>2</numOutputChannels><format><samplecharacteristics><depth>16</depth>'
-                f'<samplerate>48000</samplerate></samplecharacteristics></format>{tracks(audio)}</audio></media>'
+                f'<samplerate>48000</samplerate></samplecharacteristics></format>{tracks(audio, heard)}</audio></media>'
                 f'{marks}</sequence>')
 
 

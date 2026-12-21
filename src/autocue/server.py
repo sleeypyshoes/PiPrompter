@@ -938,14 +938,26 @@ class WebServer:
                     bundle.writestr(filename, text)
                 for path in files:
                     bundle.write(path, path.name)
+                    # Each run's clean and enhanced versions beside it, as far as "Versions to send" takes them
+                    for other in self._versions_of(path):
+                        bundle.write(other, other.name)
                 # The session itself (cameras, their start and stop times) and
                 # every take: what a sync with the cameras' clips goes by
-                bundle.writestr(f"edit_{check.stamp}.json", json.dumps({"fps": check.fps, "pieces": cut}))
+                bundle.writestr(f"edit_{check.stamp}.json", json.dumps({"fps": check.fps, "pieces": cut,
+                                                                        "versions": self.delivery.settings.get("versions", "all")}))
                 for path in (check.out_dir / f"session_{check.stamp}.json", check.file):
                     if path is not None and path.is_file():
                         bundle.write(path, path.name)
         await asyncio.to_thread(build)
         return target
+
+    def _versions_of(self, run: Path) -> list[Path]:
+        """A run's clean and enhanced files that go in the edit (none for a take's own file, or with Raw only)."""
+        from .cleaning import clean_path
+        from .enhance import enhanced_path
+        if not run.name.startswith("run_") or self.delivery.settings.get("versions", "all") == "raw":
+            return []
+        return [p for p in (clean_path(run), enhanced_path(run)) if p.is_file()]
 
     async def _conform_work(self, job: dict[str, Any], queue: Pipeline) -> str:
         """
@@ -1034,10 +1046,12 @@ class WebServer:
         session_files = [p for p in (check.out_dir / f"session_{stamp}.json", check.file) if p is not None]
         queue.report(job, "conform", 0.3, "Cutting the voiceover")
         made = await asyncio.to_thread(voiceover.make, root, name, check.fps, cuts, runs, texts, session_files,
-                                       lambda line: None)
+                                       lambda line: None, self.delivery.settings.get("versions", "all"))
         job.setdefault("facts", {})["session"] = str(root)
         told = f"{made['pieces']} lines, {made['seconds'] / 60:.1f} min"
-        if made["unclean"]:
+        if made.get("enhanced"):
+            told += f", {made['enhanced']} enhanced"
+        if made["unclean"] and "clean" in made.get("versions", ["clean"]):
             told += f", {made['unclean']} run{'' if made['unclean'] == 1 else 's'} not cleaned"
         if missing:
             told += f", {missing} piece{'' if missing == 1 else 's'} with no recording left out"
@@ -1203,7 +1217,7 @@ class WebServer:
         config = load_config()
         current = {**(config.get("delivery") or {}),
                    **{k: v for k, v in data.items() if k in ("destination", "folder", "by_script", "auto", "clips",
-                                                               "proxies", "limit", "emails", "role")}}
+                                                               "proxies", "limit", "emails", "role", "versions")}}
         self.delivery.configure(current)
         config["delivery"] = dict(self.delivery.settings)
         if not save_config(config):

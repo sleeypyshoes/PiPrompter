@@ -810,6 +810,10 @@
             <div class="note">The prompter finds each take in the camera's sound and lays the clips out in step with the script. Off, it waits for Make edit on the recording.</div>
 
             <div class="section-title">Delivery</div>
+            <div class="row"><span class="lbl">Versions of the sound to send</span>
+                <select id="dl-versions"><option value="all">All: raw, clean and enhanced</option>
+                    <option value="processed">Clean and enhanced only</option><option value="raw">Raw only</option></select></div>
+            <div class="note">What goes in the edit, and so to Google Drive and to a computer. It applies to the next edit made.</div>
             <div class="row"><span class="lbl">Send finished recordings to</span>
                 <select id="dl-dest"><option value="none">Nowhere: keep them on the prompter</option><option value="drive">Google Drive</option></select></div>
             <div id="dl-drive">
@@ -3303,6 +3307,7 @@
         const d = delivery;
         if (!d) return;
         $('dl-dest').value = d.destination;
+        $('dl-versions').value = d.versions || 'all';
         $('dl-drive').hidden = d.destination !== 'drive';
         if (document.activeElement !== $('dl-folder')) $('dl-folder').value = d.folder;
         $('dl-byscript').checked = !!d.by_script;
@@ -3336,6 +3341,7 @@
     $('dl-byscript').addEventListener('change', e => deliveryPost('/delivery', { by_script: e.target.checked }));
     $('dl-auto').addEventListener('change', e => deliveryPost('/delivery', { auto: e.target.checked }));
     $('dl-clips').addEventListener('change', e => deliveryPost('/delivery', { clips: e.target.checked }));
+    $('dl-versions').addEventListener('change', e => deliveryPost('/delivery', { versions: e.target.value }));
     $('dl-proxies').addEventListener('change', e => deliveryPost('/delivery', { proxies: e.target.checked }));
     $('dl-emails').addEventListener('change', e => deliveryPost('/delivery', { emails: e.target.value }));
     $('dl-role').addEventListener('change', e => deliveryPost('/delivery', { role: e.target.value }));
