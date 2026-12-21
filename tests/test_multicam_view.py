@@ -162,7 +162,7 @@ class TestTheControllerInsideMulticam:
 
     def test_buttons_inside_the_frame(self):
         html = page()
-        assert "const CAMS_PAD = { 0: 'a', 1: 'b', 4: 'lb', 5: 'rb' };" in html
+        assert "const CAMS_PAD = { 0: 'a', 1: 'b', 2: 'x', 3: 'y', 4: 'lb', 5: 'rb', 6: 'lt', 7: 'rt', 9: 'menu', 10: 'ls', 11: 'rs' };" in html
         assert "if (cams.inFrame) { if (CAMS_PAD[i]) camsPad(CAMS_PAD[i]); return; }" in html
 
     def test_directions_and_the_right_stick_go_in_while_inside(self):

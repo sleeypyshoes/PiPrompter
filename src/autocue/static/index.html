@@ -5273,7 +5273,10 @@ Ready when you are."></textarea>
         const cams = { open: false, state: null, ready: false, inFrame: false, wait: 0 };
         // The controller inside multicam's page: its own pad.js takes these as messages
         // (multicam's prompter-controller branch); the highlight is then drawn in its page
-        const CAMS_PAD = { 0: 'a', 1: 'b', 4: 'lb', 5: 'rb' };
+        // Every button but View goes in: multicam decides what X, Y, the triggers, Menu and the
+        // stick presses do (camera settings shortcuts, HANDOVER-multicam-controller.md); one it
+        // doesn't know it ignores.
+        const CAMS_PAD = { 0: 'a', 1: 'b', 2: 'x', 3: 'y', 4: 'lb', 5: 'rb', 6: 'lt', 7: 'rt', 9: 'menu', 10: 'ls', 11: 'rs' };
         function camsFrame() { return document.getElementById('cams-frame'); }
         function camsPad(action, amount) {
             const w = camsFrame().contentWindow;
