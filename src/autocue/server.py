@@ -45,6 +45,7 @@ from .config import (
 from .deliver import Delivery
 from .devices import Bluetooth
 from .devices import inputs as control_devices
+from .enhance import Enhancing
 from .ftpin import Inbox
 from .ingest import Footage
 from .linecheck import LineCheck
@@ -476,6 +477,9 @@ class WebServer:
         # Each run's recording made into a clean one beside it: the clean stage
         self.cleaning: Cleaner = Cleaner(self.pipeline, self._masters, self.line_check)
         self.cleaning.configure(load_config().get("cleaning"))
+        # And, if asked for, an enhanced one made online (it goes before the edit whenever the edit is asked for)
+        self.enhancing: Enhancing = Enhancing(self.pipeline, self._masters, lambda: self.cleaning.settings)
+        self._enhance_wanted()
         self.line_check.master_kept = self._master_kept
         # Controllers, keyboards, clickers and headsets paired over Bluetooth
         self.bluetooth: Bluetooth = Bluetooth()
@@ -717,6 +721,9 @@ class WebServer:
         self.app.router.add_post('/devices/forget', self._handle_devices_do)
         self.app.router.add_get('/cleaning', self._handle_cleaning)
         self.app.router.add_post('/cleaning', self._handle_cleaning_save)
+        self.app.router.add_get('/enhance/check', self._handle_enhance_check)
+        self.app.router.add_post('/enhance/key', self._handle_enhance_key)
+        self.app.router.add_delete('/enhance/key', self._handle_enhance_key)
         self.app.router.add_get('/mode', self._handle_mode)
         self.app.router.add_post('/mode', self._handle_mode_save)
         self.app.router.add_post('/recorder/scan', self._handle_recorder_scan)
@@ -2149,8 +2156,45 @@ class WebServer:
             self.pipeline.save()
         return True
 
+    def _cleaning_state(self) -> dict[str, Any]:
+        """The cleaning settings, with what the screens need about the enhanced clean (never the key itself)."""
+        service = self.enhancing.service
+        return {**self.cleaning.state(), "enhanceService": service.name,
+                "enhanceKey": bool(getattr(service, "key", lambda: None)()),
+                "enhanceCredits": getattr(service, "credits", None)}
+
+    def _enhance_wanted(self) -> None:
+        if self.cleaning.settings.get("enhance", "off") != "off":
+            self.pipeline.wanted.add("enhance")
+        else:
+            self.pipeline.wanted.discard("enhance")
+
     async def _handle_cleaning(self, request: web.Request) -> web.Response:
-        return web.json_response(self.cleaning.state(), headers={"Cache-Control": "no-store"})
+        return web.json_response(self._cleaning_state(), headers={"Cache-Control": "no-store"})
+
+    async def _handle_enhance_check(self, request: web.Request) -> web.Response:
+        """Whether the enhanced clean can be made now: the key, the credit left, the internet."""
+        problem = await self.enhancing.service.check()
+        return web.json_response({"problem": problem, **self._cleaning_state()}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_enhance_key(self, request: web.Request) -> web.Response:
+        """Save or remove the enhancing service's key. It is never sent back."""
+        path = getattr(self.enhancing.service, "key_file", None)
+        if path is None:
+            return web.json_response({"error": "This service takes no key"}, status=400)
+        try:
+            if request.method == "DELETE":
+                online_keys.delete_key(path)
+            else:
+                data = await request.json()
+                online_keys.save_key(str(data.get("key", "")) if isinstance(data, dict) else "", path)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        except OSError as e:
+            return web.json_response({"error": f"Couldn't store the key: {e}"}, status=500)
+        problem = "" if request.method == "DELETE" else await self.enhancing.service.check()
+        await self.broadcast({"type": "cleaning", **self._cleaning_state()})
+        return web.json_response({"problem": problem, **self._cleaning_state()})
 
     async def _handle_cleaning_save(self, request: web.Request) -> web.Response:
         """Change the cleaning settings: any of them, or a preset."""
@@ -2165,8 +2209,9 @@ class WebServer:
         config["cleaning"] = dict(self.cleaning.settings)
         if not save_config(config):
             return web.json_response({"error": "Couldn't save the settings"}, status=500)
-        await self.broadcast({"type": "cleaning", **self.cleaning.state()})
-        return web.json_response(self.cleaning.state())
+        self._enhance_wanted()
+        await self.broadcast({"type": "cleaning", **self._cleaning_state()})
+        return web.json_response(self._cleaning_state())
 
     def _sound_changed(self) -> None:
         """The run's recording of the mic has begun or ended: the screens are told (it is their REC in audio mode)."""

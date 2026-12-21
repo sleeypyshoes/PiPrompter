@@ -62,6 +62,8 @@ from typing import Any
 import numpy as np
 
 from . import deepfilter as deepfilter_mod
+from .enhance import CHOICES as ENHANCE_CHOICES
+from .enhance import DEFAULTS as ENHANCE_DEFAULTS
 from .finding import PLOSIVE_CUT, find_breaths, find_plosives, find_tones, notch_width
 from .pipeline import Pipeline, Skip, idle_priority, in_background
 from .shaping import (
@@ -115,10 +117,12 @@ CHOICES: dict[str, tuple[Any, ...]] = {
     "breaths": ("leave", "reduce", "replace"),  # replaced: with the room's own noise, never silence
     "breath_db": (6, 10, 15),               # dB a breath is turned down
     "bits": (24, 32),                       # the clean file: 24-bit, or 32-bit float
+    **ENHANCE_CHOICES,                      # the enhanced clean online (enhance.py): kept here, so one profile drives both
 }
 SWITCHES = ("auto", "learn", "plosives", "breath_keep", "mp3")
 SOUND = (*PRESETS["voiceover"], "bits")     # the settings that make one clean file differ from another
-DEFAULTS: dict[str, Any] = {"auto": True, "preset": "voiceover", **PRESETS["voiceover"], "bits": 24, "mp3": False}
+DEFAULTS: dict[str, Any] = {"auto": True, "preset": "voiceover", **PRESETS["voiceover"], "bits": 24, "mp3": False,
+                            **ENHANCE_DEFAULTS}
 
 DELAY = 40          # the classic noise reduction passes sound on 1/40 of a second late
 CLICKS = {"light": (8, 4), "strong": (6, 3)}    # the click remover's threshold inside words, and in the gaps

@@ -372,7 +372,7 @@ async def rig(tmp_path):
 
 class TestTheCleanStage:
     def test_it_is_a_stage_of_its_own_before_the_footage(self):
-        assert STAGES == ("clean", "ingest", "conform", "deliver") and OPTIONAL == {"clean"}
+        assert STAGES == ("clean", "enhance", "ingest", "conform", "deliver") and OPTIONAL == {"clean", "enhance"}
 
     async def test_each_run_gets_a_clean_file_beside_it_and_the_raw_is_untouched(self, rig):
         queue, cleaner, runs = rig
@@ -711,7 +711,8 @@ class TestInThePrompter:
 
     async def test_the_stage_is_there_to_be_asked_for(self, server):
         state = body(await server._handle_jobs(None))
-        assert state["stages"] == ["clean", "ingest", "conform", "deliver"] and "clean" in state["available"]
+        assert state["stages"] == ["clean", "enhance", "ingest", "conform", "deliver"] and "clean" in state["available"]
+        assert "enhance" in state["available"]
 
     async def test_a_recordings_runs_are_found_by_its_session_file(self, server):
         path = await a_run(server)

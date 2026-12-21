@@ -319,7 +319,7 @@ class TestNewTakesAfterTheEdit:
         server.delivery.settings["destination"] = "drive"
         server.cleaning.settings["auto"] = True
         server._master_kept()
-        assert self.stages(server) == {"clean": ("waiting", True), "ingest": ("skipped", False),
+        assert self.stages(server) == {"clean": ("waiting", True), "enhance": ("waiting", False), "ingest": ("skipped", False),
                                        "conform": ("waiting", True), "deliver": ("waiting", True)}
         # The queue takes them in that order: the new run is cleaned before the edit is made
         assert server.pipeline._next()[1] == "clean"

@@ -793,6 +793,16 @@
                 <label class="switch"><input type="checkbox" id="cl-auto" data-clean="auto"><span></span></label></div>
             <div class="row"><span class="lbl">Preset</span><select id="cl-preset" data-clean="preset"></select></div>
             <div id="cl-more"></div>
+            <div id="en-more">
+                <div class="wifi-form">
+                    <input type="password" id="en-key" placeholder="Auphonic API key" autocomplete="off" autocapitalize="none" spellcheck="false">
+                    <div class="btns"><button class="go-btn" id="en-key-save" type="button">Save key</button>
+                        <button class="small-btn" id="en-key-remove" type="button" hidden>Remove key</button></div>
+                    <div class="warn">The key is stored on the Pi and never shown again. Find it in your Auphonic account settings.</div>
+                </div>
+                <div class="status-line" id="en-status"></div>
+                <div class="note">Optional, and it needs the internet. A third version of each recording, cleaned by Auphonic, is made beside the raw and the clean ones, before the edit. Nothing is cut out of it, and Auphonic deletes its copy as soon as the file is back. It uses your Auphonic credit: at least 3 minutes a time, so short takes are sent together.</div>
+            </div>
 
             <div class="section-title">The edit</div>
             <div class="row"><span class="lbl">Make the edit by itself once the footage is in</span>
@@ -3494,6 +3504,9 @@
         eq: { natural: 'Natural', warm: 'Warm', presence: 'Presence', radio: 'Radio' },
         breaths: { leave: 'Leave', reduce: 'Turn down', replace: 'Replace with the room' },
         breath_db: { 6: '6 dB', 10: '10 dB', 15: '15 dB' },
+        enhance: { off: 'Off', auphonic: 'Auphonic' },
+        strength: { gentle: 'Gentle', standard: 'Standard', strongest: 'Strongest' },
+        echo: { off: 'Off', light: 'Light', strong: 'Strong' },
         rumble: { 0: 'Off', 60: '60 Hz', 80: '80 Hz', 100: '100 Hz' },
         deess: { off: 'Off', light: 'Light', strong: 'Strong' },
         level: { off: 'Off', gentle: 'Gentle', firm: 'Firm' },
@@ -3525,6 +3538,10 @@
         ['ceiling', 'Peak ceiling'],
         ['The clean file'],
         ['bits', 'Format'],
+        ['Enhanced clean online'],
+        ['enhance', 'Enhanced clean'],
+        ['strength', 'Strength'],
+        ['echo', 'Echo removal'],
     ];
     $('cl-more').innerHTML = CLEAN_ROWS.map(([key, label]) => label === undefined
         ? `<div class="section-title"><span>${key}</span></div>`
@@ -3553,9 +3570,31 @@
             if (el._options !== options) { el.innerHTML = options; el._options = options; }
             el.value = String(s[key]);
         });
+        $('en-key').placeholder = c.enhanceKey ? 'Key saved. Paste a new one to replace it' : 'Auphonic API key';
+        $('en-key-remove').hidden = !c.enhanceKey;
+        if (!enhanceSaid) $('en-status').textContent = s.enhance === 'off' ? '' : !c.enhanceKey ? 'Add your Auphonic key'
+            : (c.enhanceCredits != null ? `Ready: ${Math.round(c.enhanceCredits * 60)} minutes of credit left` : '');
         $('cl-status').textContent = c.available === false ? 'ffmpeg is not installed on the prompter, so nothing can be cleaned.'
             : (s.engine === 'deepfilter' && c.deepfilter === false ? 'DeepFilterNet is not installed on the prompter, so the classic noise remover is used.' : '');
     }
+    // The enhanced clean's key: saved on the Pi, never sent back. The Pi then checks it with Auphonic
+    let enhanceSaid = '';
+    async function enhanceKey(method, body) {
+        try {
+            const r = await fetch('/enhance/key', { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) { flash(d.error || 'That did not work', 'ng'); return false; }
+            cleaning = d; enhanceSaid = d.problem || ''; $('en-status').textContent = enhanceSaid;
+            $('en-status').classList.toggle('ng', !!enhanceSaid); renderCleaning();
+            return true;
+        } catch (e) { flash('The prompter did not answer', 'ng'); return false; }
+    }
+    $('en-key-save').addEventListener('click', async () => {
+        const key = $('en-key').value.trim();
+        if (!key) { flash('Paste the key first', 'ng'); return; }
+        if (await enhanceKey('POST', { key })) { $('en-key').value = ''; flash(enhanceSaid ? 'Key saved, but ' + enhanceSaid : 'Key saved'); }
+    });
+    $('en-key-remove').addEventListener('click', async () => { if (await enhanceKey('DELETE')) flash('Key removed'); });
     // The prompter answers with all of them: a preset sets the rest, and a change to one makes the preset Custom
     async function cleaningPost(body) {
         try {

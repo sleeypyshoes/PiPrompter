@@ -26,10 +26,11 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-STAGES = ("clean", "ingest", "conform", "deliver")
+STAGES = ("clean", "enhance", "ingest", "conform", "deliver")
 # Stages the later ones neither wait for nor ask for: a recording is edited and sent whether or not
-# its sound was cleaned. Such a stage is done only when it is asked for itself.
-OPTIONAL = frozenset({"clean"})
+# its sound was cleaned. Such a stage is done only when it is asked for itself, or when it is in
+# `Pipeline.wanted` and a later stage is asked for (it then goes first, as the stages go in order).
+OPTIONAL = frozenset({"clean", "enhance"})
 STATES = ("waiting", "running", "done", "failed", "skipped")
 OVER = ("done", "skipped")          # a stage that the next one need not wait for
 
@@ -114,6 +115,7 @@ class Pipeline:
         self.busy = busy or (lambda: False)
         self.clock = clock
         self.workers: dict[str, Worker] = {}
+        self.wanted: set[str] = set()       # optional stages to do whenever a later one is asked for
         self.auto: set[str] = set()     # stages that begin by themselves once the one before is done
         self.jobs: dict[str, dict[str, Any]] = {}
         self.poll = 0.5                 # seconds between looks at whether the prompter has stopped
@@ -196,6 +198,8 @@ class Pipeline:
         job = self.jobs.get(stamp)
         if job is None or stage not in STAGES:
             return "No such recording"
+        for name in STAGES:                 # a job from before a stage was added gets it
+            job["stages"].setdefault(name, fresh())
         if stage not in self.workers:
             return "Nothing is set up to do that yet"
         if job["stages"][stage]["state"] == "running":
@@ -203,6 +207,8 @@ class Pipeline:
         for name in STAGES[:STAGES.index(stage)]:
             earlier = job["stages"][name]
             if name in OPTIONAL:
+                if name in self.wanted and name in self.workers and earlier["state"] != "running":   # cheap when there is nothing new
+                    earlier.update(state="waiting", asked=True, progress=None, message="")
                 continue
             if earlier["state"] not in OVER and earlier["state"] != "running":
                 if name in self.workers:
@@ -278,7 +284,7 @@ class Pipeline:
         for stamp in sorted(self.jobs):
             job = self.jobs[stamp]
             for name in STAGES:
-                stage = job["stages"][name]
+                stage = job["stages"].setdefault(name, fresh())
                 if stage["state"] == "waiting" and stage["asked"] and (name in self.workers or not runnable):
                     return job, name
                 if stage["state"] not in OVER and name not in OPTIONAL:

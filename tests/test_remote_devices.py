@@ -165,7 +165,7 @@ class TestTheDevicesSection:
 
 class TestTheSoundCleaningSection:
     SETTINGS = ("auto", "preset", "engine", "noise", "blend", "gaps", "tones", "learn", "rumble", "clicks", "plosives",
-                "deess", "eq", "level", "breaths", "breath_db", "breath_keep", "loudness", "ceiling", "bits")
+                "deess", "eq", "level", "breaths", "breath_db", "breath_keep", "loudness", "ceiling", "bits", "enhance", "strength", "echo")
 
     def test_the_section_is_in_the_settings(self):
         """With the switch and the preset in the page itself: its shut line reads them."""

@@ -4182,7 +4182,15 @@ Ready when you are."></textarea>
                         pick('loudness', 'Loudness', { 0: 'Leave as it is', '-14': '-14 LUFS (loud, for online video)', '-16': '-16 LUFS (voiceover and podcasts)',
                             '-19': '-19 LUFS', '-23': '-23 LUFS (broadcast)' }) +
                         pick('ceiling', 'Peak ceiling', { '-1': '-1 dB', '-2': '-2 dB' })) +
-                    mxCard('cleaning', 'The clean file', pick('bits', 'Format', { 24: 'WAV 24-bit', 32: 'WAV 32-bit float' }));
+                    mxCard('cleaning', 'The clean file', pick('bits', 'Format', { 24: 'WAV 24-bit', 32: 'WAV 32-bit float' })) +
+                    mxCard('cleaning', 'Enhanced clean online',
+                        mxSay('Optional, and it needs the internet. A third version of each recording, cleaned by ' + (c.enhanceService || 'Auphonic') + ', beside the raw and the clean ones. Nothing is cut out of it. Without the internet everything else carries on as normal.') +
+                        pick('enhance', 'Enhanced clean', { off: 'Off', auphonic: 'Auphonic' }) +
+                        pick('strength', 'Strength', { gentle: 'Gentle', standard: 'Standard', strongest: 'Strongest' }) +
+                        pick('echo', 'Echo removal', { off: 'Off', light: 'Light', strong: 'Strong' }) +
+                        mxFact('Key', c.enhanceKey ? 'Saved' : 'Not saved', s.enhance !== 'off' && !c.enhanceKey) +
+                        (c.enhanceCredits != null ? mxFact('Credit left', Math.round(c.enhanceCredits * 60) + ' minutes', c.enhanceCredits * 60 < 10) : '') +
+                        mxBtns(mxBtn('on-phone', c.enhanceKey ? 'Change the key on a phone' : 'Save a key on a phone', 'en-key')));
             },
             // What each button and key does while the script is up, to be changed here
             help() {
@@ -4365,6 +4373,8 @@ Ready when you are."></textarea>
             'cl-blend': v => ['cleaning', '/cleaning', { blend: Number(v) }], 'cl-gaps': v => ['cleaning', '/cleaning', { gaps: Number(v) }],
             'cl-breaths': v => ['cleaning', '/cleaning', { breaths: v }], 'cl-breath_db': v => ['cleaning', '/cleaning', { breath_db: Number(v) }],
             'cl-breath_keep': v => ['cleaning', '/cleaning', { breath_keep: v }],
+            'cl-enhance': v => ['cleaning', '/cleaning', { enhance: v }], 'cl-strength': v => ['cleaning', '/cleaning', { strength: v }],
+            'cl-echo': v => ['cleaning', '/cleaning', { echo: v }],
             'snd-out': v => ['devices', '/sound', { out: v }], 'snd-monitor': v => ['devices', '/sound', { monitor: v }],
             'snd-volume': v => ['devices', '/sound', { volume: Number(v) }],
             'dl-auto': v => ['delivery', '/delivery', { auto: v }], 'dl-clips': v => ['delivery', '/delivery', { clips: v }],
