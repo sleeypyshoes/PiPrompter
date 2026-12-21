@@ -27,7 +27,7 @@ from typing import Any
 from aiohttp import web
 
 from . import battery as batteries
-from . import debug_log, handover, storage
+from . import debug_log, handover, multicam_link, storage
 from . import director as director_keys
 from . import online as online_keys
 from . import recorder as recorders
@@ -509,6 +509,8 @@ class WebServer:
         self.line_check.online = self.online
         # Cameras rolled with the prompter (off unless set up)
         self.recorder_settings: dict[str, Any] = dict(load_config().get("recorder") or {})
+        # The multicam engine, a program of its own (multicam_link.py): its page is shown full screen
+        self.multicam_url = multicam_link.url_of(load_config().get("multicam"))
         self.recorder: recorders.Recorder = recorders.Off()
         self.recorder_link: Callable[[str], Any] = recorders.BleakLink
         self.recorder_busy = False
@@ -731,6 +733,7 @@ class WebServer:
         self.app.router.add_post('/media', self._handle_media_save)
         self.app.router.add_get('/scripts/download', self._handle_script_download)
         self.app.router.add_get('/recorder', self._handle_recorder)
+        self.app.router.add_get('/multicam', self._handle_multicam)
         self.app.router.add_get('/clips/{name}', self._handle_clip)
         self.app.router.add_get('/preview.jpg', self._handle_preview)
         self.app.router.add_get('/listen.wav', self._handle_listen)
@@ -1106,6 +1109,10 @@ class WebServer:
             return ""
         port = request.url.port or 8000
         return f"http://{address}:{port}/remote"
+
+    async def _handle_multicam(self, _request: web.Request) -> web.Response:
+        """Whether the multicam engine is running, on which port, and its cameras."""
+        return web.json_response(await multicam_link.status(self.multicam_url), headers={"Cache-Control": "no-store"})
 
     async def _handle_remote_address(self, request: web.Request) -> web.Response:
         return web.json_response({"url": self._remote_url(request)}, headers={"Cache-Control": "no-store"})

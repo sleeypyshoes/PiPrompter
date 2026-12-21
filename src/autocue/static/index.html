@@ -1347,6 +1347,20 @@
         body.menus-mirror-v #edit-pop { transform: scaleY(-1); }
         body.menus-mirror-h.menus-mirror-v #edit-pop { transform: scale(-1, -1); }
         /* ---- The keyboard on the screen: letters picked with the controller, a mouse, or typed on real keys */
+        /* The cameras: the multicam engine's own page, full screen, over everything */
+        #cams-view { position: fixed; inset: 0; z-index: 9000; background: #000; display: flex; flex-direction: column; }
+        #cams-view[hidden] { display: none; }
+        #cams-bar { display: flex; align-items: center; gap: 1vw; padding: 0.5vw 1vw; background: #111; flex: none;
+            font-family: var(--ui-font); font-size: 1.7vw; color: #ccc; }
+        #cams-bar .sb-btn { font-size: 1.7vw; padding: 0.35vw 1.2vw; }
+        #cams-bar #cams-say { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #cams-frame { flex: 1; width: 100%; border: 0; background: #000; }
+        #cams-frame.mh { transform: scaleX(-1); }
+        #cams-frame.mv { transform: scaleY(-1); }
+        #cams-frame.mh.mv { transform: scale(-1, -1); }
+        #cams-down { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; padding: 4vw;
+            font-family: var(--ui-font); font-size: 2.4vw; color: #ccc; }
+        #cams-down[hidden], #cams-frame[hidden] { display: none; }
         #osk {
             position: fixed; inset: 0; z-index: 260; display: flex; flex-direction: column; gap: 1.6vh;
             padding: 4vh 6vw 3vh; box-sizing: border-box; background: var(--ui-bg); color: var(--ui-text); font-family: var(--ui-font);
@@ -1451,7 +1465,8 @@
                     <span class="sb-dot" id="sb-mic-dot"></span><span class="sb-what">Microphone</span><span class="sb-val" id="sb-mic"></span>
                     <span class="sb-act"><button class="sb-btn sb-row-btn" id="sb-check-btn" onclick="standbyCheck(true)">Sound check</button></span>
                     <span class="sb-dot" id="sb-cam-dot"></span><span class="sb-what" id="sb-cam-what">Camera</span><span class="sb-val" id="sb-cam"></span>
-                    <span class="sb-act"><span class="sb-seg" id="sb-mode">
+                    <span class="sb-act"><button class="sb-btn sb-row-btn" id="sb-cams-btn" onclick="camsShow(true)">Cameras</button>
+                        <span class="sb-seg" id="sb-mode">
                             <button class="sb-btn sb-row-btn" data-mode="video" onclick="standbyMode('video')">Video</button>
                             <button class="sb-btn sb-row-btn" data-mode="audio" onclick="standbyMode('audio')">Audio</button>
                         </span></span>
@@ -1873,6 +1888,16 @@ Ready when you are."></textarea>
     </div>
 
     <!-- The keyboard on the screen -->
+    <!-- The cameras: the multicam engine's page as it is, full screen (camsShow). B, View or Back return -->
+    <div id="cams-view" hidden>
+        <div id="cams-bar">
+            <button class="sb-btn" id="cams-back" onclick="camsShow(false)">&#9664; Prompter</button>
+            <button class="sb-btn" id="cams-mirror" onclick="camsMirrorNext()">Mirror: as the text</button>
+            <span id="cams-say"></span>
+        </div>
+        <iframe id="cams-frame" title="Cameras" allow="fullscreen" hidden></iframe>
+        <div id="cams-down" hidden></div>
+    </div>
     <div id="osk" hidden>
         <div id="osk-label"></div>
         <div id="osk-text"></div>
@@ -2254,6 +2279,7 @@ Ready when you are."></textarea>
 
                 // Started or stopped from another screen, e.g. the phone remote
                 case 'prompting_state':
+                    if (data.prompting) camsShow(false);
                     if (data.prompting) {
                         // Recording has begun, here or from the remote: a script being looked through is now the read
                         previewing = false;
@@ -3592,6 +3618,7 @@ Ready when you are."></textarea>
             const loading = document.getElementById('loading-overlay');
             if (loading && padShown(loading)) return null;
             if (osk.open) return document.getElementById('osk');
+            if (cams.open) return document.getElementById('cams-bar');
             if (editOpen()) return document.getElementById('edit-pop');
             if (prompterActive()) {
                 const takes = document.getElementById('takes-panel');
@@ -3806,6 +3833,7 @@ Ready when you are."></textarea>
 
         function padMenuButton(i) {
             if (osk.open && OSK_PAD[i]) { oskDo(OSK_PAD[i]); return; }
+            if (cams.open && (i === 1 || i === 8)) { camsShow(false); return; }   // B or View: back to the prompter
             if (i === 0) padActivate();                 // A
             else if (i === 1) padBack();                // B
             else if (i === 9) {                         // Menu
@@ -4161,7 +4189,10 @@ Ready when you are."></textarea>
                 const names = { off: 'Off', sony_ble: 'Sony, over Bluetooth', usb: 'USB: the Pi records the feed', both: 'Sony and USB' };
                 const cams = rec.cameras || [];
                 const audio = rec.mode === 'audio';
-                const mode = mxCard('cameras', 'Mode', mxPick('mode', 'Record', rec.mode || 'video',
+                // The multicam view, in either mode: the prompter's screen as a camera monitor
+                const multicam = mxCard('cameras', 'Multicam', mxBtns(mxBtn('cams-open', 'Show the cameras')) +
+                    mxSay('The multicam viewer full screen. B or View comes back to the prompter.'));
+                const mode = multicam + mxCard('cameras', 'Mode', mxPick('mode', 'Record', rec.mode || 'video',
                     [['video', 'Video: the cameras roll with the read'], ['audio', 'Audio: sound only, no cameras']]) +
                     (audio ? mxSay('The cameras set up are kept for video mode.') : ''));
                 if (audio) return mode;
@@ -4548,6 +4579,7 @@ Ready when you are."></textarea>
             // It takes the prompter off the network it is on: asked twice
             'wifi-hotspot': arg => { if (mxArmed('wifi-hotspot:' + arg, 'network')) mxPost('network', '/wifi/hotspot', { on: arg === 'on' }, 'Changing network'); },
             'on-phone': arg => phoneShow(arg),
+            'cams-open': () => { if (prompterActive()) { notice('Stop the read first'); return; } menuBack(); camsShow(true); },
             'sc-open': () => { if (prompterActive()) { notice('Stop the read first'); return; } menuBack(); standbyCheck(true); },
             'pf-new': () => oskOpen({ label: 'A name for the profile (e.g. Home office)', value: '',
                 save: async name => { if (name.trim()) await profilePost({ action: 'save', name: name.trim() }); },
@@ -5192,6 +5224,65 @@ Ready when you are."></textarea>
         let check = null, checkAudio = null, checkTimer = null;
         const CHECK_STEP = { idle: 'Check the sound before a read', room: 'Quiet please', line: 'Read this line, then press Done',
                              cleaning: 'Cleaning it…', done: 'Listen to it', failed: 'It did not work' };
+        // ---- The cameras: the multicam engine's page, full screen ----
+        // A program of its own (port 8080 on the Pi). Shown as it is; the frame is emptied when closed,
+        // so nothing is fetched or drawn behind the prompter. Mirrored like the text by default,
+        // because the glass turns it round; its own choice is kept on this screen.
+        const cams = { open: false, state: null };
+        const CAMS_MIRROR = ['text', 'on', 'off'];
+        const CAMS_MIRROR_SAY = { text: 'Mirror: as the text', on: 'Mirror: on', off: 'Mirror: off' };
+        function camsMirror() {
+            const m = localStorage.getItem('autocue.camsMirror');
+            return CAMS_MIRROR.includes(m) ? m : 'text';
+        }
+        function camsMirrorApply() {
+            const s = (typeof getSettings === 'function' ? getSettings() : null) || {}, m = camsMirror();
+            const h = m === 'on' || (m === 'text' && !!s.mirrorHorizontal), v = m === 'text' && !!s.mirrorVertical;
+            const frame = document.getElementById('cams-frame');
+            frame.classList.toggle('mh', h);
+            frame.classList.toggle('mv', v);
+            document.getElementById('cams-mirror').textContent = CAMS_MIRROR_SAY[m];
+        }
+        function camsMirrorNext() {
+            localStorage.setItem('autocue.camsMirror', CAMS_MIRROR[(CAMS_MIRROR.indexOf(camsMirror()) + 1) % CAMS_MIRROR.length]);
+            camsMirrorApply();
+        }
+        async function camsShow(open) {
+            const view = document.getElementById('cams-view'), frame = document.getElementById('cams-frame');
+            const down = document.getElementById('cams-down'), say = document.getElementById('cams-say');
+            if (!open) {
+                if (!cams.open) return;
+                cams.open = false;
+                view.hidden = true;
+                frame.removeAttribute('src');        // stops its pictures: nothing drawn behind the prompter
+                frame.hidden = true;
+                return;
+            }
+            if (prompterActive()) { notice('Stop the read first'); return; }
+            cams.open = true;
+            view.hidden = false;
+            camsMirrorApply();
+            say.textContent = 'Looking for the cameras…';
+            let st = null;
+            try { st = await (await fetch('/multicam', { cache: 'no-store' })).json(); } catch (e) { st = null; }
+            if (!cams.open) return;                  // closed while it asked
+            cams.state = st;
+            if (!st || !st.up) {
+                frame.hidden = true;
+                down.hidden = false;
+                down.textContent = (st && st.problem) || "The multicam engine isn't running";
+                say.textContent = '';
+                return;
+            }
+            down.hidden = true;
+            const n = (st.cameras || []).length, on = (st.cameras || []).filter(c => c.connected).length;
+            say.textContent = n ? `${on} of ${n} camera${n === 1 ? '' : 's'} connected · multicam ${st.version}` : `No cameras set up yet · multicam ${st.version}`;
+            frame.hidden = false;
+            // The same machine this page came from, on the engine's port (the Pi's own screen needs no PIN)
+            frame.src = `${location.protocol}//${location.hostname}:${st.port}/`;
+            padFocus(document.getElementById('cams-back'));
+        }
+
         function standbyCheck(open) {
             standbyPane(open ? 'check' : 'main');
             checkRender();
