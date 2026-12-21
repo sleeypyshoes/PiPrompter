@@ -310,6 +310,7 @@ class Enhancing:
         self.service: Enhancer = service or Auphonic()
         self.tool = "ffmpeg"
         self.enhancer: Callable[..., Awaitable[dict[str, Any]]] = self.service.enhance
+        self.on_enhanced: Callable[[str, list[Path]], Awaitable[None]] | None = None     # told of the runs enhanced
         pipeline.register("enhance", self.work)
 
     def how(self, settings: dict[str, Any]) -> dict[str, Any]:
@@ -351,6 +352,9 @@ class Enhancing:
             refused += report["refused"]
             minutes += report.get("minutes") or 0.0
         job.setdefault("facts", {})["enhance"] = len(self.enhanced(stamp))
+        if made and self.on_enhanced is not None:
+            with contextlib.suppress(Exception):
+                await self.on_enhanced(stamp, [m for m in runs if enhanced_path(m).is_file()])
         words = f"{made} run{'' if made == 1 else 's'} enhanced"
         if minutes:
             words += f", {minutes:g} min of Auphonic credit"

@@ -4212,6 +4212,7 @@ Ready when you are."></textarea>
                         mxSay('After each recording the prompter makes a clean copy of the sound beside the original: noise, hum and rumble taken out, mouth clicks, pops and harsh S sounds softened, the level evened out and set to a standard loudness, and the gaps between words turned down. The original is never changed.') +
                         mxSay(c.available ? '' : 'ffmpeg is not installed on the prompter, so nothing can be cleaned.', true) +
                         mxSwitch('cl-auto', 'Clean by itself after each recording', s.auto) +
+                        mxSwitch('cl-check', 'Check the clean on the phone after each recording', s.check !== false) +
                         pick('preset', 'Preset', { voiceover: 'Voiceover', podcast: 'Podcast', tidy: 'Just tidy', post: 'Leave it for post', custom: 'Custom' }) +
                         mxSay('A preset sets everything below. Change any one of them and the preset becomes Custom.')) +
                     mxCard('cleaning', 'Noise',
@@ -4420,6 +4421,7 @@ Ready when you are."></textarea>
             'dl-on': v => ['delivery', '/delivery', { destination: v ? 'drive' : 'none' }],
             'cl-auto': v => ['cleaning', '/cleaning', { auto: v }], 'cl-learn': v => ['cleaning', '/cleaning', { learn: v }],
             'pf-pick': v => ['cleaning', '/profiles', { action: 'use', name: v }],
+            'cl-check': v => ['cleaning', '/cleaning', { check: v }],
             'cl-clicks': v => ['cleaning', '/cleaning', { clicks: v }], 'cl-preset': v => ['cleaning', '/cleaning', { preset: v }],
             'cl-noise': v => ['cleaning', '/cleaning', { noise: v }], 'cl-deess': v => ['cleaning', '/cleaning', { deess: v }],
             'cl-level': v => ['cleaning', '/cleaning', { level: v }], 'cl-rumble': v => ['cleaning', '/cleaning', { rumble: Number(v) }],

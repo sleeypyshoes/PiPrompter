@@ -119,9 +119,10 @@ CHOICES: dict[str, tuple[Any, ...]] = {
     "bits": (24, 32),                       # the clean file: 24-bit, or 32-bit float
     **ENHANCE_CHOICES,                      # the enhanced clean online (enhance.py): kept here, so one profile drives both
 }
-SWITCHES = ("auto", "learn", "plosives", "breath_keep", "mp3")
+SWITCHES = ("auto", "learn", "plosives", "breath_keep", "mp3", "check")
 SOUND = (*PRESETS["voiceover"], "bits")     # the settings that make one clean file differ from another
 DEFAULTS: dict[str, Any] = {"auto": True, "preset": "voiceover", **PRESETS["voiceover"], "bits": 24, "mp3": False,
+                            "check": True,     # the check after each recording (a card on the remote): the user, 2026-12-21
                             **ENHANCE_DEFAULTS}
 
 DELAY = 40          # the classic noise reduction passes sound on 1/40 of a second late
@@ -732,6 +733,7 @@ class Cleaner:
         self.takes = takes
         self.settings = dict(DEFAULTS)
         self.tool = "ffmpeg"
+        self.on_cleaned: Callable[[str, Path], Awaitable[None]] | None = None     # told after each run is cleaned (the check card)
         self.deepfilter = deepfilter_mod.find()
         self.cleaner: Callable[..., Awaitable[dict[str, Any]]] = clean
         pipeline.register("clean", self.work)
@@ -801,6 +803,9 @@ class Cleaner:
                 with contextlib.suppress(Exception):
                     found = report.get("breaths") or {}
                     self.takes.note_breaths(stamp, run, found.get("at") or [], breath_label(found))
+            if self.on_cleaned is not None:
+                with contextlib.suppress(Exception):
+                    await self.on_cleaned(stamp, master)
             made += 1
         job.setdefault("facts", {})["clean"] = len(self.cleaned(stamp))
         return f"{made} run{'' if made == 1 else 's'} cleaned" if made else "Already clean"

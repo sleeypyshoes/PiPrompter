@@ -32,6 +32,7 @@ from . import director as director_keys
 from . import online as online_keys
 from . import recorder as recorders
 from .audio import device_name, find_input, input_devices, rescan_devices
+from .cleancheck import CleanCheck
 from .cleaning import Cleaner
 from .config import (
     DEFAULT_CONFIG,
@@ -488,6 +489,10 @@ class WebServer:
         self.sound_check.settings_fn = lambda: self.cleaning.settings
         self.sound_check.enhancer = self.enhancing.service
         self.sound_check.room_kept = self._room_kept
+        # The check after each recording: a card on the remote with the run raw, clean and enhanced
+        self.clean_check = CleanCheck(Path(takes_dir) / "check")
+        self.cleaning.on_cleaned = self._run_cleaned
+        self.enhancing.on_enhanced = self._runs_enhanced
         # Sound profiles: every cleaning setting and a room tone, by place
         self.profiles = Profiles(Path(takes_dir) / "profiles", Path(takes_dir) / "roomtone.wav")
         self.profiles.load(load_config().get("sound_profiles"), self.cleaning.settings)
@@ -736,6 +741,9 @@ class WebServer:
         self.app.router.add_get('/enhance/check', self._handle_enhance_check)
         self.app.router.add_get('/soundcheck', self._handle_soundcheck)
         self.app.router.add_get('/profiles', self._handle_profiles)
+        self.app.router.add_get('/clean-check', self._handle_clean_check)
+        self.app.router.add_post('/clean-check/{what}', self._handle_clean_check_do)
+        self.app.router.add_get('/clean-check/audio/{kind}', self._handle_clean_check_audio)
         self.app.router.add_post('/profiles', self._handle_profiles_do)
         self.app.router.add_post('/soundcheck/{what}', self._handle_soundcheck_do)
         self.app.router.add_get('/soundcheck/audio/{kind}', self._handle_soundcheck_audio)
@@ -961,7 +969,7 @@ class WebServer:
                 # The session itself (cameras, their start and stop times) and
                 # every take: what a sync with the cameras' clips goes by
                 bundle.writestr(f"edit_{check.stamp}.json", json.dumps({"fps": check.fps, "pieces": cut,
-                                                                        "versions": self.delivery.settings.get("versions", "all")}))
+                                                                        "versions": self._versions_for(check.stamp)}))
                 for path in (check.out_dir / f"session_{check.stamp}.json", check.file):
                     if path is not None and path.is_file():
                         bundle.write(path, path.name)
@@ -975,7 +983,7 @@ class WebServer:
         """A run's clean and enhanced files that go in the edit (none for a take's own file, or with Raw only)."""
         from .cleaning import clean_path
         from .enhance import enhanced_path
-        if not run.name.startswith("run_") or self.delivery.settings.get("versions", "all") == "raw":
+        if not run.name.startswith("run_") or self._versions_for(self.line_check.stamp) == "raw":
             return []
         return [p for p in (clean_path(run), enhanced_path(run)) if p.is_file()]
 
@@ -1067,7 +1075,7 @@ class WebServer:
         queue.report(job, "conform", 0.3, "Cutting the voiceover")
         room = check.audio_dir / "roomtone.wav" if check.audio_dir is not None else None
         made = await asyncio.to_thread(voiceover.make, root, name, check.fps, cuts, runs, texts, session_files,
-                                       lambda line: None, self.delivery.settings.get("versions", "all"),
+                                       lambda line: None, self._versions_for(stamp),
                                        room if room is not None and room.is_file() else None)
         job.setdefault("facts", {})["session"] = str(root)
         told = f"{made['pieces']} lines, {made['seconds'] / 60:.1f} min"
@@ -2219,6 +2227,66 @@ class WebServer:
             raise RuntimeError("ffmpeg is not installed")
         return await self.cleaning.cleaner(src, dst, settings, ffmpeg=tool, deepfilter=self.cleaning.deepfilter)
 
+    # ------------------------------------------------------- the check after each recording
+
+    async def _run_cleaned(self, stamp: str, master: Path) -> None:
+        if not self.cleaning.settings.get("check", True):
+            return
+        from .cleaning import clean_path
+        from .enhance import enhanced_path
+        job = self.pipeline.jobs.get(stamp) or {}
+        enhanced = enhanced_path(master)
+        await asyncio.to_thread(self.clean_check.offer, stamp, str(job.get("name") or "This recording"), master,
+                                clean_path(master), enhanced if enhanced.is_file() else None)
+        await self.broadcast({"type": "clean_check", **self.clean_check.state()})
+
+    async def _runs_enhanced(self, stamp: str, masters: list[Path]) -> None:
+        from .enhance import enhanced_path
+        for master in masters:
+            if await asyncio.to_thread(self.clean_check.enhanced, stamp, master, enhanced_path(master)):
+                await self.broadcast({"type": "clean_check", **self.clean_check.state()})
+
+    def _versions_for(self, stamp: str | None) -> str:
+        """Which versions go in a recording's edit: raw only if its check card was skipped, else the delivery setting."""
+        job = self.pipeline.jobs.get(str(stamp)) if stamp else None
+        if job and (job.get("facts") or {}).get("versions") == "raw":
+            return "raw"
+        return str(self.delivery.settings.get("versions", "all"))
+
+    async def _handle_clean_check(self, request: web.Request) -> web.Response:
+        return web.json_response(self.clean_check.state(), headers={"Cache-Control": "no-store"})
+
+    async def _handle_clean_check_do(self, request: web.Request) -> web.Response:
+        """keep, skip (raw only for this recording), adjust (the card stays), again (clean the recording again)."""
+        what = request.match_info["what"]
+        card = self.clean_check.card
+        if card is None:
+            return web.json_response({"error": "Nothing to check"}, status=404)
+        stamp = card["stamp"]
+        if what == "again":
+            if stamp not in self.pipeline.jobs:
+                return web.json_response({"error": "That recording is gone"}, status=404)
+            self.pipeline.ask(stamp, "clean")
+            self.clean_check.answer("adjust")
+        elif self.clean_check.answer(what) is None:
+            return web.json_response({"error": "No such answer"}, status=400)
+        job = self.pipeline.jobs.get(stamp)
+        if job is not None:
+            facts = job.setdefault("facts", {})
+            if what == "skip":
+                facts["versions"] = "raw"
+            elif what == "keep":
+                facts.pop("versions", None)
+            self.pipeline.save()
+        await self.broadcast({"type": "clean_check", **self.clean_check.state()})
+        return web.json_response(self.clean_check.state())
+
+    async def _handle_clean_check_audio(self, request: web.Request) -> web.StreamResponse:
+        kind = request.match_info["kind"]
+        if kind not in ("raw", "clean", "enhanced") or not self.clean_check.file(kind).is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(self.clean_check.file(kind), headers={"Cache-Control": "no-store", "Content-Type": "audio/wav"})
+
     def _room_kept(self) -> None:
         """A room tone was recorded: it is the profile in use's from now on."""
         self.profiles.keep_room()
@@ -2659,6 +2727,7 @@ class WebServer:
                 "battery": self.battery.state(),
                 "soundcheck": self.sound_check.state(),
                 "profiles": self.profiles.state(),
+                "clean_check": self.clean_check.state(),
                 "ups": self.ups.state(),
             })
 

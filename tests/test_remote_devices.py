@@ -165,7 +165,7 @@ class TestTheDevicesSection:
 
 class TestTheSoundCleaningSection:
     SETTINGS = ("auto", "preset", "engine", "noise", "blend", "gaps", "tones", "learn", "rumble", "clicks", "plosives",
-                "deess", "eq", "level", "breaths", "breath_db", "breath_keep", "loudness", "ceiling", "bits", "enhance", "strength", "echo")
+                "deess", "eq", "level", "breaths", "breath_db", "breath_keep", "loudness", "ceiling", "bits", "enhance", "strength", "echo", "check")
 
     def test_the_section_is_in_the_settings(self):
         """With the switch and the preset in the page itself: its shut line reads them."""
@@ -250,7 +250,7 @@ class TestTheSoundCleaningSection:
         named = set(re.findall(r"^        ([a-z_]+): \{", between(code, "const CLEAN_NAMES = {", "};"), re.M))
         from autocue.cleaning import CHOICES, SWITCHES
         assert named == set(CHOICES)
-        assert set(self.SETTINGS) - named == {"auto", "learn", "plosives", "breath_keep"} == set(SWITCHES) - {"mp3"}
+        assert set(self.SETTINGS) - named == {"auto", "learn", "plosives", "breath_keep", "check"} == set(SWITCHES) - {"mp3"}
 
     def test_the_choices_offered_are_the_prompters(self):
         """The options are drawn from what the prompter says it can do, and the one in use is shown."""

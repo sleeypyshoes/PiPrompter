@@ -79,6 +79,11 @@
     #batt-pill.missing { opacity: .55; }
     #batt-banner { display: none; align-items: center; gap: 10px; background: var(--red); color: #FFF; font-weight: 700; padding: 8px 12px; }
     #batt-banner.show { display: flex; }
+    #cc-card { display: none; background: var(--panel, #1c1c1e); border-bottom: 1px solid var(--line, #333); padding: 10px 12px; }
+    #cc-card.show { display: block; }
+    #cc-card .cc-head { font-weight: 700; margin-bottom: 6px; }
+    #cc-card .cc-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    #cc-card button { min-height: 44px; padding: 8px 14px; font: inherit; }
     #batt-banner span { flex: 1; }
     #batt-banner button { background: transparent; color: #FFF; border: 1px solid #FFF; padding: 8px 14px; min-height: 44px; font: inherit; }
     .batt-facts { padding: 4px 16px 10px; font-size: 13px; color: var(--dim); line-height: 1.6; }
@@ -662,6 +667,16 @@
 </header>
 <div id="conn-bar" role="status">Reconnecting to the prompter</div>
 <div id="batt-banner" role="alert"><span id="batt-banner-text"></span><button type="button" id="batt-banner-ok">OK</button></div>
+<div id="cc-card" role="region" aria-label="Check the clean">
+    <div class="cc-head" id="cc-head">Check the clean</div>
+    <div class="cc-row"><button type="button" class="small-btn" id="cc-raw">▶ Raw</button>
+        <button type="button" class="small-btn" id="cc-clean">▶ Clean</button>
+        <button type="button" class="small-btn" id="cc-enhanced" hidden>▶ Enhanced</button></div>
+    <div class="cc-row"><button type="button" class="small-btn" id="cc-keep">Keep</button>
+        <button type="button" class="small-btn" id="cc-adjust">Adjust</button>
+        <button type="button" class="small-btn" id="cc-again" hidden>Clean again</button>
+        <button type="button" class="small-btn" id="cc-skip" title="The clean files are kept, but this recording's edit and upload use the raw sound only">Skip: send raw</button></div>
+</div>
 
 <main>
     <!-- ============================================================ LIVE -->
@@ -795,6 +810,8 @@
                 <button class="small-btn" id="pf-rename" type="button">Rename</button>
                 <button class="small-btn" id="pf-delete" type="button">Delete</button></span></div>
             <div class="note" id="pf-note">A profile keeps every setting below and the room tone, for one place: Home office, Shed, On location. Change a setting and the profile in use keeps the change. Choosing a profile brings its settings and its room tone back.</div>
+            <div class="row"><span class="lbl">Check the clean after each recording (on this phone)</span>
+                <label class="switch"><input type="checkbox" id="cl-check" data-clean="check"><span></span></label></div>
             <div class="row"><span class="lbl">Clean by itself after each recording</span>
                 <label class="switch"><input type="checkbox" id="cl-auto" data-clean="auto"><span></span></label></div>
             <div class="row"><span class="lbl">Preset</span><select id="cl-preset" data-clean="preset"></select></div>
@@ -4420,6 +4437,46 @@
         $('batt-banner-text').textContent = critical ? 'V-lock battery ' + b.percent + '%: change it soon' : '';
         $('batt-banner').classList.toggle('show', critical && !battDismissed);
     }
+    // ---- The check after each recording: twenty seconds of the run just cleaned, raw, clean and enhanced.
+    // Nobody has to answer it: the clean stands and everything carries on.
+    let cleanCheck = null, ccAudio = null, ccAdjusting = false;
+    function renderCleanCheck(d) {
+        if (d) cleanCheck = d.card;
+        const c = cleanCheck;
+        $('cc-card').classList.toggle('show', !!c);
+        if (!c) { ccAdjusting = false; return; }
+        $('cc-head').textContent = 'Check the clean: ' + c.name + ', ' + c.run.replace(/\.wav$/, '').replace(/_/g, ' ');
+        $('cc-clean').disabled = !c.have.clean;
+        $('cc-enhanced').hidden = !c.have.enhanced;
+        $('cc-again').hidden = !ccAdjusting;
+    }
+    function ccPlay(kind) {
+        if (ccAudio) ccAudio.pause();
+        ccAudio = new Audio('/clean-check/audio/' + kind + '?t=' + ((cleanCheck && cleanCheck.made) || 0));
+        ccAudio.play().catch(() => flash('Could not play it', 'ng'));
+    }
+    function ccPost(what) {
+        return fetch('/clean-check/' + what, { method: 'POST' }).then(r => r.json()).then(d => {
+            if (d.error) flash(d.error, 'ng'); else renderCleanCheck(d);
+        }).catch(() => flash('Could not reach the prompter', 'ng'));
+    }
+    ['raw', 'clean', 'enhanced'].forEach(k => $('cc-' + k).addEventListener('click', () => ccPlay(k)));
+    $('cc-keep').addEventListener('click', () => ccPost('keep'));
+    $('cc-skip').addEventListener('click', () => ccPost('skip').then(() => flash('This recording will go out raw')));
+    $('cc-again').addEventListener('click', () => ccPost('again').then(() => flash('Cleaning it again with the new settings')));
+    $('cc-adjust').addEventListener('click', () => {
+        ccAdjusting = true;
+        ccPost('adjust');
+        const tab = document.querySelector('nav button[data-tab="settings"]');
+        if (tab) tab.click();
+        const sec = document.querySelector('.set-sec[data-sec="Sound cleaning"]');
+        if (!sec) return;
+        const box = sec.closest('.set-group'), nav = $('set-nav');
+        if (box && nav) { const i = [...box.parentElement.querySelectorAll('.set-group')].indexOf(box); if (nav.children[i]) nav.children[i].click(); }
+        sec.classList.add('open');
+        setTimeout(() => sec.scrollIntoView({ block: 'start' }), 50);
+    });
+
     // ---- Sound profiles: every cleaning setting and a room tone, by place
     let profiles = null, pfDeleteArmed = 0;
     function renderProfiles(d) {
@@ -4551,6 +4608,7 @@
             case 'init':
                 if (data.soundcheck) renderSoundCheck(data.soundcheck);
                 if (data.profiles) renderProfiles(data.profiles);
+                if (data.clean_check) renderCleanCheck(data.clean_check);
                 if (data.battery) renderBattery(data.battery);
                 if (data.ups) renderUps(data.ups);
                 state.settings = data.settings || {};
@@ -4699,6 +4757,9 @@
                 break;
             case 'profiles':
                 renderProfiles(data);
+                break;
+            case 'clean_check':
+                renderCleanCheck(data);
                 break;
             case 'battery_warning':
                 battDismissed = false;
