@@ -16,6 +16,7 @@ from .shaping import Spans, merge
 from .wavs import read_wav
 
 BLOCK_S = 60
+PIECE = 400         # windows worked on at a time: a minute at once took 640 MB on the Pi, inside the prompter's own process
 
 
 def _blocks(path: Path, rate: int, overlap: int):
@@ -55,12 +56,11 @@ def find_tones(path: Path, look: dict[str, Any]) -> list[float]:
         if len(x) < win:
             continue
         frames = np.lib.stride_tricks.sliding_window_view(x, win)[::hop]
-        level = 10 * np.log10(np.mean(frames.astype(np.float64) ** 2, axis=1) + 1e-20)
-        quiet = frames[(level <= floor + 6) & (level > -120)]
-        if not len(quiet):
-            continue
-        power = (np.abs(np.fft.rfft(quiet * hann, axis=1)) ** 2).sum(axis=0)
-        total = power if total is None else total + power
+        level = 10 * np.log10(np.array([float(np.mean(f.astype(np.float64) ** 2)) for f in frames]) + 1e-20)
+        quiet = np.flatnonzero((level <= floor + 6) & (level > -120))
+        for at in range(0, len(quiet), PIECE // 10):
+            power = (np.abs(np.fft.rfft(frames[quiet[at:at + PIECE // 10]] * hann, axis=1)) ** 2).sum(axis=0)
+            total = power if total is None else total + power
         count += len(quiet)
     if total is None or count < 4:
         return []
@@ -131,9 +131,10 @@ def find_plosives(path: Path, look: dict[str, Any], starts: list[int] | None = N
             continue
         frames = np.lib.stride_tricks.sliding_window_view(x, win)[::hop]
         keep = min(len(frames), (BLOCK_S * rate) // hop) if len(x) >= BLOCK_S * rate + win else len(frames)
-        power = np.abs(np.fft.rfft(frames[:keep] * hann, axis=1)) ** 2 * norm
-        lows.append(power[:, low].sum(axis=1))
-        alls.append(power.sum(axis=1))
+        for at in range(0, keep, PIECE):
+            power = np.abs(np.fft.rfft(frames[at:min(keep, at + PIECE)] * hann, axis=1)) ** 2 * norm
+            lows.append(power[:, low].sum(axis=1))
+            alls.append(power.sum(axis=1))
     if not lows:
         return []
     low_db = 10 * np.log10(np.concatenate(lows) + 1e-20)
