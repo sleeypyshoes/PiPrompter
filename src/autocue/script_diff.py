@@ -53,6 +53,33 @@ def remap_index(old_words: Sequence[str], new_words: Sequence[str], index: int) 
     return min(index, len(new_words) - 1)
 
 
+def insert_before_line(markdown: str, line: str, block: str, near: float = 0.5) -> str | None:
+    """
+    The script's Markdown with `block` (paragraphs of Markdown) put in just
+    before one line (sentence), found as `remove_line` finds it. A paragraph
+    the line is in the middle of is split there; a list or quote mark in
+    front of the line stays with it. None if the line is not found.
+    """
+    import re
+    words = line.split()
+    if not words:
+        return None
+    marks = r"[\s*_~`\[\]]*"
+    pattern = re.compile(r"[*_~`\[]*" + marks.join(re.escape(w) for w in words))
+    found = list(pattern.finditer(markdown))
+    if not found:
+        return None
+    guess = near * len(markdown)
+    hit = min(found, key=lambda m: abs(m.start() - guess))
+    before, after = markdown[:hit.start()], markdown[hit.start():]
+    # A list item's or quote's mark goes with its line
+    mark = re.search(r"(?m)^[ \t]*(?:[-*+]|\d+[.)]|>)[ \t]+$", before)
+    if mark is not None and mark.end() == len(before):
+        before, after = before[:mark.start()], before[mark.start():] + after
+    head = before.rstrip()
+    return (head + "\n\n" if head else "") + block.strip("\n") + "\n\n" + after.lstrip(" \t\n")
+
+
 def remove_line(markdown: str, line: str, near: float = 0.5) -> str | None:
     """
     The script's Markdown with one line (sentence) taken out: found by its

@@ -777,6 +777,7 @@
         <div id="free-box">
             <div class="free-head">
                 <button class="ctl go" id="free-btn" type="button">● Freestyle</button>
+                <select id="free-way" title="New, add to an earlier freestyle, or put into the script"></select>
                 <button class="ctl" id="free-mark" type="button" hidden>✗ That went wrong</button>
                 <span id="free-say">No script: the cameras and the mic, with captions</span>
             </div>
@@ -1728,8 +1729,21 @@
             : free.phase === 'failed' ? (free.detail || "Couldn't make the lines")
             : 'No script: the cameras and the mic, with captions';
         $('free-hint').hidden = $('free-captions').hidden = !free.on;
+        // How the next one starts: new, added to an earlier freestyle, or into the script before the line reached
+        const way = $('free-way');
+        way.hidden = btn.hidden || free.on;
+        if (!way.hidden) {
+            const opts = [['new|', 'New freestyle']];
+            (free.recent || []).slice(0, 6).forEach(r => opts.push(['add|' + r.filename, 'Add to: ' + r.title]));
+            if (free.insertAt) opts.push(['insert|', free.insertAt.end ? 'Insert at the end of the script'
+                : 'Insert before: \u201c' + free.insertAt.text.slice(0, 40) + '\u201d']);
+            const keep = way.value || localStorage.getItem('autocue.freeWay') || 'new|';
+            way.innerHTML = opts.map(([v, t]) => `<option value="${escapeHtml(v)}">${escapeHtml(t)}</option>`).join('');
+            way.value = opts.some(o => o[0] === keep) ? keep : 'new|';
+        }
         renderCaptions();
     }
+    $('free-way').addEventListener('change', () => localStorage.setItem('autocue.freeWay', $('free-way').value));
     setInterval(() => { if (free.on) renderFree(); }, 1000);
     function renderCaptions(phrases) {
         if (phrases) free.captions = phrases;
@@ -1750,7 +1764,11 @@
     });
     $('free-btn').addEventListener('click', () => {
         if (free.on) send({ type: 'stop_freestyle' });
-        else { freeMarked.clear(); send({ type: 'start_freestyle' }); }
+        else {
+            freeMarked.clear();
+            const [mode, target] = ($('free-way').value || 'new|').split('|');
+            send({ type: 'start_freestyle', mode, target: target || '' });
+        }
     });
     $('free-mark').addEventListener('click', () => {
         send({ type: 'freestyle_mark' });

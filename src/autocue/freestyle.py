@@ -124,10 +124,14 @@ def line_text(words: list[Word]) -> str:
     return re.sub(r"^(\d+)\.", r"\1\\.", text) if not text.startswith("-") else "\\" + text
 
 
+def body_of(lines: list[dict[str, Any]]) -> str:
+    """Each line as a paragraph of its own (no heading)."""
+    return "\n\n".join(t for t in (line_text(line["words"]) for line in lines) if t)
+
+
 def script_of(lines: list[dict[str, Any]], title: str) -> str:
     """The lines as a script: a heading, then each line as a paragraph of its own."""
-    body = [line_text(line["words"]) for line in lines]
-    return f"# {title}\n\n" + "\n\n".join(t for t in body if t) + "\n"
+    return f"# {title}\n\n" + body_of(lines) + "\n"
 
 
 def sentences_for(lines: list[dict[str, Any]], sentences: list[Any]) -> list[int | None]:

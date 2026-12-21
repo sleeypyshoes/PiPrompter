@@ -1395,7 +1395,15 @@
             padding-left: calc(var(--pill-left) + var(--pill-w) + 1.5vw); }
         body.free-on #sb-side-multicam::after, body.free-on #cams-side-multicam::after { content: '\00a0\25CF'; color: #ff3b30; }
         /* Freestyle in the camera view: record, mark, captions */
-        #cams-free { display: flex; align-items: center; gap: 0.8vw; }
+        #cams-free { display: flex; align-items: center; gap: 0.8vw; position: relative; }
+        /* New, add to an earlier one, or put into the script: the last choice first, so a second press keeps it */
+        #free-pick { position: absolute; top: calc(100% + 1vw); left: 0; z-index: 5; display: flex; flex-direction: column;
+            gap: 0.5vw; padding: 0.8vw; background: #161616; border: 0.15vw solid #444; border-radius: 0.8vw;
+            min-width: 30vw; max-width: 60vw; box-shadow: 0 1vw 3vw rgba(0, 0, 0, 0.6); }
+        #free-pick[hidden] { display: none; }
+        #free-pick .sb-btn { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+            font-family: var(--ui-font); font-weight: 700; text-transform: none; letter-spacing: 0; }
+        #free-pick .why { font-size: 1.3vw; color: #999; padding: 0 0.3vw; }
         #cams-rec.go { background: #c62828; border-color: #c62828; color: #fff; }
         #cams-free-say { font-size: 1.6vw; white-space: nowrap; }
         #cams-free-say.rec::before { content: '\25CF '; color: #ff3b30; }
@@ -1964,6 +1972,7 @@ Ready when you are."></textarea>
             </span>
             <span id="cams-free">
                 <button class="sb-btn go" id="cams-rec" onclick="freeToggle()">&#9679; Freestyle</button>
+                <span id="free-pick" hidden></span>
                 <button class="sb-btn" id="cams-mark" onclick="freeMark()" hidden>&#10007; That went wrong</button>
                 <button class="sb-btn" id="cams-review" onclick="freeReview()" hidden>Review</button>
                 <span id="cams-free-say"></span>
@@ -3982,6 +3991,7 @@ Ready when you are."></textarea>
             if (cams.open) {
                 if (i === 8) { camsShow(false); return; }                      // View: back to the prompter
                 if (i === 9) { freeToggle(); return; }                         // Menu: start or stop a freestyle shoot
+                if (i === 1 && !document.getElementById('free-pick').hidden) { freePickClose(); return; }   // B: the list goes
                 if (i === 2 && free.on) { freeMark(); return; }                // X: that went wrong
                 if (i === 11) { freeCaptions(); return; }                      // right stick pressed: captions
                 if (cams.inFrame) { if (CAMS_PAD[i]) camsPad(CAMS_PAD[i]); return; }
@@ -5625,10 +5635,50 @@ Ready when you are."></textarea>
         }
         let camsRolling = 0;                         // cameras recording, as the recorder last said
         function freeToggle() {
+            const pick = document.getElementById('free-pick');
+            if (!pick.hidden) { freePickGo(padNav.el && pick.contains(padNav.el) ? padNav.el : pick.querySelector('button')); return; }
             if (free.on) sendWs({ type: 'stop_freestyle' });
             else if (camsRolling) { sendWs({ type: 'stop_cameras' }); notice('Stopping the cameras'); }
             else if (free.phase === 'transcribing' || free.phase === 'tidying') notice('Still making the lines from the last shoot');
-            else sendWs({ type: 'start_freestyle' });
+            else freePickOpen();
+        }
+        // The ways to start: new, added to an earlier freestyle, or into the script before the line reached
+        function freeChoices() {
+            const short = t => t.length > 48 ? t.slice(0, 46) + '…' : t;
+            const out = [{ mode: 'new', target: '', label: 'New freestyle' }];
+            (free.recent || []).slice(0, 4).forEach(r => out.push({ mode: 'add', target: r.filename, label: 'Add to: ' + r.title }));
+            if (free.insertAt) out.push({ mode: 'insert', target: '',
+                label: free.insertAt.end ? 'Insert at the end of the script' : 'Insert before: “' + short(free.insertAt.text) + '”' });
+            let last = null;
+            try { last = JSON.parse(localStorage.getItem('autocue.freeChoice') || 'null'); } catch (e) { last = null; }
+            const i = last ? out.findIndex(c => c.mode === last.mode && (c.mode !== 'add' || c.target === last.target)) : -1;
+            if (i > 0) out.unshift(out.splice(i, 1)[0]);
+            return out;
+        }
+        function freePickOpen() {
+            const pick = document.getElementById('free-pick');
+            const choices = freeChoices();
+            pick.innerHTML = choices.map((c, i) => `<button class="sb-btn" data-i="${i}">${escapeHtml(c.label)}</button>`).join('') +
+                '<span class="why">Press again to start the first. B closes.</span>';
+            pick._choices = choices;
+            pick.querySelectorAll('button').forEach(b => b.onclick = () => freePickGo(b));
+            pick.hidden = false;
+            if (cams.inFrame) { cams.inFrame = false; camsPad('leave'); }
+            padFocus(pick.querySelector('button'));
+        }
+        function freePickClose() {
+            const pick = document.getElementById('free-pick');
+            pick.hidden = true;
+            pick.innerHTML = '';
+            padFocus(document.getElementById('cams-rec'));
+        }
+        function freePickGo(b) {
+            const pick = document.getElementById('free-pick');
+            const c = b && pick._choices ? pick._choices[+b.dataset.i] : null;
+            freePickClose();
+            if (!c) return;
+            localStorage.setItem('autocue.freeChoice', JSON.stringify({ mode: c.mode, target: c.target }));
+            sendWs({ type: 'start_freestyle', mode: c.mode, target: c.target });
         }
         function freeMark() {
             if (!free.on) return;

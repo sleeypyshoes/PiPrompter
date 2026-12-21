@@ -3331,8 +3331,8 @@ class WebServer:
         await self.broadcast({"type": "prompting_state", "prompting": False, "paused": False})
         logger.info("Stop prompting requested")
 
-    async def _on_start_freestyle_message(self, _ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
-        await self.free.start("prompter")
+    async def _on_start_freestyle_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        await self.free.start("prompter", str(data.get("mode") or "new"), str(data.get("target") or ""))
 
     async def _on_stop_freestyle_message(self, _ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
         await self.free.stop()

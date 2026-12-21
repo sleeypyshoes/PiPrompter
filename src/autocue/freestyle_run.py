@@ -1,6 +1,12 @@
 """
 A freestyle shoot from start to finish (freestyle.py has the shaping).
 
+Three ways (`mode`): a new freestyle; added to an earlier freestyle (its
+recording carries on and the lines go on the end of its script); or put
+into the script on screen, before the line the reader had reached (the lines
+go in there under a heading of their own, in the same recording, and the
+reader carries on from that line).
+
 Start (the ready screen's Freestyle, the remote, or REC ALL pressed in
 multicam): a fresh recording, the mic recorded whole, the cameras rolled
 (unless multicam rolled them), the second recogniser on for live captions,
@@ -28,6 +34,8 @@ if TYPE_CHECKING:
 PIECE = 60.0        # seconds of the mic track read at a time, for the online transcript
 CAPTIONS_KEEP = 40.0
 CAPTIONS_SHOWN = 8
+MODES = ("new", "add", "insert")
+RECENT = 8          # earlier freestyles offered to add to
 
 
 class FreestyleRun:
@@ -49,30 +57,87 @@ class FreestyleRun:
         self._task: asyncio.Future[None] | None = None
         self._caption_at = 0.0
         self.wants_heard = False        # the main loop is to hand over what was heard (heard())
+        self.mode = "new"
+        self.target = ""                # add: the freestyle's file (Freestyle/<name>.md)
+        self._insert: dict[str, Any] | None = None     # insert: the line it goes before, as it read
 
     # ------------------------------------------------------------ the state
 
     def state(self) -> dict[str, Any]:
         return {"type": "freestyle", "on": self.on, "phase": self.phase, "by": self.by,
                 "started": round(self.started, 3), "marks": len(self.marks), "lines": self.lines,
-                "detail": self.detail, "captions": self.phrases[-CAPTIONS_SHOWN:]}
+                "detail": self.detail, "captions": self.phrases[-CAPTIONS_SHOWN:],
+                "mode": self.mode, "recent": self.recent(), "insertAt": self.insert_line()}
+
+    def recent(self) -> list[dict[str, str]]:
+        """The latest freestyles, newest first: what can be added to."""
+        folder = getattr(self.server, "saved_dir", None)
+        if folder is None or not (folder / "Freestyle").is_dir():
+            return []
+        try:
+            files = sorted((folder / "Freestyle").glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+        except OSError:
+            return []
+        return [{"filename": "Freestyle/" + p.name, "title": p.stem} for p in files[:RECENT]]
+
+    def _line_at(self) -> Any:
+        """The script's line the reader has reached (the one an insert goes before), or None at the end."""
+        s = self.server
+        sentences = getattr(s.line_check, "sentences", None) or []
+        position = int(getattr(s.take_log, "position", 0) or 0)
+        for sentence in sentences:
+            if not getattr(sentence, "header", False) and sentence.last_raw >= position:
+                return sentence
+        return None
+
+    def insert_line(self) -> dict[str, Any] | None:
+        """Where an insert would go: None with no script on screen."""
+        s = self.server
+        if not (getattr(s, "script_text", "") or "").strip() or not getattr(s.line_check, "sentences", None):
+            return None
+        sentence = self._line_at()
+        return {"text": sentence.text if sentence is not None else "", "end": sentence is None}
 
     async def _tell(self) -> None:
         await self.server.broadcast(self.state())
 
     # ------------------------------------------------------- start and stop
 
-    async def start(self, by: str = "prompter") -> bool:
-        """Begin a shoot. False if a read or another shoot is under way."""
+    async def start(self, by: str = "prompter", mode: str = "new", target: str = "") -> bool:
+        """Begin a shoot. False if a read or another shoot is under way, or what it was to go into is gone."""
         s = self.server
         if s.is_prompting or self.on or self.phase in ("transcribing", "tidying"):
             return False
+        mode = mode if mode in MODES else "new"
         await s._review_stop_for_read()
         check = s.line_check
-        check.close()
-        check.script_ref, check.script_name = None, "Freestyle"
+        self._insert = None
+        if mode == "add":
+            names = {r["filename"] for r in self.recent()}
+            target = target if target in names else (self.recent()[0]["filename"] if names else "")
+            path = s.saved_dir / target if target else None
+            if path is None or not path.is_file():
+                mode = "new"
+            else:
+                # Its script on screen with its recording, which carries on
+                await s._open_script(path.read_text(encoding="utf-8"), target, "saved")
+        if mode == "insert":
+            at = self.insert_line()
+            if at is None:
+                mode = "new"
+            else:
+                sentence = self._line_at()
+                spoken = [x for x in check.sentences if not getattr(x, "header", False)]
+                before = sum(1 for x in spoken if sentence is not None and x.index < sentence.index) \
+                    if sentence is not None else len(spoken)
+                self._insert = {"text": at["text"], "spoken": before,
+                                "near": (sentence.index / max(1, len(check.sentences))) if sentence is not None else 1.0}
+        self.mode, self.target = mode, (target if mode == "add" else "")
+        if mode == "new":
+            check.close()
+            check.script_ref, check.script_name = None, "Freestyle"
         check.keep_master = True
-        check.start_session(fresh=True)
+        check.start_session(fresh=(mode == "new"))
         self.on, self.phase, self.by, self.detail = True, "recording", by, ""
         self.started, self.mono = self.wall(), self.clock()
         self.marks, self.lines, self.phrases, self._words = [], 0, [], []
@@ -85,7 +150,7 @@ class FreestyleRun:
                            "wordIndex": s.take_log.position, "freestyle": True})
         await s.broadcast({"type": "line_check_state", **check.state()})
         await self._tell()
-        print(f"[FREE] Freestyle shoot started (by {by})")
+        print(f"[FREE] Freestyle shoot started (by {by}, {mode})")
         return True
 
     async def stop(self, cameras: bool = True) -> None:
@@ -225,18 +290,22 @@ class FreestyleRun:
         if not lines:
             self.phase, self.detail = "failed", "Nothing was heard to make lines from"
             return
-        title = "Freestyle " + datetime.fromtimestamp(self.started).strftime("%d %b %Y %H.%M")
-        text = freestyle.script_of(lines, title)
-        folder = s.saved_dir / "Freestyle"
-        folder.mkdir(parents=True, exist_ok=True)
-        target = s._new_saved_file(title, folder)
-        target.write_text(text, encoding="utf-8", newline="\n")
-        ref = s._saved_ref(target)
-        s.script_text = text
-        s._set_loaded(ref["filename"], "saved")
-        s.take_log.position = 0
-        await s._render_and_broadcast_script()
-        takes = check.add_free_takes(lines, freestyle.sentences_for(lines, check.sentences), master, accurate)
+        if self.mode == "new":
+            title = "Freestyle " + datetime.fromtimestamp(self.started).strftime("%d %b %Y %H.%M")
+            text = freestyle.script_of(lines, title)
+            folder = s.saved_dir / "Freestyle"
+            folder.mkdir(parents=True, exist_ok=True)
+            target = s._new_saved_file(title, folder)
+            target.write_text(text, encoding="utf-8", newline="\n")
+            ref = s._saved_ref(target)
+            s.script_text = text
+            s._set_loaded(ref["filename"], "saved")
+            s.take_log.position = 0
+            await s._render_and_broadcast_script()
+            sentence_of = freestyle.sentences_for(lines, check.sentences)
+        else:
+            sentence_of = await self._put_in(lines)
+        takes = check.add_free_takes(lines, sentence_of, master, accurate)
         self.lines = len(takes)
         self.detail = "" if accurate else "Rough words: the online transcript is off or couldn't be had"
         await s.broadcast({"type": "line_check_state", **check.state()})
@@ -247,6 +316,43 @@ class FreestyleRun:
             await self._tidy(takes)
         self.phase = "done"
         print(f"[FREE] {self.lines} lines made ({'accurate' if accurate else 'rough'} words)")
+
+    async def _put_in(self, lines: list[dict[str, Any]]) -> list[int | None]:
+        """
+        Add or insert: the lines go into the script on screen (kept as any
+        edit is), and which of its sentences each line became.
+        """
+        from . import script_diff
+        s = self.server
+        check = s.line_check
+        body = freestyle.body_of(lines)
+        spoken_before = [x for x in check.sentences if not getattr(x, "header", False)]
+        base = s.script_text or ""
+        if self.mode == "insert" and self._insert is not None:
+            heading = "## Freestyle " + datetime.fromtimestamp(self.started).strftime("%H.%M")
+            block = heading + "\n\n" + body
+            start = int(self._insert["spoken"])
+            text = None
+            if self._insert.get("text"):
+                text = script_diff.insert_before_line(base, self._insert["text"], block, float(self._insert["near"]))
+            if text is None:        # the end of the script, or the line no longer found
+                text = base.rstrip("\n") + "\n\n" + block + "\n"
+                start = len(spoken_before)
+        else:
+            text = base.rstrip("\n") + "\n\n" + body + "\n"
+            start = len(spoken_before)
+        s.script_text = text
+        listing = s._autosave(text)
+        await s._render_and_broadcast_script()
+        if listing:
+            await s._scripts_changed()
+        spoken = [x for x in check.sentences if not getattr(x, "header", False)]
+        kept = sum(1 for line in lines if freestyle.line_text(line["words"]))
+        if self.mode == "insert" and start + kept < len(spoken):
+            # The reader carries on from the line the block went in front of
+            s.take_log.position = spoken[start + kept].first_raw
+            await s.broadcast({"type": "jump_to", "wordIndex": s.take_log.position})
+        return freestyle.sentences_for(lines, spoken[start:start + kept])
 
     async def _tidy(self, takes: list[dict[str, Any]]) -> None:
         """Claude cuts the false starts and the goes given up on, keeping the last (director.tidy_free)."""
