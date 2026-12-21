@@ -4059,7 +4059,7 @@ Ready when you are."></textarea>
         function netText(n) {
             if (n.hotspot) return 'Hotspot';
             if (!n.connected) return 'No Wi-Fi';
-            const bandText = n.band ? n.band + 'G' : '';
+            const bandText = n.band ? n.band + ' GHz' : '';   // not '5G', which reads as the phone network
             if (n.level && n.note) return bandText + '  ' + n.note.replace('Losing ', '').replace(' of packets', ' lost');
             return bandText + (n.signal != null ? '  ' + n.signal + '%' : '');
         }

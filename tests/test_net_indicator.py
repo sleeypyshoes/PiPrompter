@@ -169,6 +169,13 @@ class TestTheScreens:
         assert "case 'net':\n                    netNow = data;" in html
         assert "const c = netRow();" in html and "!(a || b || c)" in html
 
+    def test_the_band_says_ghz_not_5g(self):
+        """'5G' reads as the phone network (the user, 2026-12-21): '5 GHz' on both screens."""
+        prompter = (STATIC / "index.html").read_text(encoding="utf-8")
+        remote = (STATIC / "remote.html").read_text(encoding="utf-8")
+        assert "n.band + ' GHz'" in prompter and "n.band + ' GHz'" in remote
+        assert "n.band + 'G'" not in prompter + remote
+
     def test_the_remote_has_a_pill_that_opens_the_wifi_settings(self):
         html = (STATIC / "remote.html").read_text(encoding="utf-8")
         assert '<span class="pill" id="net-pill"' in html and '<div id="net-facts"></div>' in html

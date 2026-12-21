@@ -4686,7 +4686,7 @@
         if (!n || !n.available) { pill.className = 'pill'; $('net-facts').textContent = ''; return; }
         const lit = n.hotspot ? 4 : n.connected ? (n.bars || 0) : 0;
         const barsHtml = '<span class="net-bars">' + [0, 1, 2, 3].map(i => '<i' + (i < lit ? ' class="lit"' : '') + '></i>').join('') + '</span>';
-        const word = n.hotspot ? 'Hotspot' : !n.connected ? 'No Wi-Fi' : (n.band ? n.band + 'G' : 'Wi-Fi');
+        const word = n.hotspot ? 'Hotspot' : !n.connected ? 'No Wi-Fi' : (n.band ? n.band + ' GHz' : 'Wi-Fi');
         pill.innerHTML = barsHtml + escapeHtml(word);
         pill.className = 'pill on' + (n.level ? ' ' + n.level : '');
         pill.title = (n.note ? n.note + '. ' : '') + 'The prompter\'s Wi-Fi: tap for its settings';
