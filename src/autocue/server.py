@@ -2109,6 +2109,10 @@ class WebServer:
         return state
 
     async def _recorder_changed(self) -> None:
+        # multicam's cameras are only known once the engine has answered: the session keeps up
+        cameras = [{"name": c["name"], "address": c["address"]} for c in self.recorder.state()["cameras"]]
+        if cameras and self.line_check.recorder.get("cameras") != cameras:
+            self.line_check.recorder = {"recorder": self.recorder.name, "cameras": cameras}
         await self.broadcast({"type": "recorder_state", **self._recorder_state()})
 
     async def _recorder_restart(self) -> None:

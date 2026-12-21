@@ -2,9 +2,9 @@
 
 The multicam viewer (https://github.com/sleeypyshoes/multicam) is a separate program with its own
 service, normally on port 8080 of the same Pi. The prompter only asks it how it stands here and
-shows its own page full screen (``static/index.html``, ``camsShow``); recording through it comes
-later (``HANDOVER-multicam.md``). Nothing here needs the engine to be running: when it isn't, the
-answer says so and the prompter carries on.
+shows its own page full screen (``static/index.html``, ``camsShow``), and the ``multicam`` recorder
+(``recorder.Multicam``) rolls and cuts every camera through it (``record_all``). Nothing here needs
+the engine to be running: when it isn't, the answer says so and the prompter carries on.
 """
 
 from __future__ import annotations
@@ -63,3 +63,18 @@ async def status(url: str, timeout: float = TIMEOUT) -> dict[str, Any]:
         if not out["up"]:
             out["problem"] = "The multicam engine isn't running"
     return out
+
+
+async def record_all(url: str, on: bool, timeout: float = 15.0) -> dict[str, str | None]:
+    """Ask the engine to start (or stop) every connected camera at once.
+
+    The engine answers once each camera has been sent the command, with an error per camera id
+    (None where it went). Whether a camera is really recording is read from ``/api/state``
+    afterwards, never taken from this answer. Raises on no answer.
+    """
+    limit = aiohttp.ClientTimeout(total=timeout)
+    async with (aiohttp.ClientSession(timeout=limit) as session,
+                session.post(f"{url}/api/record_all", json={"on": bool(on)}) as r):
+        data = await r.json(content_type=None)
+    errors = (data or {}).get("errors") if isinstance(data, dict) else None
+    return {str(k): (str(v) if v else None) for k, v in (errors or {}).items()}

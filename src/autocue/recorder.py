@@ -2,7 +2,8 @@
 Rolling cameras when the prompter starts, and cutting when it stops.
 
 Recording is optional and off by default. A recorder is a backend with
-four calls (connect, roll, cut, state); `off` does nothing and `sony_ble`
+four calls (connect, roll, cut, state); `off` does nothing, `multicam`
+rolls every camera of the multicam engine (its own program), and `sony_ble`
 drives up to three Sony cameras over Bluetooth, as the RMT-P1BT remote
 does. Other backends (a mixer, another make of camera) need only the
 same four calls and a line in BACKENDS.
@@ -841,7 +842,145 @@ class Both:
                 "rolling": sum(1 for c in cameras if c["recording"] is True)}
 
 
-BACKENDS = ("off", "sony_ble", "usb", "both")
+# ------------------------------------------------------------------ multicam
+
+
+class Multicam:
+    """Every camera of the multicam engine, rolled and cut through it (HANDOVER-multicam.md, step 4).
+
+    The engine (its own program, normally on port 8080 of this Pi) holds the cameras: Sony over
+    Wi-Fi, DJI, the A7 III's relay box. Start asks it to record on all of them, Stop to cut, and
+    as with Bluetooth only what each camera reports is believed: a camera counts as rolling once
+    the engine's state says it is recording. Its state is read every couple of seconds, which also
+    gives the ready screen battery and card time. If the engine is down the prompter says so by
+    name and carries on.
+    """
+    name = "multicam"
+
+    def __init__(self, url: str, log: Log, changed: Changed, status: Callable[..., Awaitable[dict[str, Any]]] | None = None,
+                 record_all: Callable[..., Awaitable[dict[str, str | None]]] | None = None) -> None:
+        from . import multicam_link
+        self.url = url
+        self.log, self.changed = log, changed
+        self._status = status or multicam_link.status
+        self._record_all = record_all or multicam_link.record_all
+        self.every = 2.0            # seconds between readings of the engine
+        self.confirm = 8.0          # seconds for every camera to say it did as asked
+        self.step = 0.4             # seconds between readings while waiting for that
+        self.up = False
+        self.version = ""
+        self.problem = ""
+        self.cameras: list[dict[str, Any]] = []
+        self.errors: dict[str, str] = {}        # camera id: what went wrong at the last roll or cut
+        self._watch: asyncio.Task[None] | None = None
+        self._busy = False                      # a roll or cut reads the state itself meanwhile
+
+    async def _read(self) -> bool:
+        """Read the engine; log what each camera did since. True if anything shown changed."""
+        st = await self._status(self.url)
+        before = (self.up, self.problem, [(c["id"], c["name"], c["connected"], c["recording"], c.get("battery"),
+                                           c.get("batteryMinutes"), c.get("cardMinutes"), c.get("error")) for c in self.cameras])
+        old = {c["id"]: c for c in self.cameras}
+        self.up, self.version, self.problem = bool(st.get("up")), str(st.get("version") or ""), str(st.get("problem") or "")
+        self.cameras = [dict(c) for c in st.get("cameras") or []] if self.up else \
+            [{**c, "connected": False, "recording": None} for c in self.cameras]
+        for c in self.cameras:
+            was = old.get(c["id"])
+            # A camera seen for the first time is logged only if it is there
+            if (was is None and c["connected"]) or (was is not None and was["connected"] != c["connected"]):
+                self.log(c["name"], "connected" if c["connected"] else "disconnected")
+            if c["recording"] is not None and (was is None or was["recording"] != c["recording"]) \
+                    and (c["recording"] or (was is not None and was["recording"])):
+                self.log(c["name"], "recording" if c["recording"] else "stopped")
+        after = (self.up, self.problem, [(c["id"], c["name"], c["connected"], c["recording"], c.get("battery"),
+                                          c.get("batteryMinutes"), c.get("cardMinutes"), c.get("error")) for c in self.cameras])
+        return before != after
+
+    async def _keep(self) -> None:
+        while True:
+            try:
+                if not self._busy and await self._read():
+                    await self.changed()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 - never let a reading stop the watch
+                logger.warning("multicam: couldn't read the engine: %s", e)
+            await asyncio.sleep(self.every)
+
+    async def connect(self) -> None:
+        if self._watch is None:
+            with contextlib.suppress(Exception):
+                await self._read()
+            self._watch = asyncio.ensure_future(self._keep())
+
+    async def _all(self, want: bool) -> list[str]:
+        self._busy = True
+        try:
+            await self._read()
+            if not self.up:
+                self.problem = self.problem or "The multicam engine isn't running"
+                await self.changed()
+                return [c["name"] for c in self.cameras] or ["multicam"]
+            # Cut: only the cameras that are rolling; roll: every one that is there
+            targets = [c for c in self.cameras if c["connected"] and (want or c["recording"])]
+            self.errors = {}
+            if not targets:
+                await self.changed()
+                return [c["name"] for c in self.cameras if not c["connected"]] if want else []
+            for c in targets:
+                self.log(c["name"], "roll_sent" if want else "stop_sent")
+            try:
+                sent = await self._record_all(self.url, want)
+            except Exception as e:  # noqa: BLE001
+                sent = {c["id"]: str(e) or type(e).__name__ for c in targets}
+            ids = {c["id"] for c in targets}
+            loop = asyncio.get_running_loop()
+            end = loop.time() + self.confirm
+            while True:
+                await self._read()
+                there = {c["id"]: c for c in self.cameras}
+                waiting = [i for i in ids if not sent.get(i) and there.get(i, {}).get("recording") is not want]
+                if not waiting or loop.time() >= end:
+                    break
+                await asyncio.sleep(self.step)
+            missed = []
+            for c in self.cameras:
+                if c["id"] in ids and c["recording"] is not want:
+                    self.errors[c["id"]] = sent.get(c["id"]) or ("did not start recording" if want else "did not stop recording")
+                    missed.append(c["name"])
+                elif want and not c["connected"]:
+                    self.errors[c["id"]] = "not connected"
+                    missed.append(c["name"])
+            await self.changed()
+            return missed
+        finally:
+            self._busy = False
+
+    async def roll(self) -> list[str]:
+        return await self._all(True)
+
+    async def cut(self) -> list[str]:
+        return await self._all(False)
+
+    async def close(self) -> None:
+        if self._watch:
+            self._watch.cancel()
+            self._watch = None
+
+    def state(self) -> dict[str, Any]:
+        cameras = [{"name": c["name"], "address": "multicam:" + str(c["id"]), "id": c["id"],
+                    "connected": c["connected"], "recording": c["recording"] if self.up else None,
+                    "error": self.errors.get(c["id"]) or c.get("error") or "",
+                    "battery": c.get("battery"), "batteryMinutes": c.get("batteryMinutes"),
+                    "cardMinutes": c.get("cardMinutes")} for c in self.cameras]
+        return {"backend": self.name, "cameras": cameras, "problem": "" if self.up else self.problem,
+                "engine": {"up": self.up, "version": self.version, "url": self.url},
+                "recording": bool(cameras) and all(c["recording"] is True for c in cameras if c["connected"])
+                             and any(c["connected"] for c in cameras),
+                "rolling": sum(1 for c in cameras if c["recording"] is True)}
+
+
+BACKENDS = ("off", "multicam", "sony_ble", "usb", "both")
 
 
 def make(settings: dict[str, Any] | None, log: Log, changed: Changed, folder: Path | None = None,
@@ -858,6 +997,10 @@ def make(settings: dict[str, Any] | None, log: Log, changed: Changed, folder: Pa
     def usb() -> UsbCapture:
         return UsbCapture(settings.get("usb") if isinstance(settings.get("usb"), dict) else {}, log, changed,
                           folder or Path("clips"), **{k: v for k, v in kwargs.items() if k in ("find", "spawn", "free", "preview")})
+    if backend == "multicam":
+        from .multicam_link import url_of
+        return Multicam(url_of(settings.get("multicam") if isinstance(settings.get("multicam"), dict) else None),
+                        log, changed, **{k: v for k, v in kwargs.items() if k in ("status", "record_all")})
     if backend == "sony_ble":
         return sony()
     if backend == "usb":

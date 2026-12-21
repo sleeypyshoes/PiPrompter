@@ -1,0 +1,167 @@
+"""Rolling the cameras through the multicam engine (recorder.Multicam, 2026-12-21, the user's choice).
+
+Start asks the engine to record on every camera and Stop to cut; as with Bluetooth only what each
+camera reports is believed. The ready screen checks battery, card and connection before a read,
+and a button anywhere gives a quick look at one camera at a time (the peek).
+"""
+
+import asyncio
+from pathlib import Path
+
+from autocue import recorder
+from autocue.recorder import Multicam
+
+STATIC = Path(__file__).parents[1] / "src" / "autocue" / "static"
+
+
+class FakeEngine:
+    """The multicam engine as the backend sees it: its state, and record_all."""
+
+    def __init__(self, cams=None, up=True, obey=True):
+        self.cams = cams if cams is not None else [
+            {"id": "a7", "name": "A7 III", "connected": True, "recording": False, "battery": 80,
+             "batteryMinutes": 90, "cardMinutes": 120, "error": ""},
+            {"id": "nano", "name": "Nano", "connected": True, "recording": False, "battery": 99,
+             "batteryMinutes": None, "cardMinutes": None, "error": ""}]
+        self.up, self.obey, self.asked = up, obey, []
+
+    async def status(self, url):
+        if not self.up:
+            return {"up": False, "cameras": [], "problem": "The multicam engine isn't running"}
+        return {"up": True, "version": "0.9.9", "cameras": [dict(c) for c in self.cams], "problem": ""}
+
+    async def record_all(self, url, on):
+        self.asked.append(on)
+        if self.obey is True:
+            for c in self.cams:
+                if c["connected"]:
+                    c["recording"] = on
+        elif self.obey:     # only these do as asked
+            for c in self.cams:
+                if c["id"] in self.obey:
+                    c["recording"] = on
+        return {c["id"]: None for c in self.cams if c["connected"]}
+
+
+def make(engine, events=None):
+    events = [] if events is None else events
+
+    async def changed():
+        return None
+    m = Multicam("http://127.0.0.1:8080", lambda name, what, **kw: events.append((name, what)), changed,
+                 status=engine.status, record_all=engine.record_all)
+    m.confirm, m.step = 0.3, 0.01
+    return m
+
+
+def go(coro):
+    return asyncio.run(coro)
+
+
+class TestRollingAndCutting:
+    def test_start_rolls_every_camera_and_says_so_only_when_they_do(self):
+        engine, events = FakeEngine(), []
+        m = make(engine, events)
+
+        async def run():
+            await m._read()
+            missed = await m.roll()
+            return missed, m.state()
+        missed, state = go(run())
+        assert missed == [] and engine.asked == [True]
+        assert state["recording"] and state["rolling"] == 2
+        assert ("A7 III", "roll_sent") in events and ("A7 III", "recording") in events and ("Nano", "recording") in events
+
+    def test_a_camera_that_does_not_start_is_named(self):
+        engine = FakeEngine(obey={"a7"})
+        m = make(engine)
+        missed = go(m.roll())
+        assert missed == ["Nano"]
+        state = m.state()
+        assert not state["recording"] and state["rolling"] == 1
+        assert next(c for c in state["cameras"] if c["name"] == "Nano")["error"] == "did not start recording"
+
+    def test_a_camera_not_connected_is_named_and_the_rest_roll(self):
+        engine = FakeEngine()
+        engine.cams[1]["connected"] = False
+        m = make(engine)
+        assert go(m.roll()) == ["Nano"]
+        assert m.state()["rolling"] == 1
+
+    def test_stop_cuts_only_what_is_rolling(self):
+        engine, events = FakeEngine(), []
+        m = make(engine, events)
+        go(m.roll())
+        missed = go(m.cut())
+        assert missed == [] and engine.asked == [True, False]
+        assert ("A7 III", "stop_sent") in events and ("A7 III", "stopped") in events
+        assert m.state()["rolling"] == 0
+
+    def test_stop_with_nothing_rolling_sends_nothing(self):
+        engine = FakeEngine()
+        m = make(engine)
+        assert go(m.cut()) == [] and engine.asked == []
+
+    def test_the_engine_down_is_said_and_the_read_carries_on(self):
+        m = make(FakeEngine(up=False))
+        assert go(m.roll()) == ["multicam"]
+        state = m.state()
+        assert state["problem"] == "The multicam engine isn't running" and state["engine"]["up"] is False
+
+    def test_the_session_names_each_camera_and_what_it_did(self):
+        """The conform needs roll_sent, recording, stop_sent and stopped per camera, as with Bluetooth."""
+        engine, events = FakeEngine(), []
+        m = make(engine, events)
+        go(m.roll())
+        go(m.cut())
+        kinds = [w for n, w in events if n == "Nano"]
+        assert kinds.index("roll_sent") < kinds.index("recording") < kinds.index("stop_sent") < kinds.index("stopped")
+
+
+class TestTheState:
+    def test_cameras_carry_battery_and_card(self):
+        m = make(FakeEngine())
+        go(m._read())
+        cam = m.state()["cameras"][0]
+        assert cam == {"name": "A7 III", "address": "multicam:a7", "id": "a7", "connected": True, "recording": False,
+                       "error": "", "battery": 80, "batteryMinutes": 90, "cardMinutes": 120}
+
+    def test_it_is_offered_and_made(self):
+        assert "multicam" in recorder.BACKENDS
+
+        async def changed():
+            return None
+        made = recorder.make({"backend": "multicam", "multicam": {"url": "http://127.0.0.1:9999"}}, lambda *a, **k: None, changed)
+        assert isinstance(made, Multicam) and made.url == "http://127.0.0.1:9999"
+
+
+class TestTheScreens:
+    def page(self):
+        return (STATIC / "index.html").read_text(encoding="utf-8")
+
+    def test_the_ready_screen_checks_each_camera(self):
+        html = self.page()
+        assert "function camIssue(c) {" in html
+        for said in ("' not connected'", "' min of card'", "': battery '", "' min of battery'"):
+            assert said in html
+        assert "\"Multicam isn't running\"" in html
+
+    def test_record_warns_of_a_problem_and_goes_ahead(self):
+        html = self.page()
+        start = html[html.index("function recordStart() {"):html.index("function stepOn() {")]
+        assert "if (issues.length) notice(issues.join('  ·  '), 5000);" in start
+        assert "sendWs({ type: 'start_prompting'" in start
+
+    def test_the_peek_is_a_button_anywhere_one_camera_at_a_time(self):
+        html = self.page()
+        assert "peek: 'Look at a camera (again for the next, then off)'," in html
+        assert "10: 'none', 11: 'peek', 12: 'back', 13: 'on' };" in html
+        assert "peek: ['c']," in html and "peek: () => peekNext()," in html
+        assert "if (!cams.open && !osk.open && controls.pad[i] === 'peek') { peekNext(); return; }" in html
+        assert "/stream/${encodeURIComponent(cam.id)}?q=light" in html
+        assert "document.getElementById('peek-img').removeAttribute('src');" in html
+
+    def test_the_remote_offers_multicam(self):
+        html = (STATIC / "remote.html").read_text(encoding="utf-8")
+        assert '<option value="multicam">Multicam: every camera in the multicam viewer</option>' in html
+        assert "if (String(c.address).startsWith('multicam:')) {" in html

@@ -1038,7 +1038,7 @@
 
             <div class="section-title"><span>Camera Control</span><button class="small-btn" id="cam-scan" type="button">Find cameras</button></div>
             <div class="row"><span class="lbl">Roll cameras when the prompter starts</span>
-                <select id="cam-backend"><option value="off">Off</option><option value="sony_ble">Sony (Bluetooth): to the camera's card</option><option value="usb">USB: the Pi records the camera's feed</option><option value="both">Both: two cameras (a Sony will not do both at once)</option></select></div>
+                <select id="cam-backend"><option value="off">Off</option><option value="multicam">Multicam: every camera in the multicam viewer</option><option value="sony_ble">Sony (Bluetooth): to the camera's card</option><option value="usb">USB: the Pi records the camera's feed</option><option value="both">Both: two cameras (a Sony will not do both at once)</option></select></div>
             <div id="cam-list"></div>
             <div id="cam-found"></div>
             <div class="status-line" id="cam-status"></div>
@@ -1927,6 +1927,15 @@
         pill.textContent = rec.recording || sound ? '● REC' : rolling ? `REC ${rolling}/${cams.length}` : '';
         pill.title = sound ? 'The sound is being recorded' : 'Cameras recording (as each camera itself reports)';
         $('cam-list').innerHTML = cams.map(c => {
+            if (String(c.address).startsWith('multicam:')) {
+                // Named and set up in multicam itself: shown here, not changed here
+                const facts = [c.battery != null ? 'battery ' + c.battery + '%' : '', c.batteryMinutes != null ? '~' + c.batteryMinutes + ' min' : '',
+                               c.cardMinutes != null ? c.cardMinutes + ' min of card' : ''].filter(Boolean).join(' · ');
+                const about = !c.connected ? '<span class="bad">not connected</span>'
+                    : c.recording === true ? '<span class="rec">● recording</span>' : '<b>connected</b>';
+                return `<div class="cam-row"><span class="cam-name" style="border-color:transparent">${escapeHtml(c.name)}</span>` +
+                    `<span class="cam-info">${about}${facts ? ' · ' + escapeHtml(facts) : ''}${c.error && c.error !== 'not connected' ? ' · <span class="bad">' + escapeHtml(c.error) + '</span>' : ''}</span></div>`;
+            }
             if (c.address === 'usb') {
                 const about = !c.connected ? '<span class="bad">no camera on USB</span>'
                     : c.recording === true ? '<span class="rec">● recording</span>'
@@ -1947,8 +1956,10 @@
                 `<button class="small-btn" type="button" data-pair="${c.address}">Pair</button></div>`).join('') ||
               '<div class="note">Every camera in range is already added.</div>'
             : '<div class="note">No Sony camera found. Check Bluetooth Function is On in its menu and it is close by.</div>';
+        $('cam-scan').hidden = rec.backend === 'multicam';     // its cameras are added on multicam's own page
         const usb = rec.backend === 'usb' || rec.backend === 'both';
         $('cam-status').textContent = rec.problem || (rec.backend === 'sony_ble' && !cams.length ? 'No camera added yet' : '') ||
+            (rec.backend === 'multicam' ? (cams.length ? `Through multicam ${rec.engine && rec.engine.version ? 'v' + rec.engine.version : ''}: add or change cameras on its page` : 'No camera in multicam yet: add them on its page') : '') ||
             (usb ? [rec.wrapping ? `Finishing ${rec.wrapping} clip${rec.wrapping === 1 ? '' : 's'}…` : '',
                     rec.free != null ? `${rec.free} GB free on the Pi, about ${Math.max(0, Math.floor((rec.free - 2) / (rec.megabits * 0.45 + 0.7)))} hours of video` : '']
                 .filter(Boolean).join(' · ') : '');

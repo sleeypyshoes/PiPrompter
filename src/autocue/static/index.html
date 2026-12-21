@@ -503,6 +503,15 @@
             background: rgba(0, 0, 0, 0.75); font-family: var(--ui-font); font-size: 1.6vw; font-weight: 700; color: #ddd; pointer-events: none; }
         #mon-float[hidden] { display: none; }
         #mon-float .lvl { margin: 0.6vh 0 0; }
+        /* The camera peek: one camera at a time, top right, mirrored like whatever is on screen */
+        #peek { position: fixed; top: 2vh; right: 1.5vw; z-index: 8000; width: 32vw; border-radius: 1vh; overflow: hidden;
+            background: #000; box-shadow: 0 0 0 0.25vw rgba(255, 255, 255, 0.35); pointer-events: none; }
+        #peek[hidden] { display: none; }
+        #peek.mh { transform: scaleX(-1); } #peek.mv { transform: scaleY(-1); } #peek.mh.mv { transform: scale(-1, -1); }
+        #peek img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; }
+        #peek-say { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between;
+            padding: 0.4vh 0.8vw; background: rgba(0, 0, 0, 0.6); font-family: var(--ui-font); font-size: 1.6vw; font-weight: 700; color: #eee; }
+        #peek-rec { color: #ff4a4a; } #peek-rec[hidden] { display: none; }
         /* The batteries: always in the bottom right corner, small, never taking a tap */
         #batt-float { position: fixed; right: 1.2vw; bottom: 1.6vh; z-index: 2900; display: flex; flex-direction: column;
             gap: 0.5vh; padding: 0.7vh 0.9vw; border-radius: 0.9vh; background: rgba(0, 0, 0, 0.6);
@@ -1459,6 +1468,7 @@
         <div class="bf-row" id="bf-pi" hidden><span class="bf-name">Pi</span><span class="bf-icon"><span class="bf-fill"></span></span><span class="bf-pct"></span></div>
         <div class="bf-row" id="bf-net" hidden><span class="bf-name">Wi-Fi</span><span class="bf-wifi"><i></i><i></i><i></i><i></i></span><span class="bf-pct"></span></div>
     </div>
+    <div id="peek" hidden><img id="peek-img" alt=""><div id="peek-say"><span id="peek-name"></span><span id="peek-rec">● REC</span></div></div>
     <div id="mon-float" class="lvl-box" hidden>&#127911; Mic, heard here<div class="lvl"><div class="lvl-bar"></div><div class="lvl-peak"></div></div></div>
     <!-- Editor Mode -->
     <div id="editor-container" class="standby">
@@ -2910,18 +2920,19 @@ Ready when you are."></textarea>
             ng: 'Mark the line no good',
             top: 'Back to the top',
             full: 'Full screen',
+            peek: 'Look at a camera (again for the next, then off)',
             none: 'Nothing',
         };
         const PAD_NAMES = { 0: 'A', 1: 'B', 2: 'X', 3: 'Y', 4: 'LB', 5: 'RB', 8: 'View', 9: 'Menu',
             10: 'Left stick, pressed', 11: 'Right stick, pressed', 12: 'D-pad up', 13: 'D-pad down' };
         const PAD_GLYPHS = { 8: '⧉', 9: '☰', 12: '▲', 13: '▼' };
         const PAD_DEFAULT = { 0: 'edit', 1: 'stop', 2: 'again', 3: 'lines', 4: 'back', 5: 'on', 8: 'menu', 9: 'record',
-            10: 'none', 11: 'none', 12: 'back', 13: 'on' };
+            10: 'none', 11: 'peek', 12: 'back', 13: 'on' };
         // Page Up and Page Down are what most clickers and pedals send; some send the arrows
         const KEY_DEFAULT = {
             record: [' '], stop: ['Escape'], edit: ['e'], again: ['b', 'Backspace', 'PageUp'], lines: ['l'],
             back: ['ArrowUp', 'ArrowLeft'], on: ['ArrowDown', 'ArrowRight', 'PageDown'], menu: ['s'],
-            bigger: ['+', '='], smaller: ['-'], good: ['g'], ng: ['n'], top: ['r'], full: ['f'],
+            bigger: ['+', '='], smaller: ['-'], good: ['g'], ng: ['n'], top: ['r'], full: ['f'], peek: ['c'],
         };
         const KEY_NAMES = { ' ': 'Space', Escape: 'Esc', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
             PageUp: 'Page Up', PageDown: 'Page Down' };
@@ -2955,6 +2966,8 @@ Ready when you are."></textarea>
         function recordStart() {
             if (!previewing) return;
             previewing = false;
+            const issues = standby.mode === 'audio' || standby.backend === 'off' ? [] : (standby.cameras || []).map(camIssue).filter(Boolean);
+            if (issues.length) notice(issues.join('  ·  '), 5000);
             document.getElementById('prompter-container').classList.remove('preview');
             document.getElementById('exit-btn').textContent = '◼ Stop';
             padNav.hintUntil = performance.now() + 8000;
@@ -2983,6 +2996,7 @@ Ready when you are."></textarea>
             ng: () => { if (!previewing) sendWs({ type: 'mark_take', rating: 'ng' }); },
             top: () => { sendWs({ type: 'reset' }); resetDisplay(); },
             full: () => toggleFullscreen(),
+            peek: () => peekNext(),
             none: () => {},
         };
 
@@ -2993,6 +3007,14 @@ Ready when you are."></textarea>
             if (e.target.closest && e.target.closest('textarea, input[type="text"], select')) return;
             e.preventDefault();
             reviewToggle();
+        });
+        // The camera peek's key works on every screen, not only while reading
+        document.addEventListener('keydown', (e) => {
+            if (keyCapture || prompterActive() || osk.open || cams.open || e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.target.closest && e.target.closest('input, textarea, select')) return;
+            if (!(controls.keys.peek || []).includes(keyOf(e))) return;
+            e.preventDefault();
+            peekNext();
         });
         document.addEventListener('keydown', (e) => {
             if (keyCapture || !prompterActive() || editOpen()) return;
@@ -3851,6 +3873,7 @@ Ready when you are."></textarea>
 
         function padMenuButton(i) {
             if (osk.open && OSK_PAD[i]) { oskDo(OSK_PAD[i]); return; }
+            if (!cams.open && !osk.open && controls.pad[i] === 'peek') { peekNext(); return; }
             if (cams.open) {
                 if (i === 8) { camsShow(false); return; }                      // View: back to the prompter
                 if (cams.inFrame) { if (CAMS_PAD[i]) camsPad(CAMS_PAD[i]); return; }
@@ -4228,7 +4251,7 @@ Ready when you are."></textarea>
             cameras(d) {
                 const rec = d.recorder;
                 if (!rec) return '';
-                const names = { off: 'Off', sony_ble: 'Sony, over Bluetooth', usb: 'USB: the Pi records the feed', both: 'Sony and USB' };
+                const names = { off: 'Off', multicam: 'Multicam: every camera in the multicam viewer', sony_ble: 'Sony, over Bluetooth', usb: 'USB: the Pi records the feed', both: 'Sony and USB' };
                 const cams = rec.cameras || [];
                 const audio = rec.mode === 'audio';
                 // The multicam view, in either mode: the prompter's screen as a camera monitor
@@ -4242,7 +4265,7 @@ Ready when you are."></textarea>
                     (rec.backends || ['off']).map(b => [b, names[b] || b])) + mxSay(rec.problem, true) + mxSay(mx.busy);
                 let list = cams.map(c => mxFact(c.name, !c.connected ? (c.address === 'usb' ? 'No camera on USB' : 'Not connected')
                     : c.recording === true ? 'Recording' : c.error || 'Connected', !c.connected || !!c.error) +
-                    (c.address === 'usb' ? '' : mxBtns(mxBtn('cam-forget', 'Forget ' + c.name, c.address)))).join('');
+                    (c.address === 'usb' || String(c.address).startsWith('multicam:') ? '' : mxBtns(mxBtn('cam-forget', 'Forget ' + c.name, c.address)))).join('');
                 if (!cams.length && rec.backend && rec.backend !== 'off') list = mxSay('No camera added yet');
                 let found = '';
                 if (mx.found) {
@@ -4689,7 +4712,10 @@ Ready when you are."></textarea>
         function standbySee(data) {
             if (data.samples) standby.samples = data.samples;
             if ('loadedScript' in data) standby.loaded = data.loadedScript || null;
-            if (data.type === 'recorder_state') { standby.cameras = data.cameras || []; standby.backend = data.backend || 'off'; }
+            if (data.type === 'recorder_state') {
+                standby.cameras = data.cameras || []; standby.backend = data.backend || 'off';
+                standby.engineUp = data.engine ? !!data.engine.up : null;
+            }
             if ((data.type === 'recorder_state' || data.type === 'init') && data.mode) { standby.mode = data.mode; menuForMode(); }
             if (data.type === 'review') applyReview(data);
             if (data.type === 'init') { applyReview(data.review); wasPrompting = !!data.prompting; }
@@ -4725,6 +4751,14 @@ Ready when you are."></textarea>
             const text = (heading ? heading.textContent : holder.textContent || '').trim().split(/[.!?]/)[0];
             return text ? text.slice(0, 60) : '';
         }
+        // One camera's problem, in a few words, or '' when it is fine to roll
+        function camIssue(c) {
+            if (c.connected === false) return c.name + ' not connected';
+            if (c.cardMinutes != null && c.cardMinutes < 10) return c.name + ': ' + c.cardMinutes + ' min of card';
+            if (c.battery != null && c.battery <= 15) return c.name + ': battery ' + c.battery + '%';
+            if (c.batteryMinutes != null && c.batteryMinutes < 15) return c.name + ': ' + c.batteryMinutes + ' min of battery';
+            return '';
+        }
         function renderStandby() {
             if (!document.getElementById('editor-container').classList.contains('standby')) return;
             const set = (id, text, bad) => { const el = document.getElementById(id); el.textContent = text; el.classList.toggle('bad', !!bad); };
@@ -4746,9 +4780,13 @@ Ready when you are."></textarea>
             if (audio) { set('sb-cam', 'Off: audio mode', false); dot('sb-cam-dot', 'off'); }
             else if (standby.backend === 'off' || !cams.length) { set('sb-cam', 'Not set up', false); dot('sb-cam-dot', 'off'); }
             else {
-                const gone = there.length < cams.length;
-                set('sb-cam', gone ? `${there.length} of ${cams.length} connected` : cams.map(c => c.model || c.name).join(' + ') + ' connected', gone);
-                dot('sb-cam-dot', gone ? 'bad' : '');
+                // The camera check: anything that would spoil a take, by name; else who is there
+                const issues = cams.map(camIssue).filter(Boolean);
+                const engineDown = standby.backend === 'multicam' && standby.engineUp === false;
+                set('sb-cam', engineDown ? "Multicam isn't running" : issues.length ? issues.join('  ·  ')
+                    : cams.map(c => (c.model || c.name) + (c.battery != null ? ' ' + c.battery + '%' : '')).join(' + ') + (standby.backend === 'multicam' ? ' ready' : ' connected'),
+                    engineDown || issues.length);
+                dot('sb-cam-dot', engineDown || issues.length ? 'bad' : '');
             }
             // Lines that want a retake
             const redo = retakes.running ? 0 : (retakes.of || 0);
@@ -5276,6 +5314,45 @@ Ready when you are."></textarea>
         // Every button but View goes in: multicam decides what X, Y, the triggers, Menu and the
         // stick presses do (camera settings shortcuts, HANDOVER-multicam-controller.md); one it
         // doesn't know it ignores.
+        // A quick look at one camera, from a button anywhere (the right stick pressed, or C): again for
+        // the next camera, and past the last it goes. The multicam engine's light copy, as an MJPEG
+        // <img>; emptied when it goes, so nothing is drawn or sent behind the prompter.
+        const peek = { at: -1, cams: [], port: 8080 };
+        async function peekNext() {
+            const box = document.getElementById('peek'), img = document.getElementById('peek-img');
+            let st = null;
+            try { st = await (await fetch('/multicam', { cache: 'no-store' })).json(); } catch (e) { st = null; }
+            if (!st || !st.up) { peekOff(); notice((st && st.problem) || "The multicam engine isn't running"); return; }
+            const was = peek.cams[peek.at];
+            peek.cams = (st.cameras || []).filter(c => c.connected);
+            peek.port = st.port;
+            if (!peek.cams.length) { peekOff(); notice('No camera connected in multicam'); return; }
+            // On from the camera showing (it may have moved in the list), or the first
+            const i = was ? peek.cams.findIndex(c => c.id === was.id) : -1;
+            peek.at = box.hidden ? 0 : i + 1;
+            if (peek.at >= peek.cams.length) { peekOff(); return; }
+            const cam = peek.cams[peek.at];
+            const src = `${location.protocol}//${location.hostname}:${peek.port}/stream/${encodeURIComponent(cam.id)}?q=light`;
+            if (img.getAttribute('src') !== src) img.src = src;
+            document.getElementById('peek-name').textContent = cam.name + (peek.cams.length > 1 ? `  ${peek.at + 1}/${peek.cams.length}` : '');
+            document.getElementById('peek-rec').hidden = !cam.recording;
+            box.hidden = false;
+            peekMirror();
+        }
+        function peekOff() {
+            const box = document.getElementById('peek');
+            box.hidden = true;
+            document.getElementById('peek-img').removeAttribute('src');
+            peek.at = -1;
+        }
+        // Read through the glass like the batteries: like the text while reading, like the menus otherwise
+        function peekMirror() {
+            const box = document.getElementById('peek'), s = settings || {};
+            const reading = prompterActive() || previewing;
+            box.classList.toggle('mh', !!s.mirrorHorizontal && (reading || !!s.mirrorMenus));
+            box.classList.toggle('mv', !!s.mirrorVertical && (reading || !!s.mirrorMenus));
+        }
+        setInterval(() => { if (!document.getElementById('peek').hidden) peekMirror(); }, 1000);
         const CAMS_PAD = { 0: 'a', 1: 'b', 2: 'x', 3: 'y', 4: 'lb', 5: 'rb', 6: 'lt', 7: 'rt', 9: 'menu', 10: 'ls', 11: 'rs' };
         function camsFrame() { return document.getElementById('cams-frame'); }
         function camsPad(action, amount) {
@@ -5321,6 +5398,7 @@ Ready when you are."></textarea>
             camsMirrorApply();
         }
         async function camsShow(open) {
+            if (open) peekOff();
             const view = document.getElementById('cams-view'), frame = document.getElementById('cams-frame');
             const down = document.getElementById('cams-down'), say = document.getElementById('cams-say');
             if (!open) {
