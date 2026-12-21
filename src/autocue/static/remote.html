@@ -253,6 +253,15 @@
     #tab-live.plain #lines-list { display: none; }
     #preview .tag.pick { cursor: pointer; margin-left: 4px; text-transform: none; letter-spacing: 0; }
     #preview .tag.pick:hover { border-color: var(--accent); color: var(--accent); }
+    /* All the takes of a line, under it: each heard, one chosen */
+    #preview .takes-pop { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; font-size: 14px; }
+    #preview .take-row { display: grid; grid-template-columns: 64px 1fr auto auto auto; gap: 8px; align-items: center;
+        padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+    #preview .take-row.using { border-color: var(--accent); }
+    #preview .take-row i { font-style: normal; color: var(--dim); font-size: 12px; white-space: nowrap; }
+    #preview .take-said { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+    #preview .take-use { font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--accent);
+        background: none; color: var(--accent); cursor: pointer; }
     .script-menu { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px 10px; border-bottom: 1px solid var(--border); background: var(--panel); }
     .script-menu.in-folder { padding-left: 34px; }
     .script-menu a.small-btn { text-decoration: none; }
@@ -1307,6 +1316,8 @@
     // Tap a word: the prompter jumps there. Waits a moment so that a
     // double-click (to edit) does not jump the prompter first.
     let clickTimer = null;
+    // The line whose takes are listed, by its first take's id
+    let takesOpen = null;
     preview.addEventListener('click', e => {
         const play = e.target.closest('.play');
         if (play) { playTake(parseInt(play.dataset.id, 10)); return; }
@@ -1315,9 +1326,17 @@
         if (use) { useSaid(parseInt(use.dataset.id, 10)); return; }
         const flag = e.target.closest('.flag');
         if (flag) { send({ type: 'flag_take', id: parseInt(flag.dataset.id, 10), redo: flag.dataset.on !== '1' }); return; }
-        const pick = e.target.closest('.tag.pick[data-id]');
+        const pick = e.target.closest('.tag.pick[data-line]');
         if (pick) {
-            if (send({ type: 'use_take', id: parseInt(pick.dataset.id, 10) })) flash('Using the other take: click the line to hear it');
+            const id = parseInt(pick.dataset.line, 10);
+            takesOpen = takesOpen === id ? null : id;
+            renderSaid();
+            return;
+        }
+        const use = e.target.closest('.take-use[data-id]');
+        if (use) {
+            // The list stays open: it is known by the line's first take, which a choice does not change
+            if (send({ type: 'use_take', id: parseInt(use.dataset.id, 10) })) flash('Using that take');
             return;
         }
         const trim = e.target.closest('.tag.trim[data-id]');
@@ -2709,16 +2728,31 @@
             if (line.best && !line.retake) {
                 tags += `<button class="flag${line.redo ? ' on' : ''}" type="button" data-id="${line.best.id}" data-on="${line.redo ? 1 : 0}" title="${line.redo ? 'Flagged to be read again. Click to take the flag off' : 'Flag this line to be read again'}">⚑</button>`;
             }
-            // More than one take of the line: which is in use, and a click for the one before
-            const choice = line.takes.filter(takeUsable);
-            if (line.best && choice.length > 1) {
-                const at = choice.indexOf(line.best);
-                const other = choice[(at - 1 + choice.length) % choice.length];
-                tags += `<span class="tag pick" data-id="${other.id}" title="Take ${at + 1} of ${choice.length} is in use (the latest, unless you pick another). Click to use take ${choice.indexOf(other) + 1} instead, then click the line to hear it">take ${at + 1}/${choice.length}</span>`;
+            // More than one take of the line: which is in use; a click lists them all, each heard and one chosen
+            const every = line.takes.filter(t => !t.falseStart);
+            if (line.best && every.length > 1) {
+                const at = every.indexOf(line.best);
+                tags += `<span class="tag pick" data-line="${line.takes[0].id}" title="Take ${at + 1} of ${every.length} is in use. Click for all the takes: hear each one and choose">take ${at + 1}/${every.length} ▾</span>`;
             }
             const last = spans[spans.length - 1];
             if (note) last.after(note);
             if (tags) { chip.innerHTML = tags; last.after(chip); }
+            if (line.best && every.length > 1 && takesOpen === line.takes[0].id) {
+                const box = document.createElement('span');
+                box.className = 'said takes-pop';
+                box.contentEditable = 'false';
+                box.innerHTML = every.map((t, n) => {
+                    const using = t === line.best;
+                    const state = [using ? 'in use' : '', t.rating === 'good' ? 'good' : t.rating === 'ng' ? 'no good' : '',
+                        t.duration ? `${t.duration.toFixed(1)} s` : ''].filter(Boolean).join(' · ');
+                    return `<span class="take-row${using ? ' using' : ''}"><b>Take ${n + 1}</b>`
+                        + `<span class="take-said">${escapeHtml(saidText(t) || '')}</span><i>${state}</i>`
+                        + (t.audio ? `<button type="button" class="play" data-id="${t.id}" title="Hear this take">▶</button>` : '')
+                        + (using ? '' : `<button type="button" class="take-use" data-id="${t.id}">Use this</button>`)
+                        + `</span>`;
+                }).join('');
+                (chip.isConnected ? chip : last).after(box);
+            }
         }
         // A line with no take among lines that have one (added since, or
         // passed over): red, to be read

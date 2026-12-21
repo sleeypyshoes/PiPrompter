@@ -3682,7 +3682,15 @@ class WebServer:
         check = self.line_check
         pieces = await asyncio.to_thread(lambda: pieces_from(check.timeline(), check.audio_file))
         at: float = 0.0
-        line = self._int_or_none(data.get("line"))
+        take_id = self._int_or_none(data.get("id"))
+        if take_id is not None:
+            # One take on its own, whichever it is: from just before its first word to its end
+            pieces = await asyncio.to_thread(self._take_piece, take_id)
+            if not pieces:
+                await self.broadcast({"type": "review_player", **self.review_player.state(),
+                                      "problem": "That take's sound was not kept"})
+                return
+        line = self._int_or_none(data.get("line")) if take_id is None else None
         if line is not None:
             first = next((p for p in pieces if p["sentence"] == line), None)
             if first is None:
@@ -3703,6 +3711,22 @@ class WebServer:
     async def _review_stop_for_read(self) -> None:
         if self.review_player.playing:
             await asyncio.to_thread(self.review_player.stop)
+
+    def _take_piece(self, take_id: int) -> list[dict[str, Any]]:
+        from .linecheck import public
+        from .wavs import wav_info
+        check = self.line_check
+        record = next((r for r in check.results if r["id"] == take_id), None)
+        path = check.audio_file(take_id) if record else None
+        if record is None or path is None:
+            return []
+        try:
+            seconds = wav_info(path)[1]
+        except (OSError, ValueError):
+            return []
+        start = min(float(public(record).get("audioFrom") or 0), max(0.0, seconds - 0.1))
+        return [{"path": path, "id": take_id, "sentence": record["sentence"], "from": start,
+                 "length": round(seconds - start, 3), "at": 0.0, "take": True}]
 
     async def _on_review_stop_message(self, _ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
         await asyncio.to_thread(self.review_player.stop)
@@ -3761,7 +3785,13 @@ class WebServer:
                               "id": best["id"] if best else None, "redo": bool(best and best.get("redo")),
                               "rating": (best or {}).get("rating") or "",
                               "take": takes.index(best) + 1 if best in takes else 0, "takes": len(takes),
-                              "ids": [t["id"] for t in takes]})
+                              "ids": [t["id"] for t in takes],
+                              # Every take of it, for "All takes": heard one at a time, and one chosen
+                              "takeList": [{"id": t["id"], "n": n, "rating": t.get("rating") or "",
+                                            "seconds": round(float(t.get("duration") or 0), 1),
+                                            "said": " ".join(str(t.get("heard") or "").split()[:24]),
+                                            "audio": bool(t.get("audio"))}
+                                           for n, t in enumerate(takes, start=1)]})
         return {"type": "review", "lines": lines}
 
     async def broadcast(self, message: dict[str, object]) -> None:

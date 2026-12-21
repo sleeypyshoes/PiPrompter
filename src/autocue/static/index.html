@@ -441,7 +441,8 @@
         #sb-main #sb-status { flex: 1 1 auto; min-height: 0; overflow: hidden; align-content: start; line-height: 1.2; font-size: 2.3vw; gap: 0.9vh 1.6vw; }
         #sb-main #sb-now, #sb-main #sb-foot { flex: none; }
         #sb-main #sb-status .sb-val { white-space: normal; line-height: 1.3; padding: 0.15vh 0; }
-        #sb-main #sb-status { padding-top: 0.4vh; }
+        /* Room inside for a highlighted button's outline, which the rows' edge would otherwise cut off */
+        #sb-main #sb-status { padding: 1vw 1.2vw 1vw 0; margin-right: 23.8vw; }
         #sb-main #sb-remote {
             position: absolute; right: 0; bottom: 9.5vw; width: 23vw; flex-direction: column-reverse; align-items: center;
             gap: 0.8vw; text-align: center; font-size: 1.6vw; font-weight: 700; line-height: 1.3;
@@ -484,6 +485,15 @@
         .sb-line-acts { display: flex; flex-wrap: wrap; gap: 0.8vw; margin: 0.4vh 0 1vh 2vw; }
         #standby .sb-line-acts .sb-btn { font-size: 1.7vw; padding: 0.4vw 1.2vw; }
         .sb-line.open { background: rgba(255, 255, 255, 0.07); }
+        /* All takes of a line: one row each, heard on its own, the one in use marked */
+        .sb-takes { display: flex; flex-direction: column; gap: 0.6vh; margin: 0 0 1.2vh 2vw; }
+        .sb-take { display: grid; grid-template-columns: 9vw 1fr auto auto; align-items: center; gap: 1vw; padding: 0.5vh 1vw;
+            border-radius: 0.6vw; border: 1px solid var(--ui-line, #444); font-family: var(--ui-font); font-size: 1.8vw; }
+        .sb-take.using { border-color: #6EC1FF; }
+        .sb-take-name { font-weight: 800; }
+        .sb-take-said { color: #ccc; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sb-take-said i { font-style: normal; color: #8fd0ff; margin-left: 1vw; font-weight: 700; }
+        #standby .sb-take .sb-btn { font-size: 1.7vw; padding: 0.35vw 1.1vw; }
         /* The mic's level: green, amber near the top, red at it; the line is the highest of the last two seconds */
         .lvl { position: relative; height: 2.4vh; margin: 1vh 0 0.4vh; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--ui-line, #444); border-radius: 0.5vh; overflow: hidden; }
         .lvl-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #4caf50; transition: width .12s linear; }
@@ -3629,7 +3639,8 @@ Ready when you are."></textarea>
             const row = el.closest('.ft-step, .sb-line, .setting-row, .ft-switch');
             const list = el.closest('#sb-ft-steps, #sb-ft-auto-box, #sb-lines, #menu-body, #sb-list');
             if (list && padItems(list)[0] === el) list.scrollTop = 0;
-            else (row || el).scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            // The ready screen's rows never scroll: bringing a row button "into view" slid the rows up under their top
+            else if (!el.closest('#sb-status')) (row || el).scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }
 
         // A new screen or menu: highlight its main control straight away
@@ -3885,7 +3896,8 @@ Ready when you are."></textarea>
                 else if (!document.getElementById('sb-check').hidden) standbyCheck(false);
                 else if (!document.getElementById('sb-review').hidden) {
                     // A line opened for its actions closes first, the highlight back on the line; then B leaves the review
-                    if (reviewOpenLine !== null) reviewAct('close', reviewOpenLine);
+                    if (reviewTakesOpen !== null) reviewAct('takes', reviewTakesOpen);
+                    else if (reviewOpenLine !== null) reviewAct('close', reviewOpenLine);
                     else standbyReview(false);
                 }
                 else if (!document.getElementById('sb-scripts').hidden) {
@@ -4651,7 +4663,7 @@ Ready when you are."></textarea>
             const mic = audioDevices.find(d => d.index === currentAudioDevice);
             const micGone = !!missingAudioName || !audioDevices.length;
             set('sb-mic', (missingAudioName ? 'Not plugged in' : !audioDevices.length ? 'None found' : mic ? micShort(mic) : 'System default')
-                + (micGone ? ': Start scrolls by hand' : ''), micGone);
+                + (micGone ? ': scroll by hand' : ''), micGone);
             dot('sb-mic-dot', micGone ? 'bad' : '');
             // The cameras: none in audio mode, and no row for them
             // Every row and button keeps its place in both modes, so nothing moves when the mode is changed
@@ -4768,11 +4780,13 @@ Ready when you are."></textarea>
         // whatever it plays sound on (a Bluetooth headset or speaker once one
         // is connected): see review_player.py. The page asks and shows where
         // it has got to; the take kept for each line, end to end.
-        let rp = { playing: false, at: 0, total: 0, sentence: null }, reviewOpenLine = null, reviewWave = null, deleteArmed = { line: null, t: 0 };
+        let rp = { playing: false, at: 0, total: 0, sentence: null, take: null }, reviewOpenLine = null, reviewWave = null, deleteArmed = { line: null, t: 0 };
+        // The read's own place and length, kept while a single take plays (All takes)
+        let readAt = 0, readTotal = 0, reviewTakesOpen = null;
         const mmss = t => { t = Math.max(0, Math.round(t || 0)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
         function reviewToggle() {
             if (rp.playing) { sendWs({ type: 'review_stop' }); return; }
-            sendWs({ type: 'review_play', at: rp.at && rp.at < rp.total - 0.5 ? rp.at : 0 });
+            sendWs({ type: 'review_play', at: readAt && readAt < readTotal - 0.5 ? readAt : 0 });
         }
         function reviewPlay(line) {
             if (line === null) { reviewToggle(); return; }
@@ -4789,6 +4803,7 @@ Ready when you are."></textarea>
         }
         function applyPlayer(data) {
             rp = { ...rp, ...data };
+            if (!data.take) { readAt = data.at || 0; readTotal = data.total || readTotal; }
             if (data.problem && !data.playing) notice(data.problem, 4000);
             reviewMark();
         }
@@ -4801,24 +4816,39 @@ Ready when you are."></textarea>
                 h += b('redo', l.redo ? 'Retake marked: undo' : 'Mark for retake', 'redo', l.redo ? '' : 'red');
                 h += b('good', l.rating === 'good' ? 'Good &#10003;' : 'Good', 'good');
                 h += b('ng', l.rating === 'ng' ? 'No good &#10003;' : 'No good', 'ng');
-                if (l.takes > 1) h += b('prev', 'Take before', 'prev') + b('next', 'Take after', 'next');
+                if (l.takes > 1) h += b('takes', reviewTakesOpen === key ? 'Hide the takes' : `All takes (${l.takes})`, 'takes');
             }
             h += b('del', deleteArmed.line === key && Date.now() - deleteArmed.t < 4000 ? 'Press again to delete the line' : 'Delete line', 'del');
             h += b('close', 'Close', 'close');
-            return `<div class="sb-line-acts">${h}</div>`;
+            return `<div class="sb-line-acts">${h}</div>` + (reviewTakesOpen === key ? reviewTakeList(l, key) : '');
+        }
+        // Every take of the line: each heard on its own, and the one to use chosen
+        function reviewTakeList(l, key) {
+            const rows = (l.takeList || []).map(t => {
+                const using = t.id === l.id, playing = rp.playing && rp.take === t.id;
+                const state = [using ? 'in use' : '', t.rating === 'good' ? 'good' : t.rating === 'ng' ? 'no good' : '', t.seconds ? t.seconds + ' s' : '']
+                    .filter(Boolean).join(' · ');
+                return `<div class="sb-take${using ? ' using' : ''}"><span class="sb-take-name">Take ${t.n}</span>`
+                    + `<span class="sb-take-said">${escapeHtml(t.said || '')}<i>${escapeHtml(state)}</i></span>`
+                    + (t.audio ? `<button type="button" class="sb-btn" id="sb-tk-play-${t.id}" data-act="hear" data-take="${t.id}" data-line="${key}">${playing ? '&#9632; Stop' : '&#9654; Listen'}</button>` : '')
+                    + (using ? '' : `<button type="button" class="sb-btn go" id="sb-tk-use-${t.id}" data-act="use" data-take="${t.id}" data-line="${key}">Use this</button>`)
+                    + `</div>`;
+            }).join('');
+            return `<div class="sb-takes">${rows}</div>`;
         }
         function reviewAct(act, key) {
             const l = (review.lines || []).find(x => x.line === key);
             if (!l) return;
-            if (act === 'close') { reviewOpenLine = null; renderReview(); padFocus(document.querySelector(`#sb-lines .sb-line[data-line="${key}"]`)); return; }
+            if (act === 'close') { reviewOpenLine = null; reviewTakesOpen = null; renderReview(); padFocus(document.querySelector(`#sb-lines .sb-line[data-line="${key}"]`)); return; }
             if (act === 'play') { reviewPlay(key); return; }
             if (act === 'redo') sendWs({ type: 'flag_take', id: l.id, redo: !l.redo });
             else if (act === 'good' || act === 'ng') sendWs({ type: 'mark_take', rating: act, id: l.id });
-            else if (act === 'prev' || act === 'next') {
-                const i = l.ids.indexOf(l.id) + (act === 'prev' ? -1 : 1);
-                if (i < 0 || i >= l.ids.length) { notice(act === 'prev' ? 'This is the first take' : 'This is the last take', 2000); return; }
-                sendWs({ type: 'use_take', id: l.ids[i] });
-                notice(`Take ${i + 1} of ${l.ids.length}`, 2000);
+            else if (act === 'takes') {
+                reviewTakesOpen = reviewTakesOpen === key ? null : key;
+                renderReview();
+                const first = document.querySelector('#sb-lines .sb-takes .sb-btn');
+                if (first && reviewTakesOpen !== null && padNav.scope) padFocus(first);
+                else padFocus(document.getElementById('sb-la-takes'));
             } else if (act === 'del') {
                 if (deleteArmed.line !== key || Date.now() - deleteArmed.t > 4000) {
                     deleteArmed = { line: key, t: Date.now() };
@@ -4833,17 +4863,22 @@ Ready when you are."></textarea>
             }
         }
         function reviewMark() {
-            document.querySelectorAll('#sb-lines .sb-line').forEach(b => b.classList.toggle('playing', rp.playing && rp.sentence === Number(b.dataset.line)));
+            document.querySelectorAll('#sb-lines .sb-line').forEach(b => b.classList.toggle('playing', rp.playing && !rp.take && rp.sentence === Number(b.dataset.line)));
             const playing = document.querySelector('#sb-lines .sb-line.playing');
             if (playing && !(padNav.el && document.getElementById('sb-lines').contains(padNav.el))) playing.scrollIntoView({ block: 'nearest' });
             document.getElementById('sb-review-play').innerHTML = rp.playing ? '&#10074;&#10074; Pause' : '&#9654; Play';
             const bar = document.getElementById('sb-scrub');
+            const total = readTotal || (reviewWave && reviewWave.total) || 0;
             if (bar && !bar.classList.contains('pad-editing') && document.activeElement !== bar) {
-                bar.max = String(Math.max(1, rp.total || (reviewWave && reviewWave.total) || 1));
-                bar.value = String(rp.at || 0);
+                bar.max = String(Math.max(1, total || 1));
+                bar.value = String(readAt || 0);
             }
-            const total = rp.total || (reviewWave && reviewWave.total) || 0;
-            document.getElementById('sb-scrub-time').textContent = mmss(rp.at) + ' / ' + mmss(total);
+            document.getElementById('sb-scrub-time').textContent = rp.playing && rp.take
+                ? 'Take: ' + mmss(rp.at) + ' / ' + mmss(rp.total) : mmss(readAt) + ' / ' + mmss(total);
+            // A take's Listen button says Stop while it plays
+            document.querySelectorAll('#sb-lines [data-act="hear"]').forEach(b => {
+                b.innerHTML = rp.playing && rp.take === Number(b.dataset.take) ? '&#9632; Stop' : '&#9654; Listen';
+            });
             reviewDraw();
         }
         // The waveform of the read end to end, from the same pieces the prompter plays
@@ -4856,7 +4891,7 @@ Ready when you are."></textarea>
                 let total = 0;
                 (t.segments || []).forEach(seg => { total += seg.length || 0; (seg.peaks || []).forEach(v => peaks.push(v)); });
                 reviewWave = { peaks, rate, total };
-                if (!rp.playing && !rp.total) rp.total = total;
+                if (!readTotal) readTotal = total;
                 reviewMark();
             } catch (e) { /* the prompter is restarting */ }
         }
@@ -4867,7 +4902,7 @@ Ready when you are."></textarea>
             g.clearRect(0, 0, w, h);
             const peaks = (reviewWave && reviewWave.peaks) || [];
             if (!peaks.length) return;
-            const top = Math.max(1, ...peaks), total = rp.total || reviewWave.total || 1, done = (rp.at || 0) / total * w;
+            const top = Math.max(1, ...peaks), total = readTotal || reviewWave.total || 1, done = (readAt || 0) / total * w;
             for (let x = 0; x < w; x += 2) {
                 const v = peaks[Math.min(peaks.length - 1, Math.floor(x / w * peaks.length))] / top;
                 const bh = Math.max(1, v * h * 0.9);
@@ -4881,11 +4916,18 @@ Ready when you are."></textarea>
         });
         document.getElementById('sb-lines').addEventListener('click', e => {
             const act = e.target.closest('[data-act]');
+            if (act && act.dataset.take) {
+                const id = Number(act.dataset.take);
+                if (act.dataset.act === 'hear') sendWs(rp.playing && rp.take === id ? { type: 'review_stop' } : { type: 'review_play', id });
+                else { sendWs({ type: 'use_take', id }); notice('Using that take', 2000); }
+                return;
+            }
             if (act) { reviewAct(act.dataset.act, Number(act.dataset.line)); return; }
             const line = e.target.closest('.sb-line');
             if (!line) return;
             const key = Number(line.dataset.line);
             reviewOpenLine = reviewOpenLine === key ? null : key;
+            reviewTakesOpen = null;
             renderReview();
             // The highlight goes to the first thing that can be done with it
             const first = document.querySelector('#sb-lines .sb-line-acts .sb-btn');

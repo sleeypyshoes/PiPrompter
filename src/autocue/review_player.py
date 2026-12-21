@@ -89,7 +89,10 @@ class ReviewPlayer:
     def state(self) -> dict[str, Any]:
         at = self._at
         sentence = next((p["sentence"] for p in reversed(self.pieces) if p["at"] <= at + 0.001), None) if self.pieces else None
-        return {"playing": self.playing, "at": round(at, 2), "total": self.total, "sentence": sentence, "problem": self.problem}
+        # One take on its own (All takes), not the read: the page keeps the read's place
+        take = self.pieces[0]["id"] if self.pieces and self.pieces[0].get("take") else None
+        return {"playing": self.playing, "at": round(at, 2), "total": self.total, "sentence": sentence, "problem": self.problem,
+                "take": take}
 
     def play(self, pieces: list[dict[str, Any]], at: float = 0.0) -> bool:
         """Start (or move) playback. False when there is nothing to play."""

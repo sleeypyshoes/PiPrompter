@@ -168,7 +168,7 @@ class TestThePage:
 
     def test_a_line_opens_its_actions(self):
         page = self.page()
-        for act in ("'play'", "'redo'", "'good'", "'ng'", "'prev'", "'next'", "'del'", "'close'"):
+        for act in ("'play'", "'redo'", "'good'", "'ng'", "'takes'", "'del'", "'close'"):
             assert f", {act}" in page, act
         assert "sendWs({ type: 'flag_take', id: l.id, redo: !l.redo });" in page
         assert "sendWs({ type: 'delete_line', line: key });" in page
@@ -191,3 +191,50 @@ class TestTheControllerInTheReview:
         page = (STATIC / "index.html").read_text(encoding="utf-8")
         assert "const row = el.closest('.ft-step, .sb-line, .setting-row, .ft-switch');" in page
         assert "if (list && padItems(list)[0] === el) list.scrollTop = 0;" in page
+
+
+class TestAllTakes:
+    """Every take of a line listed, each heard on its own, one chosen: on the prompter and the remote (2026-12-21)."""
+
+    def test_the_player_says_when_it_plays_one_take(self, tmp_path):
+        """The page keeps the read's own place on the bar while a single take plays."""
+        player, pieces, _ = TestThePlayer().player(tmp_path)
+        assert player.state()["take"] is None
+        one = [{**pieces[1], "at": 0.0, "take": True}]
+        assert player.play(one, 0)
+        assert until(lambda: player.playing)
+        assert player.state()["take"] == 2
+        player.stop()
+
+    def test_the_server_lists_the_takes_and_plays_one(self):
+        code = (SRC / "server.py").read_text(encoding="utf-8")
+        assert '"takeList": [{"id": t["id"], "n": n, "rating": t.get("rating") or "",' in code
+        assert 'take_id = self._int_or_none(data.get("id"))' in code
+        assert "pieces = await asyncio.to_thread(self._take_piece, take_id)" in code
+        assert '"problem": "That take\'s sound was not kept"' in code
+
+    def test_the_prompter_has_all_takes_not_before_and_after(self):
+        page = (STATIC / "index.html").read_text(encoding="utf-8")
+        assert "b('takes', reviewTakesOpen === key ? 'Hide the takes' : `All takes (${l.takes})`, 'takes')" in page
+        assert "'Take before'" not in page and "'Take after'" not in page
+        rows = page[page.index("function reviewTakeList(l, key) {"):page.index("function reviewAct(")]
+        assert 'data-act="hear"' in rows and 'data-act="use"' in rows and "using ? '' :" in rows
+        assert "sendWs(rp.playing && rp.take === id ? { type: 'review_stop' } : { type: 'review_play', id })" in page
+        assert "else { sendWs({ type: 'use_take', id }); notice('Using that take', 2000); }" in page
+
+    def test_b_closes_the_takes_then_the_line(self):
+        page = (STATIC / "index.html").read_text(encoding="utf-8")
+        assert "if (reviewTakesOpen !== null) reviewAct('takes', reviewTakesOpen);\n                    else if (reviewOpenLine !== null)" in page
+
+    def test_the_bar_keeps_the_reads_place_while_a_take_plays(self):
+        page = (STATIC / "index.html").read_text(encoding="utf-8")
+        assert "if (!data.take) { readAt = data.at || 0; readTotal = data.total || readTotal; }" in page
+        assert "? 'Take: ' + mmss(rp.at) + ' / ' + mmss(rp.total) : mmss(readAt) + ' / ' + mmss(total)" in page
+
+    def test_the_remote_lists_them_too(self):
+        page = (STATIC / "remote.html").read_text(encoding="utf-8")
+        assert 'tags += `<span class="tag pick" data-line="${line.takes[0].id}"' in page
+        assert "if (line.best && every.length > 1 && takesOpen === line.takes[0].id) {" in page
+        assert '`<button type="button" class="play" data-id="${t.id}" title="Hear this take">▶</button>`' in page
+        assert "const use = e.target.closest('.take-use[data-id]');" in page
+        assert "if (send({ type: 'use_take', id: parseInt(use.dataset.id, 10) })) flash('Using that take');" in page

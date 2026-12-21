@@ -330,7 +330,11 @@ class TestTheMicrophoneRow:
         assert ".replace(/\\s*[(]hw:.*$/, '')" in short and ".replace(/:\\s*(USB\\s+)?Audio$/i, '')" in short
         assert "(mic.label || mic.name)" in short
         assert "#sb-main #sb-status .sb-val { white-space: normal; line-height: 1.3; padding: 0.15vh 0; }" in html
-        assert "#sb-main #sb-status { padding-top: 0.4vh; }" in html
+        assert "#sb-main #sb-status { padding: 1vw 1.2vw 1vw 0; margin-right: 23.8vw; }" in html   # room for a highlight's outline
+
+    def test_a_row_button_highlighted_does_not_slide_the_rows_up(self):
+        """Sound check highlighted scrolled the rows inside their box, cutting the Microphone row's top (2026-12-21)."""
+        assert "else if (!el.closest('#sb-status')) (row || el).scrollIntoView(" in page()
 
 
 class TestTheLibrary:
