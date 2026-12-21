@@ -55,6 +55,7 @@ from .monitor import inputs as bluetooth_mics
 from .monitor import label as input_label
 from .monitor import outputs as sound_outputs
 from .monitor import write_default as sound_default
+from .netwatch import NetWatch
 from .online import Online
 from .pipeline import Pipeline
 from .power import Power
@@ -570,6 +571,8 @@ class WebServer:
 
         # Wi-Fi settings (NetworkManager; only does anything on the Pi)
         self.wifi: WiFi = WiFi()
+        self.net = NetWatch(self.broadcast)          # the Wi-Fi indicator on both screens
+        self.net_task: asyncio.Task[None] | None = None
 
         # Restart autocue / reboot / shut down (only on the Pi)
         self.power: Power = Power(self.broadcast)
@@ -691,6 +694,7 @@ class WebServer:
         self.app.router.add_get('/remote', self._handle_remote)
         self.app.router.add_get('/fonts/{name}', self._handle_font)
         self.app.router.add_get('/wifi', self._handle_wifi_status)
+        self.app.router.add_get('/net', self._handle_net)
         self.app.router.add_post('/wifi/scan', self._handle_wifi_scan)
         self.app.router.add_post('/wifi/connect', self._handle_wifi_connect)
         self.app.router.add_post('/wifi/forget', self._handle_wifi_forget)
@@ -820,6 +824,11 @@ class WebServer:
 
     async def _handle_wifi_status(self, request: web.Request) -> web.Response:
         return web.json_response(await self.wifi.status())
+
+    async def _handle_net(self, request: web.Request) -> web.Response:
+        """The Wi-Fi indicator's last reading (read now if there is none yet)."""
+        state = self.net.last if self.net_task else await self.net.read()
+        return web.json_response(state)
 
     async def _handle_wifi_scan(self, request: web.Request) -> web.Response:
         return web.json_response({"networks": await self.wifi.scan()})
@@ -2779,6 +2788,7 @@ class WebServer:
                 "profiles": self.profiles.state(),
                 "clean_check": self.clean_check.state(),
                 "ups": self.ups.state(),
+                "net": self.net.last,
             })
 
             async for msg in ws:
@@ -3921,6 +3931,8 @@ class WebServer:
         if self.sound_task is None and shutil.which("bluealsa-cli"):
             self.sound_task = asyncio.create_task(self._sound_watch())
         self._battery_start()
+        if self.net_task is None and self.net.available:
+            self.net_task = asyncio.create_task(self.net.run())
 
         # Give event loop a moment to start accepting connections
         print("[SERVER] Yielding to event loop...")
@@ -3949,6 +3961,9 @@ class WebServer:
         if self.battery_task:
             self.battery_task.cancel()
             self.battery_task = None
+        if self.net_task:
+            self.net_task.cancel()
+            self.net_task = None
 
         if self.runner:
             await self.runner.cleanup()

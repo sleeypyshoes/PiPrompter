@@ -525,6 +525,12 @@
         .bf-row.low { color: #ffb020; }
         .bf-row.critical { color: #ff4a4a; }
         .bf-row.missing { opacity: 0.5; }
+        /* The Wi-Fi: four bars, lit by the signal */
+        .bf-wifi { display: inline-flex; align-items: flex-end; gap: 0.15vw; width: 2.6vw; height: 1.4vw; }
+        .bf-wifi i { flex: 1; background: currentColor; opacity: 0.25; border-radius: 0.1vw; }
+        .bf-wifi i:nth-child(1) { height: 25%; } .bf-wifi i:nth-child(2) { height: 50%; }
+        .bf-wifi i:nth-child(3) { height: 75%; } .bf-wifi i:nth-child(4) { height: 100%; }
+        .bf-wifi i.lit { opacity: 1; }
         .sb-line.playing { background: rgba(255, 215, 0, 0.12); border-left-color: var(--highlight-color) !important; }
         .sb-line.playing::before { content: '\25B6\00a0'; color: var(--highlight-color); }
         .sb-line.pad-focus { outline-width: 0.4vw !important; }
@@ -1451,6 +1457,7 @@
     <div id="batt-float" hidden>
         <div class="bf-row" id="bf-vlock" hidden><span class="bf-name">V-lock</span><span class="bf-icon"><span class="bf-fill"></span></span><span class="bf-pct"></span></div>
         <div class="bf-row" id="bf-pi" hidden><span class="bf-name">Pi</span><span class="bf-icon"><span class="bf-fill"></span></span><span class="bf-pct"></span></div>
+        <div class="bf-row" id="bf-net" hidden><span class="bf-name">Wi-Fi</span><span class="bf-wifi"><i></i><i></i><i></i><i></i></span><span class="bf-pct"></span></div>
     </div>
     <div id="mon-float" class="lvl-box" hidden>&#127911; Mic, heard here<div class="lvl"><div class="lvl-bar"></div><div class="lvl-peak"></div></div></div>
     <!-- Editor Mode -->
@@ -2187,6 +2194,7 @@ Ready when you are."></textarea>
                     applyRetakes(data.retakes);
                     battVlock = data.battery || null;
                     battUps = data.ups || null;
+                    netNow = data.net || null;
                     battRender();
                     // Where the script was left, to carry on from
                     if (!prompterActive()) currentWordIndex = data.wordIndex || 0;
@@ -2387,6 +2395,11 @@ Ready when you are."></textarea>
 
                 case 'battery':
                     battVlock = data;
+                    battRender();
+                    break;
+
+                case 'net':
+                    netNow = data;
                     battRender();
                     break;
 
@@ -4041,7 +4054,26 @@ Ready when you are."></textarea>
 
         let noticeTimer = null;
         // The batteries in the corner: the V-lock the box runs from, and the PiSugar under the Pi
-        let battVlock = null, battUps = null;
+        let battVlock = null, battUps = null, netNow = null;
+        // The Wi-Fi row: bars, band, and what is wrong if anything (netwatch.py)
+        function netText(n) {
+            if (n.hotspot) return 'Hotspot';
+            if (!n.connected) return 'No Wi-Fi';
+            const bandText = n.band ? n.band + 'G' : '';
+            if (n.level && n.note) return bandText + '  ' + n.note.replace('Losing ', '').replace(' of packets', ' lost');
+            return bandText + (n.signal != null ? '  ' + n.signal + '%' : '');
+        }
+        function netRow() {
+            const n = netNow, row = document.getElementById('bf-net');
+            const shown = !!n && !!n.available;
+            row.hidden = !shown;
+            if (!shown) return false;
+            row.className = 'bf-row ' + (n.level || '');
+            const lit = n.hotspot ? 4 : n.connected ? (n.bars || 0) : 0;
+            row.querySelectorAll('.bf-wifi i').forEach((bar, i) => bar.classList.toggle('lit', i < lit));
+            row.querySelector('.bf-pct').textContent = netText(n);
+            return true;
+        }
         const battTime = m => m >= 60 ? Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm' : m + 'm';
         function battRow(id, shown, percent, level, text) {
             const row = document.getElementById(id);
@@ -4073,7 +4105,8 @@ Ready when you are."></textarea>
             const b = battRow('bf-pi', uShown, uShown ? u.battery : null, uLevel,
                 uShown ? u.battery + '%' + (u.plugged ? (v && v.on_mains ? '  AC power' : ' \u26A1')
                     : u.minutes_left != null ? '  ~' + battTime(u.minutes_left) : '') : '');
-            document.getElementById('batt-float').hidden = !(a || b);
+            const c = netRow();
+            document.getElementById('batt-float').hidden = !(a || b || c);
             battMirror();
         }
         // Read through the glass like whatever is on screen: the text while reading, the menus otherwise

@@ -77,6 +77,17 @@
     #batt-pill.low { color: #1a1a1a; background: #ffb020; border-color: #ffb020; }
     #batt-pill.critical { color: var(--bg); background: var(--red); border-color: var(--red); }
     #batt-pill.missing { opacity: .55; }
+    #net-pill { display: none; position: relative; cursor: pointer; }
+    #net-pill.on { display: inline-block; }
+    #net-pill::before { content: ''; position: absolute; inset: -12px -4px; }
+    #net-pill.low { color: #1a1a1a; background: #ffb020; border-color: #ffb020; }
+    #net-pill.critical { color: var(--bg); background: var(--red); border-color: var(--red); }
+    .net-bars { display: inline-flex; align-items: flex-end; gap: 1px; height: 10px; margin-right: 4px; vertical-align: -1px; }
+    .net-bars i { width: 3px; background: currentColor; opacity: .3; border-radius: 1px; }
+    .net-bars i:nth-child(1) { height: 25%; } .net-bars i:nth-child(2) { height: 50%; }
+    .net-bars i:nth-child(3) { height: 75%; } .net-bars i:nth-child(4) { height: 100%; }
+    .net-bars i.lit { opacity: 1; }
+    #net-facts { font-size: 13px; color: var(--muted, #999); margin: 4px 0 8px; line-height: 1.5; }
     #batt-banner { display: none; align-items: center; gap: 10px; background: var(--red); color: #FFF; font-weight: 700; padding: 8px 12px; }
     #batt-banner.show { display: flex; }
     #cc-card { display: none; background: var(--panel, #1c1c1e); border-bottom: 1px solid var(--line, #333); padding: 10px 12px; }
@@ -671,6 +682,7 @@
     <span class="dot" id="conn-dot" title="Connection"></span>
     <span class="title" id="script-title">Autocue</span>
     <span class="pill" id="rec-pill" title="Cameras recording (as each camera itself reports)"></span>
+    <span class="pill" id="net-pill" title="The prompter's Wi-Fi: tap for its settings" role="button" tabindex="0"></span>
     <span class="pill" id="batt-pill" title="V-lock battery: tap for its settings" role="button" tabindex="0"></span>
     <span class="pill" id="ups-pill" title="Battery under the Pi"></span>
     <span class="pill" id="state-pill">Idle</span>
@@ -784,6 +796,7 @@
             <div class="section-title"><span>Wi-Fi</span>
                 <button class="small-btn" id="wifi-scan-btn" type="button">Scan</button></div>
             <div class="wifi-status" id="wifi-status">Checking…</div>
+            <div id="net-facts"></div>
             <div id="wifi-result" class="wifi-result"></div>
             <div id="wifi-networks"></div>
             <button class="list-item" id="wifi-other" type="button"><span class="name">Other network…</span><span class="tag">type a name</span></button>
@@ -4647,10 +4660,11 @@
     $('bt-forget').addEventListener('click', () => fetch('/battery/forget', { method: 'POST' })
         .then(r => r.json()).then(renderBattery).catch(() => {}));
     $('batt-banner-ok').addEventListener('click', () => { battDismissed = true; renderBattery(); });
-    function openBatterySettings() {
+    function openBatterySettings() { openSettingsSection('Battery'); }
+    function openSettingsSection(name) {
         const tab = document.querySelector('nav button[data-tab="settings"]');
         if (tab) tab.click();
-        const sec = document.querySelector('.set-sec[data-sec="Battery"]');
+        const sec = document.querySelector('.set-sec[data-sec="' + name + '"]');
         if (!sec) return;
         const box = sec.closest('.set-group');
         const nav = $('set-nav');
@@ -4662,6 +4676,37 @@
     $('batt-pill').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openBatterySettings(); } });
     setInterval(() => { if (battery) renderBattery(); }, 30000);   // keeps "last read" honest
 
+    // ============================================================ Wi-Fi
+    // The prompter's own connection (netwatch.py): bars, band, and what is wrong if anything.
+    let net = null;
+    function renderNet(n) {
+        if (n) net = n;
+        n = net;
+        const pill = $('net-pill');
+        if (!n || !n.available) { pill.className = 'pill'; $('net-facts').textContent = ''; return; }
+        const lit = n.hotspot ? 4 : n.connected ? (n.bars || 0) : 0;
+        const barsHtml = '<span class="net-bars">' + [0, 1, 2, 3].map(i => '<i' + (i < lit ? ' class="lit"' : '') + '></i>').join('') + '</span>';
+        const word = n.hotspot ? 'Hotspot' : !n.connected ? 'No Wi-Fi' : (n.band ? n.band + 'G' : 'Wi-Fi');
+        pill.innerHTML = barsHtml + escapeHtml(word);
+        pill.className = 'pill on' + (n.level ? ' ' + n.level : '');
+        pill.title = (n.note ? n.note + '. ' : '') + 'The prompter\'s Wi-Fi: tap for its settings';
+        const facts = [];
+        if (n.note) facts.push('<span class="' + escapeHtml(n.level || '') + '"><b>' + escapeHtml(n.note) + '</b></span>');
+        if (n.connected) {
+            facts.push(escapeHtml(n.ssid || 'Connected') + (n.band ? ', ' + n.band + ' GHz' : '') + (n.channel ? ', channel ' + n.channel : ''));
+            const sig = [];
+            if (n.signal != null) sig.push('signal ' + n.signal + '%');
+            if (n.rate != null) sig.push(n.rate + ' Mbit/s');
+            if (sig.length) facts.push(sig.join(', ').replace(/^./, c => c.toUpperCase()));
+            if (n.loss != null) facts.push('To the router: ' + n.loss + '% of pings lost' + (n.ms != null ? ', about ' + n.ms + ' ms' : '') + ' (last minute)');
+            facts.push(n.internet == null ? 'Internet: checking' : n.internet ? 'Internet: yes' : 'Internet: not reachable');
+        }
+        if (n.linkClients != null) facts.push('Autocue-5G: ' + n.linkClients + (n.linkClients === 1 ? ' device' : ' devices') + ' on it');
+        $('net-facts').innerHTML = facts.join('<br>');
+    }
+    $('net-pill').addEventListener('click', () => openSettingsSection('Wi-Fi'));
+    $('net-pill').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSettingsSection('Wi-Fi'); } });
+
     // ========================================================== connection
     function handleMessage(data) {
         switch (data.type) {
@@ -4670,6 +4715,7 @@
                 if (data.profiles) renderProfiles(data.profiles);
                 if (data.clean_check) renderCleanCheck(data.clean_check);
                 if (data.battery) renderBattery(data.battery);
+                if (data.net) renderNet(data.net);
                 if (data.ups) renderUps(data.ups);
                 state.settings = data.settings || {};
                 state.samples = data.samples || { samples: [], extras: [] };
@@ -4811,6 +4857,9 @@
                 break;
             case 'battery':
                 renderBattery(data);
+                break;
+            case 'net':
+                renderNet(data);
                 break;
             case 'soundcheck':
                 renderSoundCheck(data);
