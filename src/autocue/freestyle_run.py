@@ -122,6 +122,11 @@ class FreestyleRun:
         self.marks.append(moment)
         await self._tell()
 
+    async def mark_wall(self, when: float) -> None:
+        """That went wrong, at a time of day (seconds since 1970): a mark made in multicam."""
+        if self.on:
+            await self.mark(max(0.0, float(when) - self.started))
+
     # ---------------------------------------------------- while it records
 
     async def caption(self, words: list[Heard]) -> None:

@@ -51,7 +51,14 @@ def make(engine, events=None):
     m = Multicam("http://127.0.0.1:8080", lambda name, what, **kw: events.append((name, what)), changed,
                  status=engine.status, record_all=engine.record_all)
     m.confirm, m.step = 0.3, 0.01
+    m.feed = quiet_feed                 # never a real engine's live feed from a test
     return m
+
+
+async def quiet_feed(url):
+    """A live feed that never says anything (and is never up)."""
+    await asyncio.Event().wait()
+    yield {}
 
 
 def go(coro):

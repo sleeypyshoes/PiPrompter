@@ -2127,6 +2127,8 @@ class WebServer:
                                        **{"preview": self.preview, **self.recorder_usb})
         if hasattr(self.recorder, "on_record"):
             self.recorder.on_record = self.free.cameras_recording     # REC ALL in multicam starts a freestyle shoot
+        if hasattr(self.recorder, "on_mark"):
+            self.recorder.on_mark = self.free.mark_wall               # Mark pressed in multicam (a phone, its own pad)
         cameras = [{"name": c["name"], "address": c["address"]} for c in self.recorder.state()["cameras"]]
         self.line_check.recorder = {"recorder": self.recorder.name, "cameras": cameras} if cameras else {}
         await self.recorder.connect()
@@ -2859,6 +2861,7 @@ class WebServer:
             "start_freestyle": self._on_start_freestyle_message,
             "stop_freestyle": self._on_stop_freestyle_message,
             "freestyle_mark": self._on_freestyle_mark_message,
+            "stop_cameras": self._on_stop_cameras_message,
             "stop_prompting": self._on_stop_prompting_message,
             "pause": self._on_pause_message,
             "update_tracking_settings": self._on_update_tracking_settings_message,
@@ -3335,7 +3338,18 @@ class WebServer:
         await self.free.stop()
 
     async def _on_freestyle_mark_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
-        await self.free.mark(data.get("at"))
+        ts = data.get("ts")
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+            await self.free.mark_wall(ts / 1000.0)      # multicam's Mark, inside the prompter's frame
+        else:
+            await self.free.mark(data.get("at"))
+
+    async def _on_stop_cameras_message(self, _ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
+        """Menu in the camera view with cameras rolling and no freestyle shoot: stop them."""
+        if self.free.on:
+            await self.free.stop()
+        elif not self.is_prompting:
+            self._roll_soon(False)
 
     async def listening_started(self) -> None:
         """

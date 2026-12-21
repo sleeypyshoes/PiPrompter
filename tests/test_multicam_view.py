@@ -122,7 +122,6 @@ class TestThePage:
 
     def test_it_opens_from_the_camera_row_and_the_menu(self):
         html = page()
-        assert '<button class="sb-btn sb-row-btn" id="sb-cams-btn" onclick="camsShow(true)">Multicam</button>' in html
         assert 'id="sb-side-multicam" onclick="camsShow(true)">Multicam</button>' in html
         assert "mxBtn('cams-open', 'Show the cameras')" in html
         assert "'cams-open': () => { if (prompterActive()) { notice('Stop the read first'); return; } menuBack(); camsShow(true); }," in html

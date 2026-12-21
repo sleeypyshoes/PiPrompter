@@ -225,6 +225,9 @@ class AutocueApp:
 
         if self.audio is None:
             await self._start_audio()
+        # The mic's recording of the run begins now, not after the model has loaded (3 to 4 s the
+        # first time after a start-up): the cameras are already rolling
+        self._master_tick()
 
         if self.transcriber is None:
             provider = self.transcription_config['provider']

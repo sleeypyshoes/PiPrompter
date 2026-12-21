@@ -890,6 +890,9 @@
 
         /* Status indicator - broadcast style */
         #rec-badge { margin-left: 12px; letter-spacing: 1px; }
+        /* Live switching in multicam: the camera that is live, so the presenter knows which lens */
+        #tally-badge { margin-left: 12px; color: #ff3b30; font-weight: 800; }
+        #tally-badge .next { color: #ffb020; margin-left: 8px; }
         #rec-badge.all { color: #ff3b30; }
         #rec-badge.part { color: #ffb020; }
         #status {
@@ -1374,12 +1377,22 @@
         /* ---- The keyboard on the screen: letters picked with the controller, a mouse, or typed on real keys */
         /* The cameras: the multicam engine's own page, full screen, over everything */
         #cams-view { position: fixed; inset: 0; z-index: 9000; background: #000; display: flex; flex-direction: column; }
-        /* Prompter or Multicam: the two halves of the system, switched at the top of the ready screen and the camera view */
-        .sb-side { margin-right: 1.5vw; vertical-align: middle; }
-        #standby .sb-side .sb-btn { font-size: 2.2vw; padding: 0.5vw 2vw; letter-spacing: 0.04em; }
-        #cams-bar .sb-side .sb-btn { font-size: 1.7vw; padding: 0.35vw 1.4vw; }
-        #sb-top { display: flex; align-items: center; }
-        body.free-on #sb-side-multicam::after { content: '  \25CF REC'; color: #ff3b30; }
+        /* Prompter or Multicam: the two halves of the system. One pill, drawn the same and in the same
+           place (the top left corner of the screen) on the ready screen and in the camera view, so
+           switching looks like the pill staying put and only the lit half moving. */
+        .side-pill { position: absolute; top: var(--pill-top); left: var(--pill-left); z-index: 2; display: flex; }
+        :root { --pill-top: 1.2vw; --pill-left: 2vw; --pill-h: 3.6vw; --pill-w: 25vw; }
+        #standby .side-pill .sb-btn, #cams-view .side-pill .sb-btn {
+            font-size: 1.9vw; height: var(--pill-h); width: calc(var(--pill-w) / 2); padding: 0 1vw; box-sizing: border-box;
+            display: inline-flex; align-items: center; justify-content: center; letter-spacing: 0.04em; white-space: nowrap; }
+        #standby { position: relative; }
+        /* The ready screen's heading sits beside the pill, on its line */
+        #sb-top { display: flex; align-items: center; min-height: var(--pill-h);
+            margin-top: calc(var(--pill-top) - 5vh); margin-left: calc(var(--pill-left) + var(--pill-w) + 2vw - 6vw); }
+        /* The camera bar: as tall as the pill with the same space above and below, and clear of it */
+        #cams-view #cams-bar { min-height: calc(var(--pill-h) + 2 * var(--pill-top)); box-sizing: border-box;
+            padding-left: calc(var(--pill-left) + var(--pill-w) + 1.5vw); }
+        body.free-on #sb-side-multicam::after, body.free-on #cams-side-multicam::after { content: '\00a0\25CF'; color: #ff3b30; }
         /* Freestyle in the camera view: record, mark, captions */
         #cams-free { display: flex; align-items: center; gap: 0.8vw; }
         #cams-rec.go { background: #c62828; border-color: #c62828; color: #fff; }
@@ -1503,12 +1516,12 @@
     <!-- Editor Mode -->
     <div id="editor-container" class="standby">
         <div id="standby">
+            <span class="sb-seg side-pill" id="sb-side">
+                <button class="sb-btn on" id="sb-side-prompter" onclick="camsShow(false)">Prompter</button>
+                <button class="sb-btn" id="sb-side-multicam" onclick="camsShow(true)">Multicam</button>
+            </span>
             <div id="sb-main">
                 <div id="sb-top">
-                    <span class="sb-seg sb-side" id="sb-side">
-                        <button class="sb-btn on" id="sb-side-prompter" onclick="camsShow(false)">Prompter</button>
-                        <button class="sb-btn" id="sb-side-multicam" onclick="camsShow(true)">Multicam</button>
-                    </span>
                     <div class="sb-kicker" id="sb-kicker">Ready</div>
                 </div>
                 <div id="sb-title">No script loaded</div>
@@ -1518,8 +1531,7 @@
                     <span class="sb-dot" id="sb-mic-dot"></span><span class="sb-what">Microphone</span><span class="sb-val" id="sb-mic"></span>
                     <span class="sb-act"><button class="sb-btn sb-row-btn" id="sb-check-btn" onclick="standbyCheck(true)">Sound check</button></span>
                     <span class="sb-dot" id="sb-cam-dot"></span><span class="sb-what" id="sb-cam-what">Camera</span><span class="sb-val" id="sb-cam"></span>
-                    <span class="sb-act"><button class="sb-btn sb-row-btn" id="sb-cams-btn" onclick="camsShow(true)">Multicam</button>
-                        <span class="sb-seg" id="sb-mode">
+                    <span class="sb-act"><span class="sb-seg" id="sb-mode">
                             <button class="sb-btn sb-row-btn" data-mode="video" onclick="standbyMode('video')">Video</button>
                             <button class="sb-btn sb-row-btn" data-mode="audio" onclick="standbyMode('audio')">Audio</button>
                         </span></span>
@@ -1910,7 +1922,7 @@ Ready when you are."></textarea>
             <span class="status-dot listening"></span>
             <span id="status-text">On Air</span>
             <span id="latency-text"></span>
-            <span id="rec-badge" hidden>● REC</span>
+            <span id="rec-badge" hidden>● REC</span><span id="tally-badge" hidden></span>
         </div>
         <div id="topbar">
         <button id="exit-btn" onclick="exitPrompter()">◼ Stop</button>
@@ -1944,7 +1956,8 @@ Ready when you are."></textarea>
     <!-- The cameras: the multicam engine's page as it is, full screen (camsShow). B, View or Back return -->
     <div id="cams-view" hidden>
         <div id="cams-bar">
-            <span class="sb-seg sb-side">
+            <!-- In the bar for the controller; placed against the screen's corner like the ready screen's -->
+            <span class="sb-seg side-pill" id="cams-side">
                 <button class="sb-btn" id="cams-back" onclick="camsShow(false)">Prompter</button>
                 <button class="sb-btn on" id="cams-side-multicam" onclick="camsShow(true)">Multicam</button>
             </span>
@@ -2342,6 +2355,12 @@ Ready when you are."></textarea>
                     badge.hidden = !rolling && !sound;
                     badge.textContent = data.recording || sound ? '● REC' : `REC ${rolling}/${(data.cameras || []).length}`;
                     badge.className = data.recording || sound ? 'all' : 'part';
+                    camsRolling = rolling;
+                    const tally = document.getElementById('tally-badge'), t = data.tally;
+                    tally.hidden = !t || !t.camera;
+                    if (t && t.camera) {
+                        tally.innerHTML = 'LIVE: ' + escapeHtml(t.camera) + (t.next ? `<span class="next">NEXT: ${escapeHtml(t.next)}</span>` : '');
+                    }
                     break;
                 }
 
@@ -3965,6 +3984,8 @@ Ready when you are."></textarea>
                 if (i === 2 && free.on) { freeMark(); return; }                // X: that went wrong
                 if (i === 11) { freeCaptions(); return; }                      // right stick pressed: captions
                 if (cams.inFrame) { if (CAMS_PAD[i]) camsPad(CAMS_PAD[i]); return; }
+                // LB, RB (the live switcher's cameras) and RT (Record all): safe from the bar too, as A does the deed
+                if ((i === 4 || i === 5 || i === 7) && cams.ready) { camsPad(CAMS_PAD[i]); return; }
                 if (i === 1) { camsShow(false); return; }                      // B on the bar
             }
             if (i === 0) padActivate();                 // A
@@ -5477,8 +5498,15 @@ Ready when you are."></textarea>
             if (!cams.open || e.source !== camsFrame().contentWindow || !d || d.type !== 'multicam-pad') return;
             if (d.ready) {
                 cams.ready = true;
+                cams.captions = !!d.captions;       // it shows the captions itself, under its pictures
                 clearTimeout(cams.wait);
                 camsEnter();                        // straight into the cameras: up from the top reaches the bar
+                captionsRender();
+            } else if (d.mark) {
+                // multicam's Mark button: logged from here (its copy on multicam's feed says framed and is skipped)
+                const ts = Date.parse(d.at);
+                sendWs({ type: 'freestyle_mark', ts: isNaN(ts) ? Date.now() : ts });
+                notice('Marked: that go went wrong', 1500);
             } else if (d.edge === 'up') camsLeave();
             else if (d.back) camsShow(false);
         });
@@ -5585,11 +5613,19 @@ Ready when you are."></textarea>
             if (phrases) free.captions = phrases;
             const box = document.getElementById('cams-captions');
             const show = freeCc && free.on && (free.captions || []).length;
+            // A multicam that shows them under its pictures is sent them; otherwise they are drawn over it
+            const theirs = cams.open && cams.ready && cams.captions;
+            if (theirs && show) {
+                const w = camsFrame().contentWindow;
+                if (w) w.postMessage({ type: 'multicam-captions', phrases: free.captions.slice(-2) }, '*');
+            }
             // The last two phrases: a little behind the voice, there to show it is being heard
-            box.innerHTML = show ? free.captions.slice(-2).map(p => `<span>${escapeHtml(p.text)}</span>`).join('<br>') : '';
+            box.innerHTML = show && !theirs ? free.captions.slice(-2).map(p => `<span>${escapeHtml(p.text)}</span>`).join('<br>') : '';
         }
+        let camsRolling = 0;                         // cameras recording, as the recorder last said
         function freeToggle() {
             if (free.on) sendWs({ type: 'stop_freestyle' });
+            else if (camsRolling) { sendWs({ type: 'stop_cameras' }); notice('Stopping the cameras'); }
             else if (free.phase === 'transcribing' || free.phase === 'tidying') notice('Still making the lines from the last shoot');
             else sendWs({ type: 'start_freestyle' });
         }

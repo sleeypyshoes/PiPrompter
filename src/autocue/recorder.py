@@ -854,6 +854,10 @@ class Multicam:
     the engine's state says it is recording. Its state is read every couple of seconds, which also
     gives the ready screen battery and card time. If the engine is down the prompter says so by
     name and carries on.
+
+    Its live feed (`/ws`, multicam's docs/prompter.md) says at once when recording starts or stops
+    there, each mark made there, and each live cut: while that feed is up, the state readings no
+    longer decide that recording started, and the cuts go into the session for the edit.
     """
     name = "multicam"
 
@@ -878,6 +882,16 @@ class Multicam:
         # pressed on multicam's own page or a phone): the server starts or ends a freestyle shoot
         self.on_record: Callable[[bool], Awaitable[None]] | None = None
         self._any: bool | None = None           # any camera recording, at the last reading (None: not read yet)
+        # A mark made in multicam (its Mark button on a phone, its own controller): the time it was
+        # made, in seconds since 1970 on multicam's clock
+        self.on_mark: Callable[[float], Awaitable[None]] | None = None
+        self.feed: Callable[..., Any] | None = None    # opens the live feed (tests give their own)
+        self.live = False                       # the feed is up
+        self.switcher: dict[str, Any] | None = None    # live switching as multicam has it (the tally)
+        self.take: dict[str, Any] | None = None        # multicam's take in progress
+        self.clock_ms: int | None = None        # multicam's clock less this one, at the last event (with the delay)
+        self._quiet_until = 0.0                 # the prompter's own roll or cut is not news to it
+        self._events: asyncio.Task[None] | None = None
 
     def _any_now(self) -> bool:
         return any(c.get("recording") for c in self.cameras)
@@ -911,7 +925,8 @@ class Multicam:
                 if not self._busy:
                     now, was = self._any_now(), self._any
                     self._any = now
-                    if was is not None and now != was and self.on_record is not None:
+                    # With the live feed up, its own events say so (sooner); this is the fallback
+                    if was is not None and now != was and self.on_record is not None and not self.live:
                         await self.on_record(now)
             except asyncio.CancelledError:
                 raise
@@ -924,6 +939,83 @@ class Multicam:
             with contextlib.suppress(Exception):
                 await self._read()
             self._watch = asyncio.ensure_future(self._keep())
+        if self._events is None:
+            self._events = asyncio.ensure_future(self._listen())
+
+    def _ws_url(self) -> str:
+        return ("wss://" + self.url[len("https://"):] if self.url.startswith("https://")
+                else "ws://" + self.url[len("http://"):]) + "/ws"
+
+    async def _listen(self) -> None:
+        """Keep multicam's live feed open; when it drops, the state readings carry on and it is tried again."""
+        while True:
+            try:
+                if self.feed is not None:
+                    async for message in self.feed(self._ws_url()):
+                        self.live = True
+                        await self.event(message)
+                else:
+                    import aiohttp
+                    async with aiohttp.ClientSession() as session, \
+                            session.ws_connect(self._ws_url(), heartbeat=20, timeout=aiohttp.ClientWSTimeout(ws_close=5)) as ws:
+                        async for msg in ws:
+                            if msg.type != aiohttp.WSMsgType.TEXT:
+                                continue
+                            self.live = True
+                            with contextlib.suppress(ValueError):
+                                await self.event(msg.json())
+            except asyncio.CancelledError:
+                self.live = False
+                raise
+            except Exception as e:  # noqa: BLE001 - the engine may simply not be running
+                logger.debug("multicam: live feed: %s", e)
+            if self.live:
+                logger.info("multicam: live feed closed")
+            self.live = False
+            await asyncio.sleep(3.0)
+
+    async def event(self, m: Any) -> None:
+        """One message from multicam's live feed (the shapes are in multicam's docs/prompter.md)."""
+        if not isinstance(m, dict):
+            return
+        kind = m.get("type")
+        ts = m.get("ts")
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+            import time as _time
+            self.clock_ms = int(ts - _time.time() * 1000)
+        if kind == "snapshot":
+            self.switcher = m.get("switcher") if isinstance(m.get("switcher"), dict) else None
+            self.take = m.get("take") if isinstance(m.get("take"), dict) else None
+            await self.changed()
+        elif kind == "recording":
+            started = m.get("state") == "started"
+            confirmed = {str(c.get("id")): c.get("confirmed_at") for c in m.get("cameras") or [] if isinstance(c, dict)}
+            self.log("multicam", "recording_started" if started else "recording_stopped", at=m.get("at"),
+                     ts=ts, source=m.get("source"), confirmed=confirmed, clock_ms=self.clock_ms)
+            loop = asyncio.get_running_loop()
+            if self._busy or loop.time() < self._quiet_until:
+                return                          # the prompter's own roll or cut
+            self._any = started
+            if self.on_record is not None:
+                await self.on_record(started)
+        elif kind == "take":
+            take = m.get("take")
+            self.take = take if isinstance(take, dict) and take.get("recording") else None
+            if isinstance(take, dict):
+                self.log("multicam", "take_started" if take.get("recording") else "take_ended", id=take.get("id"))
+        elif kind == "freestyle_mark":
+            # One made inside the prompter's own frame also comes as a message to the page, which logs it
+            if not m.get("framed") and isinstance(ts, (int, float)) and self.on_mark is not None:
+                await self.on_mark(ts / 1000.0)
+        elif kind == "switch":
+            if m.get("take_id"):
+                self.log(str(m.get("camera_name") or m.get("camera_id") or "camera"), "switch", at=m.get("at"),
+                         ts=ts, camera_id=m.get("camera_id"), countdown=bool(m.get("countdown")),
+                         source=m.get("source"), take=m.get("take_id"))
+        elif kind == "switcher":
+            sw = m.get("switcher")
+            self.switcher = sw if isinstance(sw, dict) else None
+            await self.changed()
 
     async def _all(self, want: bool) -> list[str]:
         self._busy = True
@@ -967,6 +1059,7 @@ class Multicam:
             return missed
         finally:
             self._any = self._any_now()       # the prompter's own roll or cut is not news to it
+            self._quiet_until = asyncio.get_running_loop().time() + 3.0
             self._busy = False
 
     async def roll(self) -> list[str]:
@@ -979,6 +1072,19 @@ class Multicam:
         if self._watch:
             self._watch.cancel()
             self._watch = None
+        if self._events:
+            self._events.cancel()
+            self._events = None
+        self.live = False
+
+    def _tally(self) -> dict[str, Any] | None:
+        """Which camera is live, for the glass: only while live switching is on."""
+        sw = self.switcher
+        if not sw or not sw.get("on"):
+            return None
+        pending = sw.get("pending") if isinstance(sw.get("pending"), dict) else None
+        return {"camera": sw.get("camera_name") or "", "id": sw.get("camera_id"),
+                "next": (pending or {}).get("camera_name") or "", "cutTs": (pending or {}).get("cut_ts")}
 
     def state(self) -> dict[str, Any]:
         cameras = [{"name": c["name"], "address": "multicam:" + str(c["id"]), "id": c["id"],
@@ -987,7 +1093,8 @@ class Multicam:
                     "battery": c.get("battery"), "batteryMinutes": c.get("batteryMinutes"),
                     "cardMinutes": c.get("cardMinutes")} for c in self.cameras]
         return {"backend": self.name, "cameras": cameras, "problem": "" if self.up else self.problem,
-                "engine": {"up": self.up, "version": self.version, "url": self.url},
+                "engine": {"up": self.up, "version": self.version, "url": self.url, "live": self.live},
+                "tally": self._tally(),
                 "recording": bool(cameras) and all(c["recording"] is True for c in cameras if c["connected"])
                              and any(c["connected"] for c in cameras),
                 "rolling": sum(1 for c in cameras if c["recording"] is True)}
