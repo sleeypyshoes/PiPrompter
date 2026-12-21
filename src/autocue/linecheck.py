@@ -46,6 +46,8 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from . import edl, subtitles
 from .director import Director
 from .judge import (
@@ -424,6 +426,7 @@ class LineCheck:
         self._words: list[str] = []             # the script's words, to follow edits with
         self.stale = False                      # the takes are of a script no longer loaded
         self._next_id = 1
+        self.keep_master = False      # freestyle: the mic track is the recording, kept with no takes in it yet
         self.listening = False        # main.py: the second recogniser is running
         self.unavailable = ""         # why it can't run, if it can't
         self._clear_progress()
@@ -927,7 +930,7 @@ class LineCheck:
         if tape is None or self.audio_dir is None:
             return
         name = f"{self.audio_dir.name}/{tape.path.name}"
-        if not any(r.get("master") == name for r in self.results):
+        if not self.keep_master and not any(r.get("master") == name for r in self.results):
             with contextlib.suppress(OSError):
                 tape.path.unlink(missing_ok=True)
             return
@@ -939,6 +942,65 @@ class LineCheck:
         self._save()
         if self.master_kept is not None:
             self.master_kept()
+
+    def add_free_takes(self, lines: list[dict[str, Any]], sentence_of: list[int | None],
+                       master: dict[str, Any], accurate: bool) -> list[dict[str, Any]]:
+        """
+        Freestyle: each line of what was said becomes a take of the line it
+        made in the script, cut from the mic track (`master`: an entry of
+        `masters`, with "started", the time of day of its first sample). A
+        marked line is rated no good. Returns the takes.
+        """
+        from . import freestyle
+        from .wavs import read_wav
+        path = self.out_dir / master["file"]
+        added: list[dict[str, Any]] = []
+        for line, index in zip(lines, sentence_of, strict=True):
+            if index is None or index >= len(self.sentences):
+                continue
+            sentence = self.sentences[index]
+            start, end = float(line["start"]), float(line["end"])
+            began = max(0.0, start - freestyle.LEAD)
+            record: dict[str, Any] = {
+                "id": self._next_id,
+                "time": datetime.fromtimestamp(master["started"] + end).isoformat(timespec="milliseconds"),
+                "at": round(master["started"] + end, 3),
+                "startTimecode": timecode(master["started"] + start, self.fps),
+                "timecode": timecode(master["started"] + end, self.fps),
+                "sentence": sentence.index,
+                "take": 1 + sum(1 for r in self.results if r["sentence"] == sentence.index),
+                "firstWord": sentence.first_raw,
+                "lastWord": sentence.last_raw,
+                "text": sentence.text,
+                "duration": round(end - start, 3),
+                "heard": " ".join(str(w[0]) for w in line["words"]),
+                "words": [[str(w[0]), round((w[1] - start) * 1000), round((w[2] - start) * 1000)]
+                          for w in line["words"]],
+                "online": "done" if accurate else "",
+                "audio": "",
+                "falseStart": False,
+                "retired": False,
+                "restarts": 0,
+                "rating": "bad" if line.get("marked") else "",
+                "ratedAt": 0.0,
+                "freestyle": True,
+            }
+            if line.get("marked"):
+                record["marked"] = True
+                record["ratedAt"] = record["at"]
+            self._next_id += 1
+            try:
+                rate, samples = read_wav(path, began, end + freestyle.TAIL - began)
+                pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+                self._keep_audio(record, pcm, rate, start - began)
+            except (OSError, ValueError) as e:
+                print(f"[FREE] couldn't cut the sound of a line: {e}")
+            record["master"] = master["file"]
+            record["masterAt"] = round(began, 4)
+            self.results.append(record)
+            added.append(record)
+        self._save()
+        return added
 
     def _master_of(self, take: dict[str, Any]) -> dict[str, Any] | None:
         """The master a take is in, if it is still on the disk."""

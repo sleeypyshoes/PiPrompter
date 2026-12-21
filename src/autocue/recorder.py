@@ -874,6 +874,13 @@ class Multicam:
         self.errors: dict[str, str] = {}        # camera id: what went wrong at the last roll or cut
         self._watch: asyncio.Task[None] | None = None
         self._busy = False                      # a roll or cut reads the state itself meanwhile
+        # Told when the cameras start or stop recording without the prompter asking (REC ALL
+        # pressed on multicam's own page or a phone): the server starts or ends a freestyle shoot
+        self.on_record: Callable[[bool], Awaitable[None]] | None = None
+        self._any: bool | None = None           # any camera recording, at the last reading (None: not read yet)
+
+    def _any_now(self) -> bool:
+        return any(c.get("recording") for c in self.cameras)
 
     async def _read(self) -> bool:
         """Read the engine; log what each camera did since. True if anything shown changed."""
@@ -901,6 +908,11 @@ class Multicam:
             try:
                 if not self._busy and await self._read():
                     await self.changed()
+                if not self._busy:
+                    now, was = self._any_now(), self._any
+                    self._any = now
+                    if was is not None and now != was and self.on_record is not None:
+                        await self.on_record(now)
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001 - never let a reading stop the watch
@@ -954,6 +966,7 @@ class Multicam:
             await self.changed()
             return missed
         finally:
+            self._any = self._any_now()       # the prompter's own roll or cut is not news to it
             self._busy = False
 
     async def roll(self) -> list[str]:

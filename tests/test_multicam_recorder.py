@@ -118,6 +118,70 @@ class TestRollingAndCutting:
         assert kinds.index("roll_sent") < kinds.index("recording") < kinds.index("stop_sent") < kinds.index("stopped")
 
 
+class TestRecAllInMulticam:
+    """REC ALL pressed on multicam's page or a phone: the prompter is told, so a freestyle shoot follows."""
+
+    def test_cameras_started_and_stopped_elsewhere_are_reported(self):
+        engine, told = FakeEngine(), []
+        m = make(engine)
+        m.every = 0.01
+
+        async def on_record(on):
+            told.append(on)
+        m.on_record = on_record
+
+        async def run():
+            await m.connect()
+            await asyncio.sleep(0.05)
+            for c in engine.cams:
+                c["recording"] = True       # REC ALL in multicam
+            await asyncio.sleep(0.05)
+            for c in engine.cams:
+                c["recording"] = False
+            await asyncio.sleep(0.05)
+            await m.close()
+        go(run())
+        assert told == [True, False]
+
+    def test_the_prompters_own_roll_is_not_news(self):
+        engine, told = FakeEngine(), []
+        m = make(engine)
+        m.every = 0.01
+
+        async def on_record(on):
+            told.append(on)
+        m.on_record = on_record
+
+        async def run():
+            await m.connect()
+            await asyncio.sleep(0.03)
+            await m.roll()
+            await asyncio.sleep(0.05)
+            await m.cut()
+            await asyncio.sleep(0.05)
+            await m.close()
+        go(run())
+        assert told == []
+
+    def test_cameras_already_rolling_at_the_first_reading_start_nothing(self):
+        engine, told = FakeEngine(), []
+        for c in engine.cams:
+            c["recording"] = True
+        m = make(engine)
+        m.every = 0.01
+
+        async def on_record(on):
+            told.append(on)
+        m.on_record = on_record
+
+        async def run():
+            await m.connect()
+            await asyncio.sleep(0.05)
+            await m.close()
+        go(run())
+        assert told == []
+
+
 class TestTheState:
     def test_cameras_carry_battery_and_card(self):
         m = make(FakeEngine())
@@ -169,7 +233,7 @@ class TestTheScreens:
     def test_the_peek_is_a_button_anywhere_one_camera_at_a_time(self):
         html = self.page()
         assert "peek: 'Look at a camera (again for the next, then off)'," in html
-        assert "10: 'none', 11: 'peek', 12: 'back', 13: 'on' };" in html
+        assert "10: 'multicam', 11: 'peek', 12: 'back', 13: 'on' };" in html     # the left stick: Multicam (21 Dec)
         assert "peek: ['c']," in html and "peek: () => peekNext()," in html
         assert "if (!cams.open && !osk.open && controls.pad[i] === 'peek') { peekNext(); return; }" in html
         assert "/stream/${encodeURIComponent(cam.id)}?q=light" in html
@@ -178,7 +242,7 @@ class TestTheScreens:
     def test_buttons_kept_from_before_get_the_peek(self):
         """Saved choices kept the right stick as Nothing, so the new default never reached them (21 Dec)."""
         html = self.page()
-        assert "const PAD_ADDED = { 2: { 11: 'peek' } };" in html
+        assert "const PAD_ADDED = { 2: { 11: 'peek' }, 3: { 10: 'multicam' } };" in html
         assert "if (added && v < n && (a === 'none' || !a) && !taken) a = added;" in html
         assert "return { pad, keys, v: CONTROLS_V };" in html
 

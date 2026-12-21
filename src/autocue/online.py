@@ -195,7 +195,11 @@ class AssemblyAI:
     async def transcribe(self, wav: bytes, terms: list[str]) -> tuple[str, list[Word]]:
         """Raises Refused or Unreachable."""
         import aiohttp
-        timeout = aiohttp.ClientTimeout(total=60)
+        # A take is a few seconds of sound; a freestyle shoot's whole mic track can be half an hour
+        # (32 kB a second at 16 kHz), which takes longer to send and to transcribe
+        seconds = len(wav) / 32000
+        timeout = aiohttp.ClientTimeout(total=60 + seconds / 5)
+        patience = max(self.patience, seconds / 2)
         try:
             async with aiohttp.ClientSession(
                     timeout=timeout, headers={"authorization": self.key}) as http:
@@ -211,7 +215,7 @@ class AssemblyAI:
                 try:
                     waited = 0.0
                     while job.get("status") in ("queued", "processing"):
-                        if waited >= self.patience:
+                        if waited >= patience:
                             raise Unreachable("it is taking too long")
                         await asyncio.sleep(self.poll)
                         waited += self.poll

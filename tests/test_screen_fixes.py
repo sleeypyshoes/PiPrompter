@@ -69,7 +69,8 @@ class TestGettingReadyToListen:
 
     def test_on_air_and_the_clock_start_when_the_prompter_says_it_is_listening(self):
         index = page("index.html")
-        assert "case 'listening':\n                    setListening(true, data.microphone !== false);" in index
+        assert "case 'listening':\n                    if (free.on) break;" in index      # a freestyle shoot has no reading view
+        assert "                    setListening(true, data.microphone !== false);" in index
         listen = between(index, "function setListening(on, microphone = true) {", "function handleMessage(data) {")
         assert "if (began && prompterActive() && !isPaused) startTimer();" in listen
         status = between(index, "function statusNow() {", "function setListening(")

@@ -1374,6 +1374,26 @@
         /* ---- The keyboard on the screen: letters picked with the controller, a mouse, or typed on real keys */
         /* The cameras: the multicam engine's own page, full screen, over everything */
         #cams-view { position: fixed; inset: 0; z-index: 9000; background: #000; display: flex; flex-direction: column; }
+        /* Prompter or Multicam: the two halves of the system, switched at the top of the ready screen and the camera view */
+        .sb-side { margin-right: 1.5vw; vertical-align: middle; }
+        #standby .sb-side .sb-btn { font-size: 2.2vw; padding: 0.5vw 2vw; letter-spacing: 0.04em; }
+        #cams-bar .sb-side .sb-btn { font-size: 1.7vw; padding: 0.35vw 1.4vw; }
+        #sb-top { display: flex; align-items: center; }
+        body.free-on #sb-side-multicam::after { content: '  \25CF REC'; color: #ff3b30; }
+        /* Freestyle in the camera view: record, mark, captions */
+        #cams-free { display: flex; align-items: center; gap: 0.8vw; }
+        #cams-rec.go { background: #c62828; border-color: #c62828; color: #fff; }
+        #cams-free-say { font-size: 1.6vw; white-space: nowrap; }
+        #cams-free-say.rec::before { content: '\25CF '; color: #ff3b30; }
+        #cams-stage { flex: 1; position: relative; display: flex; min-height: 0; }
+        #cams-stage > iframe { flex: 1; }
+        #cams-captions { position: absolute; left: 4%; right: 4%; bottom: 3vh; text-align: center; pointer-events: none;
+            font: 700 2.6vw/1.3 var(--ui-font, sans-serif); color: #fff; text-shadow: 0 0 0.4vw #000, 0 0 0.8vw #000; }
+        #cams-captions span { background: rgba(0, 0, 0, 0.55); padding: 0.2vw 0.8vw; border-radius: 0.5vw;
+            -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+        #cams-captions.mh { transform: scaleX(-1); }
+        #cams-captions.mv { transform: scaleY(-1); }
+        #cams-captions.mh.mv { transform: scale(-1, -1); }
         #cams-view[hidden] { display: none; }
         #cams-bar { display: flex; align-items: center; gap: 1vw; padding: 0.5vw 1vw; background: #111; flex: none;
             font-family: var(--ui-font); font-size: 1.7vw; color: #ccc; }
@@ -1484,7 +1504,13 @@
     <div id="editor-container" class="standby">
         <div id="standby">
             <div id="sb-main">
-                <div class="sb-kicker" id="sb-kicker">Ready</div>
+                <div id="sb-top">
+                    <span class="sb-seg sb-side" id="sb-side">
+                        <button class="sb-btn on" id="sb-side-prompter" onclick="camsShow(false)">Prompter</button>
+                        <button class="sb-btn" id="sb-side-multicam" onclick="camsShow(true)">Multicam</button>
+                    </span>
+                    <div class="sb-kicker" id="sb-kicker">Ready</div>
+                </div>
                 <div id="sb-title">No script loaded</div>
                 <div id="sb-sub"></div>
                 <div id="sb-status">
@@ -1492,7 +1518,7 @@
                     <span class="sb-dot" id="sb-mic-dot"></span><span class="sb-what">Microphone</span><span class="sb-val" id="sb-mic"></span>
                     <span class="sb-act"><button class="sb-btn sb-row-btn" id="sb-check-btn" onclick="standbyCheck(true)">Sound check</button></span>
                     <span class="sb-dot" id="sb-cam-dot"></span><span class="sb-what" id="sb-cam-what">Camera</span><span class="sb-val" id="sb-cam"></span>
-                    <span class="sb-act"><button class="sb-btn sb-row-btn" id="sb-cams-btn" onclick="camsShow(true)">Cameras</button>
+                    <span class="sb-act"><button class="sb-btn sb-row-btn" id="sb-cams-btn" onclick="camsShow(true)">Multicam</button>
                         <span class="sb-seg" id="sb-mode">
                             <button class="sb-btn sb-row-btn" data-mode="video" onclick="standbyMode('video')">Video</button>
                             <button class="sb-btn sb-row-btn" data-mode="audio" onclick="standbyMode('audio')">Audio</button>
@@ -1918,12 +1944,25 @@ Ready when you are."></textarea>
     <!-- The cameras: the multicam engine's page as it is, full screen (camsShow). B, View or Back return -->
     <div id="cams-view" hidden>
         <div id="cams-bar">
-            <button class="sb-btn" id="cams-back" onclick="camsShow(false)">&#9664; Prompter</button>
+            <span class="sb-seg sb-side">
+                <button class="sb-btn" id="cams-back" onclick="camsShow(false)">Prompter</button>
+                <button class="sb-btn on" id="cams-side-multicam" onclick="camsShow(true)">Multicam</button>
+            </span>
+            <span id="cams-free">
+                <button class="sb-btn go" id="cams-rec" onclick="freeToggle()">&#9679; Freestyle</button>
+                <button class="sb-btn" id="cams-mark" onclick="freeMark()" hidden>&#10007; That went wrong</button>
+                <button class="sb-btn" id="cams-review" onclick="freeReview()" hidden>Review</button>
+                <span id="cams-free-say"></span>
+            </span>
+            <button class="sb-btn" id="cams-cc" onclick="freeCaptions()">Captions: on</button>
             <button class="sb-btn" id="cams-mirror" onclick="camsMirrorNext()">Mirror: as the text</button>
             <span id="cams-say"></span>
         </div>
-        <iframe id="cams-frame" title="Cameras" allow="fullscreen" hidden></iframe>
-        <div id="cams-down" hidden></div>
+        <div id="cams-stage">
+            <iframe id="cams-frame" title="Cameras" allow="fullscreen" hidden></iframe>
+            <div id="cams-down" hidden></div>
+            <div id="cams-captions"></div>
+        </div>
     </div>
     <div id="osk" hidden>
         <div id="osk-label"></div>
@@ -2212,6 +2251,7 @@ Ready when you are."></textarea>
                     settings = data.settings || {};
                     applySettings(settings);
                     applyRetakes(data.retakes);
+                    if (data.freestyle) freeRender(data.freestyle);
                     battVlock = data.battery || null;
                     battUps = data.ups || null;
                     netNow = data.net || null;
@@ -2307,6 +2347,11 @@ Ready when you are."></textarea>
 
                 // Started or stopped from another screen, e.g. the phone remote
                 case 'prompting_state':
+                    if (data.freestyle) {
+                        // A freestyle shoot is not a read: it is watched in the camera view
+                        if (data.prompting) camsShow(true);
+                        break;
+                    }
                     if (data.prompting) camsShow(false);
                     if (data.prompting) {
                         // Recording has begun, here or from the remote: a script being looked through is now the read
@@ -2327,7 +2372,16 @@ Ready when you are."></textarea>
 
                 // The speech model is loaded: the read can be heard from now
                 case 'listening':
+                    if (free.on) break;         // the shoot's mic is listening: nothing in the reading view to start
                     setListening(true, data.microphone !== false);
+                    break;
+
+                case 'freestyle':
+                    freeRender(data);
+                    break;
+
+                case 'captions':
+                    captionsRender(data.phrases || []);
                     break;
 
                 case 'paused':
@@ -2931,18 +2985,19 @@ Ready when you are."></textarea>
             top: 'Back to the top',
             full: 'Full screen',
             peek: 'Look at a camera (again for the next, then off)',
+            multicam: 'Multicam, and back to the prompter',
             none: 'Nothing',
         };
         const PAD_NAMES = { 0: 'A', 1: 'B', 2: 'X', 3: 'Y', 4: 'LB', 5: 'RB', 8: 'View', 9: 'Menu',
             10: 'Left stick, pressed', 11: 'Right stick, pressed', 12: 'D-pad up', 13: 'D-pad down' };
         const PAD_GLYPHS = { 8: '⧉', 9: '☰', 12: '▲', 13: '▼' };
         const PAD_DEFAULT = { 0: 'edit', 1: 'stop', 2: 'again', 3: 'lines', 4: 'back', 5: 'on', 8: 'menu', 9: 'record',
-            10: 'none', 11: 'peek', 12: 'back', 13: 'on' };
+            10: 'multicam', 11: 'peek', 12: 'back', 13: 'on' };
         // Page Up and Page Down are what most clickers and pedals send; some send the arrows
         const KEY_DEFAULT = {
             record: [' '], stop: ['Escape'], edit: ['e'], again: ['b', 'Backspace', 'PageUp'], lines: ['l'],
             back: ['ArrowUp', 'ArrowLeft'], on: ['ArrowDown', 'ArrowRight', 'PageDown'], menu: ['s'],
-            bigger: ['+', '='], smaller: ['-'], good: ['g'], ng: ['n'], top: ['r'], full: ['f'], peek: ['c'],
+            bigger: ['+', '='], smaller: ['-'], good: ['g'], ng: ['n'], top: ['r'], full: ['f'], peek: ['c'], multicam: ['m'],
         };
         const KEY_NAMES = { ' ': 'Space', Escape: 'Esc', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
             PageUp: 'Page Up', PageDown: 'Page Down' };
@@ -2951,8 +3006,8 @@ Ready when you are."></textarea>
         // The choices as kept, made whole: every button and every action is there, as it came if nothing else is said
         // Actions added since choices were first kept, and the button each comes on: a button kept as
         // "Nothing" from before then takes it (once, as the choices are kept with a version from then)
-        const PAD_ADDED = { 2: { 11: 'peek' } };
-        const CONTROLS_V = 2;
+        const PAD_ADDED = { 2: { 11: 'peek' }, 3: { 10: 'multicam' } };
+        const CONTROLS_V = 3;
         function controlsFrom(kept) {
             const pad = {}, keys = {};
             const v = (kept && kept.v) || 1;
@@ -3017,6 +3072,7 @@ Ready when you are."></textarea>
             top: () => { sendWs({ type: 'reset' }); resetDisplay(); },
             full: () => toggleFullscreen(),
             peek: () => peekNext(),
+            multicam: () => {},          // not while reading: the read comes first
             none: () => {},
         };
 
@@ -3027,6 +3083,14 @@ Ready when you are."></textarea>
             if (e.target.closest && e.target.closest('textarea, input[type="text"], select')) return;
             e.preventDefault();
             reviewToggle();
+        });
+        // Multicam's key, from any screen but the read, and back again
+        document.addEventListener('keydown', (e) => {
+            if (keyCapture || prompterActive() || osk.open || e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.target.closest && e.target.closest('input, textarea, select')) return;
+            if (!(controls.keys.multicam || []).includes(keyOf(e))) return;
+            e.preventDefault();
+            camsShow(!cams.open);
         });
         // The camera peek's key works on every screen, not only while reading
         document.addEventListener('keydown', (e) => {
@@ -3894,8 +3958,12 @@ Ready when you are."></textarea>
         function padMenuButton(i) {
             if (osk.open && OSK_PAD[i]) { oskDo(OSK_PAD[i]); return; }
             if (!cams.open && !osk.open && controls.pad[i] === 'peek') { peekNext(); return; }
+            if (!osk.open && !prompterActive() && controls.pad[i] === 'multicam') { camsShow(!cams.open); return; }
             if (cams.open) {
                 if (i === 8) { camsShow(false); return; }                      // View: back to the prompter
+                if (i === 9) { freeToggle(); return; }                         // Menu: start or stop a freestyle shoot
+                if (i === 2 && free.on) { freeMark(); return; }                // X: that went wrong
+                if (i === 11) { freeCaptions(); return; }                      // right stick pressed: captions
                 if (cams.inFrame) { if (CAMS_PAD[i]) camsPad(CAMS_PAD[i]); return; }
                 if (i === 1) { camsShow(false); return; }                      // B on the bar
             }
@@ -5417,6 +5485,10 @@ Ready when you are."></textarea>
             const frame = document.getElementById('cams-frame');
             frame.classList.toggle('mh', h);
             frame.classList.toggle('mv', v);
+            // The captions are read in the glass, as the text is
+            const cc = document.getElementById('cams-captions');
+            cc.classList.toggle('mh', !!s.mirrorHorizontal);
+            cc.classList.toggle('mv', !!s.mirrorVertical);
             document.getElementById('cams-mirror').textContent = CAMS_MIRROR_SAY[m];
         }
         function camsMirrorNext() {
@@ -5438,7 +5510,9 @@ Ready when you are."></textarea>
                 return;
             }
             if (prompterActive()) { notice('Stop the read first'); return; }
+            if (cams.open && frame.src) return;      // already showing
             cams.open = true;
+            freeRender();
             view.hidden = false;
             camsMirrorApply();
             say.textContent = 'Looking for the cameras…';
@@ -5464,6 +5538,64 @@ Ready when you are."></textarea>
             cams.wait = setTimeout(() => {
                 if (cams.open && !cams.ready) say.textContent += " · this multicam can't take the controller yet";
             }, 6000);
+        }
+
+        // ------------------------------------------------------------ Freestyle
+        // An unscripted shoot (freestyle_run.py): the cameras roll, the mic is recorded whole, live captions
+        // come from the Pi's recogniser, and marks say "that went wrong". After Stop the Pi makes lines.
+        let free = { on: false, phase: 'idle', marks: 0, lines: 0, started: 0, detail: '', captions: [] };
+        let freeCc = localStorage.getItem('autocue.captions') !== 'off';
+        const FREE_SAY = { transcribing: 'Making the lines from what was said…', tidying: 'Tidying the false starts…',
+            failed: '' };
+        function freeClock() {
+            const t = Math.max(0, Math.floor(Date.now() / 1000 - free.started));
+            return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+        }
+        function freeRender(d) {
+            if (d) free = { ...free, ...d };
+            const rec = document.getElementById('cams-rec'), mark = document.getElementById('cams-mark');
+            const say = document.getElementById('cams-free-say'), review = document.getElementById('cams-review');
+            const busy = free.phase === 'transcribing' || free.phase === 'tidying';
+            rec.hidden = busy;
+            rec.innerHTML = free.on ? '&#9632; Stop' : '&#9679; Freestyle';
+            rec.classList.toggle('go', !free.on);
+            mark.hidden = !free.on;
+            document.body.classList.toggle('free-on', !!free.on);
+            review.hidden = free.on || free.phase !== 'done';
+            say.classList.toggle('rec', free.on);
+            say.textContent = free.on ? `REC ${freeClock()}` + (free.marks ? ` · ${free.marks} marked` : '')
+                : busy ? FREE_SAY[free.phase]
+                : free.phase === 'done' ? `${free.lines} lines made` + (free.detail ? ' (rough words)' : '')
+                : free.phase === 'failed' ? (free.detail || "Couldn't make the lines") : '';
+            document.getElementById('cams-cc').textContent = 'Captions: ' + (freeCc ? 'on' : 'off');
+            captionsRender();
+        }
+        setInterval(() => { if (free.on && cams.open) freeRender(); }, 1000);
+        function captionsRender(phrases) {
+            if (phrases) free.captions = phrases;
+            const box = document.getElementById('cams-captions');
+            const show = freeCc && free.on && (free.captions || []).length;
+            // The last two phrases: a little behind the voice, there to show it is being heard
+            box.innerHTML = show ? free.captions.slice(-2).map(p => `<span>${escapeHtml(p.text)}</span>`).join('<br>') : '';
+        }
+        function freeToggle() {
+            if (free.on) sendWs({ type: 'stop_freestyle' });
+            else if (free.phase === 'transcribing' || free.phase === 'tidying') notice('Still making the lines from the last shoot');
+            else sendWs({ type: 'start_freestyle' });
+        }
+        function freeMark() {
+            if (!free.on) return;
+            sendWs({ type: 'freestyle_mark' });
+            notice('Marked: that go went wrong', 1500);
+        }
+        function freeCaptions() {
+            freeCc = !freeCc;
+            localStorage.setItem('autocue.captions', freeCc ? 'on' : 'off');
+            freeRender();
+        }
+        function freeReview() {
+            camsShow(false);
+            standbyReview(true);
         }
 
         function standbyCheck(open) {

@@ -271,7 +271,9 @@ class AutocueApp:
         check = getattr(self.server, "line_check", None)
         if check is None:
             return
-        wanted = check.enabled and self.transcriber is not None
+        free = getattr(self.server, "free", None)
+        # A freestyle shoot always wants it: its live captions and its rough words are this recogniser's
+        wanted = (check.enabled or bool(free is not None and free.on)) and self.transcriber is not None
         if self.listener and (restart or not wanted):
             self.listener.stop()
             self.listener = None
@@ -807,6 +809,12 @@ class AutocueApp:
                 # Check for stop prompting request
                 if self.server.stop_prompting_requested:
                     self.server.stop_prompting_requested = False
+                    free = self.server.free
+                    if free.wants_heard:
+                        # A freestyle shoot ended: what was heard, placed in the mic track while it is still open
+                        free.wants_heard = False
+                        free.heard(self.listener.words(free.mono) if self.listener else [],
+                                   getattr(self.audio, "master", None) if self.audio else None)
                     await self.server.line_check.end_session(
                         self.listener.words if self.listener else None)
                     await self._cleanup_audio_and_transcriber()
@@ -907,10 +915,16 @@ class AutocueApp:
                             self.server.online.tape.add(
                                 audio_chunk, self.audio.last_chunk_time, self.audio.sample_rate)
                         # Run blocking Vosk transcription in thread pool
-                        result = await loop.run_in_executor(
-                            None, self.transcriber.process_audio, audio_chunk
-                        )
-
+                        if self.server.free.on:
+                            # Freestyle: no script to follow, so the prompter's own recogniser rests
+                            # (the processor is the cameras'); the second one gives the captions
+                            if self.listener:
+                                await self.server.free.caption(self.listener.words(self.server.free.mono))
+                            result = None
+                        else:
+                            result = await loop.run_in_executor(
+                                None, self.transcriber.process_audio, audio_chunk
+                            )
                         if result and result.text:
                             # Save transcript if enabled
                             self.write_transcript(result.text, result.is_partial)
@@ -972,7 +986,8 @@ class AutocueApp:
                             self._last_sent_word_offset = word_offset
 
                 # Takes are logged with or without the second recogniser
-                await self.server.line_check.tick(self.listener.words if self.listener else None)
+                if not self.server.free.on:
+                    await self.server.line_check.tick(self.listener.words if self.listener else None)
 
                 # Small sleep to prevent CPU spinning
                 await asyncio.sleep(0.01)

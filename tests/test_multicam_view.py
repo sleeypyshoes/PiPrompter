@@ -114,13 +114,16 @@ class TestThePage:
     def test_the_view_holds_the_engines_page_full_screen(self):
         html = page()
         view = between(html, '<div id="cams-view" hidden>', '<div id="osk" hidden>')
-        assert 'id="cams-back" onclick="camsShow(false)">&#9664; Prompter</button>' in view
+        # The two halves of the system, one switch (Suhail, 21 Dec): Prompter and Multicam
+        assert 'id="cams-back" onclick="camsShow(false)">Prompter</button>' in view
+        assert 'id="cams-side-multicam" onclick="camsShow(true)">Multicam</button>' in view
         assert '<iframe id="cams-frame"' in view and 'id="cams-down"' in view
         assert "#cams-view { position: fixed; inset: 0; z-index: 9000;" in html
 
     def test_it_opens_from_the_camera_row_and_the_menu(self):
         html = page()
-        assert '<button class="sb-btn sb-row-btn" id="sb-cams-btn" onclick="camsShow(true)">Cameras</button>' in html
+        assert '<button class="sb-btn sb-row-btn" id="sb-cams-btn" onclick="camsShow(true)">Multicam</button>' in html
+        assert 'id="sb-side-multicam" onclick="camsShow(true)">Multicam</button>' in html
         assert "mxBtn('cams-open', 'Show the cameras')" in html
         assert "'cams-open': () => { if (prompterActive()) { notice('Stop the read first'); return; } menuBack(); camsShow(true); }," in html
 
@@ -179,3 +182,38 @@ class TestTheControllerInsideMulticam:
 
     def test_an_older_multicam_is_said_plainly(self):
         assert "this multicam can't take the controller yet" in page()
+
+
+class TestFreestyleOnTheScreens:
+    """The shoot's controls: the camera view on the prompter, and the producer's panel on the remote."""
+
+    def test_the_camera_view_has_record_mark_and_captions(self):
+        view = between(page(), '<div id="cams-view" hidden>', '<div id="osk" hidden>')
+        for part in ('id="cams-rec" onclick="freeToggle()"', 'id="cams-mark" onclick="freeMark()"',
+                     'id="cams-cc" onclick="freeCaptions()"', '<div id="cams-captions"></div>'):
+            assert part in view
+
+    def test_a_shoot_opens_the_camera_view_not_the_reading_view(self):
+        html = page()
+        assert "if (data.freestyle) {" in html and "if (data.prompting) camsShow(true);" in html
+
+    def test_the_controller_in_the_camera_view(self):
+        """Menu records or stops, X marks, the right stick pressed shows or hides the captions."""
+        html = page()
+        assert "if (i === 9) { freeToggle(); return; }" in html
+        assert "if (i === 2 && free.on) { freeMark(); return; }" in html
+        assert "if (i === 11) { freeCaptions(); return; }" in html
+
+    def test_multicam_has_its_own_button_and_key(self):
+        """The left stick pressed (or M) goes to multicam and back, from anywhere but a read."""
+        html = page()
+        assert "10: 'multicam', 11: 'peek'" in html
+        assert "multicam: ['m']" in html
+        assert "const PAD_ADDED = { 2: { 11: 'peek' }, 3: { 10: 'multicam' } };" in html
+        assert "controls.pad[i] === 'multicam') { camsShow(!cams.open); return; }" in html
+
+    def test_the_remote_can_run_a_shoot_and_mark_from_the_captions(self):
+        remote = (STATIC / "remote.html").read_text(encoding="utf-8")
+        assert 'id="free-btn"' in remote and 'id="free-mark"' in remote and 'id="free-captions"' in remote
+        assert "send({ type: 'freestyle_mark', at: Number(ph.dataset.end) });" in remote
+

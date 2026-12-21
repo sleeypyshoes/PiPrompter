@@ -339,6 +339,20 @@
     .ctl .ico { font-size: 20px; line-height: 1; }
     .ctl:active { background: #2A2A2A; }
     .ctl.wide { grid-column: span 2; }
+    /* Freestyle: an unscripted shoot, run from here by a producer too (freestyle_run.py) */
+    #free-box { margin: 8px 0; padding: 8px; border: 1px solid #333; border-radius: 10px; }
+    #free-box .free-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    #free-box .ctl { min-height: 44px; padding: 6px 14px; }
+    #free-btn.go { background: #4a1414; border-color: #c62828; color: #ffd6d6; }
+    #free-say { flex: 1; min-width: 0; color: #bbb; }
+    #free-say.rec::before { content: '\25CF '; color: #ff3b30; }
+    #free-captions { margin-top: 8px; max-height: 240px; overflow-y: auto; }
+    #free-captions .ph { display: block; width: 100%; text-align: left; padding: 8px; margin: 2px 0; border: 1px solid #2a2a2a;
+        border-radius: 8px; background: #161616; color: #eee; font-size: 15px; cursor: pointer; }
+    #free-captions .ph b { color: #888; font-weight: 400; margin-right: 8px; }
+    #free-captions .ph.marked { border-color: #c62828; background: #2a1212; }
+    #free-captions .ph.marked::after { content: '  marked: that went wrong'; color: #ff6b6b; font-size: 13px; }
+    #free-hint { color: #888; font-size: 13px; margin-top: 4px; }
     .ctl.go { background: #123d22; border-color: var(--green); color: #b9f5cf; font-weight: 700; }
     .ctl.stop { background: #4a1418; border-color: var(--red); color: #ffd3d6; font-weight: 700; }
     .ctl.on { border-color: var(--accent); color: var(--accent); }
@@ -759,6 +773,15 @@
             <canvas id="pl-wave" title="The takes to use, end to end. Click or drag to move through them"></canvas>
             <button id="pl-mode" type="button"></button>
             <button id="pl-goto" type="button" title="Move the prompter to this line, to read it again">Prompter here</button>
+        </div>
+        <div id="free-box">
+            <div class="free-head">
+                <button class="ctl go" id="free-btn" type="button">● Freestyle</button>
+                <button class="ctl" id="free-mark" type="button" hidden>✗ That went wrong</button>
+                <span id="free-say">No script: the cameras and the mic, with captions</span>
+            </div>
+            <div id="free-captions" hidden></div>
+            <div id="free-hint" hidden>Tap what was said to mark that go as gone wrong: it is left out of the edit until someone puts it back.</div>
         </div>
         <div class="controls">
             <button class="ctl go wide" id="start-btn" type="button"><span class="ico">▶</span>Start</button>
@@ -1682,6 +1705,58 @@
     }
 
     // ============================================================ controls
+    // ------------------------------------------------------------ Freestyle
+    let free = { on: false, phase: 'idle', marks: 0, lines: 0, started: 0, detail: '', captions: [] };
+    const freeMarked = new Set();       // phrases marked from here (by their start), to show which
+    function freeClock() {
+        const t = Math.max(0, Math.floor(Date.now() / 1000 - free.started));
+        return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    }
+    function renderFree(d) {
+        if (d) free = { ...free, ...d };
+        const busy = free.phase === 'transcribing' || free.phase === 'tidying';
+        const btn = $('free-btn'), say = $('free-say');
+        btn.hidden = busy || (state.prompting && !free.on);
+        btn.textContent = free.on ? '■ Stop the shoot' : '● Freestyle';
+        btn.classList.toggle('go', !free.on);
+        $('free-mark').hidden = !free.on;
+        say.classList.toggle('rec', free.on);
+        say.textContent = free.on ? `Recording ${freeClock()}` + (free.marks ? ` · ${free.marks} marked` : '')
+            : free.phase === 'transcribing' ? 'Making the lines from what was said…'
+            : free.phase === 'tidying' ? 'Claude is tidying the false starts…'
+            : free.phase === 'done' ? `${free.lines} lines made: they are in the script view` + (free.detail ? ' (rough words)' : '')
+            : free.phase === 'failed' ? (free.detail || "Couldn't make the lines")
+            : 'No script: the cameras and the mic, with captions';
+        $('free-hint').hidden = $('free-captions').hidden = !free.on;
+        renderCaptions();
+    }
+    setInterval(() => { if (free.on) renderFree(); }, 1000);
+    function renderCaptions(phrases) {
+        if (phrases) free.captions = phrases;
+        const box = $('free-captions');
+        if (!free.on) { box.innerHTML = ''; return; }
+        const at = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+        box.innerHTML = (free.captions || []).map(p =>
+            `<button type="button" class="ph${freeMarked.has(p.at) ? ' marked' : ''}" data-at="${p.at}" data-end="${p.end}">` +
+            `<b>${at(p.at)}</b>${escapeHtml(p.text)}</button>`).join('');
+        box.scrollTop = box.scrollHeight;
+    }
+    $('free-captions').addEventListener('click', e => {
+        const ph = e.target.closest('.ph');
+        if (!ph || !free.on) return;
+        freeMarked.add(Number(ph.dataset.at));
+        send({ type: 'freestyle_mark', at: Number(ph.dataset.end) });    // the go that went wrong ends here
+        renderCaptions();
+    });
+    $('free-btn').addEventListener('click', () => {
+        if (free.on) send({ type: 'stop_freestyle' });
+        else { freeMarked.clear(); send({ type: 'start_freestyle' }); }
+    });
+    $('free-mark').addEventListener('click', () => {
+        send({ type: 'freestyle_mark' });
+        flash('Marked: that go went wrong', 'ng');
+    });
+
     $('start-btn').addEventListener('click', () => {
         if (state.prompting) {
             send({ type: 'stop_prompting' });
@@ -4722,6 +4797,7 @@
     function handleMessage(data) {
         switch (data.type) {
             case 'init':
+                if (data.freestyle) renderFree(data.freestyle);
                 if (data.soundcheck) renderSoundCheck(data.soundcheck);
                 if (data.profiles) renderProfiles(data.profiles);
                 if (data.clean_check) renderCleanCheck(data.clean_check);
@@ -4789,7 +4865,14 @@
             case 'finished':
                 $('done-bar').hidden = false;
                 break;
+            case 'freestyle':
+                renderFree(data);
+                break;
+            case 'captions':
+                renderCaptions(data.phrases || []);
+                break;
             case 'prompting_state':
+                if (data.freestyle) { renderFree(); break; }     // a shoot is not a read: the script view stays as it was
                 if (data.prompting) $('done-bar').hidden = true;
                 state.prompting = !!data.prompting;
                 state.paused = !!data.paused;

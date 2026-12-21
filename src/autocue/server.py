@@ -47,6 +47,7 @@ from .deliver import Delivery
 from .devices import Bluetooth
 from .devices import inputs as control_devices
 from .enhance import Enhancing
+from .freestyle_run import FreestyleRun
 from .ftpin import Inbox
 from .ingest import Footage
 from .linecheck import LineCheck
@@ -514,6 +515,7 @@ class WebServer:
         self.multicam_url = multicam_link.url_of(load_config().get("multicam"))
         self.recorder: recorders.Recorder = recorders.Off()
         self.recorder_link: Callable[[str], Any] = recorders.BleakLink
+        self.free = FreestyleRun(self)              # an unscripted shoot (freestyle_run.py)
         self.recorder_busy = False
         self.recorder_usb: dict[str, Any] = {}      # the tests' stand-ins for the camera on USB and ffmpeg
         self.preview = recorders.Preview()          # what the camera on USB sees, for the remote
@@ -2123,6 +2125,8 @@ class WebServer:
         self.recorder = recorders.make(wanted, self._recorder_log, self._recorder_changed,
                                        self.line_check.clips_dir, link=self.recorder_link,
                                        **{"preview": self.preview, **self.recorder_usb})
+        if hasattr(self.recorder, "on_record"):
+            self.recorder.on_record = self.free.cameras_recording     # REC ALL in multicam starts a freestyle shoot
         cameras = [{"name": c["name"], "address": c["address"]} for c in self.recorder.state()["cameras"]]
         self.line_check.recorder = {"recorder": self.recorder.name, "cameras": cameras} if cameras else {}
         await self.recorder.connect()
@@ -2767,6 +2771,7 @@ class WebServer:
             await ws.send_json({"type": "recorder_state", **self._recorder_state()})
             await ws.send_json({
                 "type": "init",
+                "freestyle": self.free.state(),
                 "script": self.script_text,
                 "scriptHtml": self.script_html,
                 "totalWords": self.total_words,
@@ -2851,6 +2856,9 @@ class WebServer:
             "check_model_downloaded": self._on_check_model_downloaded,
             "download_model": self._on_download_model,
             "start_prompting": self._on_start_prompting_message,
+            "start_freestyle": self._on_start_freestyle_message,
+            "stop_freestyle": self._on_stop_freestyle_message,
+            "freestyle_mark": self._on_freestyle_mark_message,
             "stop_prompting": self._on_stop_prompting_message,
             "pause": self._on_pause_message,
             "update_tracking_settings": self._on_update_tracking_settings_message,
@@ -3278,6 +3286,8 @@ class WebServer:
         data: dict[str, object]
     ) -> None:
         """Handle start prompting message."""
+        if self.free.on:
+            return      # a freestyle shoot is recording: it has its own Stop
         await self._review_stop_for_read()          # the mic and the sound out are the read's now
         self.start_prompting_requested = True
         self.is_prompting = True
@@ -3304,6 +3314,9 @@ class WebServer:
         _data: dict[str, object]
     ) -> None:
         """Handle stop prompting message."""
+        if self.free.on:
+            await self.free.stop()
+            return
         self.stop_prompting_requested = True
         self.is_prompting = False
         self.is_listening = False
@@ -3314,6 +3327,15 @@ class WebServer:
             await self.broadcast({"type": "redos", "lines": [], "index": 0, "done": True})
         await self.broadcast({"type": "prompting_state", "prompting": False, "paused": False})
         logger.info("Stop prompting requested")
+
+    async def _on_start_freestyle_message(self, _ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
+        await self.free.start("prompter")
+
+    async def _on_stop_freestyle_message(self, _ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
+        await self.free.stop()
+
+    async def _on_freestyle_mark_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        await self.free.mark(data.get("at"))
 
     async def listening_started(self) -> None:
         """
