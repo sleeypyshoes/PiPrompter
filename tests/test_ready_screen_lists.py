@@ -191,7 +191,7 @@ class TestThisRecordingsPane:
         assert '<div class="ft-step" id="sb-ft-r-footage">' in html
 
     def test_the_names_have_room_computer_included(self):
-        assert ".ft-step { display: grid; grid-template-columns: auto 11vw 1fr auto;" in page()
+        assert ".ft-step { display: grid; grid-template-columns: auto 10vw 1fr auto;" in page()
 
     def test_the_lower_half_says_what_is_being_worked_on(self):
         """Never empty: what is going now with its bar, or that nothing is, over an empty bar; and what is next."""

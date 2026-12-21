@@ -222,11 +222,12 @@ class TestTheReadyScreen:
         assert "standby.mode = data.mode" in see
 
     def test_the_switch_is_a_toggle_of_the_two_modes(self):
-        ready = between(page(), '<div id="sb-actions">', '<div id="sb-remote">')
+        # On the Camera row since 2026-12-21, so the main buttons keep to one row
+        ready = between(page(), '<div id="sb-status">', '<div id="sb-now">')
         assert '<span class="sb-seg" id="sb-mode">' in ready
-        assert '<button class="sb-btn" data-mode="video" onclick="standbyMode(\'video\')">Video</button>' in ready
-        assert '<button class="sb-btn" data-mode="audio" onclick="standbyMode(\'audio\')">Audio</button>' in ready
-        render = between(page(), "function renderStandby()", "function standbyRows()")
+        assert '<button class="sb-btn sb-row-btn" data-mode="video" onclick="standbyMode(\'video\')">Video</button>' in ready
+        assert '<button class="sb-btn sb-row-btn" data-mode="audio" onclick="standbyMode(\'audio\')">Audio</button>' in ready
+        render = between(page(), "function renderStandby()", "async function standbyMode(mode)")
         assert "b.classList.toggle('on', b.dataset.mode === standby.mode)" in render
         assert ".sb-seg .sb-btn.on {" in page()
 
@@ -237,7 +238,7 @@ class TestTheReadyScreen:
 
     def test_audio_mode_says_so_and_the_camera_row_says_it_is_off(self):
         """The row stays where it is, so nothing below it moves when the mode is changed."""
-        render = between(page(), "function renderStandby()", "function standbyRows()")
+        render = between(page(), "function renderStandby()", "async function standbyMode(mode)")
         assert "const audio = standby.mode === 'audio';" in render
         assert "if (audio) { set('sb-cam', 'Off: audio mode', false); dot('sb-cam-dot', 'off'); }" in render
         assert "].forEach(id => { document.getElementById(id).hidden = audio; });" not in render
@@ -265,10 +266,11 @@ class TestTheReadyScreen:
 
     def test_the_pane_of_the_recording_is_there_in_both_modes_under_the_name_that_fits(self):
         """The button keeps its place and its width, so the ones after it do not move."""
-        render = between(page(), "function renderStandby()", "function standbyRows()")
-        assert "document.getElementById('sb-footage-btn').textContent = audio ? 'Sound' : 'Footage';" in render
+        render = between(page(), "function renderStandby()", "async function standbyMode(mode)")
+        # It is the Footage (or Sound) row's own button now: the row says which
+        assert "document.getElementById('sb-footage-btn').textContent = 'Open';" in render
         assert "document.getElementById('sb-footage-btn').hidden" not in render
-        assert "#sb-footage-btn { min-width: 6.6em; text-align: center; }" in page()
+        assert '<button class="sb-btn sb-row-btn" id="sb-footage-btn" onclick="standbyFootage(true)">Open</button>' in page()
 
     def test_the_buttons_keep_the_bottom_whatever_the_rows_say(self):
         text = page()
@@ -278,10 +280,12 @@ class TestTheReadyScreen:
         assert "#sb-now { margin-top: 1.6vh;" in text and "visibility: hidden; }" in text
         assert "#sb-now.show { visibility: visible; }" in text
 
-    def test_a_second_row_of_buttons_does_not_run_into_the_phones_code(self):
-        assert "#sb-main.two-rows #sb-remote { bottom: 17vw; }" in page()
-        rows = between(page(), "function standbyRows()", "window.addEventListener('resize', standbyRows);")
-        assert "classList.toggle('two-rows', row.offsetHeight > first.offsetHeight * 1.5)" in rows
+    def test_the_buttons_keep_to_one_row(self):
+        """At most five, never wrapping: a second row ran into the status rows and the phone's code (2026-12-21)."""
+        text = page()
+        assert "#sb-main #sb-actions { flex-wrap: nowrap; min-width: 0; }" in text
+        actions = between(text, '<div id="sb-actions">', '<div id="sb-remote">')
+        assert actions.count("<button") == 5 and "two-rows" not in text
 
     def test_the_menu_has_it_with_the_cameras(self):
         draw = between(page(), "            cameras(d) {", "            footage(d) {")

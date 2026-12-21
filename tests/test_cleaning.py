@@ -795,7 +795,7 @@ class TestTheScreensNameTheStage:
         assert '<span class="ft-name">Sound</span><span class="ft-val" id="sb-ft-sound"></span>' in page
         assert '<button class="sb-btn ft-act" id="sb-ft-clean" onclick="footageDo(\'clean\')">Clean</button>' in page
         now = page[page.index("function footageNow()"):page.index("function renderNow()")]
-        for words in ('row("Cleaning" + pct(clean), "busy", clean)', '"Cleaned: the clean copy is beside the original"',
+        for words in ('row("Cleaning" + pct(clean), "busy", clean)', 'row("Cleaned", "")',
                       '"Waiting to be cleaned"', '"Recorded, not cleaned yet"'):
             assert words in now, words
         render = page[page.index("function renderFootage()"):page.index("async function footageDo(")]

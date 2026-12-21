@@ -177,3 +177,17 @@ class TestThePage:
     def test_the_bar_seeks(self):
         page = self.page()
         assert "addEventListener('change', e => sendWs({ type: 'review_play', at: Number(e.target.value) }))" in page
+
+
+class TestTheControllerInTheReview:
+    def test_b_closes_an_opened_line_before_it_leaves(self):
+        """B on a line's actions closes them, the highlight back on the line; only then does B leave the review."""
+        page = (STATIC / "index.html").read_text(encoding="utf-8")
+        back = page[page.index("function padBack() {"):page.index("const takes = document.getElementById('takes-panel');", page.index("function padBack() {"))]
+        assert "if (reviewOpenLine !== null) reviewAct('close', reviewOpenLine);\n                    else standbyReview(false);" in back
+
+    def test_a_card_comes_into_view_whole(self):
+        """Moving up through This recording shows each card's top, and the first in a list takes it to its top."""
+        page = (STATIC / "index.html").read_text(encoding="utf-8")
+        assert "const row = el.closest('.ft-step, .sb-line, .setting-row, .ft-switch');" in page
+        assert "if (list && padItems(list)[0] === el) list.scrollTop = 0;" in page

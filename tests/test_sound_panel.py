@@ -90,7 +90,7 @@ class TestThisRecording:
     def test_it_says_off_waiting_done_or_what_went_wrong(self):
         page = self.page()
         row = page[page.index("const enhanced = !open"):page.index('row("Not yet", "off");', page.index("const enhanced = !open"))]
-        for words in ('"Enhancing" + pct(enhance)', '"Done: the enhanced copy is beside the clean one"',
+        for words in ('"Enhancing" + pct(enhance)', 'row("Done", "")',
                       'enhance.message || "The enhanced clean failed"', 'row("Off", "off")', 'row("Waiting its turn", "busy")'):
             assert words in row, words
 
