@@ -126,6 +126,13 @@ class TestTheState:
         assert cam == {"name": "A7 III", "address": "multicam:a7", "id": "a7", "connected": True, "recording": False,
                        "error": "", "battery": 80, "batteryMinutes": 90, "cardMinutes": 120}
 
+    def test_minutes_are_whole(self):
+        """The engine gives card time as 621.4: screens show 621."""
+        from autocue.multicam_link import camera_of
+        cam = camera_of({"id": "x", "name": "X", "state": {"connected": True, "storage": {"minutes": 621.4},
+                                                          "battery_time": {"minutes": 89.6}}})
+        assert cam["cardMinutes"] == 621 and cam["batteryMinutes"] == 90
+
     def test_it_is_offered_and_made(self):
         assert "multicam" in recorder.BACKENDS
 

@@ -31,6 +31,14 @@ def port_of(url: str) -> int:
     return parsed.port or (443 if parsed.scheme == "https" else 80)
 
 
+def _minutes(value: Any) -> int | None:
+    """Whole minutes for a screen (the engine may give 621.4)."""
+    try:
+        return None if value is None else round(float(value))
+    except (TypeError, ValueError):
+        return None
+
+
 def camera_of(cam: dict[str, Any]) -> dict[str, Any]:
     """One camera, as much as a screen needs to say how it stands."""
     state = cam.get("state") or {}
@@ -39,8 +47,8 @@ def camera_of(cam: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": cam.get("id"), "name": cam.get("name") or cam.get("id"),
         "connected": bool(state.get("connected")), "recording": bool(state.get("recording")),
-        "battery": state.get("battery"), "batteryMinutes": battery_time.get("minutes"),
-        "cardMinutes": storage.get("minutes"), "error": state.get("error") or "",
+        "battery": state.get("battery"), "batteryMinutes": _minutes(battery_time.get("minutes")),
+        "cardMinutes": _minutes(storage.get("minutes")), "error": state.get("error") or "",
     }
 
 
