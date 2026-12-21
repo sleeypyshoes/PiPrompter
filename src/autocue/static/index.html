@@ -448,7 +448,7 @@
         }
         /* The buttons stay on one row, so nothing above them is ever pushed up into the rows or the phone's code */
         #sb-main #sb-actions { flex-wrap: nowrap; min-width: 0; }
-        #sb-main #sb-actions .sb-btn { white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+        #sb-main #sb-actions .sb-btn { white-space: nowrap; flex: none; }
         #sb-main #sb-remote b { font-size: 1.6vw; white-space: nowrap; }
         #sb-main #sb-remote { white-space: nowrap; }
         #sb-main #sb-qr { width: 12vw; height: 12vw; }
@@ -4650,7 +4650,8 @@ Ready when you are."></textarea>
             // The microphone
             const mic = audioDevices.find(d => d.index === currentAudioDevice);
             const micGone = !!missingAudioName || !audioDevices.length;
-            set('sb-mic', missingAudioName ? 'Not plugged in' : !audioDevices.length ? 'None found' : mic ? micShort(mic) : 'System default', micGone);
+            set('sb-mic', (missingAudioName ? 'Not plugged in' : !audioDevices.length ? 'None found' : mic ? micShort(mic) : 'System default')
+                + (micGone ? ': Start scrolls by hand' : ''), micGone);
             dot('sb-mic-dot', micGone ? 'bad' : '');
             // The cameras: none in audio mode, and no row for them
             // Every row and button keeps its place in both modes, so nothing moves when the mode is changed
@@ -4673,7 +4674,8 @@ Ready when you are."></textarea>
             // With no microphone the read still runs, moved by hand: Start says
             // so, and the Microphone row above is the one place it is reported
             document.getElementById('sb-start').disabled = !hasScript;
-            document.getElementById('sb-start').textContent = micGone ? '▶ Start, manual scroll' : '▶ Start';
+            // Short, so the buttons keep to one row: the Microphone row says the read will scroll by hand
+            document.getElementById('sb-start').textContent = '▶ Start';
             const kicker = hasScript ? (audio ? 'Ready: sound only' : 'Ready') : 'No script';
             set('sb-kicker', kicker, kicker === 'No script');
             document.querySelectorAll('#sb-mode button').forEach(b => b.classList.toggle('on', b.dataset.mode === standby.mode));
