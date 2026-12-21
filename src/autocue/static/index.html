@@ -487,12 +487,12 @@
         .sb-line.open { background: rgba(255, 255, 255, 0.07); }
         /* All takes of a line: one row each, heard on its own, the one in use marked */
         .sb-takes { display: flex; flex-direction: column; gap: 0.6vh; margin: 0 0 1.2vh 2vw; }
-        .sb-take { display: grid; grid-template-columns: 9vw 1fr auto auto; align-items: center; gap: 1vw; padding: 0.5vh 1vw;
+        .sb-take { display: grid; grid-template-columns: 9vw 1fr auto auto auto; align-items: center; gap: 1vw; padding: 0.5vh 1vw;
             border-radius: 0.6vw; border: 1px solid var(--ui-line, #444); font-family: var(--ui-font); font-size: 1.8vw; }
         .sb-take.using { border-color: #6EC1FF; }
         .sb-take-name { font-weight: 800; }
         .sb-take-said { color: #ccc; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .sb-take-said i { font-style: normal; color: #8fd0ff; margin-left: 1vw; font-weight: 700; }
+        .sb-take-state { font-style: normal; color: #8fd0ff; font-weight: 700; white-space: nowrap; }
         #standby .sb-take .sb-btn { font-size: 1.7vw; padding: 0.35vw 1.1vw; }
         /* The mic's level: green, amber near the top, red at it; the line is the highest of the last two seconds */
         .lvl { position: relative; height: 2.4vh; margin: 1vh 0 0.4vh; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--ui-line, #444); border-radius: 0.5vh; overflow: hidden; }
@@ -4829,7 +4829,7 @@ Ready when you are."></textarea>
                 const state = [using ? 'in use' : '', t.rating === 'good' ? 'good' : t.rating === 'ng' ? 'no good' : '', t.seconds ? t.seconds + ' s' : '']
                     .filter(Boolean).join(' · ');
                 return `<div class="sb-take${using ? ' using' : ''}"><span class="sb-take-name">Take ${t.n}</span>`
-                    + `<span class="sb-take-said">${escapeHtml(t.said || '')}<i>${escapeHtml(state)}</i></span>`
+                    + `<span class="sb-take-said">${escapeHtml(t.said || '')}</span><i class="sb-take-state">${escapeHtml(state)}</i>`
                     + (t.audio ? `<button type="button" class="sb-btn" id="sb-tk-play-${t.id}" data-act="hear" data-take="${t.id}" data-line="${key}">${playing ? '&#9632; Stop' : '&#9654; Listen'}</button>` : '')
                     + (using ? '' : `<button type="button" class="sb-btn go" id="sb-tk-use-${t.id}" data-act="use" data-take="${t.id}" data-line="${key}">Use this</button>`)
                     + `</div>`;
