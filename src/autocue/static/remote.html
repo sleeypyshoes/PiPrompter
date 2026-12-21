@@ -789,6 +789,12 @@
             <div class="section-title">Sound cleaning</div>
             <div class="note">After each recording the prompter makes a clean copy of the sound beside the original: noise, hum and rumble taken out, mouth clicks, pops and harsh S sounds softened, the level evened out and set to a standard loudness, and the gaps between words turned down. The original is never changed.</div>
             <div class="status-line" id="cl-status"></div>
+            <div class="row"><span class="lbl">Profile</span><select id="pf-pick"></select></div>
+            <div class="row"><input type="text" id="pf-name" placeholder="A name, e.g. Home office" maxlength="40" style="flex: 2;">
+                <span><button class="small-btn" id="pf-save" type="button">Save as a profile</button>
+                <button class="small-btn" id="pf-rename" type="button">Rename</button>
+                <button class="small-btn" id="pf-delete" type="button">Delete</button></span></div>
+            <div class="note" id="pf-note">A profile keeps every setting below and the room tone, for one place: Home office, Shed, On location. Change a setting and the profile in use keeps the change. Choosing a profile brings its settings and its room tone back.</div>
             <div class="row"><span class="lbl">Clean by itself after each recording</span>
                 <label class="switch"><input type="checkbox" id="cl-auto" data-clean="auto"><span></span></label></div>
             <div class="row"><span class="lbl">Preset</span><select id="cl-preset" data-clean="preset"></select></div>
@@ -1046,6 +1052,7 @@
                         <button class="small-btn" id="sc-play-clean" type="button">▶ Clean</button>
                         <button class="small-btn" id="sc-play-enhanced" type="button" hidden>▶ Enhanced</button></span></div>
                     <div class="status-line" id="sc-numbers"></div>
+                    <div class="status-line" id="sc-profile"></div>
                     <div class="row"><span class="lbl">Changed the cleaning settings?</span>
                         <span><button class="small-btn" id="sc-reclean" type="button">Clean it again</button>
                         <button class="small-btn" id="sc-enhance" type="button" hidden>Make the enhanced one</button></span></div>
@@ -4413,6 +4420,40 @@
         $('batt-banner-text').textContent = critical ? 'V-lock battery ' + b.percent + '%: change it soon' : '';
         $('batt-banner').classList.toggle('show', critical && !battDismissed);
     }
+    // ---- Sound profiles: every cleaning setting and a room tone, by place
+    let profiles = null, pfDeleteArmed = 0;
+    function renderProfiles(d) {
+        if (d) profiles = d;
+        if (!profiles) return;
+        const opts = profiles.list.map(p => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}${p.room ? '' : ' (no room tone)'}</option>`).join('');
+        if ($('pf-pick')._options !== opts) { $('pf-pick').innerHTML = opts; $('pf-pick')._options = opts; }
+        $('pf-pick').value = profiles.current;
+        $('pf-delete').disabled = profiles.list.length < 2;
+        $('pf-delete').textContent = Date.now() < pfDeleteArmed ? 'Delete ' + profiles.current + '?' : 'Delete';
+    }
+    function profileDo(body) {
+        return fetch('/profiles', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+            .then(r => r.json()).then(d => { if (d.error) flash(d.error, 'ng'); else { renderProfiles(d); return d; } })
+            .catch(() => flash('Could not reach the prompter', 'ng'));
+    }
+    $('pf-pick').addEventListener('change', e => profileDo({ action: 'use', name: e.target.value }).then(d => { if (d) flash('Using ' + d.current); }));
+    $('pf-save').addEventListener('click', () => {
+        const name = $('pf-name').value.trim();
+        if (!name) { flash('Type a name for it first', 'ng'); $('pf-name').focus(); return; }
+        profileDo({ action: 'save', name }).then(d => { if (d) { $('pf-name').value = ''; flash('Saved ' + d.current); } });
+    });
+    $('pf-rename').addEventListener('click', () => {
+        const to = $('pf-name').value.trim();
+        if (!to || !profiles) { flash('Type the new name first', 'ng'); $('pf-name').focus(); return; }
+        profileDo({ action: 'rename', name: profiles.current, to }).then(d => { if (d) $('pf-name').value = ''; });
+    });
+    $('pf-delete').addEventListener('click', () => {
+        if (!profiles) return;
+        if (Date.now() > pfDeleteArmed) { pfDeleteArmed = Date.now() + 4000; renderProfiles(); setTimeout(renderProfiles, 4100); return; }
+        pfDeleteArmed = 0;
+        profileDo({ action: 'delete', name: profiles.current });
+    });
+
     // ---- The sound check (room tone, a test line, heard raw, clean and enhanced)
     let soundCheck = null, scAudio = null, scTick = null;
     const SC_STEP = { room: 'Quiet please: recording the room', line: 'Read this line, then press Done',
@@ -4456,6 +4497,7 @@
             ? 'Speech ' + scDb(line.speech) + ', room ' + scDb(room.average) + ', peaks ' + scDb(line.peak) +
               (clean.floor !== undefined ? '. Clean: speech ' + scDb(clean.speech) + ', between words ' + scDb(clean.floor) : '')
             : '';
+        $('sc-profile').textContent = profiles ? 'Cleaned with the profile ' + profiles.current + ': change it, or save these settings as a new one, under Sound cleaning' : '';
         $('sc-room-note').textContent = c.room ? 'Room tone kept: ' + new Date(c.room.made * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) +
             (c.room.fresh ? '' : ' (over twelve hours old: not used)') : 'No room tone recorded yet';
     }
@@ -4508,6 +4550,7 @@
         switch (data.type) {
             case 'init':
                 if (data.soundcheck) renderSoundCheck(data.soundcheck);
+                if (data.profiles) renderProfiles(data.profiles);
                 if (data.battery) renderBattery(data.battery);
                 if (data.ups) renderUps(data.ups);
                 state.settings = data.settings || {};
@@ -4653,6 +4696,9 @@
                 break;
             case 'soundcheck':
                 renderSoundCheck(data);
+                break;
+            case 'profiles':
+                renderProfiles(data);
                 break;
             case 'battery_warning':
                 battDismissed = false;

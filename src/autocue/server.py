@@ -57,6 +57,7 @@ from .monitor import write_default as sound_default
 from .online import Online
 from .pipeline import Pipeline
 from .power import Power
+from .profiles import Profiles
 from .providers import download_model_with_progress, get_all_available_models, is_model_downloaded
 from .remote_access import PinGate, make_gate
 from .script_diff import remap_index
@@ -486,6 +487,11 @@ class WebServer:
         self.sound_check.clean_fn = self._clean_check
         self.sound_check.settings_fn = lambda: self.cleaning.settings
         self.sound_check.enhancer = self.enhancing.service
+        self.sound_check.room_kept = self._room_kept
+        # Sound profiles: every cleaning setting and a room tone, by place
+        self.profiles = Profiles(Path(takes_dir) / "profiles", Path(takes_dir) / "roomtone.wav")
+        self.profiles.load(load_config().get("sound_profiles"), self.cleaning.settings)
+        self.line_check.profile = self.profiles.current
         self.line_check.master_kept = self._master_kept
         # Controllers, keyboards, clickers and headsets paired over Bluetooth
         self.bluetooth: Bluetooth = Bluetooth()
@@ -729,6 +735,8 @@ class WebServer:
         self.app.router.add_post('/cleaning', self._handle_cleaning_save)
         self.app.router.add_get('/enhance/check', self._handle_enhance_check)
         self.app.router.add_get('/soundcheck', self._handle_soundcheck)
+        self.app.router.add_get('/profiles', self._handle_profiles)
+        self.app.router.add_post('/profiles', self._handle_profiles_do)
         self.app.router.add_post('/soundcheck/{what}', self._handle_soundcheck_do)
         self.app.router.add_get('/soundcheck/audio/{kind}', self._handle_soundcheck_audio)
         self.app.router.add_post('/enhance/key', self._handle_enhance_key)
@@ -2211,6 +2219,56 @@ class WebServer:
             raise RuntimeError("ffmpeg is not installed")
         return await self.cleaning.cleaner(src, dst, settings, ffmpeg=tool, deepfilter=self.cleaning.deepfilter)
 
+    def _room_kept(self) -> None:
+        """A room tone was recorded: it is the profile in use's from now on."""
+        self.profiles.keep_room()
+        self._save_profiles()
+
+    def _save_profiles(self) -> bool:
+        config = load_config()
+        config["sound_profiles"] = self.profiles.dump()
+        config["cleaning"] = dict(self.cleaning.settings)
+        return save_config(config)
+
+    async def _handle_profiles(self, request: web.Request) -> web.Response:
+        return web.json_response(self.profiles.state(), headers={"Cache-Control": "no-store"})
+
+    async def _handle_profiles_do(self, request: web.Request) -> web.Response:
+        """{action: use | save | rename | delete, name, to}. Saving takes the settings and room tone as they are now."""
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return web.json_response({"error": "Bad request"}, status=400)
+        action, name = data.get("action"), str(data.get("name") or "")
+        try:
+            if action == "use":
+                if self.is_prompting:
+                    return web.json_response({"error": "Stop the read first"}, status=409)
+                chosen = self.profiles.use(name)
+                self.cleaning.configure({**chosen, "auto": self.cleaning.settings.get("auto", True)})
+                self._enhance_wanted()
+            elif action == "save":
+                self.profiles.save_as(name, self.cleaning.settings, bool(data.get("room", True)))
+            elif action == "rename":
+                self.profiles.rename(name, data.get("to"))
+            elif action == "delete":
+                self.profiles.delete(name)
+                self.cleaning.configure({**self.profiles.items[self.profiles.current]["settings"],
+                                         "auto": self.cleaning.settings.get("auto", True)})
+            else:
+                return web.json_response({"error": "No such action"}, status=400)
+        except (KeyError, ValueError) as e:
+            return web.json_response({"error": str(e).strip("'")}, status=400)
+        self.line_check.profile = self.profiles.current
+        if not self._save_profiles():
+            return web.json_response({"error": "Couldn't save the settings"}, status=500)
+        await self.broadcast({"type": "profiles", **self.profiles.state()})
+        await self.broadcast({"type": "cleaning", **self._cleaning_state()})
+        await self._sound_check_changed()
+        return web.json_response(self.profiles.state())
+
     async def _handle_soundcheck(self, request: web.Request) -> web.Response:
         return web.json_response(self.sound_check.state(), headers={"Cache-Control": "no-store"})
 
@@ -2292,6 +2350,8 @@ class WebServer:
         config = load_config()
         self.cleaning.configure(config.get("cleaning"), data)
         config["cleaning"] = dict(self.cleaning.settings)
+        self.profiles.follow(self.cleaning.settings)
+        config["sound_profiles"] = self.profiles.dump()
         if not save_config(config):
             return web.json_response({"error": "Couldn't save the settings"}, status=500)
         self._enhance_wanted()
@@ -2598,6 +2658,7 @@ class WebServer:
                 "mode": self.mode,
                 "battery": self.battery.state(),
                 "soundcheck": self.sound_check.state(),
+                "profiles": self.profiles.state(),
                 "ups": self.ups.state(),
             })
 

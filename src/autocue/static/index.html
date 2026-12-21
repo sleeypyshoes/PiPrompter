@@ -418,7 +418,7 @@
         #sb-sc-left { font-family: var(--ui-font); font-size: 2.2vw; color: var(--ui-soft, #9a9a9a); }
         #sb-sc-warn div { font-family: var(--ui-font); font-size: 2.2vw; font-weight: 700; color: #FF5A5A; margin: 0.6vh 0; }
         #sb-sc-warn div.ok { color: #4CD964; }
-        #sb-sc-numbers, #sb-sc-room { font-family: var(--ui-font); font-size: 1.8vw; color: var(--ui-soft, #9a9a9a); margin-top: 1vh; }
+        #sb-sc-numbers, #sb-sc-room, #sb-sc-profile { font-family: var(--ui-font); font-size: 1.8vw; color: var(--ui-soft, #9a9a9a); margin-top: 1vh; }
         #sb-sc-actions { display: flex; flex-wrap: wrap; gap: 1vw; margin-top: auto; padding-top: 2vh; }
         #sb-main[hidden], #sb-scripts[hidden], #sb-review[hidden], #sb-footage[hidden] { display: none; }
         .sb-ft-name { font-family: 'Bebas Neue', 'Arial Narrow', sans-serif; font-size: 5.5vw; line-height: 1; color: #fff; margin-top: 1vh; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1463,6 +1463,7 @@
                 <div id="sb-sc-warn"></div>
                 <div id="sb-sc-numbers"></div>
                 <div id="sb-sc-room"></div>
+                <div id="sb-sc-profile"></div>
                 <div id="sb-sc-actions">
                     <button class="sb-btn" onclick="standbyCheck(false)">&#9664; Back</button>
                     <button class="sb-btn go" id="sb-sc-start" onclick="checkDo('start')">Start the check</button>
@@ -1473,6 +1474,7 @@
                     <button class="sb-btn" id="sb-sc-clean" onclick="checkPlay('clean')" hidden>&#9654; Clean</button>
                     <button class="sb-btn" id="sb-sc-enh" onclick="checkPlay('enhanced')" hidden>&#9654; Enhanced</button>
                     <button class="sb-btn" id="sb-sc-again" onclick="checkDo('clean')" hidden>Clean it again</button>
+                    <button class="sb-btn" id="sb-sc-keep" onclick="checkKeep()" hidden>Save as a profile</button>
                 </div>
             </div>
             <div id="sb-footage" hidden>
@@ -2114,6 +2116,7 @@ Ready when you are."></textarea>
             standbySee(data);
             switch (data.type) {
                 case 'init':
+                    if (data.profiles) mx.profiles = data.profiles;
                     if (data.soundcheck) checkRender(data.soundcheck);
                     document.getElementById('script-input').value = data.script || '';
                     scriptHtml = data.scriptHtml || '';
@@ -2327,6 +2330,13 @@ Ready when you are."></textarea>
 
                 case 'soundcheck':
                     checkRender(data);
+                    break;
+
+                case 'profiles':
+                    mx.profiles = data;
+                    mx.html.cleaning = undefined;
+                    mxRender('cleaning');
+                    checkRender();
                     break;
 
                 case 'battery_warning':
@@ -4193,7 +4203,12 @@ Ready when you are."></textarea>
                 if (!c) return '';
                 const s = c.settings || {}, choices = c.choices || {};
                 const pick = (key, label, names) => mxPick('cl-' + key, label, s[key], (choices[key] || []).map(v => [v, names[v] !== undefined ? names[v] : String(v)]));
-                return mxCard('cleaning', 'What sound cleaning is',
+                const pf = mx.profiles;
+                const profileCard = pf ? mxCard('cleaning', 'Profile',
+                    mxPick('pf-pick', 'Profile in use', pf.current, pf.list.map(p => [p.name, p.name + (p.room ? '' : ' (no room tone)')])) +
+                    mxSay('A profile keeps every setting here and the room tone, for one place. Change a setting and the profile in use keeps it.') +
+                    mxBtns(mxBtn('pf-new', 'Save as a new profile'), pf.list.length > 1 ? mxBtn('pf-delete', 'Delete ' + pf.current) : '')) : '';
+                return profileCard + mxCard('cleaning', 'What sound cleaning is',
                         mxSay('After each recording the prompter makes a clean copy of the sound beside the original: noise, hum and rumble taken out, mouth clicks, pops and harsh S sounds softened, the level evened out and set to a standard loudness, and the gaps between words turned down. The original is never changed.') +
                         mxSay(c.available ? '' : 'ffmpeg is not installed on the prompter, so nothing can be cleaned.', true) +
                         mxSwitch('cl-auto', 'Clean by itself after each recording', s.auto) +
@@ -4404,6 +4419,7 @@ Ready when you are."></textarea>
             'dl-dest': v => ['delivery', '/delivery', { destination: v }], 'dl-versions': v => ['delivery', '/delivery', { versions: v }], 'dl-byscript': v => ['delivery', '/delivery', { by_script: v }],
             'dl-on': v => ['delivery', '/delivery', { destination: v ? 'drive' : 'none' }],
             'cl-auto': v => ['cleaning', '/cleaning', { auto: v }], 'cl-learn': v => ['cleaning', '/cleaning', { learn: v }],
+            'pf-pick': v => ['cleaning', '/profiles', { action: 'use', name: v }],
             'cl-clicks': v => ['cleaning', '/cleaning', { clicks: v }], 'cl-preset': v => ['cleaning', '/cleaning', { preset: v }],
             'cl-noise': v => ['cleaning', '/cleaning', { noise: v }], 'cl-deess': v => ['cleaning', '/cleaning', { deess: v }],
             'cl-level': v => ['cleaning', '/cleaning', { level: v }], 'cl-rumble': v => ['cleaning', '/cleaning', { rumble: Number(v) }],
@@ -4455,6 +4471,10 @@ Ready when you are."></textarea>
             // It takes the prompter off the network it is on: asked twice
             'wifi-hotspot': arg => { if (mxArmed('wifi-hotspot:' + arg, 'network')) mxPost('network', '/wifi/hotspot', { on: arg === 'on' }, 'Changing network'); },
             'on-phone': arg => phoneShow(arg),
+            'pf-new': () => oskOpen({ label: 'A name for the profile (e.g. Home office)', value: '',
+                save: async name => { if (name.trim()) await profilePost({ action: 'save', name: name.trim() }); },
+                back: () => document.getElementById('mx-pf-new') }),
+            'pf-delete': () => { if (mxArmed('pf-delete:', 'cleaning') && mx.profiles) profilePost({ action: 'delete', name: mx.profiles.current }); },
             'type-here': arg => {
                 const what = mx.typed[arg];
                 if (what) oskOpen({ ...what, save: text => mxTypedSave(arg, text),
@@ -5018,6 +5038,8 @@ Ready when you are."></textarea>
             el('sb-sc-clean').hidden = !(heard && have.clean);
             el('sb-sc-enh').hidden = !(heard && have.enhanced);
             el('sb-sc-again').hidden = !heard || c.phase === 'cleaning';
+            el('sb-sc-keep').hidden = !heard || c.phase === 'cleaning';
+            el('sb-sc-profile').textContent = mx.profiles ? 'Profile: ' + mx.profiles.current : '';
             if (going || c.phase === 'cleaning' || c.phase === 'done') {
                 const pane = el('sb-check');
                 if (pane.hidden && !prompterActive() && document.getElementById('standby').getClientRects().length && going) standbyCheck(true);
@@ -5030,10 +5052,27 @@ Ready when you are."></textarea>
                 if (d.error) notice(d.error); else checkRender(d);
             } catch (e) { notice('Could not reach the prompter'); }
         }
+        function checkKeep() {
+            // "Use this": the settings it was cleaned with, and its room tone, as a profile of their own
+            oskOpen({ label: 'A name for this place (e.g. Home office)', value: '',
+                save: async name => { if (name.trim()) await profilePost({ action: 'save', name: name.trim() }); },
+                back: () => document.getElementById('sb-sc-keep') });
+        }
         function checkPlay(kind) {
             if (checkAudio) checkAudio.pause();
             checkAudio = new Audio('/soundcheck/audio/' + kind + '?t=' + ((check && check.made) || 0));
             checkAudio.play().catch(() => notice('Could not play it'));
+        }
+
+        async function profilePost(body) {
+            try {
+                const r = await fetch('/profiles', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+                const d = await r.json();
+                if (d.error) { notice(d.error, 4000); return null; }
+                mx.profiles = d; mx.html.cleaning = undefined; mxRender('cleaning'); checkRender();
+                notice(body.action === 'save' ? 'Saved ' + d.current : 'Profile: ' + d.current);
+                return d;
+            } catch (e) { notice('Could not reach the prompter'); return null; }
         }
 
         function standbyFootage(open) {

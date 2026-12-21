@@ -221,6 +221,8 @@ class SoundCheck:
         found = levels(self.room_file)
         self.room_file.with_suffix(".json").write_text(json.dumps({"made": time.time(), **found}), encoding="utf-8")
         self.result["room"] = found
+        if self.room_kept is not None:
+            self.room_kept()
 
     async def _finish(self) -> None:
         try:
@@ -244,6 +246,7 @@ class SoundCheck:
     # ------------------------------------------------------------ cleaning it
 
     clean_fn: Callable[..., Awaitable[dict[str, Any]]] | None = None      # cleaning.clean, given by the server
+    room_kept: Callable[[], None] | None = None                          # told when a room tone is kept (the profile takes it)
     settings_fn: Callable[[], dict[str, Any]] | None = None
     enhancer: Any = None
 
