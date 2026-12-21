@@ -446,8 +446,9 @@
             position: absolute; right: 0; bottom: 9.5vw; width: 23vw; flex-direction: column-reverse; align-items: center;
             gap: 0.8vw; text-align: center; font-size: 1.6vw; font-weight: 700; line-height: 1.3;
         }
-        /* With every button showing they take two rows: the phone's code goes up out of their way */
-        #sb-main.two-rows #sb-remote { bottom: 17vw; }
+        /* The buttons stay on one row, so nothing above them is ever pushed up into the rows or the phone's code */
+        #sb-main #sb-actions { flex-wrap: nowrap; }
+        #sb-main #sb-actions .sb-btn { white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         #sb-main #sb-remote b { font-size: 1.6vw; white-space: nowrap; }
         #sb-main #sb-remote { white-space: nowrap; }
         #sb-main #sb-qr { width: 12vw; height: 12vw; }
@@ -529,7 +530,10 @@
             margin-top: 1vh; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         }
         #sb-sub { font-size: 2.4vw; color: #9a9a9a; margin-top: 1.5vh; }
-        #sb-status { margin-top: 4vh; display: grid; grid-template-columns: auto auto 1fr; gap: 1.6vh 1.6vw; align-items: center; font-size: 2.6vw; }
+        #sb-status { margin-top: 4vh; display: grid; grid-template-columns: auto auto 1fr auto; gap: 1.6vh 1.6vw; align-items: center; font-size: 2.6vw; }
+        /* A row's own button, at its end: smaller than the main ones */
+        #standby .sb-row-btn { font-size: 1.9vw; padding: 0.35vw 1.2vw; }
+        .sb-act { justify-self: end; white-space: nowrap; }
         .sb-dot { width: 1.5vw; height: 1.5vw; border-radius: 50%; background: var(--signal-green); }
         .sb-dot.bad { background: #ff4d4d; }
         .sb-dot.off { background: #555; }
@@ -1247,8 +1251,8 @@
         #sb-ft-foot .sb-btn { font-size: 2.1vw !important; padding: 0.8vw 1.6vw; }
         /* This recording: each step a card (where it has got to, and its one action); beside them, what happens by itself */
         #sb-ft-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1.6fr 1fr; gap: 2vw; margin-top: 2vh; }
-        #sb-ft-steps { display: flex; flex-direction: column; gap: 1vh; min-height: 0; overflow-y: auto; }
-        .ft-step { display: grid; grid-template-columns: auto 11vw 1fr auto; align-items: center; gap: 1.2vw; padding: 1vh 1.2vw;
+        #sb-ft-steps { display: flex; flex-direction: column; gap: 0.7vh; min-height: 0; overflow-y: auto; padding-right: 0.4vw; }
+        .ft-step { display: grid; grid-template-columns: auto 10vw 1fr auto; align-items: center; gap: 1vw; padding: 0.6vh 1vw; min-height: 6vh;
             border-radius: 0.8vw; background: var(--ui-card, rgba(255, 255, 255, 0.04)); border: 1px solid var(--ui-line, #333);
             font-family: var(--ui-font); font-size: 1.9vw; font-weight: 600; }
         .ft-step[hidden] { display: none; }
@@ -1314,7 +1318,7 @@
         .sb-rec-acts .sb-btn { font-size: 1.9vw !important; padding: 0.7vw 1.4vw !important; display: inline-block !important; }
         .sb-seg .sb-btn { white-space: nowrap; }
         /* "Footage" in video mode and "Sound" in audio: the same width, so the buttons after it stay put */
-        #sb-footage-btn { min-width: 6.6em; text-align: center; }
+        #sb-footage-btn { text-align: center; }
 
         /* ---- Editing the script on the prompter itself */
         #edit-pop {
@@ -1433,11 +1437,18 @@
                 <div id="sb-title">No script loaded</div>
                 <div id="sb-sub"></div>
                 <div id="sb-status">
+                    <!-- Each row: how it stands, and the one thing to do about it at its end -->
                     <span class="sb-dot" id="sb-mic-dot"></span><span class="sb-what">Microphone</span><span class="sb-val" id="sb-mic"></span>
+                    <span class="sb-act"><button class="sb-btn sb-row-btn" id="sb-check-btn" onclick="standbyCheck(true)">Sound check</button></span>
                     <span class="sb-dot" id="sb-cam-dot"></span><span class="sb-what" id="sb-cam-what">Camera</span><span class="sb-val" id="sb-cam"></span>
-                    <span class="sb-dot" id="sb-redo-dot"></span><span class="sb-what">Retakes</span><span class="sb-val" id="sb-redo"></span>
+                    <span class="sb-act"><span class="sb-seg" id="sb-mode">
+                            <button class="sb-btn sb-row-btn" data-mode="video" onclick="standbyMode('video')">Video</button>
+                            <button class="sb-btn sb-row-btn" data-mode="audio" onclick="standbyMode('audio')">Audio</button>
+                        </span></span>
+                    <span class="sb-dot" id="sb-redo-dot"></span><span class="sb-what">Retakes</span><span class="sb-val" id="sb-redo"></span><span class="sb-act"></span>
                     <span class="sb-dot off" id="sb-foot-dot"></span><span class="sb-what" id="sb-foot-what">Footage</span><span class="sb-val" id="sb-foot-val"></span>
-                    <span class="sb-dot off" id="sb-edit-dot"></span><span class="sb-what">Edit</span><span class="sb-val" id="sb-edit-val"></span>
+                    <span class="sb-act"><button class="sb-btn sb-row-btn" id="sb-footage-btn" onclick="standbyFootage(true)">Open</button></span>
+                    <span class="sb-dot off" id="sb-edit-dot"></span><span class="sb-what">Edit</span><span class="sb-val" id="sb-edit-val"></span><span class="sb-act"></span>
                 </div>
                 <div id="sb-now"><span id="sb-now-text"></span><span class="sb-bar"><i id="sb-now-bar"></i></span></div>
                 <div id="sb-foot">
@@ -1445,14 +1456,8 @@
                         <button class="sb-btn go" id="sb-start" onclick="standbyStart()">&#9654; Start</button>
                         <button class="sb-btn red" id="sb-redos" onclick="standbyRetakes()" hidden>Retakes</button>
                         <button class="sb-btn" id="sb-review-btn" onclick="standbyReview(true)" hidden>Review</button>
-                        <button class="sb-btn" id="sb-footage-btn" onclick="standbyFootage(true)">Footage</button>
                         <button class="sb-btn" id="sb-library-btn" onclick="standbyScripts(true)">Library</button>
-                        <button class="sb-btn" id="sb-check-btn" onclick="standbyCheck(true)">Sound check</button>
-                        <span class="sb-seg" id="sb-mode">
-                            <button class="sb-btn" data-mode="video" onclick="standbyMode('video')">Video</button>
-                            <button class="sb-btn" data-mode="audio" onclick="standbyMode('audio')">Audio</button>
-                        </span>
-                        <button class="sb-btn" onclick="standbyShow(false)">Settings</button>
+                        <button class="sb-btn" id="sb-settings-btn" onclick="standbyShow(false)">Settings</button>
                     </div>
                     <div id="sb-remote"><div>Control from a phone<br><b id="sb-url"></b></div><img id="sb-qr" alt="" hidden></div>
                 </div>
@@ -3619,7 +3624,12 @@ Ready when you are."></textarea>
             if (!el) return;
             el.classList.add('pad-focus');
             el.focus({ preventScroll: true });
-            el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            // The card or row it belongs to comes into view whole (its name and words too), and the
+            // first thing in a list takes the list back to its top
+            const row = el.closest('.ft-step, .sb-line, .setting-row, .ft-switch');
+            const list = el.closest('#sb-ft-steps, #sb-ft-auto-box, #sb-lines, #menu-body, #sb-list');
+            if (list && padItems(list)[0] === el) list.scrollTop = 0;
+            else (row || el).scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }
 
         // A new screen or menu: highlight its main control straight away
@@ -4663,15 +4673,9 @@ Ready when you are."></textarea>
             const kicker = hasScript ? (audio ? 'Ready: sound only' : 'Ready') : 'No script';
             set('sb-kicker', kicker, kicker === 'No script');
             document.querySelectorAll('#sb-mode button').forEach(b => b.classList.toggle('on', b.dataset.mode === standby.mode));
-            // The pane of the recording that is open: its footage, or in audio mode its sound
-            document.getElementById('sb-footage-btn').textContent = audio ? 'Sound' : 'Footage';
-            standbyRows();
+            // The pane of the recording that is open (its footage, or in audio mode its sound) opens from its row
+            document.getElementById('sb-footage-btn').textContent = 'Open';
         }
-        function standbyRows() {
-            const row = document.getElementById('sb-actions'), first = document.getElementById('sb-start');
-            document.getElementById('sb-main').classList.toggle('two-rows', row.offsetHeight > first.offsetHeight * 1.5);
-        }
-        window.addEventListener('resize', standbyRows);
         // Video (the cameras roll) or audio (sound only)
         async function standbyMode(mode) {
             if (mode === standby.mode) return;
@@ -4949,7 +4953,7 @@ Ready when you are."></textarea>
             let sound;
             if (!open) sound = row("Nothing recorded yet", "off");
             else if (clean.state === "running") sound = row("Cleaning" + pct(clean), "busy", clean);
-            else if (clean.state === "done") sound = row("Cleaned: the clean copy is beside the original", "");
+            else if (clean.state === "done") sound = row("Cleaned", "");
             else if (clean.state === "failed") sound = row(clean.message || "The cleaning failed", "bad");
             else if (clean.state === "skipped") sound = row(clean.message || "Nothing to clean", "off");
             else if (clean.asked) sound = row("Waiting to be cleaned", "busy");
@@ -4973,7 +4977,7 @@ Ready when you are."></textarea>
             // The enhanced clean online: off unless it is chosen under Sound
             const cl = mx.data.cleaning, enhanceOn = !!(cl && cl.settings && cl.settings.enhance !== "off" && cl.settings.processing !== "off");
             const enhanced = !open ? row("Nothing recorded yet", "off") : enhance.state === "running" ? row("Enhancing" + pct(enhance), "busy", enhance)
-                : enhance.state === "done" ? row("Done: the enhanced copy is beside the clean one", "")
+                : enhance.state === "done" ? row("Done", "")
                 : enhance.state === "failed" ? row(enhance.message || "The enhanced clean failed", "bad")
                 : !enhanceOn ? row("Off", "off")
                 : enhance.state === "skipped" ? row(enhance.message || "Not made", "off")
