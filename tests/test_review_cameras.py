@@ -110,7 +110,7 @@ class TestMulticamsPictures:
 class TestThePage:
     def test_the_review_shows_a_camera_by_the_clock(self):
         html = page()
-        assert '<button type="button" id="sb-cam" onclick="reviewCamNext()" hidden' in html
+        assert '<button type="button" id="sb-rcam" onclick="reviewCamNext()" hidden' in html
         assert "/proxy/frame?ts=${Math.round(wall)}" in html
         assert "'No camera picture for this take'" in html
         assert "if (!document.getElementById('sb-review').hidden && rcam.base) { reviewCamNext(); return; }" in html
@@ -126,3 +126,13 @@ class TestThePage:
         assert "if (i === 7) { camsToRecord(); return; }" in html
         body = html.split("function camsToRecord() {")[1].split("\n        }")[0]
         assert "sendWs" not in body and "padFocus(document.getElementById('cams-rec'));" in body
+
+    def test_every_id_on_the_page_is_used_once(self):
+        """Two elements with one id: the second is never found (the review's camera box once shared the Camera row's)."""
+        import collections
+        import re
+        for name in ("index.html", "remote.html"):
+            # The fixed markup: a script's templates may offer one id in places only one of which shows
+            html = re.sub(r"<script.*?</script>", "", (STATIC / name).read_text(encoding="utf-8"), flags=re.S)
+            twice = [k for k, n in collections.Counter(re.findall(r'\sid="([^"$]+)"', html)).items() if n > 1]
+            assert twice == [], (name, twice)

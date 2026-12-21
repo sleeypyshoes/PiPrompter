@@ -476,14 +476,14 @@
         /* Where in the read: the waveform of what plays, end to end, with a handle to move along it */
         #sb-scrub-row { display: flex; flex: none; align-items: center; gap: 1.2vw; margin: 1.2vh 0 0.4vh; }
         /* A camera beside the sound: multicam's pictures of the take, one camera at a time */
-        #sb-cam { flex: none; position: relative; width: 19vw; aspect-ratio: 16 / 9; padding: 0; overflow: hidden;
+        #sb-rcam { flex: none; position: relative; width: 19vw; aspect-ratio: 16 / 9; padding: 0; overflow: hidden;
             background: #000; border: 0.15vw solid #444; border-radius: 0.6vw; color: #aaa; cursor: pointer; }
-        #sb-cam[hidden] { display: none; }
-        #sb-cam img { width: 100%; height: 100%; object-fit: contain; display: block; }
-        #sb-cam img[hidden] { display: none; }
-        #sb-cam-say { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+        #sb-rcam[hidden] { display: none; }
+        #sb-rcam img { width: 100%; height: 100%; object-fit: contain; display: block; }
+        #sb-rcam img[hidden] { display: none; }
+        #sb-rcam-say { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
             padding: 0.6vw; font-family: var(--ui-font); font-size: 1.6vw; }
-        #sb-cam-name { position: absolute; left: 0.4vw; bottom: 0.3vw; font-family: var(--ui-font); font-size: 1.6vw; font-weight: 700;
+        #sb-rcam-name { position: absolute; left: 0.4vw; bottom: 0.3vw; font-family: var(--ui-font); font-size: 1.6vw; font-weight: 700;
             color: #fff; background: rgba(0, 0, 0, 0.6); padding: 0.1vw 0.4vw; border-radius: 0.3vw; }
         #sb-scrub-time { font-family: var(--ui-font); font-size: 1.8vw; font-weight: 700; color: #ccc; min-width: 13vw; font-variant-numeric: tabular-nums; }
         #sb-scrub-box { position: relative; flex: 1; height: 6vh; border-radius: 0.6vh; background: rgba(255, 255, 255, 0.06); }
@@ -1581,8 +1581,8 @@
                     <button class="sb-btn" id="sb-review-discard" onclick="reviewDiscard()">Discard</button>
                 </div>
                 <div id="sb-scrub-row">
-                    <button type="button" id="sb-cam" onclick="reviewCamNext()" hidden aria-label="The next camera">
-                        <img id="sb-cam-img" alt="" hidden><span id="sb-cam-say"></span><span id="sb-cam-name"></span></button>
+                    <button type="button" id="sb-rcam" onclick="reviewCamNext()" hidden aria-label="The next camera">
+                        <img id="sb-rcam-img" alt="" hidden><span id="sb-rcam-say"></span><span id="sb-rcam-name"></span></button>
                     <span id="sb-scrub-time">0:00 / 0:00</span>
                     <div id="sb-scrub-box"><canvas id="sb-wave"></canvas>
                         <input type="range" id="sb-scrub" min="0" max="1" step="2" value="0" aria-label="Where in the read"></div>
@@ -5099,8 +5099,8 @@ Ready when you are."></textarea>
             notice(rcam.names[rcam.ids[rcam.i]] || 'Camera', 1200);
         }
         function reviewCamShow() {
-            const box = document.getElementById('sb-cam'), img = document.getElementById('sb-cam-img');
-            const say = document.getElementById('sb-cam-say'), name = document.getElementById('sb-cam-name');
+            const box = document.getElementById('sb-rcam'), img = document.getElementById('sb-rcam-img');
+            const say = document.getElementById('sb-rcam-say'), name = document.getElementById('sb-rcam-name');
             // Only with a multicam that keeps pictures (0.12 on); with none there is nothing to say
             box.hidden = !rcam.base || document.getElementById('sb-review').hidden;
             if (box.hidden) { img.removeAttribute('src'); rcam.shown = ''; return; }
@@ -5120,15 +5120,15 @@ Ready when you are."></textarea>
         }
         // One picture asked for at a time: the newest wanted once the last has come
         function reviewCamFetch() {
-            const img = document.getElementById('sb-cam-img');
+            const img = document.getElementById('sb-rcam-img');
             if (rcam.busy || !rcam.want || rcam.want === rcam.shown) return;
             rcam.busy = true;
             rcam.shown = rcam.want;
             img.src = rcam.want;
         }
         (function () {
-            const img = document.getElementById('sb-cam-img');
-            const done = ok => { rcam.busy = false; img.hidden = !ok; if (!ok) document.getElementById('sb-cam-say').textContent = 'No camera picture here'; reviewCamFetch(); };
+            const img = document.getElementById('sb-rcam-img');
+            const done = ok => { rcam.busy = false; img.hidden = !ok; if (!ok) document.getElementById('sb-rcam-say').textContent = 'No camera picture here'; reviewCamFetch(); };
             img.onload = () => done(true);
             img.onerror = () => done(false);
         })();
