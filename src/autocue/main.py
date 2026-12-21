@@ -45,6 +45,7 @@ from .drive_sync import DriveSync, PublicFolderClient
 from .listener import Listener
 from .providers import get_all_available_models
 from .server import WebServer
+from .soundcheck import copy_room
 from .threaded_tracker import ThreadedTracker
 from .transcribe import Transcriber, download_model
 
@@ -299,15 +300,39 @@ class AutocueApp:
         want = bool(self.server.is_prompting and check.in_session and check.settings.get("keep_audio"))
         if check.master is not None and (audio is None or getattr(audio, "master", None) is not check.master):
             check.end_master()              # the mic went (and closed the file) in the middle of the run
+        sound_check = getattr(self.server, "sound_check", None)
+        if sound_check is not None and not want:
+            # The sound check's room tone and line are recorded the same way, while no read is
+            wanted = sound_check.want_path()
+            if wanted is not None:
+                self.server._keep_mic_open()
+            tape = getattr(audio, "master", None) if audio is not None else None
+            if tape is not None and tape is sound_check._tape and (wanted is None or tape.path != wanted):
+                audio.end_record()
+                sound_check.ended(tape)
+                tape = None
+            if wanted is not None and audio is not None and hasattr(audio, "record") and tape is None and check.master is None:
+                made = audio.record(wanted, 32)
+                if made is not None:
+                    sound_check.started(made)
+            if sound_check._tape is not None or wanted is not None:
+                return
         if audio is None or not hasattr(audio, "record"):
             return
         if want:
             self._master_until = None
+            if sound_check is not None and sound_check._tape is not None and audio.master is sound_check._tape:
+                # A read began in the middle of a sound check: the check gives way
+                audio.end_record()
+                sound_check.ended(audio.master)
+                sound_check.abandon()
             if audio.master is None:
                 path = check.master_path()
                 tape = audio.record(path, int(check.settings.get("audio_bits") or 32)) if path is not None else None
                 if tape is not None:
                     check.begin_master(tape)
+                    if sound_check is not None:
+                        copy_room(sound_check.room_file, path.parent)      # the latest room tone goes with the recording
         elif audio.master is not None:
             if self._master_until is None:
                 self._master_until = now + MASTER_TAIL

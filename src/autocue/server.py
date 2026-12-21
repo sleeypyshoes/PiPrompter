@@ -61,6 +61,7 @@ from .providers import download_model_with_progress, get_all_available_models, i
 from .remote_access import PinGate, make_gate
 from .script_diff import remap_index
 from .script_parser import ParsedScript, RawToken, parse_script, render_markdown, strip_frontmatter
+from .soundcheck import SoundCheck
 from .takes import TakeLog
 from .ups import Board, Ups
 from .wifi import WiFi, WiFiError
@@ -480,6 +481,11 @@ class WebServer:
         # And, if asked for, an enhanced one made online (it goes before the edit whenever the edit is asked for)
         self.enhancing: Enhancing = Enhancing(self.pipeline, self._masters, lambda: self.cleaning.settings)
         self._enhance_wanted()
+        # Room tone and the sound check (not takes; in the takes folder, not on a drive)
+        self.sound_check = SoundCheck(Path(takes_dir) / "soundcheck", Path(takes_dir) / "roomtone.wav", self._sound_check_changed)
+        self.sound_check.clean_fn = self._clean_check
+        self.sound_check.settings_fn = lambda: self.cleaning.settings
+        self.sound_check.enhancer = self.enhancing.service
         self.line_check.master_kept = self._master_kept
         # Controllers, keyboards, clickers and headsets paired over Bluetooth
         self.bluetooth: Bluetooth = Bluetooth()
@@ -722,6 +728,9 @@ class WebServer:
         self.app.router.add_get('/cleaning', self._handle_cleaning)
         self.app.router.add_post('/cleaning', self._handle_cleaning_save)
         self.app.router.add_get('/enhance/check', self._handle_enhance_check)
+        self.app.router.add_get('/soundcheck', self._handle_soundcheck)
+        self.app.router.add_post('/soundcheck/{what}', self._handle_soundcheck_do)
+        self.app.router.add_get('/soundcheck/audio/{kind}', self._handle_soundcheck_audio)
         self.app.router.add_post('/enhance/key', self._handle_enhance_key)
         self.app.router.add_delete('/enhance/key', self._handle_enhance_key)
         self.app.router.add_get('/mode', self._handle_mode)
@@ -948,6 +957,9 @@ class WebServer:
                 for path in (check.out_dir / f"session_{check.stamp}.json", check.file):
                     if path is not None and path.is_file():
                         bundle.write(path, path.name)
+                room = check.audio_dir / "roomtone.wav" if check.audio_dir is not None else None
+                if room is not None and room.is_file():
+                    bundle.write(room, room.name)
         await asyncio.to_thread(build)
         return target
 
@@ -1045,8 +1057,10 @@ class WebServer:
         await check.settled()
         session_files = [p for p in (check.out_dir / f"session_{stamp}.json", check.file) if p is not None]
         queue.report(job, "conform", 0.3, "Cutting the voiceover")
+        room = check.audio_dir / "roomtone.wav" if check.audio_dir is not None else None
         made = await asyncio.to_thread(voiceover.make, root, name, check.fps, cuts, runs, texts, session_files,
-                                       lambda line: None, self.delivery.settings.get("versions", "all"))
+                                       lambda line: None, self.delivery.settings.get("versions", "all"),
+                                       room if room is not None and room.is_file() else None)
         job.setdefault("facts", {})["session"] = str(root)
         told = f"{made['pieces']} lines, {made['seconds'] / 60:.1f} min"
         if made.get("enhanced"):
@@ -2186,6 +2200,63 @@ class WebServer:
     async def _handle_cleaning(self, request: web.Request) -> web.Response:
         return web.json_response(self._cleaning_state(), headers={"Cache-Control": "no-store"})
 
+    # ------------------------------------------------------- room tone and the sound check
+
+    async def _sound_check_changed(self) -> None:
+        await self.broadcast({"type": "soundcheck", **self.sound_check.state()})
+
+    async def _clean_check(self, src: Path, dst: Path, settings: dict[str, Any]) -> dict[str, Any]:
+        tool = shutil.which(self.cleaning.tool)
+        if tool is None:
+            raise RuntimeError("ffmpeg is not installed")
+        return await self.cleaning.cleaner(src, dst, settings, ffmpeg=tool, deepfilter=self.cleaning.deepfilter)
+
+    async def _handle_soundcheck(self, request: web.Request) -> web.Response:
+        return web.json_response(self.sound_check.state(), headers={"Cache-Control": "no-store"})
+
+    async def _handle_soundcheck_do(self, request: web.Request) -> web.Response:
+        """start (room tone then a line), room (room tone only), done (the line is read), cancel, clean, enhance."""
+        what = request.match_info["what"]
+        check = self.sound_check
+        if what in ("start", "room"):
+            if self.is_prompting:
+                return web.json_response({"error": "Stop the read first"}, status=409)
+            line = ""
+            if what == "start":
+                line = self._first_line()
+            await check.begin(line, only_room=what == "room")
+            self._keep_mic_open()
+        elif what == "done":
+            await check.next()
+        elif what == "cancel":
+            await check.cancel()
+        elif what == "clean":
+            if check.busy():
+                return web.json_response({"error": "Wait for it to finish"}, status=409)
+            asyncio.create_task(check.reclean())
+        elif what == "enhance":
+            asyncio.create_task(check.enhance())
+        else:
+            return web.json_response({"error": "No such step"}, status=404)
+        return web.json_response(check.state())
+
+    def _first_line(self) -> str:
+        """The script's first line that is not a heading, for the sound check to read."""
+        for line in (self.script_text or "").splitlines():
+            text = line.strip().lstrip("-*>").strip()
+            if text and not text.startswith("#"):
+                return re.sub(r"[*_`]", "", text)[:200]
+        return ""
+
+    async def _handle_soundcheck_audio(self, request: web.Request) -> web.StreamResponse:
+        kind = request.match_info["kind"]
+        if kind not in ("raw", "clean", "enhanced", "room"):
+            raise web.HTTPNotFound()
+        path = self.sound_check.room_file if kind == "room" else self.sound_check.file(kind)
+        if not path.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={"Cache-Control": "no-store", "Content-Type": "audio/wav"})
+
     async def _handle_enhance_check(self, request: web.Request) -> web.Response:
         """Whether the enhanced clean can be made now: the key, the credit left, the internet."""
         problem = await self.enhancing.service.check()
@@ -2526,6 +2597,7 @@ class WebServer:
                 "review": self._review(),
                 "mode": self.mode,
                 "battery": self.battery.state(),
+                "soundcheck": self.sound_check.state(),
                 "ups": self.ups.state(),
             })
 

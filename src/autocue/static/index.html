@@ -410,7 +410,16 @@
             display: flex; flex-direction: column; flex: 1; min-width: 0; height: 100vh;
             padding: 5vh 6vw 4vh; box-sizing: border-box; overflow: hidden;
         }
-        #sb-main, #sb-scripts, #sb-review, #sb-footage { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+        #sb-main, #sb-scripts, #sb-review, #sb-footage, #sb-check { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+        #sb-check[hidden] { display: none; }
+        #sb-sc-step { font-family: var(--ui-font); font-size: 3.4vw; font-weight: 800; margin-top: 2vh; }
+        #sb-sc-step.bad { color: #FF5A5A; }
+        #sb-sc-line { font-family: var(--ui-font); font-size: 3vw; line-height: 1.3; margin: 2vh 0; color: var(--ui-text, #fff); }
+        #sb-sc-left { font-family: var(--ui-font); font-size: 2.2vw; color: var(--ui-soft, #9a9a9a); }
+        #sb-sc-warn div { font-family: var(--ui-font); font-size: 2.2vw; font-weight: 700; color: #FF5A5A; margin: 0.6vh 0; }
+        #sb-sc-warn div.ok { color: #4CD964; }
+        #sb-sc-numbers, #sb-sc-room { font-family: var(--ui-font); font-size: 1.8vw; color: var(--ui-soft, #9a9a9a); margin-top: 1vh; }
+        #sb-sc-actions { display: flex; flex-wrap: wrap; gap: 1vw; margin-top: auto; padding-top: 2vh; }
         #sb-main[hidden], #sb-scripts[hidden], #sb-review[hidden], #sb-footage[hidden] { display: none; }
         .sb-ft-name { font-family: 'Bebas Neue', 'Arial Narrow', sans-serif; font-size: 5.5vw; line-height: 1; color: #fff; margin-top: 1vh; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         #sb-status { margin-top: 2vh; gap: 0.9vh 1.6vw; font-size: 2.3vw; }
@@ -1424,6 +1433,7 @@
                         <button class="sb-btn" id="sb-review-btn" onclick="standbyReview(true)" hidden>Review</button>
                         <button class="sb-btn" id="sb-footage-btn" onclick="standbyFootage(true)">Footage</button>
                         <button class="sb-btn" id="sb-library-btn" onclick="standbyScripts(true)">Library</button>
+                        <button class="sb-btn" id="sb-check-btn" onclick="standbyCheck(true)">Sound check</button>
                         <span class="sb-seg" id="sb-mode">
                             <button class="sb-btn" data-mode="video" onclick="standbyMode('video')">Video</button>
                             <button class="sb-btn" data-mode="audio" onclick="standbyMode('audio')">Audio</button>
@@ -1443,6 +1453,26 @@
                     <button class="sb-btn red" id="sb-review-redos" onclick="standbyRetakes()" hidden>Retakes</button>
                     <button class="sb-btn go" id="sb-review-go" onclick="reviewContinue()">Continue</button>
                     <button class="sb-btn" id="sb-review-discard" onclick="reviewDiscard()">Discard</button>
+                </div>
+            </div>
+            <div id="sb-check" hidden>
+                <div class="sb-kicker">Sound check</div>
+                <div id="sb-sc-step">Check the sound before a read</div>
+                <div id="sb-sc-line"></div>
+                <div id="sb-sc-left"></div>
+                <div id="sb-sc-warn"></div>
+                <div id="sb-sc-numbers"></div>
+                <div id="sb-sc-room"></div>
+                <div id="sb-sc-actions">
+                    <button class="sb-btn" onclick="standbyCheck(false)">&#9664; Back</button>
+                    <button class="sb-btn go" id="sb-sc-start" onclick="checkDo('start')">Start the check</button>
+                    <button class="sb-btn" id="sb-sc-roomonly" onclick="checkDo('room')">Room tone only</button>
+                    <button class="sb-btn go" id="sb-sc-done" onclick="checkDo('done')" hidden>Done</button>
+                    <button class="sb-btn" id="sb-sc-cancel" onclick="checkDo('cancel')" hidden>Cancel</button>
+                    <button class="sb-btn" id="sb-sc-raw" onclick="checkPlay('raw')" hidden>&#9654; Raw</button>
+                    <button class="sb-btn" id="sb-sc-clean" onclick="checkPlay('clean')" hidden>&#9654; Clean</button>
+                    <button class="sb-btn" id="sb-sc-enh" onclick="checkPlay('enhanced')" hidden>&#9654; Enhanced</button>
+                    <button class="sb-btn" id="sb-sc-again" onclick="checkDo('clean')" hidden>Clean it again</button>
                 </div>
             </div>
             <div id="sb-footage" hidden>
@@ -2084,6 +2114,7 @@ Ready when you are."></textarea>
             standbySee(data);
             switch (data.type) {
                 case 'init':
+                    if (data.soundcheck) checkRender(data.soundcheck);
                     document.getElementById('script-input').value = data.script || '';
                     scriptHtml = data.scriptHtml || '';
                     totalWords = data.totalWords || 0;
@@ -2292,6 +2323,10 @@ Ready when you are."></textarea>
                 case 'battery':
                     battVlock = data;
                     battRender();
+                    break;
+
+                case 'soundcheck':
+                    checkRender(data);
                     break;
 
                 case 'battery_warning':
@@ -3522,6 +3557,7 @@ Ready when you are."></textarea>
             if (scope.id === 'editor-container') {
                 // Whichever of its screens is showing: the script loaded in the list (or its first), the first recording, else Start
                 return items.find(el => el.matches('#sb-list .now')) || items.find(el => el.matches('#sb-list .sb-btn'))
+                    || items.find(el => el.matches('#sb-sc-done')) || items.find(el => el.matches('#sb-sc-start, #sb-sc-raw'))
                     || items.find(el => el.matches('#sb-start, .btn-primary')) || items[0];
             }
             return items.find(el => el.matches('#overlay-actions button')) || items.find(el => el.matches('#menu-nav .on')) || items[0];
@@ -3789,6 +3825,7 @@ Ready when you are."></textarea>
             if (!prompterActive()) {
                 // Out of the script list, or out of the settings, back to the ready screen
                 if (!document.getElementById('sb-footage').hidden) standbyFootage(false);
+                else if (!document.getElementById('sb-check').hidden) standbyCheck(false);
                 else if (!document.getElementById('sb-review').hidden) standbyReview(false);
                 else if (!document.getElementById('sb-scripts').hidden) {
                     if (scriptViewMode === 'folders' && scriptPath && scriptPath.length) scriptOpen(scriptPath.slice(0, -1));
@@ -4586,7 +4623,7 @@ Ready when you are."></textarea>
         }
         // The ready screen shows one of its panes at a time
         function standbyPane(name) {
-            ['main', 'review', 'footage', 'scripts'].forEach(p => { document.getElementById('sb-' + p).hidden = p !== name; });
+            ['main', 'review', 'footage', 'scripts', 'check'].forEach(p => { document.getElementById('sb-' + p).hidden = p !== name; });
         }
         // The menu shows one group of settings at a time, chosen down its left side
         function menuGroup(group) {
@@ -4938,6 +4975,67 @@ Ready when you are."></textarea>
             await mxLoad("delivery");
             renderFootage();
         }
+        // ---- The sound check: the room tone, a line read, heard raw and clean (enhanced from the phone, as it costs credit)
+        let check = null, checkAudio = null, checkTimer = null;
+        const CHECK_STEP = { idle: 'Check the sound before a read', room: 'Quiet please', line: 'Read this line, then press Done',
+                             cleaning: 'Cleaning it…', done: 'Listen to it', failed: 'It did not work' };
+        function standbyCheck(open) {
+            standbyPane(open ? 'check' : 'main');
+            checkRender();
+        }
+        function checkDb(v) { return v === null || v === undefined ? '?' : Math.round(v) + ' dB'; }
+        function checkRender(d) {
+            if (d) check = { ...d, at: Date.now() };
+            const c = check || { phase: 'idle', result: {}, have: {} };
+            const el = id => document.getElementById(id);
+            const going = c.phase === 'room' || c.phase === 'line';
+            el('sb-sc-step').textContent = c.problem || (c.onlyRoom && c.phase === 'done' ? 'Room tone kept' : CHECK_STEP[c.phase] || '');
+            el('sb-sc-step').classList.toggle('bad', !!c.problem);
+            el('sb-sc-line').textContent = c.phase === 'line' && c.line ? '\u201C' + c.line + '\u201D' : '';
+            clearInterval(checkTimer);
+            el('sb-sc-left').textContent = '';
+            if (going) {
+                const show = () => {
+                    const left = Math.max(0, c.left - (Date.now() - c.at) / 1000);
+                    el('sb-sc-left').textContent = c.phase === 'room' ? 'Keep quiet for ' + Math.ceil(left) + ' s' : 'Up to ' + Math.ceil(left) + ' s more';
+                };
+                show(); checkTimer = setInterval(show, 250);
+            }
+            const r = c.result || {}, have = c.have || {}, heard = !c.onlyRoom && have.raw && !going;
+            el('sb-sc-warn').innerHTML = '';
+            (heard ? (r.warnings || []) : []).forEach(w => { const x = document.createElement('div'); x.textContent = w; el('sb-sc-warn').appendChild(x); });
+            if (heard && r.line && !(r.warnings || []).length) { const x = document.createElement('div'); x.className = 'ok'; x.textContent = 'The sound is good'; el('sb-sc-warn').appendChild(x); }
+            const line = r.line || {}, room = r.room || {}, clean = r.clean || {};
+            el('sb-sc-numbers').textContent = heard && line.speech !== undefined
+                ? 'Speech ' + checkDb(line.speech) + ', room ' + checkDb(room.average) + ', peaks ' + checkDb(line.peak) +
+                  (clean.floor !== undefined ? '. Clean, between words: ' + checkDb(clean.floor) : '') : '';
+            el('sb-sc-room').textContent = c.room ? 'Room tone kept from ' + new Date(c.room.made * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) +
+                (c.room.fresh ? '' : ' (over twelve hours old: not used)') : 'No room tone yet';
+            el('sb-sc-start').hidden = el('sb-sc-roomonly').hidden = going || c.phase === 'cleaning';
+            el('sb-sc-done').hidden = c.phase !== 'line';
+            el('sb-sc-cancel').hidden = !going;
+            el('sb-sc-raw').hidden = !heard;
+            el('sb-sc-clean').hidden = !(heard && have.clean);
+            el('sb-sc-enh').hidden = !(heard && have.enhanced);
+            el('sb-sc-again').hidden = !heard || c.phase === 'cleaning';
+            if (going || c.phase === 'cleaning' || c.phase === 'done') {
+                const pane = el('sb-check');
+                if (pane.hidden && !prompterActive() && document.getElementById('standby').getClientRects().length && going) standbyCheck(true);
+            }
+        }
+        async function checkDo(what) {
+            try {
+                const r = await fetch('/soundcheck/' + what, { method: 'POST' });
+                const d = await r.json();
+                if (d.error) notice(d.error); else checkRender(d);
+            } catch (e) { notice('Could not reach the prompter'); }
+        }
+        function checkPlay(kind) {
+            if (checkAudio) checkAudio.pause();
+            checkAudio = new Audio('/soundcheck/audio/' + kind + '?t=' + ((check && check.made) || 0));
+            checkAudio.play().catch(() => notice('Could not play it'));
+        }
+
         function standbyFootage(open) {
             standbyPane(open ? "footage" : "main");
             renderFootage();

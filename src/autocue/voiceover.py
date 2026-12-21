@@ -49,6 +49,7 @@ BITS = 24           # the finished voiceover's depth
 KINDS = ("enhanced", "clean", "raw")      # best first
 FOLDERS = {"raw": "Raw", "clean": "Clean", "enhanced": "Enhanced"}
 VERSIONS = ("all", "processed", "raw")
+ROOM_NAME = "Room tone.wav"
 NAMES = {"enhanced": "the enhanced sound (cleaned online)", "clean": "the clean sound (cleaned on the prompter)",
          "raw": "the raw sound, as recorded"}
 
@@ -232,7 +233,8 @@ def render(cuts: list[dict[str, Any]], runs: dict[str, dict[str, Any]], target: 
 
 
 def make(root: Path, name: str, fps: float, cuts: list[dict[str, Any]], runs: dict[str, dict[str, Any]],
-         texts: dict[str, str], session_files: list[Path], say=print, versions: str = "all") -> dict[str, Any]:
+         texts: dict[str, str], session_files: list[Path], say=print, versions: str = "all",
+         room: Path | None = None) -> dict[str, Any]:
     """
     The session folder at `root`. `runs` by their file name, each with
     `path` (the raw master), `clean` and `enhanced` (those files, or
@@ -241,7 +243,9 @@ def make(root: Path, name: str, fps: float, cuts: list[dict[str, Any]], runs: di
     and `breaths` ([[start, end]], seconds) with `breaths_how`. `cuts` in
     order, each `{run, name, start, seconds}` (seconds into the run).
     `texts`: file name in the folder to its text. `versions`: all,
-    processed (clean and enhanced) or raw. Returns what was made.
+    processed (clean and enhanced) or raw. `room`: the room tone recorded
+    before the read, if there is one (copied as Audio/Room tone.wav).
+    Returns what was made.
     """
     kinds = kinds_of(runs, versions if versions in VERSIONS else "all")
     session = root / "Session"
@@ -286,6 +290,8 @@ def make(root: Path, name: str, fps: float, cuts: list[dict[str, Any]], runs: di
     for path in session_files:
         if path.is_file():
             shutil.copy2(path, session / path.name)
+    if room is not None and room.is_file():
+        shutil.copy2(room, root / "Audio" / ROOM_NAME)
     from .conform import launcher
     launcher.write(root, audition=True)
     ready = f'     "{name} - Voiceover.wav"  the take the reader chose of each line, cut\n' \
@@ -300,6 +306,9 @@ def make(root: Path, name: str, fps: float, cuts: list[dict[str, Any]], runs: di
         note += ("\nNot cleaned (the raw sound stands in on the clean track):\n" + "".join(f"     {key}\n" for key in unclean))
     if "enhanced" in kinds and unenhanced:
         note += ("\nNot enhanced (the clean sound stands in on the enhanced track):\n" + "".join(f"     {key}\n" for key in unenhanced))
+    if room is not None and room.is_file():
+        note += (f"\n\"Audio/{ROOM_NAME}\" is the room with nobody speaking, recorded before the read: lay it\n"
+                 "under a cut or a pause that needs the room's sound.\n")
     (root / "READ ME FIRST.txt").write_text(READ_ME.format(name=name, ready=ready, tracks=tracks, unclean=note,
                                                            folders="".join(FOLDER_SAYS[k] for k in kinds)), encoding="utf-8")
     return {"seconds": round(seconds, 2), "pieces": len(cuts), "runs": len(runs), "unclean": len(unclean),

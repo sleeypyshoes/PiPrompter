@@ -340,7 +340,7 @@ class TestTheLibrary:
         html = page()
         assert '>Library</button>' in html and 'id="sb-recordings-btn"' not in html
         assert '<div id="sb-recs"' not in html and "sb-recs-list" not in html
-        assert "['main', 'review', 'footage', 'scripts'].forEach(p => { document.getElementById('sb-' + p).hidden = p !== name; });" in html
+        assert "['main', 'review', 'footage', 'scripts', 'check'].forEach(p => { document.getElementById('sb-' + p).hidden = p !== name; });" in html
 
     def test_a_script_says_how_many_recordings_it_has_coloured_by_the_latest(self):
         draw = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")

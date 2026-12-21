@@ -630,6 +630,11 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
     report.append(f"  {short(subs_dir)}: a .srt for each camera clip, on the clip's own time")
     report.append(f"  {short(audio_dir)}: " + ("the prompter mic, each run whole and in step with the picture: the edits cut into these"
                                                  if runs else "the prompter mic's takes, laid out to each clip"))
+    room = bundle / "roomtone.wav"
+    if room.is_file():
+        audio_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(room, audio_dir / "Room tone.wav")
+        report.append(f"  {short(audio_dir / 'Room tone.wav')}: the room with nobody speaking, recorded before the read")
     if runs:
         said = {"enhanced": "enhanced (cleaned online, in Enhanced)", "clean": "clean (cleaned on the prompter, in Clean)",
                 "raw": "raw (as recorded)"}

@@ -1029,6 +1029,31 @@
             <div class="note">Gain turns the mic up or down inside the prompter: what it follows, what the level check shows and what is recorded. Set the level on the mic or its transmitter first, and use this to trim it. Aim for peaks between -18 and -6 dB. In 32-bit float nothing is lost either way; in 24 or 16-bit, anything turned up past 0 dB is clipped. Sizes are for 48 kHz: 96 kHz doubles them. The edit's timeline is 48 kHz whatever is chosen.</div>
             <div class="status-line" id="audio-status"></div>
 
+            <div class="section-title"><span>Sound check</span></div>
+            <div class="row"><span class="lbl">Check the sound before a read</span>
+                <span><button class="small-btn" id="sc-start" type="button">Sound check</button>
+                <button class="small-btn" id="sc-room" type="button" title="Five seconds of the room with nobody speaking, kept for the next recordings">Record room tone</button></span></div>
+            <div id="sc-box" hidden>
+                <div class="status-line" id="sc-step"></div>
+                <div id="sc-line" class="note" style="font-size: 1.1em;"></div>
+                <div class="row" id="sc-going" hidden><span class="lbl" id="sc-left"></span>
+                    <span><button class="small-btn" id="sc-done" type="button">Done</button>
+                    <button class="small-btn" id="sc-cancel" type="button">Cancel</button></span></div>
+                <div id="sc-results" hidden>
+                    <div id="sc-warn"></div>
+                    <div class="row"><span class="lbl">Hear it</span>
+                        <span><button class="small-btn" id="sc-play-raw" type="button">▶ Raw</button>
+                        <button class="small-btn" id="sc-play-clean" type="button">▶ Clean</button>
+                        <button class="small-btn" id="sc-play-enhanced" type="button" hidden>▶ Enhanced</button></span></div>
+                    <div class="status-line" id="sc-numbers"></div>
+                    <div class="row"><span class="lbl">Changed the cleaning settings?</span>
+                        <span><button class="small-btn" id="sc-reclean" type="button">Clean it again</button>
+                        <button class="small-btn" id="sc-enhance" type="button" hidden>Make the enhanced one</button></span></div>
+                </div>
+            </div>
+            <div class="status-line" id="sc-room-note"></div>
+            <div class="note">The sound check records five seconds of the room (keep quiet), then you read the line shown and press Done. It is cleaned with the settings under Sound cleaning, and can be played raw and clean. The enhanced version is made only when asked: Auphonic charges at least three minutes of credit for any file. A room tone made in the last twelve hours goes with each new recording, for the editor to lay under cuts. Nothing here is a take.</div>
+
             <div class="section-title">Speech model</div>
             <div class="row"><span class="lbl">Model</span><select id="model-select"></select></div>
             <div class="status-line" id="model-status"></div>
@@ -2868,7 +2893,7 @@
     // at a time, what is needed on a shoot first. Each section (a title
     // and what follows it) is filed by its title.
     const SET_GROUPS = [
-        ['Capture', ['Microphone', 'Mode', 'Camera Control', 'USB Webcam']],
+        ['Capture', ['Microphone', 'Sound check', 'Mode', 'Camera Control', 'USB Webcam']],
         ['Voice', ['Voice tracking', 'Speech model', 'What was said', 'Tidy with Claude']],
         ['Post', ['Sound cleaning', 'Card reader', 'Camera Wi-Fi', 'The edit', 'Delivery', 'Send to computer', 'Storage']],
         ['Display', ['Text', 'Layout', 'Glass', 'Colours']],
@@ -4388,6 +4413,70 @@
         $('batt-banner-text').textContent = critical ? 'V-lock battery ' + b.percent + '%: change it soon' : '';
         $('batt-banner').classList.toggle('show', critical && !battDismissed);
     }
+    // ---- The sound check (room tone, a test line, heard raw, clean and enhanced)
+    let soundCheck = null, scAudio = null, scTick = null;
+    const SC_STEP = { room: 'Quiet please: recording the room', line: 'Read this line, then press Done',
+                      cleaning: 'Cleaning it…', done: 'Done', failed: 'It did not work' };
+    function scDb(v) { return v === null || v === undefined ? '?' : Math.round(v) + ' dB'; }
+    function renderSoundCheck(d) {
+        if (d) soundCheck = { ...d, at: Date.now() };
+        const c = soundCheck;
+        if (!c) return;
+        const going = c.phase === 'room' || c.phase === 'line';
+        $('sc-box').hidden = c.phase === 'idle';
+        $('sc-step').textContent = c.problem || (c.onlyRoom && c.phase === 'done' ? 'Room tone kept' : SC_STEP[c.phase] || '');
+        $('sc-step').className = 'status-line' + (c.problem ? ' error' : '');
+        $('sc-line').hidden = c.phase !== 'line';
+        $('sc-line').textContent = c.line ? '“' + c.line + '”' : '';
+        $('sc-going').hidden = !going;
+        $('sc-done').hidden = c.phase !== 'line';
+        $('sc-start').disabled = $('sc-room').disabled = going || c.phase === 'cleaning';
+        clearInterval(scTick);
+        if (going) {
+            const show = () => {
+                const left = Math.max(0, c.left - (Date.now() - c.at) / 1000);
+                $('sc-left').textContent = c.phase === 'room' ? 'Quiet for ' + Math.ceil(left) + ' s' : 'Up to ' + Math.ceil(left) + ' s more';
+            };
+            show(); scTick = setInterval(show, 250);
+        }
+        const r = c.result || {}, have = c.have || {};
+        $('sc-results').hidden = c.onlyRoom || !(have.raw && (c.phase === 'done' || c.phase === 'failed' || c.phase === 'cleaning'));
+        $('sc-warn').innerHTML = '';
+        (r.warnings || []).forEach(w => { const el = document.createElement('div'); el.className = 'status-line error'; el.textContent = w; $('sc-warn').appendChild(el); });
+        if (r.line && !(r.warnings || []).length) { const el = document.createElement('div'); el.className = 'status-line'; el.textContent = 'The sound is good'; $('sc-warn').appendChild(el); }
+        $('sc-play-clean').disabled = !have.clean;
+        $('sc-play-enhanced').hidden = !have.enhanced;
+        const key = typeof cleaning !== "undefined" && cleaning && cleaning.enhanceKey;
+        $('sc-enhance').hidden = !key || have.enhanced;
+        $('sc-enhance').disabled = !!c.enhancing;
+        $('sc-enhance').textContent = c.enhancing ? 'On its way…' : 'Make the enhanced one';
+        $('sc-reclean').disabled = c.phase === 'cleaning';
+        const room = r.room || {}, line = r.line || {}, clean = r.clean || {};
+        $('sc-numbers').textContent = line.speech !== undefined
+            ? 'Speech ' + scDb(line.speech) + ', room ' + scDb(room.average) + ', peaks ' + scDb(line.peak) +
+              (clean.floor !== undefined ? '. Clean: speech ' + scDb(clean.speech) + ', between words ' + scDb(clean.floor) : '')
+            : '';
+        $('sc-room-note').textContent = c.room ? 'Room tone kept: ' + new Date(c.room.made * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) +
+            (c.room.fresh ? '' : ' (over twelve hours old: not used)') : 'No room tone recorded yet';
+    }
+    function scPost(what) {
+        return fetch('/soundcheck/' + what, { method: 'POST' }).then(r => r.json()).then(d => {
+            if (d.error) flash(d.error, 'ng'); else renderSoundCheck(d);
+        }).catch(() => flash('Could not reach the prompter', 'ng'));
+    }
+    function scPlay(kind) {
+        if (scAudio) scAudio.pause();
+        scAudio = new Audio('/soundcheck/audio/' + kind + '?t=' + ((soundCheck && soundCheck.made) || 0));
+        scAudio.play().catch(() => flash('Could not play it', 'ng'));
+    }
+    $('sc-start').addEventListener('click', () => scPost('start'));
+    $('sc-room').addEventListener('click', () => scPost('room'));
+    $('sc-done').addEventListener('click', () => scPost('done'));
+    $('sc-cancel').addEventListener('click', () => scPost('cancel'));
+    $('sc-reclean').addEventListener('click', () => scPost('clean'));
+    $('sc-enhance').addEventListener('click', () => scPost('enhance'));
+    ['raw', 'clean', 'enhanced'].forEach(k => $('sc-play-' + k).addEventListener('click', () => scPlay(k)));
+
     function fetchBattery() { fetch('/battery').then(r => r.json()).then(renderBattery).catch(() => {}); }
     function saveBattery(change) {
         fetch('/battery', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) })
@@ -4418,6 +4507,7 @@
     function handleMessage(data) {
         switch (data.type) {
             case 'init':
+                if (data.soundcheck) renderSoundCheck(data.soundcheck);
                 if (data.battery) renderBattery(data.battery);
                 if (data.ups) renderUps(data.ups);
                 state.settings = data.settings || {};
@@ -4560,6 +4650,9 @@
                 break;
             case 'battery':
                 renderBattery(data);
+                break;
+            case 'soundcheck':
+                renderSoundCheck(data);
                 break;
             case 'battery_warning':
                 battDismissed = false;
