@@ -474,7 +474,7 @@ class WebServer:
         self.line_check.mode = self.mode
         self.line_check.master_changed = self._sound_changed
         # Each run's recording made into a clean one beside it: the clean stage
-        self.cleaning: Cleaner = Cleaner(self.pipeline, self._masters, lambda stamp: self.line_check.speech_in_runs(stamp))
+        self.cleaning: Cleaner = Cleaner(self.pipeline, self._masters, self.line_check)
         self.cleaning.configure(load_config().get("cleaning"))
         self.line_check.master_kept = self._master_kept
         # Controllers, keyboards, clickers and headsets paired over Bluetooth

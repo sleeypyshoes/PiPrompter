@@ -4173,6 +4173,11 @@ Ready when you are."></textarea>
                         pick('deess', 'De-ess (harsh S sounds)', { off: 'Off', light: 'Light', strong: 'Strong' }) +
                         pick('eq', 'Tone', { natural: 'Natural', warm: 'Warm', presence: 'Presence', radio: 'Radio' }) +
                         pick('level', 'Even out the level', { off: 'Off', gentle: 'Gentle', firm: 'Firm' })) +
+                    mxCard('cleaning', 'Breaths',
+                        mxSay('Breaths are found in the gaps between words. They are never cut out: turned down, or replaced with the quiet of the room.') +
+                        pick('breaths', 'Breaths', { leave: 'Leave', reduce: 'Turn down', replace: 'Replace with the room' }) +
+                        pick('breath_db', 'Turn down by', { 6: '6 dB', 10: '10 dB', 15: '15 dB' }) +
+                        mxSwitch('cl-breath_keep', 'Keep the breath before a long line (20 words or more)', s.breath_keep)) +
                     mxCard('cleaning', 'Loudness',
                         pick('loudness', 'Loudness', { 0: 'Leave as it is', '-14': '-14 LUFS (loud, for online video)', '-16': '-16 LUFS (voiceover and podcasts)',
                             '-19': '-19 LUFS', '-23': '-23 LUFS (broadcast)' }) +
@@ -4358,6 +4363,8 @@ Ready when you are."></textarea>
             'cl-engine': v => ['cleaning', '/cleaning', { engine: v }], 'cl-tones': v => ['cleaning', '/cleaning', { tones: v }],
             'cl-eq': v => ['cleaning', '/cleaning', { eq: v }], 'cl-plosives': v => ['cleaning', '/cleaning', { plosives: v }],
             'cl-blend': v => ['cleaning', '/cleaning', { blend: Number(v) }], 'cl-gaps': v => ['cleaning', '/cleaning', { gaps: Number(v) }],
+            'cl-breaths': v => ['cleaning', '/cleaning', { breaths: v }], 'cl-breath_db': v => ['cleaning', '/cleaning', { breath_db: Number(v) }],
+            'cl-breath_keep': v => ['cleaning', '/cleaning', { breath_keep: v }],
             'snd-out': v => ['devices', '/sound', { out: v }], 'snd-monitor': v => ['devices', '/sound', { monitor: v }],
             'snd-volume': v => ['devices', '/sound', { volume: Number(v) }],
             'dl-auto': v => ['delivery', '/delivery', { auto: v }], 'dl-clips': v => ['delivery', '/delivery', { clips: v }],

@@ -165,7 +165,7 @@ class TestTheDevicesSection:
 
 class TestTheSoundCleaningSection:
     SETTINGS = ("auto", "preset", "engine", "noise", "blend", "gaps", "tones", "learn", "rumble", "clicks", "plosives",
-                "deess", "eq", "level", "loudness", "ceiling", "bits")
+                "deess", "eq", "level", "breaths", "breath_db", "breath_keep", "loudness", "ceiling", "bits")
 
     def test_the_section_is_in_the_settings(self):
         """With the switch and the preset in the page itself: its shut line reads them."""
@@ -205,7 +205,8 @@ class TestTheSoundCleaningSection:
                   "['gaps', 'Turn down the gaps between words'],", "['tones', 'Hum and fan notes'],",
                   "['learn', 'Classic remover: learn the noise from the gaps between words'],",
                   "['rumble', 'Rumble filter'],", "['Voice'],", "['clicks', 'Mouth clicks'],", "['plosives', 'Soften pops (P and B)'],",
-                  "['deess', 'De-ess (harsh S sounds)'],", "['eq', 'Tone'],", "['level', 'Even out the level'],", "['Loudness'],",
+                  "['deess', 'De-ess (harsh S sounds)'],", "['eq', 'Tone'],", "['level', 'Even out the level'],",
+                  "['Breaths'],", "['breaths', 'Breaths'],", "['breath_db', 'Turn down by'],", "['Loudness'],",
                   "['loudness', 'Loudness'],", "['ceiling', 'Peak ceiling'],", "['The clean file'],", "['bits', 'Format'],"]
         places = [rows.index(w) for w in wanted]
         assert places == sorted(places)
@@ -213,8 +214,8 @@ class TestTheSoundCleaningSection:
     def test_each_setting_has_its_control(self):
         """A switch or a choice for every setting the prompter keeps, apart from mp3, which is not built yet."""
         page, code = remote(), cleaning_code()
-        made = set(re.findall(r'data-clean="([a-z]+)"', settings_markup()))
-        made |= set(re.findall(r"^        \['([a-z]+)', '", between(code, "const CLEAN_ROWS = [", "];"), re.M))
+        made = set(re.findall(r'data-clean="([a-z_]+)"', settings_markup()))
+        made |= set(re.findall(r"^        \['([a-z_]+)', '", between(code, "const CLEAN_ROWS = [", "];"), re.M))
         assert made == set(self.SETTINGS)
         build = between(code, "$('cl-more').innerHTML", "async function fetchCleaning()")
         assert '`<select id="cl-${key}" data-clean="${key}"></select>`' in build
@@ -246,10 +247,10 @@ class TestTheSoundCleaningSection:
     def test_a_choice_is_one_with_names_and_the_rest_are_switches(self):
         """Every choice the prompter offers has its names here, and the three switches have none."""
         code = cleaning_code()
-        named = set(re.findall(r"^        ([a-z]+): \{", between(code, "const CLEAN_NAMES = {", "};"), re.M))
+        named = set(re.findall(r"^        ([a-z_]+): \{", between(code, "const CLEAN_NAMES = {", "};"), re.M))
         from autocue.cleaning import CHOICES, SWITCHES
         assert named == set(CHOICES)
-        assert set(self.SETTINGS) - named == {"auto", "learn", "plosives"} == set(SWITCHES) - {"mp3"}
+        assert set(self.SETTINGS) - named == {"auto", "learn", "plosives", "breath_keep"} == set(SWITCHES) - {"mp3"}
 
     def test_the_choices_offered_are_the_prompters(self):
         """The options are drawn from what the prompter says it can do, and the one in use is shown."""

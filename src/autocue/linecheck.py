@@ -1537,27 +1537,9 @@ class LineCheck:
         as it lasted. A run none of whose takes has words is left out (the
         cleaning then goes by the level).
         """
-        if not isinstance(stamp, str) or not STAMP.match(stamp):
-            return {}
-        if stamp == self.stamp:
-            self.settle()
-            takes = list(self.results)
-        else:
-            if self.read_recording(stamp) is None:
-                return {}
-            takes = []
-            try:
-                lines = (self.out_dir / f"lines_{stamp}.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
-            except OSError:
-                return {}
-            for line in lines:
-                with contextlib.suppress(ValueError):
-                    take = json.loads(line)
-                    if isinstance(take, dict):
-                        takes.append(take)
         spans: dict[str, list[tuple[float, float]]] = {}
         worded: set[str] = set()
-        for take in takes:
+        for take in self._takes_of(stamp):
             run, at = take.get("master"), take.get("masterAt")
             if not isinstance(run, str) or not isinstance(at, (int, float)):
                 continue
@@ -1570,6 +1552,72 @@ class LineCheck:
             elif isinstance(take.get("duration"), (int, float)) and take["duration"] > 0:
                 spans.setdefault(run, []).append((base, base + float(take["duration"])))
         return {run: sorted(found) for run, found in spans.items() if run in worded}
+
+    def _takes_of(self, stamp: object) -> list[dict[str, Any]]:
+        """A recording's takes: those in hand if it is open, else from its take log (damaged lines left out)."""
+        if not isinstance(stamp, str) or not STAMP.match(stamp):
+            return []
+        if stamp == self.stamp:
+            self.settle()
+            return list(self.results)
+        if self.read_recording(stamp) is None:
+            return []
+        try:
+            lines = (self.out_dir / f"lines_{stamp}.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return []
+        takes = []
+        for line in lines:
+            with contextlib.suppress(ValueError):
+                take = json.loads(line)
+                if isinstance(take, dict):
+                    takes.append(take)
+        return takes
+
+    def lines_in_runs(self, stamp: object) -> dict[str, list[tuple[float, int]]]:
+        """
+        Where each take's line begins in its run (seconds) and how many
+        words the line has, by run: for keeping the breath before a long
+        line as it is.
+        """
+        out: dict[str, list[tuple[float, int]]] = {}
+        for take in self._takes_of(stamp):
+            run, at = take.get("master"), take.get("masterAt")
+            if not isinstance(run, str) or not isinstance(at, (int, float)):
+                continue
+            words = len(str(take.get("text") or "").split()) or len(take.get("words") or [])
+            out.setdefault(run, []).append((float(at) + float(take.get("audioLead") or 0.0), words))
+        return {run: sorted(found) for run, found in out.items()}
+
+    def note_breaths(self, stamp: object, run: str, breaths: list[list[float]]) -> bool:
+        """
+        Keep where a run's breaths are (seconds) in its entry in the
+        recording's session file, for the edit to mark them. Returns
+        whether the run was found.
+        """
+        if not isinstance(stamp, str) or not STAMP.match(stamp):
+            return False
+        spans = [[float(a), float(b)] for a, b in breaths]
+        if stamp == self.stamp:
+            entry = next((m for m in self.masters if m.get("file") == run), None)
+            if entry is None:
+                return False
+            entry["breaths"] = spans
+            self._save()
+            return True
+        about = self.read_recording(stamp)
+        if about is None:
+            return False
+        entry = next((m for m in about.get("masters") or [] if isinstance(m, dict) and m.get("file") == run), None)
+        if entry is None:
+            return False
+        entry["breaths"] = spans
+        try:
+            write_safely(self.out_dir / f"session_{stamp}.json", json.dumps(about, ensure_ascii=False), "utf-8", None)
+        except OSError as e:
+            print(f"[TAKE] couldn't keep the breaths of {run}: {e}")
+            return False
+        return True
 
     def recordings(self) -> list[dict[str, Any]]:
         """Every recording that can be opened, the latest first."""

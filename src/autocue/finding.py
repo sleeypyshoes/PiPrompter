@@ -163,3 +163,93 @@ def find_plosives(path: Path, look: dict[str, Any], starts: list[int] | None = N
         out.append((first, first + round((PLOSIVE_LONG + 0.03) * rate)))
         last = here
     return merge(out)
+
+
+# --------------------------------------------------------------------- breaths
+
+BREATH_SHORTEST, BREATH_LONGEST = 0.15, 0.8     # seconds
+BREATH_UNDER_SPEECH = 15.0                      # dB: a breath is well under the speech (a soft "s" is about 10 under)
+BREATH_CLEAR = 0.03                             # seconds: a breath ends this much before the voice comes in
+
+
+def find_breaths(path: Path, look: dict[str, Any], allowed: Spans) -> Spans:
+    """
+    Breaths, as stretches of the recording (samples). Looked for only
+    inside `allowed` (the gaps between words): 150 to 800 ms of sound
+    above the noise (the noise's own spectrum taken off first), mostly
+    between 1 and 6 kHz, noise-like rather than voiced, rising and
+    falling, and well under the speech. Rules for now: a small trained
+    classifier can take this function's place later.
+    """
+    rate, floor, speech = look.get("rate"), look.get("floor"), look.get("speech")
+    if not rate or floor is None or speech is None or not allowed:
+        return []
+    win, hop = round(0.03 * rate), round(0.01 * rate)
+    hann = np.hanning(win)
+    norm = 2.0 / (win * float((hann ** 2).sum()))
+    hz = np.fft.rfftfreq(win, 1 / rate)
+    band, low, flat = (hz >= 1000) & (hz <= 6000), (hz >= 80) & (hz < 500), (hz >= 500) & (hz <= min(8000, rate / 2))
+
+    def spectra():
+        for _, x in _blocks(path, rate, win):
+            if len(x) < win:
+                continue
+            frames = np.lib.stride_tricks.sliding_window_view(x, win)[::hop]
+            keep = min(len(frames), (BLOCK_S * rate) // hop) if len(x) >= BLOCK_S * rate + win else len(frames)
+            for at in range(0, keep, PIECE):
+                yield np.abs(np.fft.rfft(frames[at:min(keep, at + PIECE)] * hann, axis=1)) ** 2 * norm
+
+    # The noise's own spectrum: the frames as quiet as the floor
+    noise, quiet = np.zeros(len(hz)), 0
+    for power in spectra():
+        level = 10 * np.log10(power.sum(axis=1) + 1e-20)
+        still = power[level < floor + 3]
+        noise += still.sum(axis=0)
+        quiet += len(still)
+    noise = noise / quiet if quiet else np.zeros(len(hz))
+    # What is above it, frame by frame
+    level, share_band, share_low, flatness = [], [], [], []
+    for power in spectra():
+        extra = np.maximum(power - noise, 0.0)
+        total = extra.sum(axis=1) + 1e-20
+        level.append(10 * np.log10(total))
+        share_band.append(extra[:, band].sum(axis=1) / total)
+        share_low.append(extra[:, low].sum(axis=1) / total)
+        f = power[:, flat] + 1e-20          # the sound as it is: taking the noise off leaves holes that read as tones
+        flatness.append(np.exp(np.log(f).mean(axis=1)) / f.mean(axis=1))
+    if not level:
+        return []
+    lv, sb, sl, fl = (np.concatenate(v) for v in (level, share_band, share_low, flatness))
+    near = (lv >= floor) & (lv <= speech - BREATH_UNDER_SPEECH) & (sb >= 0.45) & (sl <= 0.25) & (fl >= 0.15)
+    # Frames inside the gaps
+    centre = np.arange(len(lv)) * hop + win // 2
+    ok = np.zeros(len(lv), dtype=bool)
+    for a, b in allowed:
+        ok[np.searchsorted(centre, a):np.searchsorted(centre, b)] = True
+    near &= ok
+    # The voice: low and loud. A soft consonant runs straight into it; a breath stops just short
+    voiced = (sl >= 0.5) & (lv >= speech - 15)
+    clear = max(1, round(BREATH_CLEAR * rate / hop))
+    out: list[tuple[int, int]] = []
+    i, n = 0, len(near)
+    while i < n:
+        if not near[i]:
+            i += 1
+            continue
+        j, last = i, i
+        while j < n and (near[j] or (j - last <= 2)):       # a frame or two missing does not end it
+            if near[j]:
+                last = j
+            j += 1
+        first_s, end_s = i * hop, last * hop + win
+        seconds = (end_s - first_s) / rate
+        if voiced[last + 1:last + 1 + clear].any() or voiced[max(0, i - clear):i].any():
+            i = last + 1
+            continue
+        if BREATH_SHORTEST <= seconds <= BREATH_LONGEST:
+            shape = np.convolve(lv[i:last + 1], np.ones(3) / 3, "same") if last - i >= 2 else lv[i:last + 1]
+            edges = max(float(shape[:2].mean()), float(shape[-2:].mean()))
+            if float(shape.max()) >= edges + 3:                # it rises and falls
+                out.append((first_s, end_s))
+        i = last + 1
+    return merge(out)

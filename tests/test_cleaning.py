@@ -321,16 +321,35 @@ class FakeClean:
     def __init__(self):
         self.calls = []
         self.words = []
+        self.breaths = []
         self.between = None
 
-    async def __call__(self, src, dst, settings, tell=None, ffmpeg="ffmpeg", words=None, deepfilter=None):
+    async def __call__(self, src, dst, settings, tell=None, ffmpeg="ffmpeg", words=None, deepfilter=None, lines=None, breaths=None):
         self.calls.append((src.name, dict(settings)))
         self.words.append(words)
+        self.breaths.append(breaths)
         tell(0.5, "Cleaning")
         if self.between:
             self.between()
         dst.write_bytes(b"clean " + src.read_bytes())
-        return {"loudness": -16.0, "noise": 12}
+        return {"loudness": -16.0, "noise": 12, "breaths": {"found": 1, "at": [[1.25, 1.5]]}}
+
+
+class FakeTakes:
+    """Stands in for the take log: word times by run, and the breaths it was told."""
+
+    def __init__(self, said):
+        self.said, self.breaths = said, {}
+
+    def speech_in_runs(self, stamp):
+        return self.said if stamp == A else {}
+
+    def lines_in_runs(self, stamp):
+        return {}
+
+    def note_breaths(self, stamp, run, breaths):
+        self.breaths[run] = breaths
+        return True
 
 
 @pytest.fixture
@@ -374,17 +393,40 @@ class TestTheCleanStage:
     async def test_each_run_is_told_when_its_words_were_said(self, rig):
         """From the take log, by the run's name as the session file has it; a run with none goes by the level."""
         queue, cleaner, runs = rig
-        cleaner.speech = lambda stamp: {f"audio_{A}/{runs[0].name}": [(1.0, 2.0)]} if stamp == A else {}
+        cleaner.takes = FakeTakes({f"audio_{A}/{runs[0].name}": [(1.0, 2.0)]})
         queue.ask(A, "clean")
         await settle(lambda: queue.jobs[A]["stages"]["clean"]["state"] == "done")
         assert cleaner.cleaner.words == [[(1.0, 2.0)], None]
 
+    async def test_where_the_breaths_are_is_kept_and_used_again(self, rig):
+        """Kept in the session file through the take log; a change of treatment needs no new search."""
+        queue, cleaner, runs = rig
+        cleaner.takes = FakeTakes({})
+        queue.ask(A, "clean")
+        await settle(lambda: queue.jobs[A]["stages"]["clean"]["state"] == "done")
+        assert cleaner.takes.breaths == {f"audio_{A}/{r.name}": [[1.25, 1.5]] for r in runs}
+        assert cleaner.cleaner.breaths == [None, None]          # first time: looked for
+        cleaner.configure(cleaner.settings, {"breaths": "replace"})
+        queue.ask(A, "clean")
+        await settle(lambda: len(cleaner.cleaner.calls) == 4 and queue.jobs[A]["stages"]["clean"]["state"] == "done")
+        assert cleaner.cleaner.breaths[2:] == [[(1.25, 1.5)], [(1.25, 1.5)]]
+
+    async def test_breaths_found_before_a_run_changed_are_looked_for_again(self, rig):
+        queue, cleaner, runs = rig
+        queue.ask(A, "clean")
+        await settle(lambda: queue.jobs[A]["stages"]["clean"]["state"] == "done")
+        runs[0].write_bytes(b"raw 0 and more")
+        queue.ask(A, "clean")
+        await settle(lambda: len(cleaner.cleaner.calls) == 3 and queue.jobs[A]["stages"]["clean"]["state"] == "done")
+        assert cleaner.cleaner.breaths[2] is None
+
     async def test_a_take_log_that_cannot_be_read_does_not_stop_the_cleaning(self, rig):
         queue, cleaner, _ = rig
 
-        def broken(stamp):
-            raise ValueError("damaged")
-        cleaner.speech = broken
+        class Broken(FakeTakes):
+            def speech_in_runs(self, stamp):
+                raise ValueError("damaged")
+        cleaner.takes = Broken({})
         queue.ask(A, "clean")
         await settle(lambda: queue.jobs[A]["stages"]["clean"]["state"] == "done")
         assert cleaner.cleaner.words == [None, None]
@@ -684,7 +726,7 @@ class TestInThePrompter:
         check = server.line_check
         take = check.results[-1]
         take.update(masterAt=0.5, audioLead=0.25, words=[["hello", 0, 300]])
-        assert server.cleaning.speech(check.stamp) == {take["master"]: [(0.75, 1.05)]}
+        assert server.cleaning.takes.speech_in_runs(check.stamp) == {take["master"]: [(0.75, 1.05)]}
         assert server.cleaning.state()["deepfilter"] is (server.cleaning.deepfilter is not None)
 
     async def test_a_finished_run_is_cleaned_by_itself(self, server):
@@ -781,7 +823,7 @@ class TestTheSettingsOnThePrompter:
     def test_every_setting_is_there(self):
         page = self.page()
         draw = page[page.index("            cleaning(d) {"):page.index("            help() {")]
-        for switch in ("cl-auto", "cl-learn", "cl-plosives"):
+        for switch in ("cl-auto", "cl-learn", "cl-plosives", "cl-breath_keep"):
             assert f"mxSwitch('{switch}'," in draw, switch
         for choice in cleaning.CHOICES:
             assert f"pick('{choice}'," in draw, choice

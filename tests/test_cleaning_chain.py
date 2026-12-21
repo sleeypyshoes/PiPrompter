@@ -456,3 +456,187 @@ class TestWithDeepFilterNet:
             before, after = level(a[speech]) - level(a[pause]), level(b[speech]) - level(b[pause])
             assert after >= before + 15, (rate, before, after)
             assert abs(report["loudness"] - (-16)) <= 1.0
+
+
+# ---------------------------------------------------------------------- breaths
+
+def band_noise(n, low, high, seed):
+    """Noise with only the frequencies between low and high in it."""
+    rng = np.random.default_rng(seed)
+    f = np.fft.rfft(rng.standard_normal(n))
+    hz = np.fft.rfftfreq(n, 1 / RATE)
+    f[(hz < low) | (hz > high)] = 0
+    x = np.fft.irfft(f, n)
+    return x / np.sqrt(np.mean(x ** 2))
+
+
+def with_a_breath(at=7.3, seconds=0.4, size=0.012, s_sound=False, seed=7):
+    """
+    A read (pauses 0 to 2 s and 6 to 8 s) with a breath in the second
+    pause, a rise and fall of breathy noise between 1 and 6 kHz, ending
+    well before the voice comes back. `s_sound`: a soft "s" (4 to 8 kHz)
+    running straight into the voice at 8 s, which is not a breath.
+    """
+    x = a_read().astype(np.float64)
+    n = int(seconds * RATE)
+    s = int(at * RATE)
+    x[s:s + n] += size * band_noise(n, 1000, 6000, seed) * np.hanning(n) * np.sqrt(2)
+    if s_sound:
+        m = int(0.15 * RATE)
+        x[8 * RATE - m:8 * RATE] += 0.02 * band_noise(m, 4000, 8000, seed + 1) * np.hanning(2 * m)[:m] * np.sqrt(2)
+    return x.astype(np.float32)
+
+
+WORDS = [(2.0 + i * 0.5, 2.0 + i * 0.5 + 0.45) for i in range(8)] + [(8.0 + i * 0.5, 8.0 + i * 0.5 + 0.45) for i in range(6)]
+BREATH = slice(int(7.4 * RATE), int(7.6 * RATE))           # the middle of it
+
+
+def breaths_in(path, words=WORDS):
+    look = cleaning.survey(path)
+    gaps, _ = cleaning.gaps_of(look, words)
+    return finding.find_breaths(path, look, gaps if words else cleaning.quiet_enough(look))
+
+
+class TestFindingBreaths:
+    def test_a_breath_in_a_pause_is_found(self, tmp_path):
+        found = breaths_in(write(tmp_path / "run.wav", with_a_breath()))
+        assert len(found) == 1, found
+        a, b = found[0]
+        assert 7.25 * RATE <= a <= 7.45 * RATE and 7.55 * RATE <= b <= 7.75 * RATE
+
+    def test_found_with_no_words_written_down(self, tmp_path):
+        found = breaths_in(write(tmp_path / "run.wav", with_a_breath()), words=None)
+        assert len(found) == 1 and abs(found[0][0] - 7.35 * RATE) < 0.12 * RATE, found
+
+    def test_a_soft_s_running_into_a_word_is_not_one(self, tmp_path):
+        found = breaths_in(write(tmp_path / "run.wav", with_a_breath(s_sound=True)), words=None)
+        assert all(b < 7.85 * RATE for _, b in found), found
+        assert len(found) == 1
+
+    def test_none_in_plain_hiss(self, tmp_path):
+        assert breaths_in(write(tmp_path / "run.wav", a_read())) == []
+
+    def test_too_long_to_be_a_breath(self, tmp_path):
+        """A second and a half of breathy noise is something else (wind, a page turned)."""
+        assert breaths_in(write(tmp_path / "run.wav", with_a_breath(at=6.2, seconds=1.5))) == []
+
+    def test_too_short(self, tmp_path):
+        assert breaths_in(write(tmp_path / "run.wav", with_a_breath(seconds=0.08))) == []
+
+    def test_only_looked_for_where_it_is_allowed(self, tmp_path):
+        path = write(tmp_path / "run.wav", with_a_breath())
+        assert finding.find_breaths(path, cleaning.survey(path), [(0, 2 * RATE)]) == []
+
+    def test_on_a_real_recording(self):
+        """Test 6 run 2, the user over his PC fan: a few found, each a breath's length."""
+        real = Path(__file__).parents[2] / "takes" / "cleaning-test" / "Test 6 run 2 - raw.wav"
+        if not real.is_file():
+            pytest.skip("Test 6 is on the PC only")
+        look = cleaning.survey(real)
+        found = finding.find_breaths(real, look, cleaning.quiet_enough(look))
+        assert 1 <= len(found) <= 10
+        assert all(0.15 <= (b - a) / look["rate"] <= 0.8 for a, b in found)
+
+
+class TestTreatingBreaths:
+    def test_the_breath_before_a_long_line_can_be_kept(self):
+        breaths = [(int(1.0 * RATE), int(1.4 * RATE)), (int(5.0 * RATE), int(5.4 * RATE))]
+        lines = [(1.7, 25), (5.6, 8)]
+        assert cleaning.kept_breaths(breaths, lines, RATE) == [breaths[0]]
+        assert cleaning.kept_breaths(breaths, [(9.0, 30)], RATE) == []
+        assert cleaning.kept_breaths(breaths, None, RATE) == []
+
+    def test_the_last_step_leaves_breaths_as_their_own_treatment_made_them(self):
+        """The gaps are turned down, but not the breaths in them: Leave leaves them, and none goes down twice."""
+        gaps = [(0, 4 * RATE)]
+        breaths = [(int(1.0 * RATE), int(1.5 * RATE))]
+        g = cleaning.final_gain(0, 4 * RATE, gaps, 10, breaths, RATE)
+        assert g[int(1.25 * RATE)] == pytest.approx(1.0)
+        assert g[int(3.0 * RATE)] == pytest.approx(10 ** -0.5, abs=1e-4)
+        assert g.min() >= 10 ** -0.5 - 1e-4
+
+    def test_the_rest_is_left_alone(self, tmp_path):
+        x = with_a_breath().astype(np.float32)
+        src, out = tmp_path / "a.f32", tmp_path / "b.f32"
+        src.write_bytes(x.astype("<f4").tobytes())
+        cleaning.treat_breaths(src, out, [(int(7.3 * RATE), int(7.7 * RATE))], "reduce", 10, None, RATE, len(x))
+        y = np.fromfile(out, dtype="<f4")
+        away = np.r_[0:int(7.2 * RATE), int(7.8 * RATE):len(x)]
+        assert len(y) == len(x) and np.array_equal(x[away], y[away])
+        assert level(x[BREATH]) - level(y[BREATH]) == pytest.approx(10, abs=0.5)
+
+
+@needs_ffmpeg
+class TestBreathsInTheChain:
+    def clean(self, tmp_path, name, **s):
+        (tmp_path / name).mkdir()
+        return run_clean(tmp_path / name, with_a_breath(), settings(**s), words=WORDS)
+
+    def test_turned_down_by_the_amount_asked(self, tmp_path):
+        _, _, left, r0 = self.clean(tmp_path, "leave", breaths="leave")
+        _, raw, down, report = self.clean(tmp_path, "down", breaths="reduce", breath_db=10)
+        assert len(down) == len(raw)
+        # The breath is 6 dB or so over the hiss, which is not turned down: it comes down most of the way to it
+        assert level(left[BREATH]) - level(down[BREATH]) >= 5
+        speech = slice(9 * RATE, 10 * RATE)
+        assert level(left[speech]) == pytest.approx(level(down[speech]), abs=0.1)
+        b = report["breaths"]
+        assert (b["found"], b["treated"], b["how"], b["db"]) == (1, 1, "reduce", 10)
+        assert r0["breaths"]["found"] == 1 and r0["breaths"]["treated"] == 0
+        assert 7.2 <= b["at"][0][0] <= 7.5
+
+    def test_replaced_with_the_room_never_silence(self, tmp_path):
+        _, raw, room, report = self.clean(tmp_path, "room", breaths="replace")
+        pause = slice(int(6.3 * RATE), int(7.1 * RATE))
+        assert report["breaths"]["how"] == "replace"
+        assert abs(level(room[BREATH]) - level(raw[pause])) <= 3
+        assert level(room[BREATH]) > level(raw[pause]) - 6
+
+    def test_found_but_left_in_leave_it_for_post(self, tmp_path):
+        _, raw, out, report = self.clean(tmp_path, "post")
+        assert report["breaths"]["found"] == 1 and report["breaths"]["treated"] == 0
+        assert float(np.abs(raw - out).max()) < 1e-4
+
+    def test_kept_before_a_long_line(self, tmp_path):
+        (tmp_path / "k").mkdir()
+        _, _, _, report = run_clean(tmp_path / "k", with_a_breath(), settings(breaths="reduce", breath_keep=True),
+                                    words=WORDS, lines=[(8.0, 24)])
+        assert report["breaths"]["kept"] == 1 and report["breaths"]["treated"] == 0
+
+    def test_breaths_given_are_not_looked_for_again(self, tmp_path, monkeypatch):
+        def no(*a, **k):
+            raise AssertionError("looked for again")
+        monkeypatch.setattr(cleaning, "find_breaths", no)
+        (tmp_path / "g").mkdir()
+        _, _, _, report = run_clean(tmp_path / "g", with_a_breath(), settings(breaths="reduce"), words=WORDS,
+                                    breaths=[(7.3, 7.7)])
+        assert report["breaths"]["found"] == 1 and report["breaths"]["at"] == [[7.3, 7.7]]
+
+
+class TestBreathsInTheTakeLog:
+    STAMP = "2026-12-06_10-00-00"
+
+    def check(self, tmp_path):
+        from autocue.linecheck import LineCheck
+
+        async def nobody(message):
+            return None
+        run = f"audio_{self.STAMP}/run_01_10-00-01.wav"
+        takes = [{"id": 1, "sentence": 0, "master": run, "masterAt": 2.0, "audioLead": 0.5, "text": "One two three.", "duration": 1.0},
+                 {"id": 2, "sentence": 1, "master": run, "masterAt": 9.0, "text": " ".join(["word"] * 22), "duration": 5.0}]
+        (tmp_path / f"session_{self.STAMP}.json").write_text(json.dumps({"masters": [{"file": run, "at": 1.0}]}))
+        (tmp_path / f"lines_{self.STAMP}.jsonl").write_text("\n".join(json.dumps(t) for t in takes) + "\n")
+        return LineCheck(tmp_path, nobody), run
+
+    def test_where_each_line_begins_and_how_long_it_is(self, tmp_path):
+        check, run = self.check(tmp_path)
+        assert check.lines_in_runs(self.STAMP) == {run: [(2.5, 3), (9.0, 22)]}
+        assert check.lines_in_runs("../x") == {}
+
+    def test_the_breaths_go_into_the_session_file(self, tmp_path):
+        check, run = self.check(tmp_path)
+        assert check.note_breaths(self.STAMP, run, [[1.25, 1.5]]) is True
+        about = json.loads((tmp_path / f"session_{self.STAMP}.json").read_text())
+        assert about["masters"][0]["breaths"] == [[1.25, 1.5]] and about["masters"][0]["at"] == 1.0
+        assert check.note_breaths(self.STAMP, "audio_x/run_09.wav", []) is False
+        assert check.note_breaths("../x", run, []) is False

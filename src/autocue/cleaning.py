@@ -62,11 +62,10 @@ from typing import Any
 import numpy as np
 
 from . import deepfilter as deepfilter_mod
-from .finding import PLOSIVE_CUT, find_plosives, find_tones, notch_width
+from .finding import PLOSIVE_CUT, find_breaths, find_plosives, find_tones, notch_width
 from .pipeline import Pipeline, Skip, idle_priority, in_background
 from .shaping import (
     Spans,
-    gain_curve,
     gaps_from_level,
     gaps_from_words,
     inside,
@@ -87,17 +86,17 @@ LIMIT = {"light": 12, "medium": 20, "strong": None, "auto": None}   # DeepFilter
 PRESETS: dict[str, dict[str, Any]] = {
     "voiceover": {"engine": "deepfilter", "noise": "auto", "blend": 0, "learn": True, "rumble": 80, "tones": "auto",
                   "plosives": True, "clicks": "light", "deess": "light", "eq": "natural", "level": "gentle",
-                  "loudness": -16, "ceiling": -1, "gaps": 10},
+                  "loudness": -16, "ceiling": -1, "gaps": 10, "breaths": "reduce", "breath_db": 10, "breath_keep": False},
     "podcast": {"engine": "deepfilter", "noise": "auto", "blend": 0, "learn": True, "rumble": 80, "tones": "auto",
                 "plosives": True, "clicks": "light", "deess": "light", "eq": "natural", "level": "firm",
-                "loudness": -16, "ceiling": -1, "gaps": 6},
+                "loudness": -16, "ceiling": -1, "gaps": 6, "breaths": "reduce", "breath_db": 10, "breath_keep": False},
     "tidy": {"engine": "deepfilter", "noise": "light", "blend": 0, "learn": True, "rumble": 60, "tones": "auto",
              "plosives": False, "clicks": "off", "deess": "off", "eq": "natural", "level": "off",
-             "loudness": 0, "ceiling": -1, "gaps": 0},
+             "loudness": 0, "ceiling": -1, "gaps": 0, "breaths": "reduce", "breath_db": 6, "breath_keep": False},
     # Nothing done to the sound: what was found is still reported, for whoever does it in post
     "post": {"engine": "off", "noise": "off", "blend": 0, "learn": True, "rumble": 0, "tones": "off",
              "plosives": False, "clicks": "off", "deess": "off", "eq": "natural", "level": "off",
-             "loudness": 0, "ceiling": -1, "gaps": 0},
+             "loudness": 0, "ceiling": -1, "gaps": 0, "breaths": "leave", "breath_db": 10, "breath_keep": False},
 }
 CHOICES: dict[str, tuple[Any, ...]] = {
     "preset": ("voiceover", "podcast", "tidy", "post", "custom"),
@@ -113,9 +112,11 @@ CHOICES: dict[str, tuple[Any, ...]] = {
     "loudness": (0, -14, -16, -19, -23),    # LUFS; 0 leaves it as it is
     "ceiling": (-1, -2),                    # dB, the highest a peak may be
     "gaps": (0, 6, 10, 15),                 # dB the gaps between words are turned down; 0 is off
+    "breaths": ("leave", "reduce", "replace"),  # replaced: with the room's own noise, never silence
+    "breath_db": (6, 10, 15),               # dB a breath is turned down
     "bits": (24, 32),                       # the clean file: 24-bit, or 32-bit float
 }
-SWITCHES = ("auto", "learn", "plosives", "mp3")
+SWITCHES = ("auto", "learn", "plosives", "breath_keep", "mp3")
 SOUND = (*PRESETS["voiceover"], "bits")     # the settings that make one clean file differ from another
 DEFAULTS: dict[str, Any] = {"auto": True, "preset": "voiceover", **PRESETS["voiceover"], "bits": 24, "mp3": False}
 
@@ -129,6 +130,8 @@ EQ = {
     "radio": ["bass=g=2.5:f=120:w=0.7", "equalizer=f=3500:t=o:w=1:g=3", "treble=g=-2:f=11000"],
 }
 GAP_FADE = 0.04     # seconds over which a gap is turned down and up again
+BREATH_FADE = 0.03  # and a breath
+LONG_LINE = 20      # words: the breath before a line this long may be kept as it is (breath_keep)
 CLIP_MOST = 3.0     # seconds of gaps the classic noise reduction learns from
 
 
@@ -275,6 +278,22 @@ def outer(gaps: Spans, rate: int, frames: int) -> Spans:
     """The gaps and the first moments of each word after them: where clicks are taken out harder."""
     onset = round(ONSET * rate)
     return merge((a, min(frames, b + onset)) for a, b in gaps)
+
+
+def _less(spans: Spans, holes: Spans) -> Spans:
+    """The spans with the holes taken out of them."""
+    out: Spans = []
+    for a, b in spans:
+        at = a
+        for h0, h1 in holes:
+            if h1 <= at or h0 >= b:
+                continue
+            if h0 > at:
+                out.append((at, h0))
+            at = max(at, h1)
+        if at < b:
+            out.append((at, b))
+    return out
 
 
 def word_starts(gaps: Spans, frames: int) -> list[int]:
@@ -451,6 +470,60 @@ def wav_power(path: Path, step: int) -> np.ndarray:
     return np.concatenate(out) if out else np.zeros(0)
 
 
+def quiet_enough(look: dict[str, Any]) -> Spans:
+    """
+    With no word times: where a breath may be, the tenths of a second at
+    least 12 dB under the speech, with a tenth either side (the finder's
+    own rules then keep words out).
+    """
+    power, step, speech = look.get("power"), look.get("step"), look.get("speech")
+    if power is None or not step or speech is None or not len(power):
+        return []
+    level = 10 * np.log10(np.asarray(power, dtype=np.float64) + 1e-20)
+    low = np.flatnonzero(level <= speech - 12)
+    return merge((max(0, (i - 1) * step), min(look["frames"], (i + 2) * step)) for i in low)
+
+
+def kept_breaths(breaths: Spans, lines: list[tuple[float, int]] | None, rate: int) -> Spans:
+    """The breaths just before a line of 20 words or more (within a second of its start): left as they are."""
+    long_starts = [round(at * rate) for at, words in (lines or []) if words >= LONG_LINE]
+    return [(a, b) for a, b in breaths if any(0 <= s - b <= rate for s in long_starts)]
+
+
+def treat_breaths(src: Path, out: Path, breaths: Spans, how: str, db: float, noise: Path | None,
+                  rate: int, frames: int) -> None:
+    """
+    The breaths turned down by `db`, or replaced with the room's own
+    noise (looped from `noise`, a bare float file), faded in and out.
+    Nothing moves: the breath's place is kept, never cut.
+    """
+    fade = round(BREATH_FADE * rate)
+    bed = np.fromfile(noise, dtype="<f4") if noise is not None and noise.is_file() else np.zeros(0, dtype=np.float32)
+    down = 10 ** (-abs(db) / 20)
+
+    def piece(start: int, n: int) -> np.ndarray:
+        x = read_raw(src, start, n)
+        w = weights(start, n, breaths, fade)
+        if how == "replace" and len(bed):
+            room = bed[(start + np.arange(n)) % len(bed)]
+            return x * (1 - w) + room * w
+        return x * (1 - w * (1 - down))
+    rewrite(out, frames, rate, piece)
+
+
+def final_gain(start: int, n: int, gaps: Spans, db: float, breaths: Spans, rate: int) -> np.ndarray:
+    """
+    The last step's gain: the gaps between words `db` lower, the breaths
+    in them left at what their own treatment made them (so Leave leaves
+    them, and none is turned down twice).
+    """
+    g = 1.0 - weights(start, n, gaps, round(GAP_FADE * rate)) * (1.0 - 10 ** (-abs(db) / 20))
+    if breaths:
+        w = weights(start, n, breaths, round(BREATH_FADE * rate))
+        g = g * (1 - w) + w
+    return g.astype(np.float32)
+
+
 # ------------------------------------------------------------------ the work
 
 async def _run(args: list[str], seconds: float, tell: Callable[[float], None]) -> str:
@@ -482,11 +555,15 @@ async def _run(args: list[str], seconds: float, tell: Callable[[float], None]) -
 async def clean(src: Path, dst: Path, settings: dict[str, Any],
                 tell: Callable[[float, str], None] | None = None, ffmpeg: str = "ffmpeg",
                 words: list[tuple[float, float]] | None = None,
-                deepfilter: list[str] | None = None) -> dict[str, Any]:
+                deepfilter: list[str] | None = None, lines: list[tuple[float, int]] | None = None,
+                breaths: list[tuple[float, float]] | None = None) -> dict[str, Any]:
     """
     Make the clean file of a recording. `words`: when each word was said
     (seconds into the recording), if the take log has them. `deepfilter`:
-    how to run DeepFilterNet, if it is installed. Returns facts for the
+    how to run DeepFilterNet, if it is installed. `lines`: where each line
+    begins (seconds) and how many words it has. `breaths`: the breaths
+    found last time (seconds), so a change of treatment needs no new
+    search. Returns facts for the
     report: how long it is, what was found and done, how loud it was and
     is now, the noise between words before and after.
     """
@@ -502,6 +579,13 @@ async def clean(src: Path, dst: Path, settings: dict[str, Any],
     tones = await in_background(lambda: find_tones(src, look)) if settings["tones"] == "auto" else []
     plosives = (await in_background(lambda: find_plosives(src, look, word_starts(gaps, frames) if gaps_from == "words" else None))
                 if settings["plosives"] else [])
+    if breaths is not None:
+        found_breaths = merge((round(a * rate), round(b * rate)) for a, b in breaths)
+    else:
+        allowed = gaps if gaps_from == "words" else quiet_enough(look)
+        found_breaths = await in_background(lambda: find_breaths(src, look, allowed))
+    kept = kept_breaths(found_breaths, lines, rate) if settings["breath_keep"] else []
+    treated = [s for s in found_breaths if s not in kept] if settings["breaths"] != "leave" else []
     engine = engine_of(settings, deepfilter)
     temps: list[Path] = []
 
@@ -515,7 +599,10 @@ async def clean(src: Path, dst: Path, settings: dict[str, Any],
                               "tones": tones, "plosives": len(plosives), "clicks": settings["clicks"],
                               "plosives_at": [round(a / rate, 2) for a, _ in plosives],
                               "gaps": {"from": gaps_from, "count": len(gaps), "seconds": round(sum(b - a for a, b in gaps) / rate, 1)},
-                              "floor": look["floor"], "speech": look["speech"]}
+                              "floor": look["floor"], "speech": look["speech"],
+                              "breaths": {"found": len(found_breaths), "treated": len(treated), "how": settings["breaths"],
+                                          "db": settings["breath_db"], "kept": len(kept),
+                                          "at": [[round(a / rate, 3), round(b / rate, 3)] for a, b in found_breaths]}}
     try:
         say(0.05, "Cleaning")
         # 1. Rumble, tones, clicks
@@ -553,6 +640,18 @@ async def clean(src: Path, dst: Path, settings: dict[str, Any],
                 n = await in_background(lambda: noise_clip(a, learn, gaps, look["quiet"], rate))
                 clip = (learn, n) if n else None
             report.update(noise=classic, learnt=clip is not None)
+        # 3b. Breaths
+        if treated:
+            how, bed = settings["breaths"], None
+            if how == "replace":
+                bed = temp("room")
+                n = await in_background(lambda: noise_clip(a, bed, _less(gaps, found_breaths), look["quiet"], rate))
+                if not n:           # nothing to replace them with: turned down instead, never silenced
+                    how, bed = "reduce", None
+                    report["breaths"]["how"] = "reduce (no room noise to replace them with)"
+            breathed = temp("br")
+            await in_background(lambda: treat_breaths(a, breathed, treated, how, settings["breath_db"], bed, rate, frames))
+            a = breathed
         # 4. Classic noise reduction, de-essing, tone
         pre = temp("pre")
         found = loudness(await _run([ffmpeg, *heavy(settings, a, pre, look, classic, clip)], seconds,
@@ -576,9 +675,8 @@ async def clean(src: Path, dst: Path, settings: dict[str, Any],
         # 6. The gaps between words turned down
         if lower:
             say(0.96, "Writing the clean file")
-            fade = round(GAP_FADE * rate)
             await in_background(lambda: raw_to_wav(last, part, frames, rate, settings["bits"],
-                                                   lambda s, n, x: x * gain_curve(s, n, gaps, lower, fade)))
+                                                   lambda s, n, x: x * final_gain(s, n, gaps, lower, found_breaths, rate)))
         say(1.0, "Writing the clean file")
         after_power = await in_background(lambda: wav_power(part, look["step"]))
         os.replace(part, dst)
@@ -601,15 +699,16 @@ class Cleaner:
     Args:
         pipeline: the job queue (this registers itself as its clean worker)
         masters: gives a recording's runs (the files), by its stamp
-        speech: gives when the words were said in each of a recording's
-            runs (seconds into the run), by the run's name as the session
-            file has it (`audio_<stamp>/run_...wav`)
+        takes: the take log (LineCheck), which says when the words were
+            said in each run and where each line begins
+            (`speech_in_runs`, `lines_in_runs`, by stamp, then by the
+            run's name as the session file has it: `audio_<stamp>/run_...wav`),
+            and keeps where the breaths are (`note_breaths`)
     """
 
-    def __init__(self, pipeline: Pipeline, masters: Callable[[str], list[Path]],
-                 speech: Callable[[str], dict[str, list[tuple[float, float]]]] | None = None) -> None:
+    def __init__(self, pipeline: Pipeline, masters: Callable[[str], list[Path]], takes: Any = None) -> None:
         self.pipeline, self.masters = pipeline, masters
-        self.speech = speech or (lambda stamp: {})
+        self.takes = takes
         self.settings = dict(DEFAULTS)
         self.tool = "ffmpeg"
         self.deepfilter = deepfilter_mod.find()
@@ -623,6 +722,28 @@ class Cleaner:
         """For the screens."""
         return {"settings": dict(self.settings), "presets": PRESETS, "choices": {k: list(v) for k, v in CHOICES.items()},
                 "available": shutil.which(self.tool) is not None, "deepfilter": self.deepfilter is not None}
+
+    def _from_takes(self, what: str, stamp: str, run: str) -> Any:
+        """What the take log says of one run; None if it has nothing, or cannot be read (the level then finds the gaps)."""
+        if self.takes is None:
+            return None
+        try:
+            return getattr(self.takes, what)(stamp).get(run)
+        except Exception:
+            logger.exception("Could not read the take log for %s", run)
+            return None
+
+    @staticmethod
+    def _breaths_before(master: Path) -> list[tuple[float, float]] | None:
+        """The breaths found when the run was last cleaned, if it has not changed since: no need to look again."""
+        try:
+            note = json.loads(note_path(master).read_text(encoding="utf-8"))
+            if note.get("size") != master.stat().st_size:
+                return None
+            at = note["report"]["breaths"]["at"]
+            return [(float(a), float(b)) for a, b in at]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
 
     def cleaned(self, stamp: str) -> dict[str, Path]:
         """A recording's clean files that are there, by the name of the run each is of."""
@@ -648,15 +769,16 @@ class Cleaner:
 
             def tell(done: float, words: str, at: int = at, of: int = len(runs)) -> None:
                 queue.report(job, "clean", (at + done) / of, words + (f": run {at + 1} of {of}" if of > 1 else ""))
-            try:
-                said = self.speech(stamp).get(f"{master.parent.name}/{master.name}")
-            except Exception:       # a take log that cannot be read: the level finds the gaps instead
-                logger.exception("Could not read when the words were said in %s", master.name)
-                said = None
+            run = f"{master.parent.name}/{master.name}"
+            said, lines = self._from_takes("speech_in_runs", stamp, run), self._from_takes("lines_in_runs", stamp, run)
             report = await self.cleaner(master, clean_path(master), settings, tell=tell, ffmpeg=tool,
-                                        words=said, deepfilter=self.deepfilter)
+                                        words=said, deepfilter=self.deepfilter, lines=lines,
+                                        breaths=self._breaths_before(master))
             note_path(master).write_text(json.dumps(
                 {"settings": sound_of(settings), "size": master.stat().st_size, "report": report}, indent=1), encoding="utf-8")
+            if self.takes is not None:
+                with contextlib.suppress(Exception):
+                    self.takes.note_breaths(stamp, run, (report.get("breaths") or {}).get("at") or [])
             made += 1
         job.setdefault("facts", {})["clean"] = len(self.cleaned(stamp))
         return f"{made} run{'' if made == 1 else 's'} cleaned" if made else "Already clean"
