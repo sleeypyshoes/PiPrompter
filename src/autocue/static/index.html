@@ -5411,7 +5411,16 @@ Ready when you are."></textarea>
         // A quick look at one camera, from a button anywhere (the right stick pressed, or C): again for
         // the next camera, and past the last it goes. The multicam engine's light copy, as an MJPEG
         // <img>; emptied when it goes, so nothing is drawn or sent behind the prompter.
-        const peek = { at: -1, cams: [], port: 8080 };
+        const peek = { at: -1, cams: [], base: '' };
+        // Where the multicam engine is, as this page can reach it. Set to this machine (127.0.0.1, the
+        // default) it is the machine the page came from, on the engine's port; set to another machine
+        // (multicam on a PC, HANDOVER-suite-plugins.md) it is that address as written.
+        function engineBase(st) {
+            let u = null;
+            try { u = new URL(st.url); } catch (e) { u = null; }
+            const here = !u || ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(u.hostname);
+            return here ? `${location.protocol}//${location.hostname}:${st.port}` : `${u.protocol}//${u.host}`;
+        }
         async function peekNext() {
             const box = document.getElementById('peek'), img = document.getElementById('peek-img');
             let st = null;
@@ -5419,14 +5428,14 @@ Ready when you are."></textarea>
             if (!st || !st.up) { peekOff(); notice((st && st.problem) || "The multicam engine isn't running"); return; }
             const was = peek.cams[peek.at];
             peek.cams = (st.cameras || []).filter(c => c.connected);
-            peek.port = st.port;
+            peek.base = engineBase(st);
             if (!peek.cams.length) { peekOff(); notice('No camera connected in multicam'); return; }
             // On from the camera showing (it may have moved in the list), or the first
             const i = was ? peek.cams.findIndex(c => c.id === was.id) : -1;
             peek.at = box.hidden ? 0 : i + 1;
             if (peek.at >= peek.cams.length) { peekOff(); return; }
             const cam = peek.cams[peek.at];
-            const src = `${location.protocol}//${location.hostname}:${peek.port}/stream/${encodeURIComponent(cam.id)}?q=light`;
+            const src = `${peek.base}/stream/${encodeURIComponent(cam.id)}?q=light`;
             if (img.getAttribute('src') !== src) img.src = src;
             document.getElementById('peek-name').textContent = cam.name + (peek.cams.length > 1 ? `  ${peek.at + 1}/${peek.cams.length}` : '');
             document.getElementById('peek-rec').hidden = !cam.recording;
@@ -5531,8 +5540,9 @@ Ready when you are."></textarea>
             const n = (st.cameras || []).length, on = (st.cameras || []).filter(c => c.connected).length;
             say.textContent = n ? `${on} of ${n} camera${n === 1 ? '' : 's'} connected · multicam ${st.version}` : `No cameras set up yet · multicam ${st.version}`;
             frame.hidden = false;
-            // The same machine this page came from, on the engine's port (the Pi's own screen needs no PIN)
-            frame.src = `${location.protocol}//${location.hostname}:${st.port}/`;
+            // On the Pi's own screen with the engine beside it, multicam asks no PIN; an engine on another
+            // machine shows its PIN page until the two apps are paired (still to come)
+            frame.src = `${engineBase(st)}/`;
             padFocus(document.getElementById('cams-back'));
             // A multicam without the controller layer never says it is ready: say so, keep the bar
             cams.wait = setTimeout(() => {

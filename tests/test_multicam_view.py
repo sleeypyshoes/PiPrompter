@@ -127,10 +127,22 @@ class TestThePage:
         assert "mxBtn('cams-open', 'Show the cameras')" in html
         assert "'cams-open': () => { if (prompterActive()) { notice('Stop the read first'); return; } menuBack(); camsShow(true); }," in html
 
-    def test_it_points_at_the_engine_on_the_machine_the_page_came_from(self):
+    def test_it_points_at_the_engine_where_the_setting_says(self):
         show = between(page(), "async function camsShow(open) {", "function standbyCheck(open) {")
         assert "fetch('/multicam', { cache: 'no-store' })" in show
-        assert "frame.src = `${location.protocol}//${location.hostname}:${st.port}/`;" in show
+        assert "frame.src = `${engineBase(st)}/`;" in show
+
+    def test_an_engine_on_this_machine_is_reached_where_the_page_came_from(self):
+        base = between(page(), "function engineBase(st) {", "async function peekNext() {")
+        assert "['127.0.0.1', 'localhost', '[::1]', '::1'].includes(u.hostname)" in base
+        assert "`${location.protocol}//${location.hostname}:${st.port}`" in base
+        assert "`${u.protocol}//${u.host}`" in base
+
+    def test_the_peek_uses_the_same_address(self):
+        peek = between(page(), "async function peekNext() {", "function peekOff() {")
+        assert "peek.base = engineBase(st);" in peek
+        assert "const src = `${peek.base}/stream/" in peek
+        assert "location.hostname" not in peek
 
     def test_closing_empties_the_frame_so_nothing_draws_behind_the_prompter(self):
         show = between(page(), "async function camsShow(open) {", "function standbyCheck(open) {")
