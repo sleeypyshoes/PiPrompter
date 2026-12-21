@@ -376,7 +376,7 @@ class TestRedos:
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "index.html").read_text(encoding="utf-8")
         for needle in ('id="sb-review"', ".sb-line.said { color: #6EC1FF;", ".sb-line.retake { color: #FF5A5A;",
                        "if (data.type === 'review') applyReview(data);", "if (reviewHas()) standbyReview(true);",
-                       "Blue: as you said it"):
+                       "Blue: as said"):
             assert needle in page, needle
 
     async def test_the_screens_are_told_when_the_retakes_change_and_only_then(self, tmp_path):
