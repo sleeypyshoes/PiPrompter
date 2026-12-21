@@ -1333,10 +1333,10 @@
             renderSaid();
             return;
         }
-        const use = e.target.closest('.take-use[data-id]');
-        if (use) {
+        const choose = e.target.closest('.take-use[data-id]');
+        if (choose) {
             // The list stays open: it is known by the line's first take, which a choice does not change
-            if (send({ type: 'use_take', id: parseInt(use.dataset.id, 10) })) flash('Using that take');
+            if (send({ type: 'use_take', id: parseInt(choose.dataset.id, 10) })) flash('Using that take');
             return;
         }
         const trim = e.target.closest('.tag.trim[data-id]');

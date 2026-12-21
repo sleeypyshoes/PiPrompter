@@ -236,5 +236,5 @@ class TestAllTakes:
         assert 'tags += `<span class="tag pick" data-line="${line.takes[0].id}"' in page
         assert "if (line.best && every.length > 1 && takesOpen === line.takes[0].id) {" in page
         assert '`<button type="button" class="play" data-id="${t.id}" title="Hear this take">▶</button>`' in page
-        assert "const use = e.target.closest('.take-use[data-id]');" in page
-        assert "if (send({ type: 'use_take', id: parseInt(use.dataset.id, 10) })) flash('Using that take');" in page
+        assert "const choose = e.target.closest('.take-use[data-id]');" in page
+        assert "if (send({ type: 'use_take', id: parseInt(choose.dataset.id, 10) })) flash('Using that take');" in page
