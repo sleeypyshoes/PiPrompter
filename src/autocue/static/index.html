@@ -3443,7 +3443,8 @@ Ready when you are."></textarea>
 
             if (scope) {
                 padHeldDirection(dir, ts);
-                padScroll(scope, scrollY, dt);
+                if (cams.inFrame) { if (Math.abs(scrollY) > 0.2) camsPad('scroll', scrollY * 18); }
+                else padScroll(scope, scrollY, dt);
                 triggerValue = 0;
             }
             if (!scope && prompterActive()) padQuick(pads, ts);
@@ -3792,6 +3793,10 @@ Ready when you are."></textarea>
 
         // Move the highlight to the nearest control in that direction
         function padMove(scope, dir) {
+            if (scope && scope.id === 'cams-bar' && (cams.inFrame || (dir === 'down' && cams.ready))) {
+                if (cams.inFrame) camsPad(dir); else camsEnter();
+                return;
+            }
             const items = padItems(scope);
             if (!items.length) return;
             const cur = padNav.el;
@@ -3833,7 +3838,11 @@ Ready when you are."></textarea>
 
         function padMenuButton(i) {
             if (osk.open && OSK_PAD[i]) { oskDo(OSK_PAD[i]); return; }
-            if (cams.open && (i === 1 || i === 8)) { camsShow(false); return; }   // B or View: back to the prompter
+            if (cams.open) {
+                if (i === 8) { camsShow(false); return; }                      // View: back to the prompter
+                if (cams.inFrame) { if (CAMS_PAD[i]) camsPad(CAMS_PAD[i]); return; }
+                if (i === 1) { camsShow(false); return; }                      // B on the bar
+            }
             if (i === 0) padActivate();                 // A
             else if (i === 1) padBack();                // B
             else if (i === 9) {                         // Menu
@@ -5228,7 +5237,35 @@ Ready when you are."></textarea>
         // A program of its own (port 8080 on the Pi). Shown as it is; the frame is emptied when closed,
         // so nothing is fetched or drawn behind the prompter. Mirrored like the text by default,
         // because the glass turns it round; its own choice is kept on this screen.
-        const cams = { open: false, state: null };
+        const cams = { open: false, state: null, ready: false, inFrame: false, wait: 0 };
+        // The controller inside multicam's page: its own pad.js takes these as messages
+        // (multicam's prompter-controller branch); the highlight is then drawn in its page
+        const CAMS_PAD = { 0: 'a', 1: 'b', 4: 'lb', 5: 'rb' };
+        function camsFrame() { return document.getElementById('cams-frame'); }
+        function camsPad(action, amount) {
+            const w = camsFrame().contentWindow;
+            if (w) w.postMessage({ type: 'multicam-pad', action, amount }, '*');
+        }
+        function camsEnter() {
+            cams.inFrame = true;
+            padFocus(null);                         // the prompter's own highlight goes; multicam draws its own
+            camsPad('enter');
+        }
+        function camsLeave() {
+            cams.inFrame = false;
+            camsPad('leave');
+            padFocus(document.getElementById('cams-back'));
+        }
+        window.addEventListener('message', e => {
+            const d = e.data;
+            if (!cams.open || e.source !== camsFrame().contentWindow || !d || d.type !== 'multicam-pad') return;
+            if (d.ready) {
+                cams.ready = true;
+                clearTimeout(cams.wait);
+                camsEnter();                        // straight into the cameras: up from the top reaches the bar
+            } else if (d.edge === 'up') camsLeave();
+            else if (d.back) camsShow(false);
+        });
         const CAMS_MIRROR = ['text', 'on', 'off'];
         const CAMS_MIRROR_SAY = { text: 'Mirror: as the text', on: 'Mirror: on', off: 'Mirror: off' };
         function camsMirror() {
@@ -5253,6 +5290,8 @@ Ready when you are."></textarea>
             if (!open) {
                 if (!cams.open) return;
                 cams.open = false;
+                cams.ready = cams.inFrame = false;
+                clearTimeout(cams.wait);
                 view.hidden = true;
                 frame.removeAttribute('src');        // stops its pictures: nothing drawn behind the prompter
                 frame.hidden = true;
@@ -5281,6 +5320,10 @@ Ready when you are."></textarea>
             // The same machine this page came from, on the engine's port (the Pi's own screen needs no PIN)
             frame.src = `${location.protocol}//${location.hostname}:${st.port}/`;
             padFocus(document.getElementById('cams-back'));
+            // A multicam without the controller layer never says it is ready: say so, keep the bar
+            cams.wait = setTimeout(() => {
+                if (cams.open && !cams.ready) say.textContent += " · this multicam can't take the controller yet";
+            }, 6000);
         }
 
         function standbyCheck(open) {

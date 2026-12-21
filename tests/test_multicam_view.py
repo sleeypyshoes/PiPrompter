@@ -139,7 +139,7 @@ class TestThePage:
 
     def test_b_and_view_come_back_and_a_read_closes_it(self):
         html = page()
-        assert "if (cams.open && (i === 1 || i === 8)) { camsShow(false); return; }" in html
+        assert "if (i === 8) { camsShow(false); return; }" in html and "if (i === 1) { camsShow(false); return; }" in html
         assert "if (cams.open) return document.getElementById('cams-bar');" in html
         assert "if (data.prompting) camsShow(false);" in html
         assert "if (prompterActive()) { notice('Stop the read first'); return; }" in html
@@ -150,3 +150,32 @@ class TestThePage:
         assert "const h = m === 'on' || (m === 'text' && !!s.mirrorHorizontal), v = m === 'text' && !!s.mirrorVertical;" in apply
         assert "const CAMS_MIRROR = ['text', 'on', 'off'];" in html
         assert "#cams-frame.mh { transform: scaleX(-1); }" in html
+
+
+class TestTheControllerInsideMulticam:
+    """multicam's pad.js (branch prompter-controller) draws its own highlight; the prompter sends it the moves."""
+
+    def test_moves_go_in_as_messages_to_the_frame_only(self):
+        html = page()
+        assert "w.postMessage({ type: 'multicam-pad', action, amount }, '*');" in html
+        assert "if (!cams.open || e.source !== camsFrame().contentWindow || !d || d.type !== 'multicam-pad') return;" in html
+
+    def test_buttons_inside_the_frame(self):
+        html = page()
+        assert "const CAMS_PAD = { 0: 'a', 1: 'b', 4: 'lb', 5: 'rb' };" in html
+        assert "if (cams.inFrame) { if (CAMS_PAD[i]) camsPad(CAMS_PAD[i]); return; }" in html
+
+    def test_directions_and_the_right_stick_go_in_while_inside(self):
+        html = page()
+        assert "if (scope && scope.id === 'cams-bar' && (cams.inFrame || (dir === 'down' && cams.ready))) {" in html
+        assert "if (cams.inFrame) { if (Math.abs(scrollY) > 0.2) camsPad('scroll', scrollY * 18); }" in html
+
+    def test_ready_goes_in_up_at_the_top_reaches_the_bar_and_b_with_nothing_open_comes_back(self):
+        html = page()
+        listener = between(html, "window.addEventListener('message', e => {", "async function camsShow(open) {")
+        assert "camsEnter();" in listener
+        assert "else if (d.edge === 'up') camsLeave();" in listener
+        assert "else if (d.back) camsShow(false);" in listener
+
+    def test_an_older_multicam_is_said_plainly(self):
+        assert "this multicam can't take the controller yet" in page()
