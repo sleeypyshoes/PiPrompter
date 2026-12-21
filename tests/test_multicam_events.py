@@ -22,9 +22,10 @@ class Engine:
     def __init__(self):
         self.cams = [{"id": "a", "name": "Wide", "connected": True, "recording": False},
                      {"id": "b", "name": "Close", "connected": True, "recording": False}]
+        self.api = 0
 
     async def status(self, url):
-        return {"up": True, "version": "0.11.0", "cameras": [dict(c) for c in self.cams], "problem": ""}
+        return {"up": True, "version": "0.11.0", "api": self.api, "cameras": [dict(c) for c in self.cams], "problem": ""}
 
     async def record_all(self, url, on):
         for c in self.cams:
@@ -107,6 +108,30 @@ class TestTheFeed:
             await m.event({"type": "recording", "state": "started", "ts": 5, "cameras": []})
         go(run())
         assert told == []
+
+    def test_with_api_1_who_started_it_decides_not_the_timing(self):
+        told = []
+        m, engine, _ = make([])
+        engine.api = 1                  # read with the cameras, as from multicam's /api/ping
+
+        async def on_record(on):
+            told.append(on)
+        m.on_record = on_record
+
+        async def run():
+            await m.roll()
+            # Ours, even long after: ignored. REC ALL pressed there straight after ours: reported
+            await m.event({"type": "recording", "state": "started", "source": "piprompter", "ts": 5, "cameras": []})
+            await m.event({"type": "recording", "state": "stopped", "source": "all", "ts": 6, "cameras": []})
+        go(run())
+        assert told == [False]
+
+    def test_the_link_sends_who_asked(self):
+        import inspect
+
+        from autocue import multicam_link
+        assert multicam_link.SOURCE == "piprompter"
+        assert 'json={"on": bool(on), "source": SOURCE}' in inspect.getsource(multicam_link.record_all)
 
     def test_marks_made_outside_the_frame_reach_the_shoot_and_framed_ones_do_not(self):
         marks = []

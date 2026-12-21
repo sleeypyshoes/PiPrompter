@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 import aiohttp
 
 DEFAULT_URL = "http://127.0.0.1:8080"
+SOURCE = "piprompter"           # who started a recording, as multicam reports it back (api 1 and on)
 TIMEOUT = 1.5
 
 
@@ -54,7 +55,7 @@ def camera_of(cam: dict[str, Any]) -> dict[str, Any]:
 
 async def status(url: str, timeout: float = TIMEOUT) -> dict[str, Any]:
     """Whether the engine answers, its version and its cameras. Never raises."""
-    out: dict[str, Any] = {"url": url, "port": port_of(url), "up": False, "version": "", "cameras": [], "problem": ""}
+    out: dict[str, Any] = {"url": url, "port": port_of(url), "up": False, "version": "", "api": 0, "cameras": [], "problem": ""}
     try:
         limit = aiohttp.ClientTimeout(total=timeout)
         async with aiohttp.ClientSession(timeout=limit) as session:
@@ -64,6 +65,9 @@ async def status(url: str, timeout: float = TIMEOUT) -> dict[str, Any]:
                 out["problem"] = "Something else answers there, not the multicam engine"
                 return out
             out["up"], out["version"] = True, str(ping.get("version") or "")
+            # The link's contract version (multicam's docs/prompter.md); none before multicam 0.12
+            api = ping.get("api")
+            out["api"] = api if isinstance(api, int) and not isinstance(api, bool) else 0
             async with session.get(f"{url}/api/state") as r:
                 state = await r.json(content_type=None)
             out["cameras"] = [camera_of(c) for c in (state or {}).get("cameras") or [] if isinstance(c, dict)]
@@ -82,7 +86,7 @@ async def record_all(url: str, on: bool, timeout: float = 15.0) -> dict[str, str
     """
     limit = aiohttp.ClientTimeout(total=timeout)
     async with (aiohttp.ClientSession(timeout=limit) as session,
-                session.post(f"{url}/api/record_all", json={"on": bool(on)}) as r):
+                session.post(f"{url}/api/record_all", json={"on": bool(on), "source": SOURCE}) as r):
         data = await r.json(content_type=None)
     errors = (data or {}).get("errors") if isinstance(data, dict) else None
     return {str(k): (str(v) if v else None) for k, v in (errors or {}).items()}

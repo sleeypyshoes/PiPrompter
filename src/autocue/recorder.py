@@ -873,6 +873,7 @@ class Multicam:
         self.step = 0.4             # seconds between readings while waiting for that
         self.up = False
         self.version = ""
+        self.api = 0                # multicam's link version: 1 and on say who started each recording
         self.problem = ""
         self.cameras: list[dict[str, Any]] = []
         self.errors: dict[str, str] = {}        # camera id: what went wrong at the last roll or cut
@@ -903,6 +904,8 @@ class Multicam:
                                            c.get("batteryMinutes"), c.get("cardMinutes"), c.get("error")) for c in self.cameras])
         old = {c["id"]: c for c in self.cameras}
         self.up, self.version, self.problem = bool(st.get("up")), str(st.get("version") or ""), str(st.get("problem") or "")
+        if self.up:
+            self.api = int(st.get("api") or 0)
         self.cameras = [dict(c) for c in st.get("cameras") or []] if self.up else \
             [{**c, "connected": False, "recording": None} for c in self.cameras]
         for c in self.cameras:
@@ -992,9 +995,13 @@ class Multicam:
             confirmed = {str(c.get("id")): c.get("confirmed_at") for c in m.get("cameras") or [] if isinstance(c, dict)}
             self.log("multicam", "recording_started" if started else "recording_stopped", at=m.get("at"),
                      ts=ts, source=m.get("source"), confirmed=confirmed, clock_ms=self.clock_ms)
-            loop = asyncio.get_running_loop()
-            if self._busy or loop.time() < self._quiet_until:
-                return                          # the prompter's own roll or cut
+            from .multicam_link import SOURCE
+            if self.api >= 1:
+                # multicam says who asked: the prompter's own roll or cut is not news to it
+                if m.get("source") == SOURCE:
+                    return
+            elif self._busy or asyncio.get_running_loop().time() < self._quiet_until:
+                return                          # an older multicam: the prompter's own, by its timing
             self._any = started
             if self.on_record is not None:
                 await self.on_record(started)
