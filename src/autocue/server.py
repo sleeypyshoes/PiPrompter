@@ -2208,7 +2208,7 @@ class WebServer:
                 "enhanceCredits": getattr(service, "credits", None)}
 
     def _enhance_wanted(self) -> None:
-        if self.cleaning.settings.get("enhance", "off") != "off":
+        if self.cleaning.settings.get("enhance", "off") != "off" and self.cleaning.settings.get("processing") != "off":
             self.pipeline.wanted.add("enhance")
         else:
             self.pipeline.wanted.discard("enhance")
@@ -2250,6 +2250,8 @@ class WebServer:
         """Which versions go in a recording's edit: raw only if its check card was skipped, else the delivery setting."""
         job = self.pipeline.jobs.get(str(stamp)) if stamp else None
         if job and (job.get("facts") or {}).get("versions") == "raw":
+            return "raw"
+        if self.cleaning.settings.get("processing") == "off":
             return "raw"
         return str(self.delivery.settings.get("versions", "all"))
 
@@ -2315,7 +2317,7 @@ class WebServer:
                 if self.is_prompting:
                     return web.json_response({"error": "Stop the read first"}, status=409)
                 chosen = self.profiles.use(name)
-                self.cleaning.configure({**chosen, "auto": self.cleaning.settings.get("auto", True)})
+                self.cleaning.configure({**chosen, "processing": self.cleaning.settings.get("processing", "auto")})
                 self._enhance_wanted()
             elif action == "save":
                 self.profiles.save_as(name, self.cleaning.settings, bool(data.get("room", True)))
@@ -2324,7 +2326,7 @@ class WebServer:
             elif action == "delete":
                 self.profiles.delete(name)
                 self.cleaning.configure({**self.profiles.items[self.profiles.current]["settings"],
-                                         "auto": self.cleaning.settings.get("auto", True)})
+                                         "processing": self.cleaning.settings.get("processing", "auto")})
             else:
                 return web.json_response({"error": "No such action"}, status=400)
         except (KeyError, ValueError) as e:

@@ -171,16 +171,20 @@ class TestTheSoundCleaningSection:
         """With the switch and the preset in the page itself: its shut line reads them."""
         markup = settings_markup()
         assert '<div class="section-title">Sound cleaning</div>' in markup
-        assert '<span class="lbl">Clean by itself after each recording</span>' in markup
-        assert '<input type="checkbox" id="cl-auto" data-clean="auto">' in markup
+        # Top: Processing (the old "clean by itself" switch, three ways now), Profile and the sound check
+        assert '<span class="lbl">Processing</span><select id="cl-processing" data-clean="processing"></select>' in markup
+        assert 'id="pf-pick"' in markup and 'id="cl-soundcheck"' in markup and 'id="cl-auto"' not in markup
         assert '<span class="lbl">Preset</span><select id="cl-preset" data-clean="preset"></select>' in markup
-        assert 'id="cl-status"' in markup and '<div id="cl-more"></div>' in markup
+        # The simple view, and the rest folded under More settings
+        for key in ("noise_level", "breaths", "loudness", "enhance"):
+            assert f'data-clean="{key}"' in markup, key
+        assert 'id="cl-status"' in markup and '<div id="cl-more" hidden></div>' in markup and 'id="cl-more-btn"' in markup
 
     def test_it_has_a_group_and_a_line(self):
         """Filed under Post, with its own switch on its line and the preset beside it."""
         page = remote()
         assert "['Post', ['Sound cleaning', 'Card reader'," in page
-        assert "'Sound cleaning': { sw: 'cl-auto', opt: 'cl-preset' }" in between(page, "const SEC_LINE", "(function groupSettings")
+        assert "'Sound cleaning': { sel: 'cl-processing', none: 'off', opt: 'cl-preset', off: 'Off: raw only' }" in between(page, "const SEC_LINE", "(function groupSettings")
 
     def test_it_starts_by_saying_what_cleaning_is(self):
         """In plain words, straight under the title."""
@@ -189,7 +193,7 @@ class TestTheSoundCleaningSection:
                 "noise, hum and rumble taken out, mouth clicks, pops and harsh S sounds softened, the level evened out "
                 "and set to a standard loudness, and the gaps between words turned down. The original is never changed.</div>")
         assert says in markup
-        assert markup.index('<div class="section-title">Sound cleaning</div>') < markup.index(says) < markup.index('id="cl-auto"')
+        assert markup.index('<div class="section-title">Sound cleaning</div>') < markup.index(says) < markup.index('id="cl-processing"')
 
     def test_it_says_when_nothing_can_be_cleaned(self):
         """Without ffmpeg on the prompter the settings do nothing, and without DeepFilterNet the classic remover works: the status line says which."""
@@ -199,15 +203,16 @@ class TestTheSoundCleaningSection:
                 "so the classic noise remover is used.' : '')") in draw
 
     def test_the_settings_are_under_four_headings_in_order(self):
-        """Noise, Voice, Loudness and the clean file, each setting with its label."""
+        """More settings: Noise, Voice, Breaths, Level and loudness, Enhanced, Output, each setting with its label."""
         rows = between(cleaning_code(), "const CLEAN_ROWS = [", "];")
         wanted = ["['Noise'],", "['engine', 'Noise remover'],", "['noise', 'Strength'],", "['blend', 'Mix back some of the original'],",
                   "['gaps', 'Turn down the gaps between words'],", "['tones', 'Hum and fan notes'],",
                   "['learn', 'Classic remover: learn the noise from the gaps between words'],",
                   "['rumble', 'Rumble filter'],", "['Voice'],", "['clicks', 'Mouth clicks'],", "['plosives', 'Soften pops (P and B)'],",
                   "['deess', 'De-ess (harsh S sounds)'],", "['eq', 'Tone'],", "['level', 'Even out the level'],",
-                  "['Breaths'],", "['breaths', 'Breaths'],", "['breath_db', 'Turn down by'],", "['Loudness'],",
-                  "['loudness', 'Loudness'],", "['ceiling', 'Peak ceiling'],", "['The clean file'],", "['bits', 'Format'],"]
+                  "['Breaths'],", "['breath_db', 'Turn down by'],", "['Level and loudness'],",
+                  "['ceiling', 'Peak ceiling'],", "['Enhanced clean online'],", "['Output'],", "['bits', 'The clean file'],",
+                  "['check', 'Check the clean after each recording (on this phone)'],"]
         places = [rows.index(w) for w in wanted]
         assert places == sorted(places)
 
@@ -216,7 +221,7 @@ class TestTheSoundCleaningSection:
         page, code = remote(), cleaning_code()
         made = set(re.findall(r'data-clean="([a-z_]+)"', settings_markup()))
         made |= set(re.findall(r"^        \['([a-z_]+)', '", between(code, "const CLEAN_ROWS = [", "];"), re.M))
-        assert made == set(self.SETTINGS)
+        assert made == (set(self.SETTINGS) - {"auto"}) | {"processing", "noise_level"}
         build = between(code, "$('cl-more').innerHTML", "async function fetchCleaning()")
         assert '`<select id="cl-${key}" data-clean="${key}"></select>`' in build
         assert '`<label class="switch"><input type="checkbox" id="cl-${key}" data-clean="${key}"><span></span></label>`' in build
@@ -249,8 +254,9 @@ class TestTheSoundCleaningSection:
         code = cleaning_code()
         named = set(re.findall(r"^        ([a-z_]+): \{", between(code, "const CLEAN_NAMES = {", "};"), re.M))
         from autocue.cleaning import CHOICES, SWITCHES
-        assert named == set(CHOICES)
+        assert named == set(CHOICES) | {"noise_level"}
         assert set(self.SETTINGS) - named == {"auto", "learn", "plosives", "breath_keep", "check"} == set(SWITCHES) - {"mp3"}
+        assert "processing" in named        # "auto" is set through Processing now
 
     def test_the_choices_offered_are_the_prompters(self):
         """The options are drawn from what the prompter says it can do, and the one in use is shown."""

@@ -96,8 +96,9 @@ class TestWired:
 
     def test_on_the_phone_only(self):
         remote = (STATIC / "remote.html").read_text(encoding="utf-8")
-        for el in ("cc-card", "cc-raw", "cc-clean", "cc-enhanced", "cc-keep", "cc-adjust", "cc-again", "cc-skip", "cl-check"):
+        for el in ("cc-card", "cc-raw", "cc-clean", "cc-enhanced", "cc-keep", "cc-adjust", "cc-again", "cc-skip"):
             assert f'id="{el}"' in remote
+        assert "['check', 'Check the clean after each recording (on this phone)']" in remote      # its switch, under More settings
         assert "case 'clean_check':" in remote
         prompter = (STATIC / "index.html").read_text(encoding="utf-8")
         assert "case 'clean_check':" not in prompter and "cc-card" not in prompter

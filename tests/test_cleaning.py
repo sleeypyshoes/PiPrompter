@@ -102,9 +102,9 @@ class TestTheSettings:
         custom = settings_of(DEFAULTS, {"deess": "strong", "loudness": -23, "auto": False})
         s = settings_of(custom, {"preset": "tidy"})
         assert s["preset"] == "tidy" and {k: s[k] for k in PRESETS["tidy"]} == PRESETS["tidy"]
-        assert s["auto"] is False                # not the preset's to set
+        assert s["auto"] is False and s["processing"] == "manual"     # not the preset's to set
         back = settings_of(s, {"preset": "voiceover"})
-        assert {**back, "auto": True} == DEFAULTS
+        assert {**back, "auto": True, "processing": "auto"} == DEFAULTS
 
     def test_a_saved_preset_name_that_no_longer_fits_reads_as_custom(self):
         assert settings_of({"preset": "podcast", "level": "off"})["preset"] == "custom"
@@ -684,18 +684,19 @@ async def a_run(server, name="run_01_10-00-00.wav"):
 class TestInThePrompter:
     async def test_the_settings_are_told_to_the_screens(self, server):
         state = body(await server._handle_cleaning(None))
-        assert state["settings"] == DEFAULTS and state["presets"] == PRESETS
+        assert state["settings"] == {**DEFAULTS, "noise_level": "standard"} and state["presets"] == PRESETS
         assert state["choices"]["loudness"] == [0, -14, -16, -19, -23]
         assert state["available"] is (FFMPEG is not None)
 
     async def test_a_change_is_saved_and_told(self, server):
         state = body(await server._handle_cleaning_save(Request({"deess": "strong", "bits": 32})))
         assert state["settings"]["deess"] == "strong" and state["settings"]["preset"] == "custom"
-        assert server.saved["cleaning"] == state["settings"] and server.cleaning.settings == state["settings"]
+        shown = {k: v for k, v in state["settings"].items() if k != "noise_level"}      # worked out for the screens, not kept
+        assert server.saved["cleaning"] == shown and server.cleaning.settings == shown
         told = [m for m in server.sent if m["type"] == "cleaning"]
         assert told and told[-1]["settings"]["bits"] == 32
         back = body(await server._handle_cleaning_save(Request({"preset": "voiceover"})))
-        assert back["settings"] == {**DEFAULTS, "bits": 32}
+        assert back["settings"] == {**DEFAULTS, "bits": 32, "noise_level": "standard"}
 
     async def test_what_is_saved_is_read_at_the_start(self, server, tmp_path):
         from autocue.server import WebServer
@@ -811,12 +812,12 @@ class TestTheSettingsOnThePrompter:
         page = self.page()
         assert '<button type="button" data-menu="cleaning">Sound cleaning</button>' in page
         assert '<div class="mx-group" id="mx-cleaning"></div>' in page
-        assert "cleaning: '/cleaning'" in page and "cleaning: ['cleaning']" in page
+        assert "cleaning: '/cleaning'" in page and "cleaning: ['cleaning', 'delivery']" in page
 
     def test_it_says_what_it_is(self):
         draw = self.page()
         draw = draw[draw.index("            cleaning(d) {"):draw.index("            help() {")]
-        assert "mxCard('cleaning', 'What sound cleaning is'," in draw
+        assert "mxCard('cleaning', 'Sound'," in draw
         assert "makes a clean copy of the sound beside the original" in draw
         assert "The original is never changed." in draw
         assert "'ffmpeg is not installed on the prompter, so nothing can be cleaned.'" in draw
@@ -824,13 +825,16 @@ class TestTheSettingsOnThePrompter:
     def test_every_setting_is_there(self):
         page = self.page()
         draw = page[page.index("            cleaning(d) {"):page.index("            help() {")]
-        for switch in ("cl-auto", "cl-learn", "cl-plosives", "cl-breath_keep"):
+        # "auto" is now Processing (after each recording, only when Clean is pressed, or off)
+        for switch in ("cl-learn", "cl-plosives", "cl-breath_keep", "cl-check"):
             assert f"mxSwitch('{switch}'," in draw, switch
-        for choice in cleaning.CHOICES:
+        for choice in [*cleaning.CHOICES, "noise_level"]:
             assert f"pick('{choice}'," in draw, choice
             assert f"'cl-{choice}': v => ['cleaning', '/cleaning', {{ {choice}: " in page, choice
-        for card in ("'Noise'", "'Voice'", "'Loudness'", "'The clean file'"):
-            assert f"mxCard('cleaning', {card}," in draw, card
+        # The simple view, then More settings folded, in groups
+        assert "mxCard('cleaning', 'The sound'," in draw and "mxFold('cleaning', 'clean-more', 'More settings'," in draw
+        for group in ("Noise", "Breaths", "Mouth noise", "Tone", "Level and loudness", "Enhanced clean online", "Output"):
+            assert f"mxSub('{group}')" in draw, group
 
     def test_the_choices_are_the_servers_and_every_one_has_a_name(self):
         draw = self.page()
@@ -840,7 +844,7 @@ class TestTheSettingsOnThePrompter:
             at = draw.index(f"pick('{key}',")
             names = draw[at:draw.index("})", at)]
             for value in values:
-                assert f"{value}: '" in names or f"'{value}': '" in names, (key, value)
+                assert f"{value}: '" in names or f"'{value}': '" in names or f"{value}: c." in names, (key, value)
 
     def test_numbers_go_as_numbers(self):
         page = self.page()

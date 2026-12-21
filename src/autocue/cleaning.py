@@ -117,11 +117,16 @@ CHOICES: dict[str, tuple[Any, ...]] = {
     "breaths": ("leave", "reduce", "replace"),  # replaced: with the room's own noise, never silence
     "breath_db": (6, 10, 15),               # dB a breath is turned down
     "bits": (24, 32),                       # the clean file: 24-bit, or 32-bit float
+    # Off: raw only (nothing cleaned or enhanced, the edit raw); auto: after each recording; manual: only when Clean is pressed
+    "processing": ("auto", "manual", "off"),
     **ENHANCE_CHOICES,                      # the enhanced clean online (enhance.py): kept here, so one profile drives both
 }
 SWITCHES = ("auto", "learn", "plosives", "breath_keep", "mp3", "check")
 SOUND = (*PRESETS["voiceover"], "bits")     # the settings that make one clean file differ from another
-DEFAULTS: dict[str, Any] = {"auto": True, "preset": "voiceover", **PRESETS["voiceover"], "bits": 24, "mp3": False,
+# The simple view's one Noise control: how hard the noise is taken out and how far the gaps between words go down, together
+NOISE_LEVELS: dict[str, dict[str, Any]] = {"gentle": {"noise": "light", "gaps": 6}, "standard": {"noise": "auto", "gaps": 10},
+                                           "strong": {"noise": "strong", "gaps": 15}}
+DEFAULTS: dict[str, Any] = {"auto": True, "processing": "auto", "preset": "voiceover", **PRESETS["voiceover"], "bits": 24, "mp3": False,
                             "check": True,     # the check after each recording (a card on the remote): the user, 2026-12-21
                             **ENHANCE_DEFAULTS}
 
@@ -162,6 +167,8 @@ def settings_of(saved: object, change: object = None) -> dict[str, Any]:
     out = dict(DEFAULTS)
     if isinstance(saved, dict) and _valid("preset", saved.get("preset")) in PRESETS:
         out.update(PRESETS[saved["preset"]])
+    if isinstance(saved, dict) and "processing" not in saved and saved.get("auto") is False:
+        out["processing"] = "manual"        # saved before there were three ways
     for given in (saved, change):
         for key, value in (given.items() if isinstance(given, dict) else ()):
             kept = _valid(key, value)
@@ -169,9 +176,20 @@ def settings_of(saved: object, change: object = None) -> dict[str, Any]:
                 out[key] = kept
         if given is change and isinstance(change, dict) and _valid("preset", change.get("preset")) in PRESETS:
             out.update(PRESETS[out["preset"]])
+        if given is change and isinstance(change, dict):
+            if change.get("noise_level") in NOISE_LEVELS:
+                out.update(NOISE_LEVELS[change["noise_level"]])
+            if _valid("processing", change.get("processing")) is None and isinstance(change.get("auto"), bool):
+                out["processing"] = "auto" if change["auto"] else ("manual" if out["processing"] == "auto" else out["processing"])
+    out["auto"] = out["processing"] == "auto"           # the old switch, kept in step for whatever still reads it
     if out["preset"] != "custom" and any(out[k] != v for k, v in PRESETS[out["preset"]].items()):
         out["preset"] = "custom"
     return out
+
+
+def noise_level(settings: dict[str, Any]) -> str:
+    """Which of the simple view's Noise choices the settings are, or custom."""
+    return next((name for name, sets in NOISE_LEVELS.items() if all(settings.get(k) == v for k, v in sets.items())), "custom")
 
 
 def sound_of(settings: dict[str, Any]) -> dict[str, Any]:
@@ -743,7 +761,8 @@ class Cleaner:
 
     def state(self) -> dict[str, Any]:
         """For the screens."""
-        return {"settings": dict(self.settings), "presets": PRESETS, "choices": {k: list(v) for k, v in CHOICES.items()},
+        return {"settings": {**self.settings, "noise_level": noise_level(self.settings)}, "presets": PRESETS,
+                "choices": {**{k: list(v) for k, v in CHOICES.items()}, "noise_level": [*NOISE_LEVELS, "custom"]},
                 "available": shutil.which(self.tool) is not None, "deepfilter": self.deepfilter is not None}
 
     def _from_takes(self, what: str, stamp: str, run: str) -> Any:
@@ -774,6 +793,8 @@ class Cleaner:
 
     async def work(self, job: dict[str, Any], queue: Pipeline) -> str:
         stamp = job["stamp"]
+        if self.settings.get("processing") == "off":
+            raise Skip("Sound processing is off: raw only")
         if not self.masters(stamp):
             raise Skip("No sound kept to clean")
         tool = shutil.which(self.tool)

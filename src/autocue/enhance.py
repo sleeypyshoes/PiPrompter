@@ -323,6 +323,8 @@ class Enhancing:
     async def work(self, job: dict[str, Any], queue: Pipeline) -> str:
         stamp = job["stamp"]
         settings = dict(self.settings())
+        if settings.get("processing") == "off":
+            raise Skip("Sound processing is off: raw only")
         if settings.get("enhance", "off") == "off":
             raise Skip("The enhanced clean is off")
         runs = self.masters(stamp)

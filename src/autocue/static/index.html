@@ -1485,6 +1485,8 @@
                     <div id="sb-ft-steps">
                         <div class="ft-step"><span class="sb-dot off" id="sb-ft-d-sound"></span><span class="ft-name">Sound</span><span class="ft-val" id="sb-ft-sound"></span>
                             <button class="sb-btn ft-act" id="sb-ft-clean" onclick="footageDo('clean')">Clean</button></div>
+                        <div class="ft-step" id="sb-ft-r-enhanced"><span class="sb-dot off" id="sb-ft-d-enhanced"></span><span class="ft-name">Enhanced</span><span class="ft-val" id="sb-ft-enhanced"></span>
+                            <button class="sb-btn ft-act" id="sb-ft-enhance" onclick="footageDo('enhance')">Enhance</button></div>
                         <div class="ft-step" id="sb-ft-r-footage"><span class="sb-dot off" id="sb-ft-d-footage"></span><span class="ft-name">Footage</span><span class="ft-val" id="sb-ft-footage"></span>
                             <button class="sb-btn ft-act" id="sb-ft-copy" onclick="footageDo('copy')">Copy</button></div>
                         <div class="ft-step"><span class="sb-dot off" id="sb-ft-d-edit"></span><span class="ft-name">Edit</span><span class="ft-val" id="sb-ft-edit"></span>
@@ -4026,7 +4028,7 @@ Ready when you are."></textarea>
             linecheck: '/line-check', online: '/online', ups: '/ups', devices: '/devices', cleaning: '/cleaning', sound: '/sound' };
         const MX_GROUPS = { cameras: ['recorder'], footage: ['footage'], delivery: ['delivery', 'handover'],
             recordings: ['recordings', 'jobs'], storage: ['media', 'storage'], network: ['wifi'],
-            words: ['linecheck', 'online'], system: ['ups'], devices: ['devices', 'sound'], cleaning: ['cleaning'], help: [] };
+            words: ['linecheck', 'online'], system: ['ups'], devices: ['devices', 'sound'], cleaning: ['cleaning', 'delivery'], help: [] };
         const mxGb = n => (n / 1e9).toFixed(n < 1e10 ? 1 : 0) + ' GB';
         const mxE = v => escapeHtml(String(v == null ? '' : v)).replace(/"/g, '&quot;');
 
@@ -4203,51 +4205,60 @@ Ready when you are."></textarea>
                 if (!c) return '';
                 const s = c.settings || {}, choices = c.choices || {};
                 const pick = (key, label, names) => mxPick('cl-' + key, label, s[key], (choices[key] || []).map(v => [v, names[v] !== undefined ? names[v] : String(v)]));
-                const pf = mx.profiles;
-                const profileCard = pf ? mxCard('cleaning', 'Profile',
-                    mxPick('pf-pick', 'Profile in use', pf.current, pf.list.map(p => [p.name, p.name + (p.room ? '' : ' (no room tone)')])) +
-                    mxSay('A profile keeps every setting here and the room tone, for one place. Change a setting and the profile in use keeps it.') +
-                    mxBtns(mxBtn('pf-new', 'Save as a new profile'), pf.list.length > 1 ? mxBtn('pf-delete', 'Delete ' + pf.current) : '')) : '';
-                return profileCard + mxCard('cleaning', 'What sound cleaning is',
-                        mxSay('After each recording the prompter makes a clean copy of the sound beside the original: noise, hum and rumble taken out, mouth clicks, pops and harsh S sounds softened, the level evened out and set to a standard loudness, and the gaps between words turned down. The original is never changed.') +
-                        mxSay(c.available ? '' : 'ffmpeg is not installed on the prompter, so nothing can be cleaned.', true) +
-                        mxSwitch('cl-auto', 'Clean by itself after each recording', s.auto) +
-                        mxSwitch('cl-check', 'Check the clean on the phone after each recording', s.check !== false) +
-                        pick('preset', 'Preset', { voiceover: 'Voiceover', podcast: 'Podcast', tidy: 'Just tidy', post: 'Leave it for post', custom: 'Custom' }) +
-                        mxSay('A preset sets everything below. Change any one of them and the preset becomes Custom.')) +
-                    mxCard('cleaning', 'Noise',
-                        pick('engine', 'Noise remover', { deepfilter: 'DeepFilterNet (best)', classic: 'Classic', off: 'Off' }) +
-                        mxSay(s.engine === 'deepfilter' && c.deepfilter === false ? 'DeepFilterNet is not installed on the prompter, so the classic noise remover is used.' : '', true) +
-                        pick('noise', 'Strength', { auto: 'By itself', off: 'Off', light: 'Light', medium: 'Medium', strong: 'Strong' }) +
-                        pick('blend', 'Mix back some of the original', { 0: 'None', 5: '5%', 10: '10%', 20: '20%', 30: '30%' }) +
-                        pick('gaps', 'Turn down the gaps between words', { 0: 'Off', 6: '6 dB', 10: '10 dB', 15: '15 dB' }) +
-                        pick('tones', 'Hum and fan notes', { auto: 'Find and take out', off: 'Leave' }) +
-                        mxSwitch('cl-learn', 'Classic remover: learn the noise from the gaps between words', s.learn) +
-                        pick('rumble', 'Rumble filter', { 0: 'Off', 60: '60 Hz', 80: '80 Hz', 100: '100 Hz' })) +
-                    mxCard('cleaning', 'Voice',
-                        pick('clicks', 'Mouth clicks', { off: 'Leave', light: 'Light', strong: 'Strong' }) +
-                        mxSwitch('cl-plosives', 'Soften pops (P and B)', s.plosives) +
-                        pick('deess', 'De-ess (harsh S sounds)', { off: 'Off', light: 'Light', strong: 'Strong' }) +
-                        pick('eq', 'Tone', { natural: 'Natural', warm: 'Warm', presence: 'Presence', radio: 'Radio' }) +
-                        pick('level', 'Even out the level', { off: 'Off', gentle: 'Gentle', firm: 'Firm' })) +
-                    mxCard('cleaning', 'Breaths',
-                        mxSay('Breaths are found in the gaps between words. They are never cut out: turned down, or replaced with the quiet of the room.') +
-                        pick('breaths', 'Breaths', { leave: 'Leave', reduce: 'Turn down', replace: 'Replace with the room' }) +
-                        pick('breath_db', 'Turn down by', { 6: '6 dB', 10: '10 dB', 15: '15 dB' }) +
-                        mxSwitch('cl-breath_keep', 'Keep the breath before a long line (20 words or more)', s.breath_keep)) +
-                    mxCard('cleaning', 'Loudness',
-                        pick('loudness', 'Loudness', { 0: 'Leave as it is', '-14': '-14 LUFS (loud, for online video)', '-16': '-16 LUFS (voiceover and podcasts)',
-                            '-19': '-19 LUFS', '-23': '-23 LUFS (broadcast)' }) +
-                        pick('ceiling', 'Peak ceiling', { '-1': '-1 dB', '-2': '-2 dB' })) +
-                    mxCard('cleaning', 'The clean file', pick('bits', 'Format', { 24: 'WAV 24-bit', 32: 'WAV 32-bit float' })) +
-                    mxCard('cleaning', 'Enhanced clean online',
-                        mxSay('Optional, and it needs the internet. A third version of each recording, cleaned by ' + (c.enhanceService || 'Auphonic') + ', beside the raw and the clean ones. Nothing is cut out of it. Without the internet everything else carries on as normal.') +
-                        pick('enhance', 'Enhanced clean', { off: 'Off', auphonic: 'Auphonic' }) +
-                        pick('strength', 'Strength', { gentle: 'Gentle', standard: 'Standard', strongest: 'Strongest' }) +
-                        pick('echo', 'Echo removal', { off: 'Off', light: 'Light', strong: 'Strong' }) +
-                        mxFact('Key', c.enhanceKey ? 'Saved' : 'Not saved', s.enhance !== 'off' && !c.enhanceKey) +
-                        (c.enhanceCredits != null ? mxFact('Credit left', Math.round(c.enhanceCredits * 60) + ' minutes', c.enhanceCredits * 60 < 10) : '') +
-                        mxBtns(mxBtn('on-phone', c.enhanceKey ? 'Change the key on a phone' : 'Save a key on a phone', 'en-key')));
+                const pf = mx.profiles, v = d.delivery;
+                // Top: whether anything is done at all, for which place, and the sound check
+                const top = mxCard('cleaning', 'Sound',
+                    mxSay('The prompter makes a clean copy of the sound beside the original: noise, hum and rumble taken out, mouth noises and breaths softened, the level evened out. The original is never changed.') +
+                    mxSay(c.available ? '' : 'ffmpeg is not installed on the prompter, so nothing can be cleaned.', true) +
+                    pick('processing', 'Processing', { auto: 'After each recording', manual: 'Only when I press Clean', off: 'Off: raw only' }) +
+                    (pf ? mxPick('pf-pick', 'Profile', pf.current, pf.list.map(p => [p.name, p.name + (p.room ? '' : ' (no room tone)')])) : '') +
+                    mxBtns(mxBtn('sc-open', 'Sound check'), pf ? mxBtn('pf-new', 'Save as a new profile') : '',
+                        pf && pf.list.length > 1 ? mxBtn('pf-delete', 'Delete ' + pf.current) : '') +
+                    mxSay('A profile keeps every setting here and the room tone, for one place. Change a setting and the profile in use keeps it.'));
+                // The simple view: what most people change
+                const simple = mxCard('cleaning', 'The sound',
+                    pick('preset', 'Preset', { voiceover: 'Voiceover', podcast: 'Podcast', tidy: 'Just tidy', post: 'Leave it for post', custom: 'Custom' }) +
+                    pick('noise_level', 'Noise', { gentle: 'Gentle', standard: 'Standard', strong: 'Strong', custom: 'Custom (see More settings)' }) +
+                    mxSay(s.engine === 'deepfilter' && c.deepfilter === false ? 'DeepFilterNet is not installed on the prompter, so the classic noise remover is used.' : '', true) +
+                    pick('breaths', 'Breaths', { leave: 'Leave', reduce: 'Turn down', replace: 'Replace with the room' }) +
+                    pick('loudness', 'Loudness', { 0: 'Leave as it is', '-14': '-14 LUFS (loud, for online video)', '-16': '-16 LUFS (voiceover and podcasts)',
+                        '-19': '-19 LUFS', '-23': '-23 LUFS (broadcast)' }) +
+                    pick('enhance', 'Enhanced clean online', { off: 'Off', auphonic: c.enhanceService || 'Auphonic' }) +
+                    (s.enhance !== 'off' ? mxFact('Key', c.enhanceKey ? 'Saved' : 'Not saved', !c.enhanceKey) : '') +
+                    (s.enhance !== 'off' && c.enhanceCredits != null ? mxFact('Credit left', Math.round(c.enhanceCredits * 60) + ' minutes', c.enhanceCredits * 60 < 10) : '') +
+                    mxSay('Noise sets how hard the noise is taken out and how far the gaps between words are turned down, together. A preset sets everything; change one thing and it becomes Custom.'));
+                // More settings: every one of them, in groups
+                const more = mxFold('cleaning', 'clean-more', 'More settings', 'Every setting, in groups',
+                    mxSub('Noise') +
+                    pick('engine', 'Noise remover', { deepfilter: 'DeepFilterNet (best)', classic: 'Classic', off: 'Off' }) +
+                    pick('noise', 'Strength', { auto: 'By itself', off: 'Off', light: 'Light', medium: 'Medium', strong: 'Strong' }) +
+                    pick('blend', 'Mix back some of the original', { 0: 'None', 5: '5%', 10: '10%', 20: '20%', 30: '30%' }) +
+                    mxSwitch('cl-learn', 'Classic remover: learn the noise from the gaps between words', s.learn) +
+                    pick('tones', 'Hum and fan notes', { auto: 'Find and take out', off: 'Leave' }) +
+                    pick('gaps', 'Turn down the gaps between words', { 0: 'Off', 6: '6 dB', 10: '10 dB', 15: '15 dB' }) +
+                    pick('rumble', 'Rumble filter', { 0: 'Off', 60: '60 Hz', 80: '80 Hz', 100: '100 Hz' }) +
+                    mxSub('Breaths') +
+                    pick('breath_db', 'Turn down by', { 6: '6 dB', 10: '10 dB', 15: '15 dB' }) +
+                    mxSwitch('cl-breath_keep', 'Keep the breath before a long line (20 words or more)', s.breath_keep) +
+                    mxSub('Mouth noise') +
+                    pick('clicks', 'Mouth clicks', { off: 'Leave', light: 'Light', strong: 'Strong' }) +
+                    mxSwitch('cl-plosives', 'Soften pops (P and B)', s.plosives) +
+                    pick('deess', 'De-ess (harsh S sounds)', { off: 'Off', light: 'Light', strong: 'Strong' }) +
+                    mxSub('Tone') +
+                    pick('eq', 'Tone', { natural: 'Natural', warm: 'Warm', presence: 'Presence', radio: 'Radio' }) +
+                    mxSub('Level and loudness') +
+                    pick('level', 'Even out the level', { off: 'Off', gentle: 'Gentle', firm: 'Firm' }) +
+                    pick('ceiling', 'Peak ceiling', { '-1': '-1 dB', '-2': '-2 dB' }) +
+                    mxSub('Enhanced clean online') +
+                    pick('strength', 'Strength', { gentle: 'Gentle', standard: 'Standard', strongest: 'Strongest' }) +
+                    pick('echo', 'Echo removal', { off: 'Off', light: 'Light', strong: 'Strong' }) +
+                    mxBtns(mxBtn('on-phone', c.enhanceKey ? 'Change the key on a phone' : 'Save a key on a phone', 'en-key')) +
+                    mxSub('Output') +
+                    pick('bits', 'The clean file', { 24: 'WAV 24-bit', 32: 'WAV 32-bit float' }) +
+                    (v ? mxPick('cl-versions', 'Versions to send', v.versions || 'all',
+                        [['all', 'All: raw, clean and enhanced'], ['processed', 'Clean and enhanced only'], ['raw', 'Raw only']]) : '') +
+                    mxSwitch('cl-check', 'Check the clean on the phone after each recording', s.check !== false));
+                return top + simple + more;
             },
             // What each button and key does while the script is up, to be changed here
             help() {
@@ -4422,6 +4433,9 @@ Ready when you are."></textarea>
             'cl-auto': v => ['cleaning', '/cleaning', { auto: v }], 'cl-learn': v => ['cleaning', '/cleaning', { learn: v }],
             'pf-pick': v => ['cleaning', '/profiles', { action: 'use', name: v }],
             'cl-check': v => ['cleaning', '/cleaning', { check: v }],
+            'cl-processing': v => ['cleaning', '/cleaning', { processing: v }],
+            'cl-versions': v => ['cleaning', '/delivery', { versions: v }],
+            'cl-noise_level': v => ['cleaning', '/cleaning', { noise_level: v }],
             'cl-clicks': v => ['cleaning', '/cleaning', { clicks: v }], 'cl-preset': v => ['cleaning', '/cleaning', { preset: v }],
             'cl-noise': v => ['cleaning', '/cleaning', { noise: v }], 'cl-deess': v => ['cleaning', '/cleaning', { deess: v }],
             'cl-level': v => ['cleaning', '/cleaning', { level: v }], 'cl-rumble': v => ['cleaning', '/cleaning', { rumble: Number(v) }],
@@ -4473,6 +4487,7 @@ Ready when you are."></textarea>
             // It takes the prompter off the network it is on: asked twice
             'wifi-hotspot': arg => { if (mxArmed('wifi-hotspot:' + arg, 'network')) mxPost('network', '/wifi/hotspot', { on: arg === 'on' }, 'Changing network'); },
             'on-phone': arg => phoneShow(arg),
+            'sc-open': () => { if (prompterActive()) { notice('Stop the read first'); return; } menuBack(); standbyCheck(true); },
             'pf-new': () => oskOpen({ label: 'A name for the profile (e.g. Home office)', value: '',
                 save: async name => { if (name.trim()) await profilePost({ action: 'save', name: name.trim() }); },
                 back: () => document.getElementById('mx-pf-new') }),
@@ -4814,6 +4829,7 @@ Ready when you are."></textarea>
             const pct = s => (s.progress != null ? " " + Math.round(s.progress * 100) + "%" : "") + etaWords(s);
             const cards = f ? (f.cards || []).filter(c => !c.inbox) : [];
             const clean = stage("clean"), ingest = stage("ingest"), conform = stage("conform"), deliver = stage("deliver");
+            const enhance = stage("enhance");
             const w = f && f.wifi;
             const audio = standby.mode === "audio";
             // A row: its words, how it stands ("" is well, "busy", "bad", "off"), and how far along if it is going
@@ -4842,6 +4858,14 @@ Ready when you are."></textarea>
                 : s.state === "failed" ? row(s.message || "Failed", "bad") : s.state === "skipped" ? row("Not set up", "off")
                 : s.asked ? row("Waiting its turn", "busy") : row("Not yet", "off");
             const edit = word(conform, "Made", "Making");
+            // The enhanced clean online: off unless it is chosen under Sound
+            const cl = mx.data.cleaning, enhanceOn = !!(cl && cl.settings && cl.settings.enhance !== "off" && cl.settings.processing !== "off");
+            const enhanced = !open ? row("Nothing recorded yet", "off") : enhance.state === "running" ? row("Enhancing" + pct(enhance), "busy", enhance)
+                : enhance.state === "done" ? row("Done: the enhanced copy is beside the clean one", "")
+                : enhance.state === "failed" ? row(enhance.message || "The enhanced clean failed", "bad")
+                : !enhanceOn ? row("Off", "off")
+                : enhance.state === "skipped" ? row(enhance.message || "Not made", "off")
+                : enhance.asked ? row("Waiting its turn", "busy") : row("Not yet", "off");
             // Uploads to Google Drive: null until the settings have come
             const drive = v ? v.destination === "drive" : null;
             const sent = drive === false ? row("Off", "off") : word(deliver, "Uploaded", "Uploading");
@@ -4867,7 +4891,7 @@ Ready when you are."></textarea>
             const both = [edit.state, told ? sent.state : "off"];
             const second = row(edit.text + (told ? "  ·  " + sent.text : ""),
                 both.includes("bad") ? "bad" : both.includes("busy") ? "busy" : both.every(s => s === "off") ? "off" : "");
-            return { open, job, cards, audio, first, second, rows: { sound, footage, edit, sent, pc }, clean, ingest, conform, deliver,
+            return { open, job, cards, audio, first, second, rows: { sound, enhanced, footage, edit, sent, pc }, clean, enhance, enhanceOn, ingest, conform, deliver,
                 can: (mx.data.jobs || {}).available || [],
                 auto: !!(f && f.auto), autoEdit: !!(f && f.edit), reader: !!(f && f.card),
                 drive, driveShown: !!v && (v.destination === "drive" || !!v.signedIn), pcOn: !!(h && h.on), pcShown: !!h };
@@ -4953,6 +4977,8 @@ Ready when you are."></textarea>
                 !n.audio && idle(n.ingest), waits(n.ingest));
             btn("sb-ft-clean", waits(n.clean) ? "Waiting" : n.clean.state === "done" ? "Clean again" : "Clean",
                 idle(n.clean) && n.can.includes("clean"), waits(n.clean));
+            btn("sb-ft-enhance", waits(n.enhance) ? "Waiting" : n.enhance.state === "done" ? "Enhance again" : "Enhance now",
+                idle(n.enhance) && n.enhanceOn && n.can.includes("enhance"), waits(n.enhance));
             btn("sb-ft-make", waits(n.conform) ? "Waiting" : n.conform.state === "done" ? "Make again" : "Make",
                 idle(n.conform), waits(n.conform));
             btn("sb-ft-send", waits(n.deliver) ? "Waiting" : n.deliver.state === "done" ? "Upload again" : "Upload",
@@ -4970,16 +4996,17 @@ Ready when you are."></textarea>
             sw("sb-ft-drive", n.drive, n.driveShown);
             sw("sb-ft-pcsend", n.pcOn, n.pcShown);
         }
-        const FT_ASKED = { copy: "Copying the footage", clean: "Cleaning the sound: it shows here as it goes", make: "Making the edit", send: "Uploading" };
+        const FT_ASKED = { copy: "Copying the footage", clean: "Cleaning the sound: it shows here as it goes", enhance: "Enhancing online: it shows here as it goes",
+            make: "Making the edit", send: "Uploading" };
         async function footageDo(what) {
             const n = footageNow();
-            const stages = { copy: "ingest", clean: "clean", make: "conform", send: "deliver" };
+            const stages = { copy: "ingest", clean: "clean", enhance: "enhance", make: "conform", send: "deliver" };
             if (stages[what]) {
                 if (!n.open) return;
                 const answer = await mxPost("recordings", "/jobs", { stamp: n.open.stamp, stage: stages[what] });
                 // Asked for is not always begun: what it is waiting for is said
                 const now = footageNow();
-                if (answer && what !== "clean" && !now.audio && now.ingest.asked && now.ingest.state === "waiting" && !now.cards.length) {
+                if (answer && what !== "clean" && what !== "enhance" && !now.audio && now.ingest.asked && now.ingest.state === "waiting" && !now.cards.length) {
                     notice("Asked for. It starts by itself once the camera or its card is plugged into the prompter.", 7000);
                 } else if (answer) notice(FT_ASKED[what], 3000);
             }

@@ -25,7 +25,7 @@ from typing import Any
 
 DEFAULT = "Default"
 MOST = 20               # profiles kept at most
-NOT_KEPT = ("auto",)    # settings that are how the prompter works, not how a place sounds
+NOT_KEPT = ("auto", "processing", "noise_level")    # how the prompter works (or shown, not kept), not how a place sounds
 
 
 def safe_name(name: object) -> str:

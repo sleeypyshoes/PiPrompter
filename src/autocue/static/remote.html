@@ -338,6 +338,7 @@
 
     /* ----------------------------------------------------------- scripts */
     .scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+    .sub-title { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim, #8e8e93); margin: 14px 0 4px; }
     .section-title {
         font-family: var(--mono); font-size: 11px; color: var(--dim);
         letter-spacing: 1px; text-transform: uppercase;
@@ -804,18 +805,23 @@
             <div class="section-title">Sound cleaning</div>
             <div class="note">After each recording the prompter makes a clean copy of the sound beside the original: noise, hum and rumble taken out, mouth clicks, pops and harsh S sounds softened, the level evened out and set to a standard loudness, and the gaps between words turned down. The original is never changed.</div>
             <div class="status-line" id="cl-status"></div>
+            <div class="row"><span class="lbl">Processing</span><select id="cl-processing" data-clean="processing"></select></div>
             <div class="row"><span class="lbl">Profile</span><select id="pf-pick"></select></div>
             <div class="row"><input type="text" id="pf-name" placeholder="A name, e.g. Home office" maxlength="40" style="flex: 2;">
                 <span><button class="small-btn" id="pf-save" type="button">Save as a profile</button>
                 <button class="small-btn" id="pf-rename" type="button">Rename</button>
                 <button class="small-btn" id="pf-delete" type="button">Delete</button></span></div>
             <div class="note" id="pf-note">A profile keeps every setting below and the room tone, for one place: Home office, Shed, On location. Change a setting and the profile in use keeps the change. Choosing a profile brings its settings and its room tone back.</div>
-            <div class="row"><span class="lbl">Check the clean after each recording (on this phone)</span>
-                <label class="switch"><input type="checkbox" id="cl-check" data-clean="check"><span></span></label></div>
-            <div class="row"><span class="lbl">Clean by itself after each recording</span>
-                <label class="switch"><input type="checkbox" id="cl-auto" data-clean="auto"><span></span></label></div>
+            <div class="row"><span class="lbl">Check the sound before a read</span>
+                <button class="small-btn" id="cl-soundcheck" type="button">Sound check</button></div>
             <div class="row"><span class="lbl">Preset</span><select id="cl-preset" data-clean="preset"></select></div>
-            <div id="cl-more"></div>
+            <div class="row"><span class="lbl">Noise</span><select id="cl-noise_level" data-clean="noise_level"></select></div>
+            <div class="row"><span class="lbl">Breaths</span><select id="cl-s-breaths" data-clean="breaths"></select></div>
+            <div class="row"><span class="lbl">Loudness</span><select id="cl-s-loudness" data-clean="loudness"></select></div>
+            <div class="row"><span class="lbl">Enhanced clean online</span><select id="cl-s-enhance" data-clean="enhance"></select></div>
+            <div class="row"><span class="lbl">More settings</span>
+                <button class="small-btn" id="cl-more-btn" type="button" aria-expanded="false">Show</button></div>
+            <div id="cl-more" hidden></div>
             <div id="en-more">
                 <div class="wifi-form">
                     <input type="password" id="en-key" placeholder="Auphonic API key" autocomplete="off" autocapitalize="none" spellcheck="false">
@@ -2934,7 +2940,7 @@
         'Send to computer': { sw: 'ho-on', sum: 'ho-status' },
         'Storage': { sum: 'media-status' }, 'Wi-Fi': { sum: 'wifi-status' }, 'System': { sum: 'ups-line' },
         'Battery': { sum: 'bt-status' },
-        'Sound cleaning': { sw: 'cl-auto', opt: 'cl-preset' }, 'Devices': { sum: 'dv-status' },
+        'Sound cleaning': { sel: 'cl-processing', none: 'off', opt: 'cl-preset', off: 'Off: raw only' }, 'Devices': { sum: 'dv-status' },
     };
     (function groupSettings() {
         const scroll = document.querySelector('#tab-settings .scroll');
@@ -3549,6 +3555,8 @@
     // prompter, which knows what it can do); one without is a switch.
     let cleaning = null;
     const CLEAN_NAMES = {
+        processing: { auto: 'After each recording', manual: 'Only when I press Clean', off: 'Off: raw only' },
+        noise_level: { gentle: 'Gentle', standard: 'Standard', strong: 'Strong', custom: 'Custom (see More settings)' },
         preset: { voiceover: 'Voiceover', podcast: 'Podcast', tidy: 'Just tidy', post: 'Leave it for post', custom: 'Custom' },
         engine: { deepfilter: 'DeepFilterNet (best)', classic: 'Classic', off: 'Off' },
         noise: { auto: 'By itself', off: 'Off', light: 'Light', medium: 'Medium', strong: 'Strong' },
@@ -3585,21 +3593,19 @@
         ['eq', 'Tone'],
         ['level', 'Even out the level'],
         ['Breaths'],
-        ['breaths', 'Breaths'],
         ['breath_db', 'Turn down by'],
         ['breath_keep', 'Keep the breath before a long line (20 words or more)'],
-        ['Loudness'],
-        ['loudness', 'Loudness'],
+        ['Level and loudness'],
         ['ceiling', 'Peak ceiling'],
-        ['The clean file'],
-        ['bits', 'Format'],
         ['Enhanced clean online'],
-        ['enhance', 'Enhanced clean'],
         ['strength', 'Strength'],
         ['echo', 'Echo removal'],
+        ['Output'],
+        ['bits', 'The clean file'],
+        ['check', 'Check the clean after each recording (on this phone)'],
     ];
     $('cl-more').innerHTML = CLEAN_ROWS.map(([key, label]) => label === undefined
-        ? `<div class="section-title"><span>${key}</span></div>`
+        ? `<div class="sub-title">${key}</div>`
         : `<div class="row"><span class="lbl">${label}</span>` +
           (CLEAN_NAMES[key] ? `<select id="cl-${key}" data-clean="${key}"></select>`
               : `<label class="switch"><input type="checkbox" id="cl-${key}" data-clean="${key}"><span></span></label>`) + `</div>`).join('');
@@ -3666,6 +3672,26 @@
             : ((cleaning && cleaning.choices && cleaning.choices[key]) || []).find(v => String(v) === el.value);
         if (value !== undefined) cleaningPost({ [key]: value });
     }));
+
+    // More settings: the granular ones, folded away under the simple view (remembered on this phone)
+    function cleanMore(open) {
+        $('cl-more').hidden = !open;
+        $('cl-more-btn').textContent = open ? 'Hide' : 'Show';
+        $('cl-more-btn').setAttribute('aria-expanded', open ? 'true' : 'false');
+        try { localStorage.setItem('autocue.cleanMore', open ? '1' : ''); } catch (e) { /* private mode */ }
+    }
+    $('cl-more-btn').addEventListener('click', () => cleanMore($('cl-more').hidden));
+    try { cleanMore(!!localStorage.getItem('autocue.cleanMore')); } catch (e) { cleanMore(false); }
+    $('cl-soundcheck').addEventListener('click', () => {
+        const sec = document.querySelector('.set-sec[data-sec="Sound check"]');
+        if (sec) {
+            const box = sec.closest('.set-group'), nav = $('set-nav');
+            if (box && nav) { const i = [...box.parentElement.querySelectorAll('.set-group')].indexOf(box); if (nav.children[i]) nav.children[i].click(); }
+            sec.classList.add('open');
+            setTimeout(() => sec.scrollIntoView({ block: 'start' }), 50);
+        }
+        scPost('start');
+    });
 
     // -------------------------------------------------------------- storage
     let media = null;
