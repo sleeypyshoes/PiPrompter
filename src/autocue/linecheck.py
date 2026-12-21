@@ -1527,6 +1527,50 @@ class LineCheck:
             return None
         return about
 
+    def speech_in_runs(self, stamp: object) -> dict[str, list[tuple[float, float]]]:
+        """
+        When speech was heard in each run of a recording, in seconds into
+        the run, by the run's file as the takes name it
+        (`audio_<stamp>/run_...wav`): every word with its times, for the
+        sound cleaning to find the gaps between words. A take with no
+        words written down counts as speech from its in-point for as long
+        as it lasted. A run none of whose takes has words is left out (the
+        cleaning then goes by the level).
+        """
+        if not isinstance(stamp, str) or not STAMP.match(stamp):
+            return {}
+        if stamp == self.stamp:
+            self.settle()
+            takes = list(self.results)
+        else:
+            if self.read_recording(stamp) is None:
+                return {}
+            takes = []
+            try:
+                lines = (self.out_dir / f"lines_{stamp}.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                return {}
+            for line in lines:
+                with contextlib.suppress(ValueError):
+                    take = json.loads(line)
+                    if isinstance(take, dict):
+                        takes.append(take)
+        spans: dict[str, list[tuple[float, float]]] = {}
+        worded: set[str] = set()
+        for take in takes:
+            run, at = take.get("master"), take.get("masterAt")
+            if not isinstance(run, str) or not isinstance(at, (int, float)):
+                continue
+            base = float(at) + float(take.get("audioLead") or 0.0)
+            said = [w for w in take.get("words") or [] if isinstance(w, (list, tuple)) and len(w) >= 3
+                    and isinstance(w[1], (int, float)) and isinstance(w[2], (int, float))]
+            if said:
+                worded.add(run)
+                spans.setdefault(run, []).extend((base + w[1] / 1000, base + w[2] / 1000) for w in said)
+            elif isinstance(take.get("duration"), (int, float)) and take["duration"] > 0:
+                spans.setdefault(run, []).append((base, base + float(take["duration"])))
+        return {run: sorted(found) for run, found in spans.items() if run in worded}
+
     def recordings(self) -> list[dict[str, Any]]:
         """Every recording that can be opened, the latest first."""
         self.settle()

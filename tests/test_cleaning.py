@@ -78,7 +78,7 @@ class TestTheSettings:
         s = settings_of(None)
         assert s == DEFAULTS
         assert s["auto"] is True and s["preset"] == "voiceover" and s["noise"] == "auto" and s["learn"] is True
-        assert (s["rumble"], s["clicks"], s["deess"], s["level"]) == (80, True, "light", "gentle")
+        assert (s["rumble"], s["clicks"], s["deess"], s["level"]) == (80, "light", "light", "gentle")
         assert (s["loudness"], s["ceiling"], s["bits"], s["mp3"]) == (-16, -1, 24, False)
 
     def test_anything_wrong_in_the_file_is_as_out_of_the_box(self):
@@ -186,57 +186,87 @@ class TestHowMuchNoiseToTakeOff:
 
 
 class TestWhatFfmpegIsTold:
-    def test_the_whole_chain_in_order(self):
-        args = cleaning.heavy(DEFAULTS, Path("run.wav"), Path("pre"), LOOK)
+    def test_the_first_pass_in_order(self):
+        """From the raw file: the rumble filter twice (24 dB an octave), a notch per tone, clicks gently and harder."""
+        args = cleaning.first(DEFAULTS, Path("run.wav"), [Path("a"), Path("b")], LOOK, [41.0, 50.0])
         g = graph(args)
-        order = ["concat=n=2:v=0:a=1", "highpass=f=80", "adeclick=t=6", "afftdn=", "deesser=i=0.3",
-                 "aformat=sample_rates=48000,apad=whole_len=480000", "atrim=end_sample=480000", "loudnorm=print_format=json"]
+        order = ["highpass=f=80,highpass=f=80", "bandreject=f=41:width_type=h:width=2", "bandreject=f=50:width_type=h:width=2",
+                 "asplit[a][b]", "[a]adeclick=t=8,", "[b]adeclick=t=4,"]
         places = [g.index(part) for part in order]
         assert places == sorted(places), g
-        assert "-nostdin" in args and args[-3:] == ["-f", "null", "-"]
-        assert args[args.index("pre") - 4: args.index("pre")] == ["-c:a", "pcm_f32le", "-f", "wav"]
+        assert g.count("apad=whole_len=480000,atrim=end_sample=480000") == 2
+        assert args[args.index("[x]") + 1: args.index("[x]") + 6] == ["-c:a", "pcm_f32le", "-f", "f32le", "a"]
+        assert args[args.index("[y]") + 1: args.index("[y]") + 6] == ["-c:a", "pcm_f32le", "-f", "f32le", "b"]
 
-    def test_the_noise_is_learnt_from_the_quietest_second(self):
-        """That second is put first, learnt from, and cut off again with the filter's own delay."""
-        args = cleaning.heavy(DEFAULTS, Path("run.wav"), Path("pre"), LOOK)
-        assert args[4:11] == ["-ss", "2.000000", "-t", "1", "-i", "run.wav", "-i"] and args[11] == "run.wav"
+    def test_the_rumble_filter_is_two_stages(self):
+        for hz in (60, 80, 100):
+            g = graph(cleaning.first({**DEFAULTS, "rumble": hz}, Path("r"), [Path("a"), Path("b")], LOOK, []))
+            assert g.count(f"highpass=f={hz}") == 2
+        assert "highpass" not in graph(cleaning.first({**DEFAULTS, "rumble": 0}, Path("r"), [Path("a"), Path("b")], LOOK, []))
+
+    def test_clicks_strong_and_off(self):
+        g = graph(cleaning.first({**DEFAULTS, "clicks": "strong"}, Path("r"), [Path("a"), Path("b")], LOOK, []))
+        assert "[a]adeclick=t=6," in g and "[b]adeclick=t=3," in g
+        off = cleaning.first({**DEFAULTS, "clicks": "off"}, Path("r"), [Path("a"), Path("b")], LOOK, [])
+        assert "adeclick" not in graph(off) and "asplit" not in graph(off) and off.count("-map") == 1
+
+    def test_the_pass_after_the_engine_in_order(self):
+        args = cleaning.heavy({**DEFAULTS, "eq": "presence"}, Path("c"), Path("pre"), LOOK)
         g = graph(args)
-        assert g.startswith("[0:a]aformat=sample_rates=48000,apad=whole_len=48000,atrim=end_sample=48000[n];"
-                            "[n][1:a]concat=n=2:v=0:a=1,aformat=sample_rates=48000,")
-        assert "asendcmd=c='0.0 afftdn sn start',asendcmd=c='1.0 afftdn sn stop',afftdn=nr=12:nf=-52.0:rf=-70.0," in g
-        assert f"atrim=start_sample={48000 + 1200},asetpts=PTS-STARTPTS" in g
+        order = ["deesser=i=0.3", "equalizer=f=4000", "aformat=sample_rates=48000,apad=whole_len=480000",
+                 "atrim=end_sample=480000", "loudnorm=print_format=json"]
+        places = [g.index(part) for part in order]
+        assert places == sorted(places), g
+        assert "afftdn" not in g
+        assert args[4:12] == ["-f", "f32le", "-ar", "48000", "-ac", "1", "-i", "c"]
+        assert "-nostdin" in args and args[-3:] == ["-f", "null", "-"]
+        assert args[args.index("pre") - 4: args.index("pre")] == ["-c:a", "pcm_f32le", "-f", "f32le"]
+
+    def test_the_classic_noise_reduction_learns_from_the_gaps(self):
+        """The gaps between words go first, are learnt from, and are cut off again with the filter's own delay."""
+        args = cleaning.heavy(DEFAULTS, Path("c"), Path("pre"), LOOK, classic=12, clip=(Path("clip"), 72000))
+        assert args[4:20] == ["-f", "f32le", "-ar", "48000", "-ac", "1", "-i", "clip",
+                              "-f", "f32le", "-ar", "48000", "-ac", "1", "-i", "c"]
+        g = graph(args)
+        assert g.startswith("[0:a]aformat=sample_rates=48000[n];[n][1:a]concat=n=2:v=0:a=1,aformat=sample_rates=48000,")
+        assert "asendcmd=c='0.0 afftdn sn start',asendcmd=c='1.500000 afftdn sn stop',afftdn=nr=12:nf=-52.0:rf=-70.0," in g
+        assert f"atrim=start_sample={72000 + 1200},asetpts=PTS-STARTPTS" in g
         assert "tn=1" not in g
 
     def test_the_floor_under_the_noise_is_set(self):
         """Left as it comes (-38 dB) the reduction did next to nothing on a noisy run: it goes below the noise."""
-        g = graph(cleaning.heavy({**DEFAULTS, "noise": "strong"}, Path("r"), Path("p"), {**LOOK, "floor": -34.7}))
+        g = graph(cleaning.heavy(DEFAULTS, Path("r"), Path("p"), {**LOOK, "floor": -34.7}, classic=20))
         assert "afftdn=nr=20:nf=-34.7:rf=-60.7" in g
-        low = graph(cleaning.heavy({**DEFAULTS, "noise": "strong"}, Path("r"), Path("p"), {**LOOK, "floor": -90.0}))
+        low = graph(cleaning.heavy(DEFAULTS, Path("r"), Path("p"), {**LOOK, "floor": -90.0}, classic=20))
         assert "nf=-80.0:rf=-80.0" in low
-        loud = graph(cleaning.heavy({**DEFAULTS, "noise": "light"}, Path("r"), Path("p"), {**LOOK, "floor": -5.0}))
+        loud = graph(cleaning.heavy(DEFAULTS, Path("r"), Path("p"), {**LOOK, "floor": -5.0}, classic=6))
         assert "nf=-20.0:rf=-32.0" in loud
 
-    def test_with_no_still_second_or_with_learning_off_the_noise_is_followed(self):
-        for settings, look in ((DEFAULTS, {**LOOK, "quiet": None}), ({**DEFAULTS, "learn": False}, LOOK)):
-            args = cleaning.heavy(settings, Path("run.wav"), Path("pre"), look)
-            g = graph(args)
-            assert args.count("-i") == 1 and "-ss" not in args and g.startswith("[0:a]aformat=sample_rates=48000,")
-            assert "afftdn=nr=12:nf=-52.0:rf=-70.0:tn=1" in g and "asendcmd" not in g and "concat" not in g
-            assert "atrim=start_sample=1200,asetpts=PTS-STARTPTS" in g
+    def test_with_nothing_to_learn_from_the_noise_is_followed(self):
+        args = cleaning.heavy(DEFAULTS, Path("c"), Path("pre"), LOOK, classic=12)
+        g = graph(args)
+        assert args.count("-i") == 1 and g.startswith("[0:a]aformat=sample_rates=48000,")
+        assert "afftdn=nr=12:nf=-52.0:rf=-70.0:tn=1" in g and "asendcmd" not in g and "concat" not in g
+        assert "atrim=start_sample=1200,asetpts=PTS-STARTPTS" in g
 
     def test_the_delay_taken_off_goes_with_the_rate(self):
         for rate, delay in ((44100, 1102), (48000, 1200), (96000, 2400)):
-            g = graph(cleaning.heavy({**DEFAULTS, "learn": False}, Path("r"), Path("p"), {**LOOK, "rate": rate}))
+            g = graph(cleaning.heavy(DEFAULTS, Path("r"), Path("p"), {**LOOK, "rate": rate}, classic=6))
             assert f"atrim=start_sample={delay}," in g and f"aformat=sample_rates={rate}" in g
 
     def test_each_part_is_left_out_when_off(self):
-        bare = {**DEFAULTS, "noise": "off", "rumble": 0, "clicks": False, "deess": "off"}
+        bare = {**DEFAULTS, "deess": "off", "eq": "natural"}
         g = graph(cleaning.heavy(bare, Path("r"), Path("p"), LOOK))
         assert g == ("[0:a]aformat=sample_rates=48000,aformat=sample_rates=48000,apad=whole_len=480000,"
                      "atrim=end_sample=480000,asplit[t][m];[m]loudnorm=print_format=json[z]")
-        for key, value, part in (("rumble", 100, "highpass=f=100"), ("clicks", True, "adeclick=t=6"),
-                                 ("deess", "strong", "deesser=i=0.6"), ("noise", "light", "afftdn=nr=6")):
-            assert part in graph(cleaning.heavy({**bare, key: value}, Path("r"), Path("p"), LOOK)), part
+        assert "deesser=i=0.6" in graph(cleaning.heavy({**bare, "deess": "strong"}, Path("r"), Path("p"), LOOK))
+        assert "afftdn=nr=6" in graph(cleaning.heavy(bare, Path("r"), Path("p"), LOOK, classic=6))
+
+    def test_the_tone(self):
+        for name, parts in cleaning.EQ.items():
+            g = graph(cleaning.heavy({**DEFAULTS, "eq": name}, Path("r"), Path("p"), LOOK))
+            assert all(part in g for part in parts), name
+        assert cleaning.EQ["natural"] == []
 
     def test_the_level(self):
         gentle = cleaning.even(DEFAULTS, 9.5, -16)
@@ -257,8 +287,11 @@ class TestWhatFfmpegIsTold:
         assert graph(args) == ("[0:a]aformat=sample_rates=44100,volume=1.00dB,aformat=sample_rates=44100,"
                                "apad=whole_len=3470670,atrim=end_sample=3470670,asplit[t][m];[m]loudnorm=print_format=json[z]")
         assert args[args.index("out") - 6: args.index("out")] == ["-ar", "44100", "-c:a", "pcm_s24le", "-f", "wav"]
+        assert args[4:12] == ["-f", "f32le", "-ar", "44100", "-ac", "1", "-i", "pre"]
         float32 = cleaning.finish({**DEFAULTS, "bits": 32}, Path("pre"), Path("out"), LOOK, [])
         assert "pcm_f32le" in float32 and "apad=whole_len=480000," in graph(float32)
+        bare = cleaning.finish(DEFAULTS, Path("pre"), Path("out"), LOOK, [], bare=True)
+        assert bare[bare.index("out") - 4: bare.index("out")] == ["-c:a", "pcm_f32le", "-f", "f32le"]
 
     def test_the_rate_is_held_wherever_samples_are_counted(self):
         """
@@ -269,11 +302,11 @@ class TestWhatFfmpegIsTold:
         look = {**LOOK, "rate": 44100, "frames": 529200}
         last = graph(cleaning.finish(DEFAULTS, Path("pre"), Path("out"), look, cleaning.even(DEFAULTS, 8, -16)))
         assert last.startswith(f"[0:a]{pin},volume=") and f"latency=1,{pin},apad=whole_len=529200,atrim=end_sample=529200," in last
-        first = graph(cleaning.heavy(DEFAULTS, Path("r"), Path("p"), look))
-        assert first.startswith(f"[0:a]{pin},apad=whole_len=44100,") and f"concat=n=2:v=0:a=1,{pin},highpass" in first
-        assert f"deesser=i=0.3,{pin},apad=whole_len=529200" in first
-        followed = graph(cleaning.heavy(DEFAULTS, Path("r"), Path("p"), {**look, "quiet": None}))
-        assert followed.startswith(f"[0:a]{pin},highpass")
+        learnt = graph(cleaning.heavy(DEFAULTS, Path("r"), Path("p"), look, classic=12, clip=(Path("n"), 44100)))
+        assert learnt.startswith(f"[0:a]{pin}[n];") and f"concat=n=2:v=0:a=1,{pin}," in learnt
+        assert f"deesser=i=0.3,{pin},apad=whole_len=529200" in learnt
+        early = graph(cleaning.first(DEFAULTS, Path("r"), [Path("a"), Path("b")], look, []))
+        assert early.startswith(f"[0:a]{pin},highpass") and f"adeclick=t=8,{pin},apad=whole_len=529200" in early
 
     def test_the_loudness_is_read_from_what_ffmpeg_prints(self):
         said = 'x\n[Parsed_loudnorm_3 @ 0x1]\n{\n\t"input_i" : "-29.11",\n\t"input_tp" : "-2.59",\n\t"target_offset" : "3.06"\n}\n[out#0] done'
@@ -287,10 +320,12 @@ class FakeClean:
 
     def __init__(self):
         self.calls = []
+        self.words = []
         self.between = None
 
-    async def __call__(self, src, dst, settings, tell=None, ffmpeg="ffmpeg"):
+    async def __call__(self, src, dst, settings, tell=None, ffmpeg="ffmpeg", words=None, deepfilter=None):
         self.calls.append((src.name, dict(settings)))
+        self.words.append(words)
         tell(0.5, "Cleaning")
         if self.between:
             self.between()
@@ -335,6 +370,24 @@ class TestTheCleanStage:
             assert is_clean(run, DEFAULTS)
         assert queue.jobs[A]["facts"]["clean"] == 2
         assert cleaner.cleaned(A) == {r.name: clean_path(r) for r in runs}
+
+    async def test_each_run_is_told_when_its_words_were_said(self, rig):
+        """From the take log, by the run's name as the session file has it; a run with none goes by the level."""
+        queue, cleaner, runs = rig
+        cleaner.speech = lambda stamp: {f"audio_{A}/{runs[0].name}": [(1.0, 2.0)]} if stamp == A else {}
+        queue.ask(A, "clean")
+        await settle(lambda: queue.jobs[A]["stages"]["clean"]["state"] == "done")
+        assert cleaner.cleaner.words == [[(1.0, 2.0)], None]
+
+    async def test_a_take_log_that_cannot_be_read_does_not_stop_the_cleaning(self, rig):
+        queue, cleaner, _ = rig
+
+        def broken(stamp):
+            raise ValueError("damaged")
+        cleaner.speech = broken
+        queue.ask(A, "clean")
+        await settle(lambda: queue.jobs[A]["stages"]["clean"]["state"] == "done")
+        assert cleaner.cleaner.words == [None, None]
 
     async def test_a_clean_file_is_not_taken_for_a_run(self, rig):
         """Its name does not begin run_: what is sent, fetched or cleared by that name leaves it alone."""
@@ -413,7 +466,7 @@ class TestTheCleanStage:
     async def test_a_failure_leaves_no_half_made_file_and_can_be_tried_again(self, rig):
         queue, cleaner, runs = rig
 
-        async def broken(src, dst, settings, tell=None, ffmpeg="ffmpeg"):
+        async def broken(src, dst, settings, tell=None, ffmpeg="ffmpeg", **kw):
             raise RuntimeError("ffmpeg: the disk is full")
         good, cleaner.cleaner = cleaner.cleaner, broken
         queue.ask(A, "clean")
@@ -494,7 +547,7 @@ class TestRealSound:
             raw = write(folder / f"run_{rate}.wav", a_read(rate=rate), rate=rate, bits=24 if rate == 44100 else 32)
             digest = hashlib.sha256(raw.read_bytes()).hexdigest()
             said = []
-            report = asyncio.run(cleaning.clean(raw, clean_path(raw), {**DEFAULTS, "noise": "medium"},
+            report = asyncio.run(cleaning.clean(raw, clean_path(raw), {**DEFAULTS, "engine": "classic", "noise": "medium"},
                                                 tell=lambda done, words: said.append((done, words))))
             out[rate] = (raw, digest, report, said)
         return out
@@ -550,7 +603,7 @@ class TestRealSound:
 
     def test_left_as_it_is_with_everything_off_it_is_the_same_sound(self, tmp_path):
         raw = write(tmp_path / "run.wav", a_read())
-        off = {**DEFAULTS, "noise": "off", "rumble": 0, "clicks": False, "deess": "off", "level": "off", "loudness": 0, "bits": 32}
+        off = {**DEFAULTS, **PRESETS["post"], "bits": 32}
         report = asyncio.run(cleaning.clean(raw, clean_path(raw), off))
         a, b = read_wav(raw)[1], read_wav(clean_path(raw))[1]
         assert len(a) == len(b) and float(np.abs(a - b).max()) < 1e-4
@@ -625,6 +678,14 @@ class TestInThePrompter:
         assert server._masters("2001-01-01_00-00-00") == [] and server._masters("../etc") == []
         path.unlink()
         assert server._masters(stamp) == []
+
+    async def test_the_cleaning_is_told_when_the_words_were_said(self, server):
+        await a_run(server)
+        check = server.line_check
+        take = check.results[-1]
+        take.update(masterAt=0.5, audioLead=0.25, words=[["hello", 0, 300]])
+        assert server.cleaning.speech(check.stamp) == {take["master"]: [(0.75, 1.05)]}
+        assert server.cleaning.state()["deepfilter"] is (server.cleaning.deepfilter is not None)
 
     async def test_a_finished_run_is_cleaned_by_itself(self, server):
         await a_run(server)
@@ -720,7 +781,7 @@ class TestTheSettingsOnThePrompter:
     def test_every_setting_is_there(self):
         page = self.page()
         draw = page[page.index("            cleaning(d) {"):page.index("            help() {")]
-        for switch in ("cl-auto", "cl-learn", "cl-clicks"):
+        for switch in ("cl-auto", "cl-learn", "cl-plosives"):
             assert f"mxSwitch('{switch}'," in draw, switch
         for choice in cleaning.CHOICES:
             assert f"pick('{choice}'," in draw, choice

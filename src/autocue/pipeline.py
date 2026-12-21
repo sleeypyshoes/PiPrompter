@@ -58,6 +58,17 @@ def low_priority() -> None:
             {"aarch64": 30, "x86_64": 251, "armv7l": 314}[os.uname().machine], 1, 0, 3 << 13)
 
 
+def idle_priority() -> None:
+    """
+    Lower still (as a preexec_fn), for the sound cleaning: the processor's
+    idle class, so it only ever has time nothing else wants. the user asked
+    (2026-12-21) that the Pi put everything else first.
+    """
+    low_priority()
+    with contextlib.suppress(OSError, AttributeError):
+        os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+
+
 async def in_background(work: Callable[[], Any]) -> Any:
     """
     Run a piece of heavy work in a thread of its own at low priority,

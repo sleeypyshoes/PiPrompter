@@ -4153,18 +4153,25 @@ Ready when you are."></textarea>
                 const s = c.settings || {}, choices = c.choices || {};
                 const pick = (key, label, names) => mxPick('cl-' + key, label, s[key], (choices[key] || []).map(v => [v, names[v] !== undefined ? names[v] : String(v)]));
                 return mxCard('cleaning', 'What sound cleaning is',
-                        mxSay('After each recording the prompter makes a clean copy of the sound beside the original: hum and hiss turned down, mouth clicks and harsh S sounds softened, the level evened out and set to a standard loudness. The original is never changed.') +
+                        mxSay('After each recording the prompter makes a clean copy of the sound beside the original: noise, hum and rumble taken out, mouth clicks, pops and harsh S sounds softened, the level evened out and set to a standard loudness, and the gaps between words turned down. The original is never changed.') +
                         mxSay(c.available ? '' : 'ffmpeg is not installed on the prompter, so nothing can be cleaned.', true) +
                         mxSwitch('cl-auto', 'Clean by itself after each recording', s.auto) +
-                        pick('preset', 'Preset', { voiceover: 'Voiceover', podcast: 'Podcast', tidy: 'Just tidy', custom: 'Custom' }) +
+                        pick('preset', 'Preset', { voiceover: 'Voiceover', podcast: 'Podcast', tidy: 'Just tidy', post: 'Leave it for post', custom: 'Custom' }) +
                         mxSay('A preset sets everything below. Change any one of them and the preset becomes Custom.')) +
                     mxCard('cleaning', 'Noise',
-                        pick('noise', 'Noise reduction', { auto: 'By itself (picks from the recording)', off: 'Off', light: 'Light', medium: 'Medium', strong: 'Strong' }) +
-                        mxSwitch('cl-learn', 'Learn the noise from the quietest second', s.learn) +
+                        pick('engine', 'Noise remover', { deepfilter: 'DeepFilterNet (best)', classic: 'Classic', off: 'Off' }) +
+                        mxSay(s.engine === 'deepfilter' && c.deepfilter === false ? 'DeepFilterNet is not installed on the prompter, so the classic noise remover is used.' : '', true) +
+                        pick('noise', 'Strength', { auto: 'By itself', off: 'Off', light: 'Light', medium: 'Medium', strong: 'Strong' }) +
+                        pick('blend', 'Mix back some of the original', { 0: 'None', 5: '5%', 10: '10%', 20: '20%', 30: '30%' }) +
+                        pick('gaps', 'Turn down the gaps between words', { 0: 'Off', 6: '6 dB', 10: '10 dB', 15: '15 dB' }) +
+                        pick('tones', 'Hum and fan notes', { auto: 'Find and take out', off: 'Leave' }) +
+                        mxSwitch('cl-learn', 'Classic remover: learn the noise from the gaps between words', s.learn) +
                         pick('rumble', 'Rumble filter', { 0: 'Off', 60: '60 Hz', 80: '80 Hz', 100: '100 Hz' })) +
                     mxCard('cleaning', 'Voice',
-                        mxSwitch('cl-clicks', 'Soften mouth clicks', s.clicks) +
+                        pick('clicks', 'Mouth clicks', { off: 'Leave', light: 'Light', strong: 'Strong' }) +
+                        mxSwitch('cl-plosives', 'Soften pops (P and B)', s.plosives) +
                         pick('deess', 'De-ess (harsh S sounds)', { off: 'Off', light: 'Light', strong: 'Strong' }) +
+                        pick('eq', 'Tone', { natural: 'Natural', warm: 'Warm', presence: 'Presence', radio: 'Radio' }) +
                         pick('level', 'Even out the level', { off: 'Off', gentle: 'Gentle', firm: 'Firm' })) +
                     mxCard('cleaning', 'Loudness',
                         pick('loudness', 'Loudness', { 0: 'Leave as it is', '-14': '-14 LUFS (loud, for online video)', '-16': '-16 LUFS (voiceover and podcasts)',
@@ -4348,6 +4355,9 @@ Ready when you are."></textarea>
             'cl-level': v => ['cleaning', '/cleaning', { level: v }], 'cl-rumble': v => ['cleaning', '/cleaning', { rumble: Number(v) }],
             'cl-loudness': v => ['cleaning', '/cleaning', { loudness: Number(v) }], 'cl-ceiling': v => ['cleaning', '/cleaning', { ceiling: Number(v) }],
             'cl-bits': v => ['cleaning', '/cleaning', { bits: Number(v) }],
+            'cl-engine': v => ['cleaning', '/cleaning', { engine: v }], 'cl-tones': v => ['cleaning', '/cleaning', { tones: v }],
+            'cl-eq': v => ['cleaning', '/cleaning', { eq: v }], 'cl-plosives': v => ['cleaning', '/cleaning', { plosives: v }],
+            'cl-blend': v => ['cleaning', '/cleaning', { blend: Number(v) }], 'cl-gaps': v => ['cleaning', '/cleaning', { gaps: Number(v) }],
             'snd-out': v => ['devices', '/sound', { out: v }], 'snd-monitor': v => ['devices', '/sound', { monitor: v }],
             'snd-volume': v => ['devices', '/sound', { volume: Number(v) }],
             'dl-auto': v => ['delivery', '/delivery', { auto: v }], 'dl-clips': v => ['delivery', '/delivery', { clips: v }],

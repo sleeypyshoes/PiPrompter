@@ -2,24 +2,47 @@
 Sound cleaning: a run's recording of the mic (its master) made into a
 clean one beside it. The raw file is never changed or removed.
 
-The work is ffmpeg's, in a process of its own at low priority, so the
-prompter never waits for it. In order: a rumble filter, mouth clicks,
-noise reduction, de-essing, then the level evened out and the loudness
-set. Each part is left out when its setting is off.
+The work is done in processes and threads of its own at the lowest
+priority, so the prompter never waits for it. In order (each part left
+out when its setting is off):
+
+1. ffmpeg: the rumble filter (24 dB an octave), narrow notches for any
+   steady tones found in the noise (hum, a fan), and the mouth-click
+   remover twice, gently and harder;
+2. by sample: the harder click removal used in the gaps between words
+   and the first 80 ms of each word, the gentler inside words; plosives
+   (a thump under 80 Hz at a word's start) high-passed at 100 Hz for 80 ms;
+3. the noise engine: DeepFilterNet (out of the box, when installed),
+   with some of the sound before it mixed back if asked;
+4. ffmpeg: the classic noise reduction (afftdn, learnt from the gaps
+   between words) if that is the engine, de-essing, the tone EQ;
+5. ffmpeg: the level evened out, the loudness set, the ceiling kept;
+6. by sample: every gap between words turned down by a set amount,
+   faded, never to silence (the level stages lift the gaps, and the
+   noise in them is what is heard).
+
+The gaps between words come from the take log (when each word was said),
+or from the level when a run has no words written down.
 
 The clean file has the raw file's rate and its exact length, and no
 part of the chain moves the sound in time, so the two lie sample for
-sample on a pair of tracks in an edit.
+sample on a pair of tracks in an edit. The files between the stages are
+bare 32-bit float samples (`shaping`), so every stage keeps the length.
 
-Measured on the Pi (ffmpeg 7.1, a 79 s run at 44.1 kHz): the noise
-reduction passes sound on 1/40 s late at every rate, which is taken
-back off here; the limiter is in step with `latency` on; the click
-remover at its own threshold of 2 rewrote 8.6% of a noisy run (and took
-23 s), at 6 it touches about 0.03% (5 s). The noise reduction does next
-to nothing unless its residual floor is set below the noise floor. And
-the loudness meter works at 192 kHz: unless the rate is pinned (PIN)
-ffmpeg may run the filters before it at that rate too, and anything
-counted in samples (the padding, the cuts) then comes out wrong.
+Measured on the Pi (ffmpeg 7.1, a 79 s run at 44.1 kHz): afftdn passes
+sound on 1/40 s late at every rate, which is taken back off here; the
+limiter is in step with `latency` on; the click remover at its own
+threshold of 2 rewrote 8.6% of a noisy run (and took 23 s), at 6 it
+touches about 0.03% (5 s). afftdn does next to nothing unless its
+residual floor is set below the noise floor. And the loudness meter
+works at 192 kHz: unless the rate is pinned (PIN) ffmpeg may run the
+filters before it at that rate too, and anything counted in samples
+(the padding, the cuts) then comes out wrong.
+
+Measured on Test 6 (the user's PC fan beside the mic, 2026-12-21): the
+old chain left the noise between words 7 dB louder than in the raw
+file, and the user found it "quite robotic"; DeepFilterNet put it 5 dB
+under the raw at the same speech level, and he chose it.
 """
 
 from __future__ import annotations
@@ -38,41 +61,81 @@ from typing import Any
 
 import numpy as np
 
-from .pipeline import Pipeline, Skip, low_priority
+from . import deepfilter as deepfilter_mod
+from .finding import PLOSIVE_CUT, find_plosives, find_tones, notch_width
+from .pipeline import Pipeline, Skip, idle_priority, in_background
+from .shaping import (
+    Spans,
+    gain_curve,
+    gaps_from_level,
+    gaps_from_words,
+    inside,
+    merge,
+    raw_to_wav,
+    read_raw,
+    rewrite,
+    treat_stretches,
+    weights,
+)
 from .wavs import read_wav, wav_info
 
 logger = logging.getLogger(__name__)
 
-STRENGTH = {"light": 6, "medium": 12, "strong": 20}     # noise reduction, in dB
+STRENGTH = {"light": 6, "medium": 12, "strong": 20}     # the classic noise reduction, in dB
+LIMIT = {"light": 12, "medium": 20, "strong": None, "auto": None}   # DeepFilterNet's most taken off, dB (None: all it can)
 # What a preset sets. "auto" noise reduction picks its strength from the recording itself
 PRESETS: dict[str, dict[str, Any]] = {
-    "voiceover": {"noise": "auto", "learn": True, "rumble": 80, "clicks": True, "deess": "light",
-                  "level": "gentle", "loudness": -16, "ceiling": -1},
-    "podcast": {"noise": "auto", "learn": True, "rumble": 80, "clicks": True, "deess": "light",
-                "level": "firm", "loudness": -16, "ceiling": -1},
-    "tidy": {"noise": "light", "learn": True, "rumble": 60, "clicks": False, "deess": "off",
-             "level": "off", "loudness": 0, "ceiling": -1},
+    "voiceover": {"engine": "deepfilter", "noise": "auto", "blend": 0, "learn": True, "rumble": 80, "tones": "auto",
+                  "plosives": True, "clicks": "light", "deess": "light", "eq": "natural", "level": "gentle",
+                  "loudness": -16, "ceiling": -1, "gaps": 10},
+    "podcast": {"engine": "deepfilter", "noise": "auto", "blend": 0, "learn": True, "rumble": 80, "tones": "auto",
+                "plosives": True, "clicks": "light", "deess": "light", "eq": "natural", "level": "firm",
+                "loudness": -16, "ceiling": -1, "gaps": 6},
+    "tidy": {"engine": "deepfilter", "noise": "light", "blend": 0, "learn": True, "rumble": 60, "tones": "auto",
+             "plosives": False, "clicks": "off", "deess": "off", "eq": "natural", "level": "off",
+             "loudness": 0, "ceiling": -1, "gaps": 0},
+    # Nothing done to the sound: what was found is still reported, for whoever does it in post
+    "post": {"engine": "off", "noise": "off", "blend": 0, "learn": True, "rumble": 0, "tones": "off",
+             "plosives": False, "clicks": "off", "deess": "off", "eq": "natural", "level": "off",
+             "loudness": 0, "ceiling": -1, "gaps": 0},
 }
 CHOICES: dict[str, tuple[Any, ...]] = {
-    "preset": ("voiceover", "podcast", "tidy", "custom"),
+    "preset": ("voiceover", "podcast", "tidy", "post", "custom"),
+    "engine": ("deepfilter", "classic", "off"),
     "noise": ("auto", "off", "light", "medium", "strong"),
+    "blend": (0, 5, 10, 20, 30),            # percent of the sound before the engine mixed back
     "rumble": (0, 60, 80, 100),             # Hz; 0 is off
+    "tones": ("auto", "off"),
+    "clicks": ("off", "light", "strong"),
     "deess": ("off", "light", "strong"),
+    "eq": ("natural", "warm", "presence", "radio"),
     "level": ("off", "gentle", "firm"),
     "loudness": (0, -14, -16, -19, -23),    # LUFS; 0 leaves it as it is
     "ceiling": (-1, -2),                    # dB, the highest a peak may be
+    "gaps": (0, 6, 10, 15),                 # dB the gaps between words are turned down; 0 is off
     "bits": (24, 32),                       # the clean file: 24-bit, or 32-bit float
 }
-SWITCHES = ("auto", "learn", "clicks", "mp3")
+SWITCHES = ("auto", "learn", "plosives", "mp3")
 SOUND = (*PRESETS["voiceover"], "bits")     # the settings that make one clean file differ from another
 DEFAULTS: dict[str, Any] = {"auto": True, "preset": "voiceover", **PRESETS["voiceover"], "bits": 24, "mp3": False}
 
-DELAY = 40          # the noise reduction passes sound on 1/40 of a second late
-CLICKS = 6          # the click remover's threshold: its own (2) takes speech for clicks
+DELAY = 40          # the classic noise reduction passes sound on 1/40 of a second late
+CLICKS = {"light": (8, 4), "strong": (6, 3)}    # the click remover's threshold inside words, and in the gaps
+ONSET = 0.08        # seconds: the start of a word, where clicks are, is treated as the gaps are
+EQ = {
+    "natural": [],
+    "warm": ["bass=g=2:f=180:w=0.7", "treble=g=-1.5:f=9000"],
+    "presence": ["equalizer=f=4000:t=o:w=1.2:g=2.5"],
+    "radio": ["bass=g=2.5:f=120:w=0.7", "equalizer=f=3500:t=o:w=1:g=3", "treble=g=-2:f=11000"],
+}
+GAP_FADE = 0.04     # seconds over which a gap is turned down and up again
+CLIP_MOST = 3.0     # seconds of gaps the classic noise reduction learns from
 
 
 def _valid(key: str, value: object) -> Any:
     """A setting's value as it is kept, or None if it is not one of that setting's."""
+    if key == "clicks" and isinstance(value, bool):         # saved before there were three ways
+        return "light" if value else "off"
     if key in SWITCHES:
         return value if isinstance(value, bool) else None
     if key in CHOICES and not isinstance(value, bool):
@@ -85,9 +148,12 @@ def settings_of(saved: object, change: object = None) -> dict[str, Any]:
     The settings as saved, with anything missing or wrong as it is out of
     the box; and after a change from a screen, if one is given. Choosing
     a preset sets everything the preset has; changing one of those turns
-    the preset to Custom.
+    the preset to Custom. A preset saved before it had a setting gets
+    that setting as the preset has it now.
     """
     out = dict(DEFAULTS)
+    if isinstance(saved, dict) and _valid("preset", saved.get("preset")) in PRESETS:
+        out.update(PRESETS[saved["preset"]])
     for given in (saved, change):
         for key, value in (given.items() if isinstance(given, dict) else ()):
             kept = _valid(key, value)
@@ -131,7 +197,8 @@ def survey(path: Path) -> dict[str, Any]:
     A look at a recording before it is cleaned: its rate and length, the
     level of its noise (floor) and of its speech, in dB, and where its
     quietest second starts (a frame), or None if no second of it is
-    still: the noise is learnt from that second.
+    still. Also its power in tenths of a second (`power`, `step`), for
+    finding the gaps between words when nobody wrote them down.
     """
     rate, _ = wav_info(path)
     if not rate:
@@ -149,7 +216,8 @@ def survey(path: Path) -> dict[str, Any]:
         at += 60
     power = np.concatenate(powers) if powers else np.zeros(0)
     heard = power[power > 1e-10]            # nothing at all (a muted mic) is not noise to learn from
-    look: dict[str, Any] = {"rate": rate, "frames": frames, "floor": None, "speech": None, "quiet": None}
+    look: dict[str, Any] = {"rate": rate, "frames": frames, "floor": None, "speech": None, "quiet": None,
+                            "power": power, "step": step}
     if not len(heard):
         return look
     db = 10 * np.log10(heard)
@@ -164,8 +232,27 @@ def survey(path: Path) -> dict[str, Any]:
     return look
 
 
+def gaps_of(look: dict[str, Any], words: list[tuple[float, float]] | None) -> tuple[Spans, str | None]:
+    """The gaps between words, and where they came from: the words written down, the level, or nowhere."""
+    if words:
+        found = gaps_from_words(words, look["frames"], look["rate"])
+        if found:
+            return found, "words"
+    if look.get("floor") is None or look.get("speech") is None:
+        return [], None
+    found = gaps_from_level(look["power"], look["step"], look["frames"], look["floor"], look["speech"])
+    return found, ("level" if found else None)
+
+
+def floor_in(power: np.ndarray, step: int, gaps: Spans) -> float | None:
+    """The level of the noise between words: the middle of the tenths of a second wholly inside the gaps, in dB."""
+    there = np.asarray(power)[inside(gaps, step, len(power))] if len(power) else np.zeros(0)
+    there = there[there > 1e-12]
+    return round(float(np.median(10 * np.log10(there))), 1) if len(there) else None
+
+
 def strength(settings: dict[str, Any], look: dict[str, Any]) -> int:
-    """How much noise to take off, in dB. By itself: more for a noisy recording, little for a good one."""
+    """How much noise the classic reduction takes off, in dB. By itself: more for a noisy recording, little for a good one."""
     how = settings["noise"]
     if how == "off":
         return 0
@@ -177,6 +264,24 @@ def strength(settings: dict[str, Any], look: dict[str, Any]) -> int:
     return STRENGTH["light"] if gap >= 45 else STRENGTH["medium"] if gap >= 30 else STRENGTH["strong"]
 
 
+def engine_of(settings: dict[str, Any], deepfilter: list[str] | None) -> str:
+    """The engine that takes the noise out: DeepFilterNet where it is asked for and installed, else the classic one."""
+    if settings["noise"] == "off" or settings["engine"] == "off":
+        return "off"
+    return "deepfilter" if settings["engine"] == "deepfilter" and deepfilter else "classic"
+
+
+def outer(gaps: Spans, rate: int, frames: int) -> Spans:
+    """The gaps and the first moments of each word after them: where clicks are taken out harder."""
+    onset = round(ONSET * rate)
+    return merge((a, min(frames, b + onset)) for a, b in gaps)
+
+
+def word_starts(gaps: Spans, frames: int) -> list[int]:
+    """Where each word (or run of words) begins: where a gap ends."""
+    return [b for _, b in gaps if b < frames]
+
+
 # ------------------------------------------------------------ what ffmpeg is told
 
 START = ["-nostdin", "-hide_banner", "-nostats", "-y"]
@@ -184,41 +289,71 @@ MEASURE = "loudnorm=print_format=json"
 PIN = "aformat=sample_rates={}"     # the rate held where it is put: see the note at the top
 
 
-def heavy(settings: dict[str, Any], src: Path, out: Path, look: dict[str, Any]) -> list[str]:
+def raw_in(rate: int, path: Path) -> list[str]:
+    """ffmpeg told to read a bare float file."""
+    return ["-f", "f32le", "-ar", str(rate), "-ac", "1", "-i", str(path)]
+
+
+def raw_out(path: Path) -> list[str]:
+    return ["-c:a", "pcm_f32le", "-f", "f32le", str(path)]
+
+
+def first(settings: dict[str, Any], src: Path, outs: list[Path], look: dict[str, Any], tones: list[float]) -> list[str]:
     """
-    The first pass: everything but the level, into a working file, with
-    its loudness measured on the way. When the noise is learnt, the
-    quietest second is put before the recording, learnt from, and cut
-    off again.
+    The first pass, from the raw file: the rumble filter (two stages, 24
+    dB an octave), a notch for each tone, and the click remover, gently
+    into the first file and harder into the second (two files only when
+    clicks are taken out).
     """
     rate, frames = look["rate"], look["frames"]
-    nr = strength(settings, look)
-    learnt = bool(nr and settings["learn"] and look.get("quiet") is not None)
+    pin = PIN.format(rate)
+    parts = [f"[0:a]{pin}"]
+    if settings["rumble"]:
+        parts += [f"highpass=f={settings['rumble']}"] * 2
+    parts += [f"bandreject=f={f:g}:width_type=h:width={notch_width(f):g}" for f in tones]
+    end = f"{pin},apad=whole_len={frames},atrim=end_sample={frames}"
+    if settings["clicks"] != "off":
+        gentle, hard = CLICKS[settings["clicks"]]
+        graph = (",".join(parts) + f",asplit[a][b];[a]adeclick=t={gentle},{end}[x];[b]adeclick=t={hard},{end}[y]")
+        return [*START, "-i", str(src), "-filter_complex", graph,
+                "-map", "[x]", *raw_out(outs[0]), "-map", "[y]", *raw_out(outs[1])]
+    return [*START, "-i", str(src), "-filter_complex", ",".join([*parts, end]) + "[x]", "-map", "[x]", *raw_out(outs[0])]
+
+
+def heavy(settings: dict[str, Any], src: Path, out: Path, look: dict[str, Any],
+          classic: int = 0, clip: tuple[Path, int] | None = None) -> list[str]:
+    """
+    The pass after the engine: the classic noise reduction (`classic` dB,
+    0 for none), de-essing and the tone EQ, into a working file, with its
+    loudness measured on the way. When the classic reduction learns the
+    noise, `clip` (a bare float file of the gaps between words, and its
+    length in samples) is put before the sound, learnt from, and cut off
+    again.
+    """
+    rate, frames = look["rate"], look["frames"]
+    pin = PIN.format(rate)
+    learnt = bool(classic and clip)
     args = list(START)
     if learnt:
-        args += ["-ss", f"{look['quiet'] / rate:.6f}", "-t", "1", "-i", str(src)]
-    args += ["-i", str(src)]
-    pin = PIN.format(rate)
-    parts = [f"[0:a]{pin},apad=whole_len={rate},atrim=end_sample={rate}[n];[n][1:a]concat=n=2:v=0:a=1,{pin}" if learnt
-             else f"[0:a]{pin}"]
-    if settings["rumble"]:
-        parts.append(f"highpass=f={settings['rumble']}")
-    if settings["clicks"]:
-        parts.append(f"adeclick=t={CLICKS}")
-    if nr:
+        assert clip is not None
+        args += raw_in(rate, clip[0])
+    args += raw_in(rate, src)
+    head = clip[1] if learnt and clip else 0
+    parts = [f"[0:a]{pin}[n];[n][1:a]concat=n=2:v=0:a=1,{pin}" if learnt else f"[0:a]{pin}"]
+    if classic:
         floor = min(-20.0, max(-80.0, look["floor"] if look.get("floor") is not None else -50.0))
-        under = max(-80.0, floor - nr - 6)      # how low the noise may be taken: left as it comes, almost nothing is
+        under = max(-80.0, floor - classic - 6)      # how low the noise may be taken: left as it comes, almost nothing is
         if learnt:
-            parts += ["asendcmd=c='0.0 afftdn sn start'", "asendcmd=c='1.0 afftdn sn stop'",
-                      f"afftdn=nr={nr}:nf={floor:.1f}:rf={under:.1f}"]
+            parts += ["asendcmd=c='0.0 afftdn sn start'", f"asendcmd=c='{head / rate:.6f} afftdn sn stop'",
+                      f"afftdn=nr={classic}:nf={floor:.1f}:rf={under:.1f}"]
         else:
-            parts.append(f"afftdn=nr={nr}:nf={floor:.1f}:rf={under:.1f}:tn=1")
-        parts += [f"atrim=start_sample={(rate if learnt else 0) + rate // DELAY}", "asetpts=PTS-STARTPTS"]
+            parts.append(f"afftdn=nr={classic}:nf={floor:.1f}:rf={under:.1f}:tn=1")
+        parts += [f"atrim=start_sample={head + rate // DELAY}", "asetpts=PTS-STARTPTS"]
     if settings["deess"] != "off":
         parts.append(f"deesser=i={0.3 if settings['deess'] == 'light' else 0.6}")
+    parts += EQ[settings["eq"]]
     parts += [pin, f"apad=whole_len={frames}", f"atrim=end_sample={frames}", f"asplit[t][m];[m]{MEASURE}[z]"]
-    return [*args, "-filter_complex", ",".join(parts), "-map", "[t]", "-c:a", "pcm_f32le", "-f", "wav", str(out),
-            "-map", "[z]", "-f", "null", "-"]
+    return [*args, "-filter_complex", ",".join(parts), "-map", "[t]", *raw_out(out), "-map", "[z]", "-f", "null", "-"]
 
 
 def even(settings: dict[str, Any], gain: float, target: float, trim: float = 0.0) -> list[str]:
@@ -234,20 +369,25 @@ def even(settings: dict[str, Any], gain: float, target: float, trim: float = 0.0
     return parts
 
 
-def measure(pre: Path, filters: list[str]) -> list[str]:
+def measure(pre: Path, filters: list[str], rate: int) -> list[str]:
     """How loud the working file comes out through these filters (nothing is written)."""
-    return [*START, "-i", str(pre), "-af", ",".join([*filters, MEASURE]), "-f", "null", "-"]
+    return [*START, *raw_in(rate, pre), "-af", ",".join([*filters, MEASURE]), "-f", "null", "-"]
 
 
-def finish(settings: dict[str, Any], pre: Path, out: Path, look: dict[str, Any], filters: list[str]) -> list[str]:
-    """The last pass: the level set, and the clean file written at the raw file's rate and exact length."""
+def finish(settings: dict[str, Any], pre: Path, out: Path, look: dict[str, Any], filters: list[str],
+           bare: bool = False) -> list[str]:
+    """
+    The last ffmpeg pass: the level set, at the raw file's rate and exact
+    length, into the clean file; or into a bare float file (`bare`) when
+    the gaps between words are still to be turned down.
+    """
     rate, frames = look["rate"], look["frames"]
     pin = PIN.format(rate)
     graph = "[0:a]" + ",".join([pin, *filters, pin, f"apad=whole_len={frames}", f"atrim=end_sample={frames}",
                                 f"asplit[t][m];[m]{MEASURE}[z]"])
-    return [*START, "-i", str(pre), "-filter_complex", graph, "-map", "[t]", "-ar", str(rate),
-            "-c:a", "pcm_s24le" if settings["bits"] == 24 else "pcm_f32le", "-f", "wav", str(out),
-            "-map", "[z]", "-f", "null", "-"]
+    to = raw_out(out) if bare else ["-ar", str(rate), "-c:a", "pcm_s24le" if settings["bits"] == 24 else "pcm_f32le",
+                                    "-f", "wav", str(out)]
+    return [*START, *raw_in(rate, pre), "-filter_complex", graph, "-map", "[t]", *to, "-map", "[z]", "-f", "null", "-"]
 
 
 def loudness(said: str) -> float | None:
@@ -260,6 +400,57 @@ def loudness(said: str) -> float | None:
     return value if math.isfinite(value) and value > -70 else None
 
 
+# ------------------------------------------------------------ by sample
+
+def mix_clicks(gentle: Path, hard: Path, out: Path, spans: Spans, rate: int, frames: int) -> None:
+    """The harder click removal inside the spans (gaps and word starts), the gentler elsewhere, faded over 10 ms."""
+    fade = round(0.01 * rate)
+
+    def piece(start: int, n: int) -> np.ndarray:
+        w = weights(start, n, spans, fade)
+        return read_raw(gentle, start, n) * (1 - w) + read_raw(hard, start, n) * w
+    rewrite(out, frames, rate, piece)
+
+
+def noise_clip(src: Path, out: Path, gaps: Spans, quiet: int | None, rate: int) -> int:
+    """
+    What the classic noise reduction learns the noise from: up to three
+    seconds of the gaps between words (or the quietest second, with no
+    gaps), as a bare float file. Returns its length in samples, 0 if
+    there was nothing to learn from.
+    """
+    pieces, total, most = [], 0, round(CLIP_MOST * rate)
+    for a, b in sorted(gaps, key=lambda s: s[0] - s[1]):        # the longest first
+        if b - a < 0.1 * rate or total >= most:
+            continue
+        n = min(b - a, most - total)
+        pieces.append(read_raw(src, a, n))
+        total += n
+    if not pieces and quiet is not None:
+        pieces, total = [read_raw(src, quiet, rate)], rate
+    if total < 0.25 * rate:
+        return 0
+    with open(out, "wb") as f:
+        for p in pieces:
+            f.write(p.astype("<f4").tobytes())
+    return total
+
+
+def wav_power(path: Path, step: int) -> np.ndarray:
+    """A WAV's power in stretches of `step` samples."""
+    out, at = [], 0
+    rate, _ = wav_info(path)
+    while True:
+        _, x = read_wav(path, at, 60.0)
+        whole = len(x) // step * step
+        if whole:
+            out.append((x[:whole].astype(np.float64).reshape(-1, step) ** 2).mean(axis=1))
+        if len(x) < 60 * rate:
+            break
+        at += 60
+    return np.concatenate(out) if out else np.zeros(0)
+
+
 # ------------------------------------------------------------------ the work
 
 async def _run(args: list[str], seconds: float, tell: Callable[[float], None]) -> str:
@@ -267,7 +458,7 @@ async def _run(args: list[str], seconds: float, tell: Callable[[float], None]) -
     child = await asyncio.create_subprocess_exec(
         args[0], "-progress", "pipe:1", *args[1:],
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        **({"preexec_fn": low_priority} if os.name == "posix" else {}))
+        **({"preexec_fn": idle_priority} if os.name == "posix" else {}))
     assert child.stdout is not None and child.stderr is not None
     grumbles = asyncio.ensure_future(child.stderr.read())
     try:
@@ -289,24 +480,84 @@ async def _run(args: list[str], seconds: float, tell: Callable[[float], None]) -
 
 
 async def clean(src: Path, dst: Path, settings: dict[str, Any],
-                tell: Callable[[float, str], None] | None = None, ffmpeg: str = "ffmpeg") -> dict[str, Any]:
+                tell: Callable[[float, str], None] | None = None, ffmpeg: str = "ffmpeg",
+                words: list[tuple[float, float]] | None = None,
+                deepfilter: list[str] | None = None) -> dict[str, Any]:
     """
-    Make the clean file of a recording. Returns a few facts for the
-    report: how long it is, how much noise was taken off and how, how
-    loud it was and is now.
+    Make the clean file of a recording. `words`: when each word was said
+    (seconds into the recording), if the take log has them. `deepfilter`:
+    how to run DeepFilterNet, if it is installed. Returns facts for the
+    report: how long it is, what was found and done, how loud it was and
+    is now, the noise between words before and after.
     """
     say = tell or (lambda done, words: None)
     began = time.monotonic()
     say(0.0, "Listening for the noise")
-    look = await asyncio.to_thread(survey, src)
+    look = await in_background(lambda: survey(src))
     if not look["frames"]:
         raise ValueError("There is no sound in it")
-    seconds = look["frames"] / look["rate"]
-    nr = strength(settings, look)
-    pre, part = dst.with_name(dst.name + ".pre.part"), dst.with_name(dst.name + ".part")
+    rate, frames = look["rate"], look["frames"]
+    seconds = frames / rate
+    gaps, gaps_from = gaps_of(look, words)
+    tones = await in_background(lambda: find_tones(src, look)) if settings["tones"] == "auto" else []
+    plosives = (await in_background(lambda: find_plosives(src, look, word_starts(gaps, frames) if gaps_from == "words" else None))
+                if settings["plosives"] else [])
+    engine = engine_of(settings, deepfilter)
+    temps: list[Path] = []
+
+    def temp(name: str) -> Path:
+        path = dst.with_name(f"{dst.name}.{name}.part")
+        temps.append(path)
+        return path
+    part = temp("final")
+    report: dict[str, Any] = {"seconds": round(seconds, 2), "rate": rate, "engine": engine, "noise": 0,
+                              "blend": settings["blend"] if engine == "deepfilter" else 0, "learnt": False,
+                              "tones": tones, "plosives": len(plosives), "clicks": settings["clicks"],
+                              "plosives_at": [round(a / rate, 2) for a, _ in plosives],
+                              "gaps": {"from": gaps_from, "count": len(gaps), "seconds": round(sum(b - a for a, b in gaps) / rate, 1)},
+                              "floor": look["floor"], "speech": look["speech"]}
     try:
-        found = loudness(await _run([ffmpeg, *heavy(settings, src, pre, look)], seconds,
-                                    lambda done: say(0.05 + 0.75 * done, "Cleaning")))
+        say(0.05, "Cleaning")
+        # 1. Rumble, tones, clicks
+        a, b = temp("a"), temp("b")
+        await _run([ffmpeg, *first(settings, src, [a, b], look, tones)], seconds, lambda done: say(0.05 + 0.1 * done, "Cleaning"))
+        # 2. Clicks by place, plosives
+        if settings["clicks"] != "off":
+            mixed = temp("c")
+            spans = outer(gaps, rate, frames) if gaps else []
+            await in_background(lambda: mix_clicks(a, b, mixed, spans, rate, frames))
+            a = mixed
+        if plosives:
+            await in_background(lambda: treat_stretches(a, plosives, rate, PLOSIVE_CUT))
+        say(0.2, "Cleaning")
+        # 3. The engine
+        classic, clip = 0, None
+        if engine == "deepfilter":
+            assert deepfilter is not None
+            limit = LIMIT[settings["noise"]]
+            done_df = temp("d")
+            try:
+                facts = await deepfilter_mod.run(deepfilter, a, done_df, rate, frames, limit=limit,
+                                                 blend=settings["blend"] / 100, ffmpeg=ffmpeg,
+                                                 tell=lambda done: say(0.2 + 0.55 * done, "Taking the noise out"))
+                report.update(noise=limit or 100, deepfilter=facts)
+                a = done_df
+            except RuntimeError as e:       # it failed: the classic one does the work, and the report says so
+                logger.warning("DeepFilterNet failed, using the classic noise reduction: %s", e)
+                engine = "classic"
+                report.update(engine="classic", fallback=str(e)[:200])
+        if engine == "classic":
+            classic = strength(settings, look)
+            if classic and settings["learn"]:
+                learn = temp("n")
+                n = await in_background(lambda: noise_clip(a, learn, gaps, look["quiet"], rate))
+                clip = (learn, n) if n else None
+            report.update(noise=classic, learnt=clip is not None)
+        # 4. Classic noise reduction, de-essing, tone
+        pre = temp("pre")
+        found = loudness(await _run([ffmpeg, *heavy(settings, a, pre, look, classic, clip)], seconds,
+                                    lambda done: say(0.75 + 0.08 * done, "Cleaning")))
+        # 5. The level
         wanted = settings["loudness"] or None
         filters: list[str] = []
         if found is not None and (wanted is not None or settings["level"] != "off"):
@@ -314,21 +565,32 @@ async def clean(src: Path, dst: Path, settings: dict[str, Any],
             gain = min(30.0, target - found)
             filters = even(settings, gain, target)
             # The evening out and the ceiling take some loudness off: measured, and given back before the ceiling
-            after = loudness(await _run([ffmpeg, *measure(pre, filters)], seconds,
-                                        lambda done: say(0.8 + 0.08 * done, "Setting the loudness")))
+            after = loudness(await _run([ffmpeg, *measure(pre, filters, rate)], seconds,
+                                        lambda done: say(0.83 + 0.05 * done, "Setting the loudness")))
             if after is not None and abs(target - after) >= 0.1:
                 filters = even(settings, gain, target, trim=min(12.0, max(-12.0, target - after)))
-        now = loudness(await _run([ffmpeg, *finish(settings, pre, part, look, filters)], seconds,
-                                  lambda done: say(0.88 + 0.12 * done, "Writing the clean file")))
+        lower = settings["gaps"] if gaps else 0
+        last = temp("last") if lower else part
+        now = loudness(await _run([ffmpeg, *finish(settings, pre, last, look, filters, bare=bool(lower))], seconds,
+                                  lambda done: say(0.88 + 0.08 * done, "Writing the clean file")))
+        # 6. The gaps between words turned down
+        if lower:
+            say(0.96, "Writing the clean file")
+            fade = round(GAP_FADE * rate)
+            await in_background(lambda: raw_to_wav(last, part, frames, rate, settings["bits"],
+                                                   lambda s, n, x: x * gain_curve(s, n, gaps, lower, fade)))
+        say(1.0, "Writing the clean file")
+        after_power = await in_background(lambda: wav_power(part, look["step"]))
         os.replace(part, dst)
     finally:
-        for left in (pre, part):
+        for left in temps:
             with contextlib.suppress(OSError):
                 left.unlink(missing_ok=True)
-    return {"seconds": round(seconds, 2), "rate": look["rate"], "noise": nr,
-            "learnt": bool(nr and settings["learn"] and look["quiet"] is not None),
-            "floor": look["floor"], "speech": look["speech"], "was": found, "loudness": now,
-            "took": round(time.monotonic() - began, 1)}
+    report.update(was=found, loudness=now, lowered=lower,
+                  floor_gaps={"before": floor_in(look["power"], look["step"], gaps),
+                              "after": floor_in(after_power, look["step"], gaps)},
+                  took=round(time.monotonic() - began, 1))
+    return report
 
 
 class Cleaner:
@@ -339,12 +601,18 @@ class Cleaner:
     Args:
         pipeline: the job queue (this registers itself as its clean worker)
         masters: gives a recording's runs (the files), by its stamp
+        speech: gives when the words were said in each of a recording's
+            runs (seconds into the run), by the run's name as the session
+            file has it (`audio_<stamp>/run_...wav`)
     """
 
-    def __init__(self, pipeline: Pipeline, masters: Callable[[str], list[Path]]) -> None:
+    def __init__(self, pipeline: Pipeline, masters: Callable[[str], list[Path]],
+                 speech: Callable[[str], dict[str, list[tuple[float, float]]]] | None = None) -> None:
         self.pipeline, self.masters = pipeline, masters
+        self.speech = speech or (lambda stamp: {})
         self.settings = dict(DEFAULTS)
         self.tool = "ffmpeg"
+        self.deepfilter = deepfilter_mod.find()
         self.cleaner: Callable[..., Awaitable[dict[str, Any]]] = clean
         pipeline.register("clean", self.work)
 
@@ -354,7 +622,7 @@ class Cleaner:
     def state(self) -> dict[str, Any]:
         """For the screens."""
         return {"settings": dict(self.settings), "presets": PRESETS, "choices": {k: list(v) for k, v in CHOICES.items()},
-                "available": shutil.which(self.tool) is not None}
+                "available": shutil.which(self.tool) is not None, "deepfilter": self.deepfilter is not None}
 
     def cleaned(self, stamp: str) -> dict[str, Path]:
         """A recording's clean files that are there, by the name of the run each is of."""
@@ -380,7 +648,13 @@ class Cleaner:
 
             def tell(done: float, words: str, at: int = at, of: int = len(runs)) -> None:
                 queue.report(job, "clean", (at + done) / of, words + (f": run {at + 1} of {of}" if of > 1 else ""))
-            report = await self.cleaner(master, clean_path(master), settings, tell=tell, ffmpeg=tool)
+            try:
+                said = self.speech(stamp).get(f"{master.parent.name}/{master.name}")
+            except Exception:       # a take log that cannot be read: the level finds the gaps instead
+                logger.exception("Could not read when the words were said in %s", master.name)
+                said = None
+            report = await self.cleaner(master, clean_path(master), settings, tell=tell, ffmpeg=tool,
+                                        words=said, deepfilter=self.deepfilter)
             note_path(master).write_text(json.dumps(
                 {"settings": sound_of(settings), "size": master.stat().st_size, "report": report}, indent=1), encoding="utf-8")
             made += 1

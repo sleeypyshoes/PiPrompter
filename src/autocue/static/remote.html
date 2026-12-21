@@ -787,7 +787,7 @@
             </div>
 
             <div class="section-title">Sound cleaning</div>
-            <div class="note">After each recording the prompter makes a clean copy of the sound beside the original: hum and hiss turned down, mouth clicks and harsh S sounds softened, the level evened out and set to a standard loudness. The original is never changed.</div>
+            <div class="note">After each recording the prompter makes a clean copy of the sound beside the original: noise, hum and rumble taken out, mouth clicks, pops and harsh S sounds softened, the level evened out and set to a standard loudness, and the gaps between words turned down. The original is never changed.</div>
             <div class="status-line" id="cl-status"></div>
             <div class="row"><span class="lbl">Clean by itself after each recording</span>
                 <label class="switch"><input type="checkbox" id="cl-auto" data-clean="auto"><span></span></label></div>
@@ -3484,8 +3484,14 @@
     // prompter, which knows what it can do); one without is a switch.
     let cleaning = null;
     const CLEAN_NAMES = {
-        preset: { voiceover: 'Voiceover', podcast: 'Podcast', tidy: 'Just tidy', custom: 'Custom' },
-        noise: { auto: 'By itself (picks from the recording)', off: 'Off', light: 'Light', medium: 'Medium', strong: 'Strong' },
+        preset: { voiceover: 'Voiceover', podcast: 'Podcast', tidy: 'Just tidy', post: 'Leave it for post', custom: 'Custom' },
+        engine: { deepfilter: 'DeepFilterNet (best)', classic: 'Classic', off: 'Off' },
+        noise: { auto: 'By itself', off: 'Off', light: 'Light', medium: 'Medium', strong: 'Strong' },
+        blend: { 0: 'None', 5: '5%', 10: '10%', 20: '20%', 30: '30%' },
+        gaps: { 0: 'Off', 6: '6 dB', 10: '10 dB', 15: '15 dB' },
+        tones: { auto: 'Find and take out', off: 'Leave' },
+        clicks: { off: 'Leave', light: 'Light', strong: 'Strong' },
+        eq: { natural: 'Natural', warm: 'Warm', presence: 'Presence', radio: 'Radio' },
         rumble: { 0: 'Off', 60: '60 Hz', 80: '80 Hz', 100: '100 Hz' },
         deess: { off: 'Off', light: 'Light', strong: 'Strong' },
         level: { off: 'Off', gentle: 'Gentle', firm: 'Firm' },
@@ -3495,12 +3501,18 @@
     };
     const CLEAN_ROWS = [
         ['Noise'],
-        ['noise', 'Noise reduction'],
-        ['learn', 'Learn the noise from the quietest second'],
+        ['engine', 'Noise remover'],
+        ['noise', 'Strength'],
+        ['blend', 'Mix back some of the original'],
+        ['gaps', 'Turn down the gaps between words'],
+        ['tones', 'Hum and fan notes'],
+        ['learn', 'Classic remover: learn the noise from the gaps between words'],
         ['rumble', 'Rumble filter'],
         ['Voice'],
         ['clicks', 'Mouth clicks'],
+        ['plosives', 'Soften pops (P and B)'],
         ['deess', 'De-ess (harsh S sounds)'],
+        ['eq', 'Tone'],
         ['level', 'Even out the level'],
         ['Loudness'],
         ['loudness', 'Loudness'],
@@ -3511,7 +3523,6 @@
     $('cl-more').innerHTML = CLEAN_ROWS.map(([key, label]) => label === undefined
         ? `<div class="section-title"><span>${key}</span></div>`
         : `<div class="row"><span class="lbl">${label}</span>` +
-          (key === 'clicks' ? '<span class="val" id="cl-clicks-val"></span>' : '') +
           (CLEAN_NAMES[key] ? `<select id="cl-${key}" data-clean="${key}"></select>`
               : `<label class="switch"><input type="checkbox" id="cl-${key}" data-clean="${key}"><span></span></label>`) + `</div>`).join('');
     async function fetchCleaning() {
@@ -3526,7 +3537,6 @@
         const c = cleaning;
         if (!c) return;
         const s = c.settings || {}, choices = c.choices || {};
-        $('cl-status').textContent = c.available === false ? 'ffmpeg is not installed on the prompter, so nothing can be cleaned.' : '';
         $('cl-status').classList.toggle('ng', c.available === false);
         document.querySelectorAll('[data-clean]').forEach(el => {
             const key = el.dataset.clean;
@@ -3537,7 +3547,8 @@
             if (el._options !== options) { el.innerHTML = options; el._options = options; }
             el.value = String(s[key]);
         });
-        $('cl-clicks-val').textContent = s.clicks ? 'Softened' : 'Left as they are';
+        $('cl-status').textContent = c.available === false ? 'ffmpeg is not installed on the prompter, so nothing can be cleaned.'
+            : (s.engine === 'deepfilter' && c.deepfilter === false ? 'DeepFilterNet is not installed on the prompter, so the classic noise remover is used.' : '');
     }
     // The prompter answers with all of them: a preset sets the rest, and a change to one makes the preset Custom
     async function cleaningPost(body) {

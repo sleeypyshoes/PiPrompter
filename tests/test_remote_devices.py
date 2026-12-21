@@ -164,7 +164,8 @@ class TestTheDevicesSection:
 
 
 class TestTheSoundCleaningSection:
-    SETTINGS = ("auto", "preset", "noise", "learn", "rumble", "clicks", "deess", "level", "loudness", "ceiling", "bits")
+    SETTINGS = ("auto", "preset", "engine", "noise", "blend", "gaps", "tones", "learn", "rumble", "clicks", "plosives",
+                "deess", "eq", "level", "loudness", "ceiling", "bits")
 
     def test_the_section_is_in_the_settings(self):
         """With the switch and the preset in the page itself: its shut line reads them."""
@@ -185,23 +186,26 @@ class TestTheSoundCleaningSection:
         """In plain words, straight under the title."""
         markup = settings_markup()
         says = ('<div class="note">After each recording the prompter makes a clean copy of the sound beside the original: '
-                "hum and hiss turned down, mouth clicks and harsh S sounds softened, the level evened out and set to a "
-                "standard loudness. The original is never changed.</div>")
+                "noise, hum and rumble taken out, mouth clicks, pops and harsh S sounds softened, the level evened out "
+                "and set to a standard loudness, and the gaps between words turned down. The original is never changed.</div>")
         assert says in markup
         assert markup.index('<div class="section-title">Sound cleaning</div>') < markup.index(says) < markup.index('id="cl-auto"')
 
     def test_it_says_when_nothing_can_be_cleaned(self):
-        """Without ffmpeg on the prompter the settings do nothing: the status line says why."""
+        """Without ffmpeg on the prompter the settings do nothing, and without DeepFilterNet the classic remover works: the status line says which."""
         draw = between(cleaning_code(), "function renderCleaning()", "async function cleaningPost(")
-        assert ("$('cl-status').textContent = c.available === false "
-                "? 'ffmpeg is not installed on the prompter, so nothing can be cleaned.' : '';") in draw
+        assert "$('cl-status').textContent = c.available === false ? 'ffmpeg is not installed on the prompter, so nothing can be cleaned.'" in draw
+        assert ("(s.engine === 'deepfilter' && c.deepfilter === false ? 'DeepFilterNet is not installed on the prompter, "
+                "so the classic noise remover is used.' : '')") in draw
 
     def test_the_settings_are_under_four_headings_in_order(self):
         """Noise, Voice, Loudness and the clean file, each setting with its label."""
         rows = between(cleaning_code(), "const CLEAN_ROWS = [", "];")
-        wanted = ["['Noise'],", "['noise', 'Noise reduction'],", "['learn', 'Learn the noise from the quietest second'],",
-                  "['rumble', 'Rumble filter'],", "['Voice'],", "['clicks', 'Mouth clicks'],",
-                  "['deess', 'De-ess (harsh S sounds)'],", "['level', 'Even out the level'],", "['Loudness'],",
+        wanted = ["['Noise'],", "['engine', 'Noise remover'],", "['noise', 'Strength'],", "['blend', 'Mix back some of the original'],",
+                  "['gaps', 'Turn down the gaps between words'],", "['tones', 'Hum and fan notes'],",
+                  "['learn', 'Classic remover: learn the noise from the gaps between words'],",
+                  "['rumble', 'Rumble filter'],", "['Voice'],", "['clicks', 'Mouth clicks'],", "['plosives', 'Soften pops (P and B)'],",
+                  "['deess', 'De-ess (harsh S sounds)'],", "['eq', 'Tone'],", "['level', 'Even out the level'],", "['Loudness'],",
                   "['loudness', 'Loudness'],", "['ceiling', 'Peak ceiling'],", "['The clean file'],", "['bits', 'Format'],"]
         places = [rows.index(w) for w in wanted]
         assert places == sorted(places)
@@ -221,8 +225,14 @@ class TestTheSoundCleaningSection:
         """The prompter sends values; the remote says them in words."""
         names = between(cleaning_code(), "const CLEAN_NAMES = {", "};")
         for line in (
-            "preset: { voiceover: 'Voiceover', podcast: 'Podcast', tidy: 'Just tidy', custom: 'Custom' },",
-            "noise: { auto: 'By itself (picks from the recording)', off: 'Off', light: 'Light', medium: 'Medium', strong: 'Strong' },",
+            "preset: { voiceover: 'Voiceover', podcast: 'Podcast', tidy: 'Just tidy', post: 'Leave it for post', custom: 'Custom' },",
+            "engine: { deepfilter: 'DeepFilterNet (best)', classic: 'Classic', off: 'Off' },",
+            "noise: { auto: 'By itself', off: 'Off', light: 'Light', medium: 'Medium', strong: 'Strong' },",
+            "blend: { 0: 'None', 5: '5%', 10: '10%', 20: '20%', 30: '30%' },",
+            "gaps: { 0: 'Off', 6: '6 dB', 10: '10 dB', 15: '15 dB' },",
+            "tones: { auto: 'Find and take out', off: 'Leave' },",
+            "clicks: { off: 'Leave', light: 'Light', strong: 'Strong' },",
+            "eq: { natural: 'Natural', warm: 'Warm', presence: 'Presence', radio: 'Radio' },",
             "rumble: { 0: 'Off', 60: '60 Hz', 80: '80 Hz', 100: '100 Hz' },",
             "deess: { off: 'Off', light: 'Light', strong: 'Strong' },",
             "level: { off: 'Off', gentle: 'Gentle', firm: 'Firm' },",
@@ -237,8 +247,9 @@ class TestTheSoundCleaningSection:
         """Every choice the prompter offers has its names here, and the three switches have none."""
         code = cleaning_code()
         named = set(re.findall(r"^        ([a-z]+): \{", between(code, "const CLEAN_NAMES = {", "};"), re.M))
-        assert named == {"preset", "noise", "rumble", "deess", "level", "loudness", "ceiling", "bits"}
-        assert set(self.SETTINGS) - named == {"auto", "learn", "clicks"}
+        from autocue.cleaning import CHOICES, SWITCHES
+        assert named == set(CHOICES)
+        assert set(self.SETTINGS) - named == {"auto", "learn", "plosives"} == set(SWITCHES) - {"mp3"}
 
     def test_the_choices_offered_are_the_prompters(self):
         """The options are drawn from what the prompter says it can do, and the one in use is shown."""
@@ -248,11 +259,10 @@ class TestTheSoundCleaningSection:
         assert "el.value = String(s[key]);" in draw
         assert "if (el.type === 'checkbox') { el.checked = !!s[key]; return; }" in draw
 
-    def test_mouth_clicks_say_what_the_switch_does(self):
-        """On, they are softened: the row says which."""
+    def test_mouth_clicks_are_a_choice_now(self):
+        """Leave, Light or Strong (they were a switch): no row of their own saying which."""
         code = cleaning_code()
-        assert "(key === 'clicks' ? '<span class=\"val\" id=\"cl-clicks-val\"></span>' : '')" in code
-        assert "$('cl-clicks-val').textContent = s.clicks ? 'Softened' : 'Left as they are';" in code
+        assert "cl-clicks-val" not in code
 
     def test_it_is_read_from_the_prompter(self):
         """At connection, with the rest of the settings."""
