@@ -50,7 +50,7 @@ from .enhance import Enhancing
 from .ftpin import Inbox
 from .ingest import Footage
 from .linecheck import LineCheck
-from .monitor import Monitor
+from .monitor import Monitor, playing_to
 from .monitor import inputs as bluetooth_mics
 from .monitor import label as input_label
 from .monitor import outputs as sound_outputs
@@ -569,6 +569,7 @@ class WebServer:
         self.ups: Ups = Ups(self.broadcast, shutdown=lambda: self.power.request("shutdown"),
                             settings=load_config().get("ups"), remember=self._ups_remember)
         self.ups_task: asyncio.Task[None] | None = None
+        self.sound_task: asyncio.Task[None] | None = None     # follows headsets connecting (_sound_watch)
 
         # The V-lock battery the box runs from (only where there is Bluetooth)
         self.battery = batteries.Battery(self.broadcast, settings=load_config().get("battery"),
@@ -1952,15 +1953,46 @@ class WebServer:
     async def _write_sound(self, paired: list[dict[str, Any]] | None = None) -> str:
         """~/.asoundrc as things stand: the output chosen, and an input for each paired Bluetooth mic."""
         paired = await self._paired_sound() if paired is None else paired
-        found = {o["id"]: o for o in sound_outputs(paired)}
-        pcm = found[self.sound_out]["pcm"] if self.sound_out in found else ""
-        return sound_default(pcm, bluetooth_mics(paired))
+        now = playing_to(self.sound_out, await asyncio.to_thread(sound_outputs, paired))
+        return sound_default(now["pcm"] if now else "", bluetooth_mics(paired))
+
+    async def _sound_watch(self) -> None:
+        """
+        A headset or speaker connecting or dropping out moves the sound
+        (playing_to), with no visit to the settings needed. bluealsa-cli
+        is asked every few seconds; nothing is written unless what is
+        connected has changed.
+        """
+        from .monitor import bluetooth_sinks
+        seen: set[str] | None = None
+        while True:
+            try:
+                now = await asyncio.to_thread(bluetooth_sinks)
+                if now != seen:
+                    if seen is not None:
+                        await self._write_sound()
+                        state = await self._sound_state()
+                        playing = state.get("playing")
+                        if playing and playing != self.sound_out and playing.startswith("bt:"):
+                            name = next((o["name"] for o in state["outputs"] if o["id"] == playing), "the headset")
+                            print(f"[SOUND] Playing through {name}")
+                        if self.monitor.on:
+                            found = {o["id"]: o for o in sound_outputs(await self._paired_sound())}
+                            self.monitor.start(found[playing]["pcm"] if playing in found else "")
+                        await self.broadcast({"type": "sound", **state})
+                    seen = now
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:      # noqa: BLE001 - the watch must outlive any one failure
+                print(f"[SOUND] Watch: {e}")
+            await asyncio.sleep(4)
 
     async def _sound_state(self) -> dict[str, Any]:
         paired = await self.bluetooth.paired() if self.bluetooth.available() else []
         found = sound_outputs(paired)
+        now = playing_to(self.sound_out, found)
         return {"outputs": [{k: o[k] for k in ("id", "name", "ready")} for o in found], "out": self.sound_out,
-                "monitor": self.monitor.state(), "rate": self.mic_rate}
+                "playing": now["id"] if now else "", "monitor": self.monitor.state(), "rate": self.mic_rate}
 
     async def _handle_sound(self, request: web.Request) -> web.Response:
         """Where the prompter's sound goes, what it could go to, and whether the mic is being heard here."""
@@ -1995,7 +2027,8 @@ class WebServer:
             config = load_config()
             config["sound"] = {"out": self.sound_out, "volume": self.monitor.volume}
             save_config(config)
-        pcm = found[self.sound_out]["pcm"] if self.sound_out in found else ""
+        now = playing_to(self.sound_out, list(found.values()))
+        pcm = now["pcm"] if now else ""
         if data.get("monitor") is True or ("out" in data and self.monitor.on):
             self.monitor.start(pcm)
         elif data.get("monitor") is False:
@@ -3744,6 +3777,8 @@ class WebServer:
 
         if self.ups_task is None and (self.power.available or Board.present()):
             self.ups_task = asyncio.create_task(self.ups.run())
+        if self.sound_task is None and shutil.which("bluealsa-cli"):
+            self.sound_task = asyncio.create_task(self._sound_watch())
         self._battery_start()
 
         # Give event loop a moment to start accepting connections
@@ -3766,6 +3801,9 @@ class WebServer:
         if self.ups_task:
             self.ups_task.cancel()
             self.ups_task = None
+        if self.sound_task:
+            self.sound_task.cancel()
+            self.sound_task = None
         if self.battery_task:
             self.battery_task.cancel()
             self.battery_task = None

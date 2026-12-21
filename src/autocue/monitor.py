@@ -117,6 +117,23 @@ def outputs(paired: list[dict[str, Any]], links: dict[str, set[str]] | set[str] 
     return found
 
 
+def playing_to(chosen: str, found: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """
+    The output sound really goes to. The one chosen, unless it is a
+    Bluetooth one that is not connected, or nothing was chosen: then the
+    first paired speaker or headset connected at music quality, as a phone
+    does. A card (the headphone socket, HDMI, USB) chosen on purpose is
+    kept. None: the Pi's own choice.
+    """
+    by_id = {o["id"]: o for o in found}
+    pick = by_id.get(chosen)
+    if pick and (pick["ready"] or not chosen.startswith("bt")):
+        return pick
+    if chosen and not chosen.startswith("bt") and pick is None:
+        return None                         # a card that has gone: the Pi's own choice, not a stranger's speaker
+    return next((o for o in found if o["id"].startswith("bt:") and o["ready"]), pick)
+
+
 def inputs(paired: list[dict[str, Any]]) -> list[dict[str, str]]:
     """The Bluetooth mics that can be recorded from: each paired headset, speaker with a mic, or Bluetooth mic."""
     return [{"name": mic_pcm(p["address"]), "label": f"Bluetooth: {p['name']}",

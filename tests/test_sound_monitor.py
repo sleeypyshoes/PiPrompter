@@ -353,3 +353,45 @@ class TestTheReviewBar:
 def test_a_controller_is_not_an_output():
     assert FakeCtl is not None
     assert all(o["id"] != "bt:" + PAD["address"] for o in monitor.outputs([PAD], {PAD["address"]}, Path("/nonexistent")))
+
+
+class TestPlayingTo:
+    """The sound follows the headset that is connected, as a phone's does (monitor.playing_to)."""
+
+    def found(self, ready=()):
+        from autocue.monitor import outputs
+        paired = [{"address": "AA", "name": "Old headset", "kind": "Headset"},
+                  {"address": "BB", "name": "ATH-M50xBT2", "kind": "Headphones"}]
+        return outputs(paired, {a: {"play"} for a in ready}, root=Path("/nonexistent"))
+
+    def test_a_chosen_headset_that_is_off_gives_way_to_one_that_is_on(self):
+        """Chosen: a headset that is switched off. Connected: another. The sound goes to the one connected."""
+        from autocue.monitor import playing_to
+        assert playing_to("bt:AA", self.found(ready=["BB"]))["id"] == "bt:BB"
+
+    def test_the_chosen_one_wins_when_it_is_connected(self):
+        from autocue.monitor import playing_to
+        assert playing_to("bt:AA", self.found(ready=["AA", "BB"]))["id"] == "bt:AA"
+
+    def test_nothing_chosen_and_a_headset_connected(self):
+        from autocue.monitor import playing_to
+        assert playing_to("", self.found(ready=["BB"]))["id"] == "bt:BB"
+
+    def test_nothing_connected_keeps_the_choice(self):
+        """With nothing to move to, the choice stands (it plays once that headset is back)."""
+        from autocue.monitor import playing_to
+        assert playing_to("bt:AA", self.found())["id"] == "bt:AA"
+        assert playing_to("", self.found()) is None
+
+    def test_a_card_chosen_on_purpose_is_kept(self):
+        """The headphone socket chosen: a headset connecting does not take over."""
+        from autocue.monitor import playing_to
+        card = {"id": "card:Headphones", "name": "Headphone socket", "ready": True, "pcm": "default:CARD=Headphones"}
+        assert playing_to("card:Headphones", [card, *self.found(ready=["BB"])])["id"] == "card:Headphones"
+        assert playing_to("card:Gone", self.found(ready=["BB"])) is None
+
+    def test_the_server_follows_connections_by_itself(self):
+        """A watch asks bluealsa what is connected and rewrites the sound when that changes."""
+        code = (Path(__file__).parents[1] / "src" / "autocue" / "server.py").read_text(encoding="utf-8")
+        assert "async def _sound_watch(self)" in code and "self.sound_task = asyncio.create_task(self._sound_watch())" in code
+        assert '"playing": now["id"] if now else ""' in code
