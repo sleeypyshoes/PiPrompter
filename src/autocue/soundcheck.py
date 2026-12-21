@@ -48,6 +48,7 @@ QUIET_SPEECH = -24.0    # speech under this (dBFS, its loud moments) wants the m
 TARGET_SPEECH = -18.0   # what "turn it up about N dB" aims for
 NOISY_GAP = 30.0        # less than this between speech and noise is a noisy room
 HOT_PEAK = -3.0         # peaks over this: too loud
+NO_SPEECH = 6.0         # the line less than this over the room: no speech at all
 
 
 def db(power: float) -> float:
@@ -80,6 +81,9 @@ def warnings(room: dict[str, Any] | None, line: dict[str, Any], tones: list[floa
     out = []
     speech, peak = line.get("speech"), line.get("peak")
     floor = room["average"] if room and room.get("average") is not None else line.get("floor")
+    if speech is None or (room and room.get("average") is not None and speech - room["average"] < NO_SPEECH):
+        # The line is no louder than the room: nobody spoke, or the mic is off or muted
+        return ["No speech was heard. Is the mic on, and was the line read?"]
     if speech is not None and speech < QUIET_SPEECH:
         out.append(f"Turn the mic up about {round(TARGET_SPEECH - speech)} dB")
     if peak is not None and peak > HOT_PEAK:

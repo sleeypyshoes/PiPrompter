@@ -121,6 +121,12 @@ class TestWarnings:
         """No room tone: the quiet tenths of the line stand for the room."""
         assert warnings(None, {"speech": -16, "peak": -8, "floor": -30}, []) == ["The room is noisy. Is something running near the mic?"]
 
+    def test_nobody_spoke(self):
+        """The line no louder than the room (seen on the Pi at 4 am): one plain warning, not turn up 54 dB."""
+        said = warnings({"average": -72.2}, {"speech": -72.0, "peak": -60, "floor": -72.9}, [60.7, 424.8])
+        assert said == ["No speech was heard. Is the mic on, and was the line read?"]
+        assert warnings({"average": -70}, {"speech": None, "peak": None}, []) == said
+
     def test_no_em_dashes(self):
         """House style: no em dashes in what the reader is told."""
         assert "\u2014" not in " ".join(warnings({"average": -40}, {"speech": -40, "peak": 0}, [100.0]))
