@@ -447,13 +447,13 @@
             gap: 0.8vw; text-align: center; font-size: 1.6vw; font-weight: 700; line-height: 1.3;
         }
         /* The buttons stay on one row, so nothing above them is ever pushed up into the rows or the phone's code */
-        #sb-main #sb-actions { flex-wrap: nowrap; }
+        #sb-main #sb-actions { flex-wrap: nowrap; min-width: 0; }
         #sb-main #sb-actions .sb-btn { white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         #sb-main #sb-remote b { font-size: 1.6vw; white-space: nowrap; }
         #sb-main #sb-remote { white-space: nowrap; }
         #sb-main #sb-qr { width: 12vw; height: 12vw; }
         #sb-main #sb-foot { padding-top: 2vh; }
-        #sb-main #sb-actions .sb-btn { padding: 1vw 2vw; }
+        #sb-main #sb-actions .sb-btn { padding: 1vw 1.6vw; }
         /* The read gone through, once it has stopped: blue is a line as it was
            said (the accurate words), red a line to read again */
         #sb-lines { flex: 1; min-height: 0; overflow-y: auto; margin: 2vh 0; display: flex; flex-direction: column; gap: 0.8vh; }
@@ -3883,7 +3883,11 @@ Ready when you are."></textarea>
                 // Out of the script list, or out of the settings, back to the ready screen
                 if (!document.getElementById('sb-footage').hidden) standbyFootage(false);
                 else if (!document.getElementById('sb-check').hidden) standbyCheck(false);
-                else if (!document.getElementById('sb-review').hidden) standbyReview(false);
+                else if (!document.getElementById('sb-review').hidden) {
+                    // A line opened for its actions closes first, the highlight back on the line; then B leaves the review
+                    if (reviewOpenLine !== null) reviewAct('close', reviewOpenLine);
+                    else standbyReview(false);
+                }
                 else if (!document.getElementById('sb-scripts').hidden) {
                     if (scriptViewMode === 'folders' && scriptPath && scriptPath.length) scriptOpen(scriptPath.slice(0, -1));
                     else standbyScripts(false);
