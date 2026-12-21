@@ -169,6 +169,14 @@ class TestTheScreens:
         assert "case 'net':\n                    netNow = data;" in html
         assert "const c = netRow();" in html and "!(a || b || c)" in html
 
+    def test_the_corner_is_a_faint_strip_while_reading(self):
+        """In the way of the script (the user, 21 Dec): small, no names, dim; amber or red stays bright."""
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        assert "#batt-float.mini .bf-name { display: none; }" in html
+        assert "#batt-float.mini .bf-row { opacity: 0.4; }" in html
+        assert "#batt-float.mini .bf-row.low, #batt-float.mini .bf-row.critical { opacity: 1; }" in html
+        assert "const battMini = () => prompterActive() || previewing;" in html
+
     def test_the_band_says_ghz_not_5g(self):
         """'5G' reads as the phone network (the user, 2026-12-21): '5 GHz' on both screens."""
         prompter = (STATIC / "index.html").read_text(encoding="utf-8")

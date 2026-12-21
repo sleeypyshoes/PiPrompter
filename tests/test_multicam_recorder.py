@@ -153,6 +153,13 @@ class TestTheScreens:
             assert said in html
         assert "\"Multicam isn't running\"" in html
 
+    def test_the_rows_never_spill_into_each_other(self):
+        """The user's photo of 21 Dec: wrapped values ran over the rows above and below. One line each now."""
+        html = self.page()
+        assert "#sb-main #sb-status .sb-val { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;" in html
+        assert "issues[0] + (issues.length > 1 ? `  +${issues.length - 1}` : '')" in html
+        assert "`None of ${cams.length} connected`" in html
+
     def test_record_warns_of_a_problem_and_goes_ahead(self):
         html = self.page()
         start = html[html.index("function recordStart() {"):html.index("function stepOn() {")]
@@ -167,6 +174,13 @@ class TestTheScreens:
         assert "if (!cams.open && !osk.open && controls.pad[i] === 'peek') { peekNext(); return; }" in html
         assert "/stream/${encodeURIComponent(cam.id)}?q=light" in html
         assert "document.getElementById('peek-img').removeAttribute('src');" in html
+
+    def test_buttons_kept_from_before_get_the_peek(self):
+        """Saved choices kept the right stick as Nothing, so the new default never reached them (21 Dec)."""
+        html = self.page()
+        assert "const PAD_ADDED = { 2: { 11: 'peek' } };" in html
+        assert "if (added && v < n && (a === 'none' || !a) && !taken) a = added;" in html
+        assert "return { pad, keys, v: CONTROLS_V };" in html
 
     def test_the_remote_offers_multicam(self):
         html = (STATIC / "remote.html").read_text(encoding="utf-8")

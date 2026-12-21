@@ -440,7 +440,9 @@
         /* The rows take what room there is and the buttons keep the bottom: a row that runs to two lines moves nothing below it */
         #sb-main #sb-status { flex: 1 1 auto; min-height: 0; overflow: hidden; align-content: start; line-height: 1.2; font-size: 2.3vw; gap: 0.9vh 1.6vw; }
         #sb-main #sb-now, #sb-main #sb-foot { flex: none; }
-        #sb-main #sb-status .sb-val { white-space: normal; line-height: 1.3; padding: 0.15vh 0; }
+        /* One line a row, cut short with an ellipsis: a value that wrapped spilled over the rows above and below */
+        #sb-main #sb-status .sb-val { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; line-height: 1.3; padding: 0.15vh 0; }
+        #sb-main #sb-status { row-gap: 2vh; grid-template-columns: auto auto minmax(0, 1fr) auto; }
         /* Room inside for a highlighted button's outline, which the rows' edge would otherwise cut off */
         #sb-main #sb-status { padding: 1vw 1.2vw 1vw 0; margin-right: 19vw; column-gap: 1.2vw; }
         #sb-main #sb-remote {
@@ -601,6 +603,14 @@
         .sb-row-folder { color: var(--ui-soft, #9a9a9a); font-size: 2vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30vw; }
 
         .sb-btn.pad-focus { outline-width: 0.5vw !important; outline-offset: 0.4vw; }
+        /* The batteries and Wi-Fi kept small on purpose (the user, 21 Dec: they were in the way):
+           smaller and dimmer along the bottom of the ready screen and menus, */
+        #batt-float.line { font-size: 1.3vw; opacity: 0.75; }
+                /* While reading: a small faint strip with no names, out of the way of the text. Anything amber or red stays bright. */
+        #batt-float.mini { flex-direction: row; gap: 1.4vw; bottom: 0.6vh; right: 0.8vw; padding: 0.2vh 0.5vw; background: none; font-size: 1.05vw; }
+        #batt-float.mini .bf-name { display: none; }
+        #batt-float.mini .bf-row { opacity: 0.4; }
+        #batt-float.mini .bf-row.low, #batt-float.mini .bf-row.critical { opacity: 1; }
 
         /* Everything else on the screen was drawn for a small desk screen. It
            is scaled up as one, by how wide this screen is (--ui, set in the
@@ -2939,17 +2949,27 @@ Ready when you are."></textarea>
         const keyName = k => KEY_NAMES[k] || (k.length === 1 ? k.toUpperCase() : k);
         const keyOf = e => (e.key.length === 1 ? e.key.toLowerCase() : e.key);
         // The choices as kept, made whole: every button and every action is there, as it came if nothing else is said
+        // Actions added since choices were first kept, and the button each comes on: a button kept as
+        // "Nothing" from before then takes it (once, as the choices are kept with a version from then)
+        const PAD_ADDED = { 2: { 11: 'peek' } };
+        const CONTROLS_V = 2;
         function controlsFrom(kept) {
             const pad = {}, keys = {};
+            const v = (kept && kept.v) || 1;
             Object.keys(PAD_DEFAULT).forEach(b => {
-                const a = kept && kept.pad && kept.pad[b];
+                let a = kept && kept.pad && kept.pad[b];
+                Object.keys(PAD_ADDED).forEach(n => {
+                    const added = PAD_ADDED[n][b];
+                    const taken = kept && kept.pad && Object.values(kept.pad).includes(added);
+                    if (added && v < n && (a === 'none' || !a) && !taken) a = added;
+                });
                 pad[b] = ACTIONS[a] ? a : PAD_DEFAULT[b];
             });
             Object.keys(KEY_DEFAULT).forEach(a => {
                 const k = kept && kept.keys && kept.keys[a];
                 keys[a] = Array.isArray(k) ? k.filter(x => typeof x === 'string' && x).slice(0, 6) : KEY_DEFAULT[a].slice();
             });
-            return { pad, keys };
+            return { pad, keys, v: CONTROLS_V };
         }
         let controls = controlsFrom(null);
         function controlsSave() {
@@ -4094,7 +4114,7 @@ Ready when you are."></textarea>
             row.className = 'bf-row ' + (n.level || '');
             const lit = n.hotspot ? 4 : n.connected ? (n.bars || 0) : 0;
             row.querySelectorAll('.bf-wifi i').forEach((bar, i) => bar.classList.toggle('lit', i < lit));
-            row.querySelector('.bf-pct').textContent = netText(n);
+            row.querySelector('.bf-pct').textContent = battMini() && !n.level ? (n.hotspot ? 'Hotspot' : '') : netText(n);
             return true;
         }
         const battTime = m => m >= 60 ? Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm' : m + 'm';
@@ -4111,13 +4131,14 @@ Ready when you are."></textarea>
             const v = battVlock, u = battUps;
             const vShown = !!v && !!v.available;
             const vMissing = vShown && v.level === 'missing';
+            const mini = battMini();
             let vText = '...';
             if (vMissing) vText = '?';
             else if (vShown && v.percent != null) {
                 vText = v.percent + '%';
-                // Both worked out from how fast it has been falling, so "about"
-                if (v.minutes_left != null) vText += '  ~' + battTime(v.minutes_left);
-                if (v.watts != null) vText += '  ~' + v.watts + 'W';
+                // Both worked out from how fast it has been falling, so "about"; left out of the strip while reading
+                if (v.minutes_left != null && !mini) vText += '  ~' + battTime(v.minutes_left);
+                if (v.watts != null && !mini) vText += '  ~' + v.watts + 'W';
             }
             const vLevel = vMissing ? 'missing' : (vShown && v.level !== 'unknown' ? v.level : '');
             const a = battRow('bf-vlock', vShown, vMissing ? null : (v && v.percent), vLevel, vText);
@@ -4126,17 +4147,20 @@ Ready when you are."></textarea>
             if (uShown && u.plugged === false && u.battery <= 10) uLevel = 'critical';
             else if (uShown && u.low) uLevel = 'low';
             const b = battRow('bf-pi', uShown, uShown ? u.battery : null, uLevel,
-                uShown ? u.battery + '%' + (u.plugged ? (v && v.on_mains ? '  AC power' : ' \u26A1')
-                    : u.minutes_left != null ? '  ~' + battTime(u.minutes_left) : '') : '');
+                uShown ? u.battery + '%' + (u.plugged ? (v && v.on_mains && !mini ? '  AC power' : ' \u26A1')
+                    : u.minutes_left != null && !mini ? '  ~' + battTime(u.minutes_left) : '') : '');
             const c = netRow();
             document.getElementById('batt-float').hidden = !(a || b || c);
             battMirror();
         }
         // Read through the glass like whatever is on screen: the text while reading, the menus otherwise
+        const battMini = () => prompterActive() || previewing;
         function battMirror() {
             const box = document.getElementById('batt-float');
             const reading = prompterActive() || previewing;
             const s = settings || {};
+            // Into or out of a read: the strip's words change with its size
+            if (box.classList.contains('mini') !== reading) { box.classList.toggle('mini', reading); battRender(); return; }
             box.classList.toggle('line', !reading);
             document.body.classList.toggle('has-batt', !box.hidden);
             box.classList.toggle('mh', !!s.mirrorHorizontal && (reading || !!s.mirrorMenus));
@@ -4761,7 +4785,7 @@ Ready when you are."></textarea>
         }
         function renderStandby() {
             if (!document.getElementById('editor-container').classList.contains('standby')) return;
-            const set = (id, text, bad) => { const el = document.getElementById(id); el.textContent = text; el.classList.toggle('bad', !!bad); };
+            const set = (id, text, bad) => { const el = document.getElementById(id); el.textContent = text; el.title = text; el.classList.toggle('bad', !!bad); };
             const dot = (id, state) => { document.getElementById(id).className = 'sb-dot' + (state ? ' ' + state : ''); };
             const title = standbyTitle();
             const hasScript = !!(scriptHtml && totalWords);
@@ -4783,7 +4807,9 @@ Ready when you are."></textarea>
                 // The camera check: anything that would spoil a take, by name; else who is there
                 const issues = cams.map(camIssue).filter(Boolean);
                 const engineDown = standby.backend === 'multicam' && standby.engineUp === false;
-                set('sb-cam', engineDown ? "Multicam isn't running" : issues.length ? issues.join('  ·  ')
+                const noneThere = cams.every(c => c.connected === false);
+                set('sb-cam', engineDown ? "Multicam isn't running" : noneThere ? `None of ${cams.length} connected`
+                    : issues.length ? issues[0] + (issues.length > 1 ? `  +${issues.length - 1}` : '')
                     : cams.map(c => (c.model || c.name) + (c.battery != null ? ' ' + c.battery + '%' : '')).join(' + ') + (standby.backend === 'multicam' ? ' ready' : ' connected'),
                     engineDown || issues.length);
                 dot('sb-cam-dot', engineDown || issues.length ? 'bad' : '');

@@ -329,7 +329,8 @@ class TestTheMicrophoneRow:
         short = between(html, "function micShort(mic) {", "}")
         assert ".replace(/\\s*[(]hw:.*$/, '')" in short and ".replace(/:\\s*(USB\\s+)?Audio$/i, '')" in short
         assert "(mic.label || mic.name)" in short
-        assert "#sb-main #sb-status .sb-val { white-space: normal; line-height: 1.3; padding: 0.15vh 0; }" in html
+        # One line a row since 21 Dec (wrapped values spilled over their neighbours), with room above and below it
+        assert "#sb-main #sb-status .sb-val { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; line-height: 1.3; padding: 0.15vh 0; }" in html
         assert "#sb-main #sb-status { padding: 1vw 1.2vw 1vw 0; margin-right: 19vw; column-gap: 1.2vw; }" in html   # room for a highlight's outline
 
     def test_a_row_button_highlighted_does_not_slide_the_rows_up(self):
