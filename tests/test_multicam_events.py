@@ -217,8 +217,8 @@ class TestThePageAndMulticam:
         assert "w.postMessage({ type: 'multicam-captions', phrases: free.captions.slice(-2) }, '*');" in html
         assert "show && !theirs ?" in html
 
-    def test_lb_rb_and_rt_reach_multicam_from_the_bar_too(self):
-        assert "if ((i === 4 || i === 5 || i === 7) && cams.ready) { camsPad(CAMS_PAD[i]); return; }" in page()
+    def test_lb_and_rb_reach_multicam_from_the_bar_too(self):
+        assert "if ((i === 4 || i === 5) && cams.ready) { camsPad(CAMS_PAD[i]); return; }" in page()
 
     def test_menu_stops_cameras_rolling_without_a_shoot(self):
         html = page()

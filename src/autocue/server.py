@@ -740,6 +740,7 @@ class WebServer:
         self.app.router.add_get('/scripts/download', self._handle_script_download)
         self.app.router.add_get('/recorder', self._handle_recorder)
         self.app.router.add_get('/multicam', self._handle_multicam)
+        self.app.router.add_get('/review/cameras', self._handle_review_cameras)
         self.app.router.add_get('/clips/{name}', self._handle_clip)
         self.app.router.add_get('/preview.jpg', self._handle_preview)
         self.app.router.add_get('/listen.wav', self._handle_listen)
@@ -1120,6 +1121,25 @@ class WebServer:
             return ""
         port = request.url.port or 8000
         return f"http://{address}:{port}/remote"
+
+    async def _handle_review_cameras(self, _request: web.Request) -> web.Response:
+        """
+        The pictures multicam kept of the open recording's takes (HANDOVER-multicam-reply-4.md):
+        its takes that overlap ours, each with its cameras. The page shows them from multicam itself.
+        """
+        check = self.line_check
+        spans = []
+        for r in check.results:
+            began = check.file_wall(r)
+            if began is not None:
+                spans.append((began, float(r.get("at") or began)))
+        if not spans:
+            return web.json_response({"url": self.multicam_url, "port": multicam_link.port_of(self.multicam_url),
+                                      "up": False, "api": 0, "takes": [], "problem": "Nothing read yet"},
+                                     headers={"Cache-Control": "no-store"})
+        lo, hi = min(s[0] for s in spans), max(s[1] for s in spans)
+        got = await multicam_link.take_pictures(self.multicam_url, lo * 1000 - 5000, hi * 1000 + 5000)
+        return web.json_response(got, headers={"Cache-Control": "no-store"})
 
     async def _handle_multicam(self, _request: web.Request) -> web.Response:
         """Whether the multicam engine is running, on which port, and its cameras."""
@@ -3782,8 +3802,10 @@ class WebServer:
         except (OSError, ValueError):
             return []
         start = min(float(public(record).get("audioFrom") or 0), max(0.0, seconds - 0.1))
+        wall = check.file_wall(record)
         return [{"path": path, "id": take_id, "sentence": record["sentence"], "from": start,
-                 "length": round(seconds - start, 3), "at": 0.0, "take": True}]
+                 "length": round(seconds - start, 3), "at": 0.0, "take": True,
+                 "wall": round(wall + start, 3) if wall is not None else None}]
 
     async def _on_review_stop_message(self, _ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
         await asyncio.to_thread(self.review_player.stop)

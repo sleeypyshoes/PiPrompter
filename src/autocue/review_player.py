@@ -48,7 +48,7 @@ def pieces_from(timeline: dict[str, Any], audio_file: Callable[[int], Path | Non
             continue
         length = max(0.0, float(seg.get("length") or 0))
         out.append({"path": path, "id": seg["id"], "sentence": seg["sentence"], "from": float(seg.get("from") or 0),
-                    "length": length, "at": round(at, 3)})
+                    "length": length, "at": round(at, 3), "wall": seg.get("wall")})
         at += length
     return out
 
@@ -88,11 +88,16 @@ class ReviewPlayer:
 
     def state(self) -> dict[str, Any]:
         at = self._at
-        sentence = next((p["sentence"] for p in reversed(self.pieces) if p["at"] <= at + 0.001), None) if self.pieces else None
+        piece = next((p for p in reversed(self.pieces) if p["at"] <= at + 0.001), None) if self.pieces else None
+        sentence = piece["sentence"] if piece else None
+        # The same moment by the clock, in milliseconds: which camera picture goes with it
+        wall = None
+        if piece is not None and piece.get("wall") is not None:
+            wall = round((float(piece["wall"]) + at - piece["at"]) * 1000)
         # One take on its own (All takes), not the read: the page keeps the read's place
         take = self.pieces[0]["id"] if self.pieces and self.pieces[0].get("take") else None
         return {"playing": self.playing, "at": round(at, 2), "total": self.total, "sentence": sentence, "problem": self.problem,
-                "take": take}
+                "take": take, "wall": wall}
 
     def play(self, pieces: list[dict[str, Any]], at: float = 0.0) -> bool:
         """Start (or move) playback. False when there is nothing to play."""

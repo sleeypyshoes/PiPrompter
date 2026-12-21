@@ -475,6 +475,16 @@
         #sb-review #sb-legend { flex: none; }
         /* Where in the read: the waveform of what plays, end to end, with a handle to move along it */
         #sb-scrub-row { display: flex; flex: none; align-items: center; gap: 1.2vw; margin: 1.2vh 0 0.4vh; }
+        /* A camera beside the sound: multicam's pictures of the take, one camera at a time */
+        #sb-cam { flex: none; position: relative; width: 19vw; aspect-ratio: 16 / 9; padding: 0; overflow: hidden;
+            background: #000; border: 0.15vw solid #444; border-radius: 0.6vw; color: #aaa; cursor: pointer; }
+        #sb-cam[hidden] { display: none; }
+        #sb-cam img { width: 100%; height: 100%; object-fit: contain; display: block; }
+        #sb-cam img[hidden] { display: none; }
+        #sb-cam-say { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+            padding: 0.6vw; font-family: var(--ui-font); font-size: 1.6vw; }
+        #sb-cam-name { position: absolute; left: 0.4vw; bottom: 0.3vw; font-family: var(--ui-font); font-size: 1.6vw; font-weight: 700;
+            color: #fff; background: rgba(0, 0, 0, 0.6); padding: 0.1vw 0.4vw; border-radius: 0.3vw; }
         #sb-scrub-time { font-family: var(--ui-font); font-size: 1.8vw; font-weight: 700; color: #ccc; min-width: 13vw; font-variant-numeric: tabular-nums; }
         #sb-scrub-box { position: relative; flex: 1; height: 6vh; border-radius: 0.6vh; background: rgba(255, 255, 255, 0.06); }
         #sb-wave { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -1571,6 +1581,8 @@
                     <button class="sb-btn" id="sb-review-discard" onclick="reviewDiscard()">Discard</button>
                 </div>
                 <div id="sb-scrub-row">
+                    <button type="button" id="sb-cam" onclick="reviewCamNext()" hidden aria-label="The next camera">
+                        <img id="sb-cam-img" alt="" hidden><span id="sb-cam-say"></span><span id="sb-cam-name"></span></button>
                     <span id="sb-scrub-time">0:00 / 0:00</span>
                     <div id="sb-scrub-box"><canvas id="sb-wave"></canvas>
                         <input type="range" id="sb-scrub" min="0" max="1" step="2" value="0" aria-label="Where in the read"></div>
@@ -3941,6 +3953,16 @@ Ready when you are."></textarea>
 
         // Move the highlight to the nearest control in that direction
         function padMove(scope, dir) {
+            const pick = document.getElementById('free-pick');
+            if (cams.open && !pick.hidden) {
+                // The Freestyle list (HANDOVER-multicam-reply-4.md): up and down move in it, A picks, B closes
+                const bs = [...pick.querySelectorAll('button')];
+                if (bs.length && (dir === 'up' || dir === 'down')) {
+                    const i = bs.indexOf(padNav.el);
+                    padFocus(bs[i < 0 ? 0 : Math.max(0, Math.min(bs.length - 1, i + (dir === 'down' ? 1 : -1)))]);
+                }
+                return;
+            }
             if (scope && scope.id === 'cams-bar' && (cams.inFrame || (dir === 'down' && cams.ready))) {
                 if (cams.inFrame) camsPad(dir); else camsEnter();
                 return;
@@ -3995,8 +4017,10 @@ Ready when you are."></textarea>
                 if (i === 2 && free.on) { freeMark(); return; }                // X: that went wrong
                 if (i === 11) { freeCaptions(); return; }                      // right stick pressed: captions
                 if (cams.inFrame) { if (CAMS_PAD[i]) camsPad(CAMS_PAD[i]); return; }
-                // LB, RB (the live switcher's cameras) and RT (Record all): safe from the bar too, as A does the deed
-                if ((i === 4 || i === 5 || i === 7) && cams.ready) { camsPad(CAMS_PAD[i]); return; }
+                // RT: the highlight goes to Freestyle, and A presses it (a knock on the trigger starts nothing)
+                if (i === 7) { camsToRecord(); return; }
+                // LB, RB (the live switcher's cameras): safe from the bar too, as A does the deed
+                if ((i === 4 || i === 5) && cams.ready) { camsPad(CAMS_PAD[i]); return; }
                 if (i === 1) { camsShow(false); return; }                      // B on the bar
             }
             if (i === 0) padActivate();                 // A
@@ -5044,7 +5068,70 @@ Ready when you are."></textarea>
             if (!data.take) { readAt = data.at || 0; readTotal = data.total || readTotal; }
             if (data.problem && !data.playing) notice(data.problem, 4000);
             reviewMark();
+            if (data.playing && Date.now() - rcam.asked > 15000) reviewCamLoad();
+            reviewCamShow();
         }
+        // A camera beside the sound (HANDOVER-multicam-reply-4.md): multicam keeps small pictures of
+        // every camera while it records; the one for the moment playing is asked of it by the clock
+        // (rp.wall, from the server). One camera at a time: the box, or the peek's button, for the next.
+        const rcam = { takes: [], ids: [], names: {}, i: 0, base: '', why: '', asked: 0, busy: false, want: '', shown: '' };
+        async function reviewCamLoad() {
+            rcam.asked = Date.now();
+            let d = null;
+            try { d = await (await fetch('/review/cameras', { cache: 'no-store' })).json(); } catch (e) { d = null; }
+            rcam.takes = (d && d.takes) || [];
+            rcam.base = d && d.up && d.api >= 2 ? engineBase(d) : '';
+            rcam.why = (d && d.problem) || '';
+            const was = rcam.ids[rcam.i];
+            rcam.ids = [];
+            rcam.takes.forEach(t => t.cameras.forEach(c => {
+                if (!rcam.ids.includes(c.id)) rcam.ids.push(c.id);
+                rcam.names[c.id] = c.name;
+            }));
+            rcam.i = Math.max(0, rcam.ids.indexOf(was));
+            reviewCamShow();
+        }
+        function reviewCamNext() {
+            if (!rcam.ids.length) { notice(rcam.why || 'No camera picture for this read'); return; }
+            rcam.i = (rcam.i + 1) % rcam.ids.length;
+            rcam.shown = '';
+            reviewCamShow();
+            notice(rcam.names[rcam.ids[rcam.i]] || 'Camera', 1200);
+        }
+        function reviewCamShow() {
+            const box = document.getElementById('sb-cam'), img = document.getElementById('sb-cam-img');
+            const say = document.getElementById('sb-cam-say'), name = document.getElementById('sb-cam-name');
+            // Only with a multicam that keeps pictures (0.12 on); with none there is nothing to say
+            box.hidden = !rcam.base || document.getElementById('sb-review').hidden;
+            if (box.hidden) { img.removeAttribute('src'); rcam.shown = ''; return; }
+            const id = rcam.ids[rcam.i], wall = rp.wall;
+            name.textContent = id ? (rcam.names[id] || id) + (rcam.ids.length > 1 ? `  ${rcam.i + 1}/${rcam.ids.length}` : '') : '';
+            const take = wall == null ? null : rcam.takes.find(t => wall >= t.from - 2000 && wall <= t.to + 2000);
+            const cam = take && take.cameras.find(c => c.id === id);
+            if (!cam) {
+                img.hidden = true;
+                say.textContent = wall == null ? (rcam.ids.length ? 'Play to see a camera' : 'No camera picture for this read')
+                    : 'No camera picture for this take';
+                return;
+            }
+            say.textContent = '';
+            rcam.want = `${rcam.base}/api/takes/${encodeURIComponent(take.id)}/cameras/${encodeURIComponent(cam.id)}/proxy/frame?ts=${Math.round(wall)}`;
+            reviewCamFetch();
+        }
+        // One picture asked for at a time: the newest wanted once the last has come
+        function reviewCamFetch() {
+            const img = document.getElementById('sb-cam-img');
+            if (rcam.busy || !rcam.want || rcam.want === rcam.shown) return;
+            rcam.busy = true;
+            rcam.shown = rcam.want;
+            img.src = rcam.want;
+        }
+        (function () {
+            const img = document.getElementById('sb-cam-img');
+            const done = ok => { rcam.busy = false; img.hidden = !ok; if (!ok) document.getElementById('sb-cam-say').textContent = 'No camera picture here'; reviewCamFetch(); };
+            img.onload = () => done(true);
+            img.onerror = () => done(false);
+        })();
         // What can be done with one line: hear it, mark it for a retake, rate it, choose another take, take it out of the script
         function reviewActs(l, key) {
             const b = (id, label, act, cls) => `<button type="button" class="sb-btn${cls ? ' ' + cls : ''}" id="sb-la-${id}" data-act="${act}" data-line="${key}">${label}</button>`;
@@ -5181,7 +5268,7 @@ Ready when you are."></textarea>
             reviewOpenLine = null;
             standbyPane(open ? 'review' : 'main');
             renderReview();
-            if (open) reviewLoadWave();
+            if (open) { reviewLoadWave(); reviewCamLoad(); } else reviewCamShow();
         }
         // Happy with the read: what is left to do with it is asked for, and its pane shows it going
         async function reviewContinue() {
@@ -5454,6 +5541,7 @@ Ready when you are."></textarea>
             return here ? `${location.protocol}//${location.hostname}:${st.port}` : `${u.protocol}//${u.host}`;
         }
         async function peekNext() {
+            if (!document.getElementById('sb-review').hidden && rcam.base) { reviewCamNext(); return; }
             const box = document.getElementById('peek'), img = document.getElementById('peek-img');
             let st = null;
             try { st = await (await fetch('/multicam', { cache: 'no-store' })).json(); } catch (e) { st = null; }
@@ -5504,6 +5592,13 @@ Ready when you are."></textarea>
             camsPad('leave');
             padFocus(document.getElementById('cams-back'));
         }
+        // RT, from the bar or passed up by multicam (api 2): onto the Freestyle button
+        function camsToRecord() {
+            if (cams.inFrame) { cams.inFrame = false; camsPad('leave'); }
+            if (!document.getElementById('free-pick').hidden) return;
+            padFocus(document.getElementById('cams-rec'));
+            notice(free.on ? 'A stops the shoot' : 'A to start a freestyle', 1500);
+        }
         window.addEventListener('message', e => {
             const d = e.data;
             if (!cams.open || e.source !== camsFrame().contentWindow || !d || d.type !== 'multicam-pad') return;
@@ -5518,7 +5613,8 @@ Ready when you are."></textarea>
                 const ts = Date.parse(d.at);
                 sendWs({ type: 'freestyle_mark', ts: isNaN(ts) ? Date.now() : ts });
                 notice('Marked: that go went wrong', 1500);
-            } else if (d.edge === 'up') camsLeave();
+            } else if (d.action === 'record') camsToRecord();
+            else if (d.edge === 'up') camsLeave();
             else if (d.back) camsShow(false);
         });
         const CAMS_MIRROR = ['text', 'on', 'off'];

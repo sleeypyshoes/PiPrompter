@@ -77,6 +77,54 @@ async def status(url: str, timeout: float = TIMEOUT) -> dict[str, Any]:
     return out
 
 
+PICTURES_API = 2       # the first multicam (0.12.0) to keep a camera's pictures during a take
+MOST_TAKES = 12
+
+
+async def take_pictures(url: str, since_ms: float, until_ms: float, timeout: float = 4.0) -> dict[str, Any]:
+    """
+    multicam's takes that overlap since..until (ms since 1970), each with the cameras it kept
+    pictures of, for a camera beside the sound in the review. Never raises.
+    """
+    import time
+    out: dict[str, Any] = {"url": url, "port": port_of(url), "up": False, "api": 0, "takes": [], "problem": ""}
+    try:
+        limit = aiohttp.ClientTimeout(total=timeout)
+        async with aiohttp.ClientSession(timeout=limit) as session:
+            async with session.get(f"{url}/api/ping") as r:
+                ping = await r.json(content_type=None)
+            if not isinstance(ping, dict) or ping.get("app") != "multicam-viewer":
+                out["problem"] = "The multicam engine isn't running"
+                return out
+            api = ping.get("api")
+            out["up"], out["api"] = True, api if isinstance(api, int) and not isinstance(api, bool) else 0
+            if out["api"] < PICTURES_API:
+                out["problem"] = "This multicam keeps no camera pictures of a take (it needs version 0.12 or later)"
+                return out
+            async with session.get(f"{url}/api/takes") as r:
+                listed = await r.json(content_type=None)
+            now = time.time() * 1000
+            for t in (listed or {}).get("takes") or []:
+                if not isinstance(t, dict) or not t.get("id"):
+                    continue
+                began = (t.get("started") or {}).get("ts")
+                ended = (t.get("ended") or {}).get("ts") or (now if t.get("recording") else began)
+                if not isinstance(began, (int, float)) or ended < since_ms or began > until_ms:
+                    continue
+                async with session.get(f"{url}/api/takes/{t['id']}/cameras") as r:
+                    got = await r.json(content_type=None) if r.status == 200 else {}
+                cams = [{"id": c.get("id"), "name": c.get("name") or c.get("id"), "first": c.get("first_ts"),
+                         "last": c.get("last_ts"), "frames": c.get("frames") or 0}
+                        for c in (got or {}).get("cameras") or [] if isinstance(c, dict) and c.get("id") and c.get("frames")]
+                out["takes"].append({"id": t["id"], "from": began, "to": ended, "cameras": cams})
+                if len(out["takes"]) >= MOST_TAKES:
+                    break
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, OSError, TypeError):
+        if not out["up"]:
+            out["problem"] = "The multicam engine isn't running"
+    return out
+
+
 async def record_all(url: str, on: bool, timeout: float = 15.0) -> dict[str, str | None]:
     """Ask the engine to start (or stop) every connected camera at once.
 

@@ -1047,6 +1047,25 @@ class LineCheck:
                 # a take that began as the run did: the tape was already listening)
                 record["masterAt"] = round(at, 4)
 
+    def file_wall(self, take: dict[str, Any]) -> float | None:
+        """
+        When a take's own sound file begins, as a time of day (seconds since
+        1970): from its master's start where that is known, else from the
+        take's own times. What lines a camera's pictures up with the sound.
+        """
+        try:
+            name, at = take.get("master"), take.get("masterAt")
+            if name and at is not None:
+                known = next((m for m in self.masters if m.get("file") == name), None)
+                started = known.get("started") if known else None
+                if started is None and self.master is not None and self.master.path.name == Path(str(name)).name:
+                    started = getattr(self.master, "started_wall", None)
+                if started is not None:
+                    return float(started) + float(at)
+            return float(take["at"]) - float(take.get("duration") or 0) - float(take.get("audioLead") or 0)
+        except (KeyError, TypeError, ValueError):
+            return None
+
     def _wall(self, at: float) -> float:
         """Time of day for a moment on the monotonic clock."""
         return self.wall() - (self.clock() - at)
@@ -1224,7 +1243,10 @@ class LineCheck:
         pieces = []
         for take, start, end, numbers, skip, total in self._kept_audio():
             lead = take.get("audioLead", 0.0)
+            wall = self.file_wall(take)
             pieces.append({
+                # When the piece's first moment was said, by the clock (a camera's pictures line up by it)
+                "wall": round(wall + start, 3) if wall is not None else None,
                 "id": take["id"], "sentence": take["sentence"], "take": take["take"],
                 "audio": take["audio"], "from": start, "length": round(end - start, 2),
                 "peaks": self._peaks.get(take["id"], [])[int(start * PEAK_RATE):int(end * PEAK_RATE) + 1],
