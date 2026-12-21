@@ -469,6 +469,20 @@
         #sb-actions-review { display: flex; flex: none; flex-wrap: nowrap; gap: 1vw; align-items: center; }
         #standby #sb-actions-review .sb-btn { font-size: 2vw; padding: 0.5vw 1.5vw; white-space: nowrap; }
         #sb-review #sb-legend { flex: none; }
+        /* Where in the read: the waveform of what plays, end to end, with a handle to move along it */
+        #sb-scrub-row { display: flex; flex: none; align-items: center; gap: 1.2vw; margin: 1.2vh 0 0.4vh; }
+        #sb-scrub-time { font-family: var(--ui-font); font-size: 1.8vw; font-weight: 700; color: #ccc; min-width: 13vw; font-variant-numeric: tabular-nums; }
+        #sb-scrub-box { position: relative; flex: 1; height: 6vh; border-radius: 0.6vh; background: rgba(255, 255, 255, 0.06); }
+        #sb-wave { position: absolute; inset: 0; width: 100%; height: 100%; }
+        #sb-scrub { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
+        #sb-scrub::-webkit-slider-runnable-track { height: 100%; background: transparent; }
+        #sb-scrub::-webkit-slider-thumb { -webkit-appearance: none; width: 0.5vw; min-width: 4px; height: 6vh; background: #fff; border-radius: 2px; box-shadow: 0 0 0.6vh #000; }
+        #sb-scrub.pad-focus, #sb-scrub.pad-editing { outline: 0.3vw solid #6EC1FF; outline-offset: 0.3vw; }
+        /* A line opened for what can be done with it */
+        .sb-line-tags { font-size: 1.7vw; font-weight: 700; color: #aaa; margin-left: 1vw; }
+        .sb-line-acts { display: flex; flex-wrap: wrap; gap: 0.8vw; margin: 0.4vh 0 1vh 2vw; }
+        #standby .sb-line-acts .sb-btn { font-size: 1.7vw; padding: 0.4vw 1.2vw; }
+        .sb-line.open { background: rgba(255, 255, 255, 0.07); }
         /* The mic's level: green, amber near the top, red at it; the line is the highest of the last two seconds */
         .lvl { position: relative; height: 2.4vh; margin: 1vh 0 0.4vh; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--ui-line, #444); border-radius: 0.5vh; overflow: hidden; }
         .lvl-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #4caf50; transition: width .12s linear; }
@@ -1445,15 +1459,20 @@
             </div>
             <div id="sb-review" hidden>
                 <div class="sb-kicker">The read</div>
-                <div id="sb-legend"><span>Choose a line to hear it</span><span class="said">Blue: as you said it</span><span class="retake">Red: read again</span><span class="unread">Grey: not read yet</span></div>
-                <div id="sb-lines"></div>
                 <div id="sb-actions-review">
                     <button class="sb-btn" id="sb-review-back" onclick="standbyReview(false)">&#9664; Back</button>
-                    <button class="sb-btn go" id="sb-review-play" onclick="reviewPlay(null)">&#9654; Play</button>
+                    <button class="sb-btn go" id="sb-review-play" onclick="reviewToggle()">&#9654; Play</button>
                     <button class="sb-btn red" id="sb-review-redos" onclick="standbyRetakes()" hidden>Retakes</button>
                     <button class="sb-btn go" id="sb-review-go" onclick="reviewContinue()">Continue</button>
                     <button class="sb-btn" id="sb-review-discard" onclick="reviewDiscard()">Discard</button>
                 </div>
+                <div id="sb-scrub-row">
+                    <span id="sb-scrub-time">0:00 / 0:00</span>
+                    <div id="sb-scrub-box"><canvas id="sb-wave"></canvas>
+                        <input type="range" id="sb-scrub" min="0" max="1" step="2" value="0" aria-label="Where in the read"></div>
+                </div>
+                <div id="sb-legend"><span>Start: play or pause. Choose a line for more</span><span class="said">Blue: as you said it</span><span class="retake">Red: read again</span><span class="unread">Grey: not read yet</span></div>
+                <div id="sb-lines"></div>
             </div>
             <div id="sb-check" hidden>
                 <div class="sb-kicker">Sound check</div>
@@ -2388,6 +2407,11 @@ Ready when you are."></textarea>
                     handleModelLoadingStatus(data);
                     break;
 
+                // The read playing back on the prompter: how far in, for the review's bar
+                case 'review_player':
+                    applyPlayer(data);
+                    break;
+
                 // Something went wrong on the prompter: said plainly, on whichever screen is showing
                 case 'error':
                 case 'recorder_warning':
@@ -2909,6 +2933,13 @@ Ready when you are."></textarea>
         };
 
         let keyCapture = null;      // the action a key is being chosen for, in the menu
+        // The review: Space plays or pauses, as Start does on the controller
+        document.addEventListener('keydown', (e) => {
+            if (e.key !== ' ' || prompterActive() || osk.open || document.getElementById('sb-review').hidden) return;
+            if (e.target.closest && e.target.closest('textarea, input[type="text"], select')) return;
+            e.preventDefault();
+            reviewToggle();
+        });
         document.addEventListener('keydown', (e) => {
             if (keyCapture || !prompterActive() || editOpen()) return;
             // Typing in a settings field must not trigger prompter shortcuts
@@ -3759,10 +3790,14 @@ Ready when you are."></textarea>
             else if (i === 9) {                         // Menu
                 if (padNav.editing) padEndEdit(true);
                 if (prompterActive()) padCloseMenus();
+                else if (!document.getElementById('sb-review').hidden) reviewToggle();
                 else if (document.getElementById('editor-container').classList.contains('standby')) standbyStart();
                 else menuBack();
             } else if (i === 8) {                       // View
                 if (prompterActive()) padCloseMenus();
+            } else if ((i === 4 || i === 5) && !document.getElementById('sb-review').hidden
+                       && document.getElementById('editor-container').classList.contains('standby')) {
+                reviewStep(i === 5 ? 1 : -1);           // LB / RB in the review: hear the line before or after
             } else if (i === 4 || i === 5) {            // LB / RB: previous / next group of the menu
                 if (!padMenuGroupStep(i === 5 ? 1 : -1)) padJumpSection(i === 5 ? 1 : -1);
             }
@@ -4704,72 +4739,147 @@ Ready when you are."></textarea>
             document.getElementById('sb-review-discard').hidden = !n.open;
             const html = (review.lines || []).map((l, n) => {
                 const blue = l.said && l.state !== 'retake';
-                return `<button type="button" class="sb-line ${l.state}${blue ? ' said' : ''}" id="sb-line-${n}" data-line="${n}">${escapeHtml(blue ? l.said : l.text)}</button>`;
+                const tags = [l.takes > 1 ? `take ${l.take}/${l.takes}` : '', l.redo ? 'retake marked' : '',
+                    l.rating === 'good' ? 'good' : l.rating === 'ng' ? 'no good' : ''].filter(Boolean).join(' · ');
+                const key = l.line == null ? n : l.line;
+                return `<button type="button" class="sb-line ${l.state}${blue ? ' said' : ''}${reviewOpenLine === key ? ' open' : ''}" id="sb-line-${n}" data-line="${key}">`
+                    + `${escapeHtml(blue ? l.said : l.text)}${tags ? `<span class="sb-line-tags">${escapeHtml(tags)}</span>` : ''}</button>`
+                    + (reviewOpenLine === key ? reviewActs(l, key) : '');
             }).join('');
             const box = document.getElementById('sb-lines');
-            if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; reviewMark(); }
+            if (box.dataset.html !== html) {
+                const had = padNav.el && box.contains(padNav.el) ? padKeyOf(padNav.el) : null;
+                box.dataset.html = html; box.innerHTML = html; reviewMark();
+                if (had && padNav.scope) { const el = document.querySelector(had); if (el) padFocus(el); }
+            }
         }
 
-        // Hearing the read back here, through whatever the prompter plays
-        // sound on (a Bluetooth speaker, once one is connected). The take kept
-        // for each line, from just before its first word to the cut after it:
-        // one line, or the whole read end to end. The same pieces the remote
-        // plays (/line-check/timeline).
-        const reviewDeck = new Audio();
-        let heard = { pieces: [], i: -1, whole: false };
-        async function reviewPieces() {
-            try {
-                const r = await fetch('/line-check/timeline', { cache: 'no-store' });
-                if (r.ok) return (await r.json()).segments || [];
-            } catch (e) { /* the prompter is restarting */ }
-            return [];
+        // Hearing the read back here, played by the prompter itself through
+        // whatever it plays sound on (a Bluetooth headset or speaker once one
+        // is connected): see review_player.py. The page asks and shows where
+        // it has got to; the take kept for each line, end to end.
+        let rp = { playing: false, at: 0, total: 0, sentence: null }, reviewOpenLine = null, reviewWave = null, deleteArmed = { line: null, t: 0 };
+        const mmss = t => { t = Math.max(0, Math.round(t || 0)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+        function reviewToggle() {
+            if (rp.playing) { sendWs({ type: 'review_stop' }); return; }
+            sendWs({ type: 'review_play', at: rp.at && rp.at < rp.total - 0.5 ? rp.at : 0 });
         }
-        async function reviewPlay(line) {
-            const now = heard.pieces[heard.i];
-            // Pressed again, what is playing stops
-            if (now && (line === null ? heard.whole : !heard.whole && now.sentence === line)) { reviewStop(); return; }
-            reviewStop();
-            const pieces = await reviewPieces();
-            const from = line === null ? 0 : pieces.findIndex(p => p.sentence === line);
-            if (!pieces.length) { notice('No sound was kept of this read', 3000); return; }
-            if (from < 0) { notice('That line has no take to hear', 3000); return; }
-            heard = { pieces, i: -1, whole: line === null };
-            reviewPiece(from);
+        function reviewPlay(line) {
+            if (line === null) { reviewToggle(); return; }
+            sendWs({ type: 'review_play', line });
         }
-        function reviewPiece(i) {
-            const p = heard.pieces[i];
-            if (!p) { reviewStop(); return; }
-            heard.i = i;
-            reviewDeck.src = `/line-check/audio/${p.id}?s=${encodeURIComponent(p.audio)}#t=${p.from}`;
-            reviewDeck.play().catch(() => { notice("Couldn't play that take. Is the speaker connected (Devices)?", 5000); reviewStop(); });
+        function reviewStop() { if (rp.playing) sendWs({ type: 'review_stop' }); }
+        // LB / RB while it plays: the line before or after
+        function reviewStep(by) {
+            const read = (review.lines || []).filter(l => l.id != null).map(l => l.line);
+            if (!read.length) return;
+            const i = read.indexOf(rp.sentence);
+            const next = read[Math.max(0, Math.min(read.length - 1, (i < 0 ? (by > 0 ? -1 : read.length) : i) + by))];
+            sendWs({ type: 'review_play', line: next });
+        }
+        function applyPlayer(data) {
+            rp = { ...rp, ...data };
+            if (data.problem && !data.playing) notice(data.problem, 4000);
             reviewMark();
         }
-        // A piece is over at its end, not the take's: then the next line, or nothing
-        function reviewNext() {
-            if (heard.i < 0) return;
-            if (heard.whole) reviewPiece(heard.i + 1);
-            else reviewStop();
+        // What can be done with one line: hear it, mark it for a retake, rate it, choose another take, take it out of the script
+        function reviewActs(l, key) {
+            const b = (id, label, act, cls) => `<button type="button" class="sb-btn${cls ? ' ' + cls : ''}" id="sb-la-${id}" data-act="${act}" data-line="${key}">${label}</button>`;
+            let h = '';
+            if (l.id != null) {
+                h += b('play', '&#9654; Play from here', 'play', 'go');
+                h += b('redo', l.redo ? 'Retake marked: undo' : 'Mark for retake', 'redo', l.redo ? '' : 'red');
+                h += b('good', l.rating === 'good' ? 'Good &#10003;' : 'Good', 'good');
+                h += b('ng', l.rating === 'ng' ? 'No good &#10003;' : 'No good', 'ng');
+                if (l.takes > 1) h += b('prev', 'Take before', 'prev') + b('next', 'Take after', 'next');
+            }
+            h += b('del', deleteArmed.line === key && Date.now() - deleteArmed.t < 4000 ? 'Press again to delete the line' : 'Delete line', 'del');
+            h += b('close', 'Close', 'close');
+            return `<div class="sb-line-acts">${h}</div>`;
         }
-        reviewDeck.addEventListener('timeupdate', () => {
-            const p = heard.pieces[heard.i];
-            if (p && reviewDeck.currentTime >= p.from + p.length) reviewNext();
-        });
-        reviewDeck.addEventListener('ended', reviewNext);
-        function reviewStop() {
-            reviewDeck.pause();
-            heard.i = -1;
-            reviewMark();
+        function reviewAct(act, key) {
+            const l = (review.lines || []).find(x => x.line === key);
+            if (!l) return;
+            if (act === 'close') { reviewOpenLine = null; renderReview(); padFocus(document.querySelector(`#sb-lines .sb-line[data-line="${key}"]`)); return; }
+            if (act === 'play') { reviewPlay(key); return; }
+            if (act === 'redo') sendWs({ type: 'flag_take', id: l.id, redo: !l.redo });
+            else if (act === 'good' || act === 'ng') sendWs({ type: 'mark_take', rating: act, id: l.id });
+            else if (act === 'prev' || act === 'next') {
+                const i = l.ids.indexOf(l.id) + (act === 'prev' ? -1 : 1);
+                if (i < 0 || i >= l.ids.length) { notice(act === 'prev' ? 'This is the first take' : 'This is the last take', 2000); return; }
+                sendWs({ type: 'use_take', id: l.ids[i] });
+                notice(`Take ${i + 1} of ${l.ids.length}`, 2000);
+            } else if (act === 'del') {
+                if (deleteArmed.line !== key || Date.now() - deleteArmed.t > 4000) {
+                    deleteArmed = { line: key, t: Date.now() };
+                    renderReview();
+                    setTimeout(renderReview, 4100);
+                    return;
+                }
+                deleteArmed = { line: null, t: 0 };
+                reviewOpenLine = null;
+                sendWs({ type: 'delete_line', line: key });
+                notice('Line taken out of the script. Its takes are kept', 3000);
+            }
         }
         function reviewMark() {
-            const p = heard.pieces[heard.i];
-            document.querySelectorAll('#sb-lines .sb-line').forEach(b => b.classList.toggle('playing', !!p && p.sentence === Number(b.dataset.line)));
+            document.querySelectorAll('#sb-lines .sb-line').forEach(b => b.classList.toggle('playing', rp.playing && rp.sentence === Number(b.dataset.line)));
             const playing = document.querySelector('#sb-lines .sb-line.playing');
-            if (playing) playing.scrollIntoView({ block: 'nearest' });
-            document.getElementById('sb-review-play').innerHTML = p && heard.whole ? '&#9632; Stop' : '&#9654; Play';
+            if (playing && !(padNav.el && document.getElementById('sb-lines').contains(padNav.el))) playing.scrollIntoView({ block: 'nearest' });
+            document.getElementById('sb-review-play').innerHTML = rp.playing ? '&#10074;&#10074; Pause' : '&#9654; Play';
+            const bar = document.getElementById('sb-scrub');
+            if (bar && !bar.classList.contains('pad-editing') && document.activeElement !== bar) {
+                bar.max = String(Math.max(1, rp.total || (reviewWave && reviewWave.total) || 1));
+                bar.value = String(rp.at || 0);
+            }
+            const total = rp.total || (reviewWave && reviewWave.total) || 0;
+            document.getElementById('sb-scrub-time').textContent = mmss(rp.at) + ' / ' + mmss(total);
+            reviewDraw();
         }
+        // The waveform of the read end to end, from the same pieces the prompter plays
+        async function reviewLoadWave() {
+            try {
+                const r = await fetch('/line-check/timeline', { cache: 'no-store' });
+                if (!r.ok) return;
+                const t = await r.json();
+                const peaks = [], rate = t.rate || 25;
+                let total = 0;
+                (t.segments || []).forEach(seg => { total += seg.length || 0; (seg.peaks || []).forEach(v => peaks.push(v)); });
+                reviewWave = { peaks, rate, total };
+                if (!rp.playing && !rp.total) rp.total = total;
+                reviewMark();
+            } catch (e) { /* the prompter is restarting */ }
+        }
+        function reviewDraw() {
+            const c = document.getElementById('sb-wave');
+            if (!c || !c.clientWidth) return;
+            const w = c.width = c.clientWidth, h = c.height = c.clientHeight, g = c.getContext('2d');
+            g.clearRect(0, 0, w, h);
+            const peaks = (reviewWave && reviewWave.peaks) || [];
+            if (!peaks.length) return;
+            const top = Math.max(1, ...peaks), total = rp.total || reviewWave.total || 1, done = (rp.at || 0) / total * w;
+            for (let x = 0; x < w; x += 2) {
+                const v = peaks[Math.min(peaks.length - 1, Math.floor(x / w * peaks.length))] / top;
+                const bh = Math.max(1, v * h * 0.9);
+                g.fillStyle = x < done ? '#6EC1FF' : '#666';
+                g.fillRect(x, (h - bh) / 2, 1.5, bh);
+            }
+        }
+        document.getElementById('sb-scrub').addEventListener('change', e => sendWs({ type: 'review_play', at: Number(e.target.value) }));
+        document.getElementById('sb-scrub').addEventListener('input', e => {
+            document.getElementById('sb-scrub-time').textContent = mmss(Number(e.target.value)) + ' / ' + mmss(rp.total || (reviewWave && reviewWave.total));
+        });
         document.getElementById('sb-lines').addEventListener('click', e => {
+            const act = e.target.closest('[data-act]');
+            if (act) { reviewAct(act.dataset.act, Number(act.dataset.line)); return; }
             const line = e.target.closest('.sb-line');
-            if (line) reviewPlay(Number(line.dataset.line));
+            if (!line) return;
+            const key = Number(line.dataset.line);
+            reviewOpenLine = reviewOpenLine === key ? null : key;
+            renderReview();
+            // The highlight goes to the first thing that can be done with it
+            const first = document.querySelector('#sb-lines .sb-line-acts .sb-btn');
+            if (first && reviewOpenLine !== null && padNav.scope) padFocus(first);
         });
         function applyReview(data) {
             if (!data) return;
@@ -4778,8 +4888,10 @@ Ready when you are."></textarea>
         }
         function standbyReview(open) {
             if (!open) reviewStop();
+            reviewOpenLine = null;
             standbyPane(open ? 'review' : 'main');
             renderReview();
+            if (open) reviewLoadWave();
         }
         // Happy with the read: what is left to do with it is asked for, and its pane shows it going
         async function reviewContinue() {

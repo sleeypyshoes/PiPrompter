@@ -235,33 +235,31 @@ class TestStopAndEdit:
 class TestHearingItBackOnThePrompter:
     """Takes heard through the prompter's own sound (a Bluetooth speaker), from the review pane."""
 
-    def test_the_review_pane_has_play_and_each_line_plays(self):
+    # Since 2026-12-21 the prompter plays the read itself (review_player.py,
+    # tests/test_review_on_prompter.py): these check the page's side of it.
+
+    def test_the_review_pane_has_play_and_each_line_opens(self):
         html = page()
-        assert '<button class="sb-btn go" id="sb-review-play" onclick="reviewPlay(null)">&#9654; Play</button>' in html
-        draw = between(html, "function renderReview()", "const reviewDeck = new Audio();")
-        assert 'data-line="${n}"' in draw
-        assert "if (line) reviewPlay(Number(line.dataset.line));" in html
+        assert '<button class="sb-btn go" id="sb-review-play" onclick="reviewToggle()">&#9654; Play</button>' in html
+        draw = between(html, "function renderReview()", "function reviewToggle()")
+        assert 'data-line="${key}"' in draw
+        assert "reviewOpenLine = reviewOpenLine === key ? null : key;" in html
 
     def test_it_plays_the_pieces_the_remote_plays(self):
-        play = between(page(), "const reviewDeck = new Audio();", "document.getElementById('sb-lines').addEventListener")
-        assert "fetch('/line-check/timeline', { cache: 'no-store' })" in play
-        assert "reviewDeck.src = `/line-check/audio/${p.id}?s=${encodeURIComponent(p.audio)}#t=${p.from}`;" in play
+        """The same timeline: the server plays it, the page draws its waveform from it."""
+        assert "pieces_from(check.timeline(), check.audio_file)" in (Path(__file__).parents[1] / "src" / "autocue" / "server.py").read_text(encoding="utf-8")
+        assert "fetch('/line-check/timeline', { cache: 'no-store' })" in between(page(), "async function reviewLoadWave()", "function reviewDraw()")
 
-    def test_a_piece_ends_at_its_cut_and_the_whole_read_goes_on_to_the_next(self):
-        play = between(page(), "const reviewDeck = new Audio();", "document.getElementById('sb-lines').addEventListener")
-        assert "if (p && reviewDeck.currentTime >= p.from + p.length) reviewNext();" in play
-        assert "if (heard.whole) reviewPiece(heard.i + 1);" in play and "else reviewStop();" in play
-
-    def test_pressed_again_it_stops_and_leaving_stops_it(self):
+    def test_pressed_again_it_pauses_and_leaving_stops_it(self):
         html = page()
-        play = between(html, "async function reviewPlay(line) {", "function reviewPiece(i) {")
-        assert "if (now && (line === null ? heard.whole : !heard.whole && now.sentence === line)) { reviewStop(); return; }" in play
+        toggle = between(html, "function reviewToggle() {", "function reviewPlay(line) {")
+        assert "if (rp.playing) { sendWs({ type: 'review_stop' }); return; }" in toggle
         assert "if (!open) reviewStop();" in between(html, "function standbyReview(open) {", "async function reviewContinue()")
 
     def test_it_says_when_there_is_nothing_to_hear(self):
-        play = between(page(), "async function reviewPlay(line) {", "function reviewPiece(i) {")
-        assert "'No sound was kept of this read'" in play and "'That line has no take to hear'" in play
-        assert "Is the speaker connected (Devices)?" in page()
+        code = (Path(__file__).parents[1] / "src" / "autocue" / "server.py").read_text(encoding="utf-8")
+        assert '"No sound was kept of this read"' in code and '"That line has no take to hear"' in code
+        assert "if (data.problem && !data.playing) notice(data.problem, 4000);" in page()
 
     async def test_the_pieces_are_one_per_line_in_order(self, server):
         await server._on_script_message(None, {"text": SCRIPT})

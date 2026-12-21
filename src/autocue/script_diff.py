@@ -51,3 +51,38 @@ def remap_index(old_words: Sequence[str], new_words: Sequence[str], index: int) 
             mapped = j1
         return max(0, min(mapped, len(new_words) - 1))
     return min(index, len(new_words) - 1)
+
+
+def remove_line(markdown: str, line: str, near: float = 0.5) -> str | None:
+    """
+    The script's Markdown with one line (sentence) taken out: found by its
+    words as they read, with any Markdown marks between or around them
+    (bold, italic, a link's brackets), at the place nearest `near` (how far
+    down the script it is, 0 to 1) if it is there more than once. A
+    paragraph, list item or heading left empty goes too. None if the line
+    is not found.
+    """
+    import re
+    words = line.split()
+    if not words:
+        return None
+    marks = r"[\s*_~`\[\]]*"
+    pattern = re.compile(r"[*_~`\[]*" + marks.join(re.escape(w) for w in words) + r"[*_~`\]]*(?:\([^)\s]*\))?")
+    found = list(pattern.finditer(markdown))
+    if not found:
+        return None
+    guess = near * len(markdown)
+    hit = min(found, key=lambda m: abs(m.start() - guess))
+    before, after = markdown[:hit.start()], markdown[hit.end():]
+    # The space it leaves: one side's, so the sentences either side stay apart by one
+    if before.endswith((" ", "\t")):
+        before = before.rstrip(" \t")
+        after = (" " if after[:1] not in ("", "\n") and before[-1:] not in ("", "\n") else "") + after.lstrip(" \t")
+    else:
+        after = after.lstrip(" \t")
+    text = before + after
+    # A line left with nothing but a list or heading mark goes, then runs of empty lines close up
+    text = re.sub(r"(?m)^[ \t]*(?:[-*+]|\d+[.)]|#{1,6}|>)[ \t]*$\n?", "", text)
+    text = re.sub(r"(?m)^[ \t]+$", "", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip("\n") + ("\n" if markdown.endswith("\n") else "")

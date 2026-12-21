@@ -61,6 +61,7 @@ from .power import Power
 from .profiles import Profiles
 from .providers import download_model_with_progress, get_all_available_models, is_model_downloaded
 from .remote_access import PinGate, make_gate
+from .review_player import ReviewPlayer, pieces_from
 from .script_diff import remap_index
 from .script_parser import ParsedScript, RawToken, parse_script, render_markdown, strip_frontmatter
 from .soundcheck import SoundCheck
@@ -517,6 +518,13 @@ class WebServer:
         self.mic_rate = 16000
         # The mic heard live through the prompter's own sound out (see monitor.py)
         self.monitor = Monitor(self.listeners, lambda: self.mic_rate, self._keep_mic_open)
+        # The read played back on the prompter itself (review_player.py); the live mic waits meanwhile
+        self.review_player = ReviewPlayer()
+        self.review_player.started = self._review_started
+        self.review_player.finished = self._review_finished
+        self._monitor_was_on = False
+        self._review_task: asyncio.Task[None] | None = None
+        self._review_loop: asyncio.AbstractEventLoop | None = None
         self.sound_out = ""                 # the output chosen: an id from monitor.outputs, "" for the Pi's own
         sound = load_config().get("sound") or {}
         if isinstance(sound, dict):
@@ -2844,6 +2852,9 @@ class WebServer:
             "rename_script": self._on_rename_script_message,
             "delete_script": self._on_delete_script_message,
             "get_takes": self._on_get_takes_message,
+            "review_play": self._on_review_play_message,
+            "review_stop": self._on_review_stop_message,
+            "delete_line": self._on_delete_line_message,
         }
 
         handler: object | None = handlers.get(
@@ -3246,6 +3257,7 @@ class WebServer:
         data: dict[str, object]
     ) -> None:
         """Handle start prompting message."""
+        await self._review_stop_for_read()          # the mic and the sound out are the read's now
         self.start_prompting_requested = True
         self.is_prompting = True
         # Carry on from where the reader stopped (from the top once the end was reached)
@@ -3637,6 +3649,91 @@ class WebServer:
                 "at": self.redo_at + 1 if running else 0,
                 "of": len(self.redos or []) if running else len(lines)}
 
+    # ------------------------------------------------ the read played back here
+
+    def _review_started(self) -> None:
+        """From the player's thread: the live mic gives way (one player at a time on Bluetooth)."""
+        self._monitor_was_on = self.monitor.on
+        if self.monitor.on:
+            self.monitor.stop()
+
+    def _review_finished(self) -> None:
+        loop = self._review_loop
+        if self._monitor_was_on and loop is not None and not loop.is_closed():
+            self._monitor_was_on = False
+            loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self._monitor_back()))
+
+    async def _monitor_back(self) -> None:
+        if self.review_player.playing or self.monitor.on:
+            return
+        found = {o["id"]: o for o in await asyncio.to_thread(sound_outputs, await self._paired_sound())}
+        now = playing_to(self.sound_out, list(found.values()))
+        self.monitor.start(now["pcm"] if now else "")
+        await self.broadcast({"type": "sound", **await self._sound_state()})
+
+    async def _on_review_play_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        """
+        Play the read on the prompter: from `at` seconds into it, or from
+        the start of line `line`. Not while prompting: the mic is in use.
+        """
+        if self.is_prompting:
+            return
+        self._review_loop = asyncio.get_running_loop()
+        check = self.line_check
+        pieces = await asyncio.to_thread(lambda: pieces_from(check.timeline(), check.audio_file))
+        at: float = 0.0
+        line = self._int_or_none(data.get("line"))
+        if line is not None:
+            first = next((p for p in pieces if p["sentence"] == line), None)
+            if first is None:
+                await self.broadcast({"type": "review_player", **self.review_player.state(),
+                                      "problem": "That line has no take to hear"})
+                return
+            at = first["at"]
+        else:
+            with contextlib.suppress(TypeError, ValueError):
+                at = float(data.get("at") or 0)     # type: ignore[arg-type]
+        if not await asyncio.to_thread(self.review_player.play, pieces, at):
+            await self.broadcast({"type": "review_player", **self.review_player.state(),
+                                  "problem": "No sound was kept of this read"})
+            return
+        if self._review_task is None or self._review_task.done():
+            self._review_task = asyncio.create_task(self._review_follow())
+
+    async def _review_stop_for_read(self) -> None:
+        if self.review_player.playing:
+            await asyncio.to_thread(self.review_player.stop)
+
+    async def _on_review_stop_message(self, _ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
+        await asyncio.to_thread(self.review_player.stop)
+        await self.broadcast({"type": "review_player", **self.review_player.state()})
+
+    async def _review_follow(self) -> None:
+        """Tell the screens how far in it is, five times a second, while it plays."""
+        await asyncio.sleep(0.1)
+        while self.review_player.playing:
+            await self.broadcast({"type": "review_player", **self.review_player.state()})
+            await asyncio.sleep(0.2)
+        await self.broadcast({"type": "review_player", **self.review_player.state()})
+
+    async def _on_delete_line_message(self, ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        """
+        Take a line out of the script, from the review. Its takes are kept,
+        retired, as with any edit that drops a line (LineCheck.set_script).
+        """
+        from .script_diff import remove_line
+        index = self._int_or_none(data.get("line"))
+        sentences = self.line_check.sentences
+        if index is None or not 0 <= index < len(sentences) or self.is_prompting:
+            return
+        near = index / max(1, len(sentences) - 1)
+        text = remove_line(self.script_text, sentences[index].text, near)
+        if text is None or not text.strip():
+            await self.broadcast({"type": "error", "message": "Couldn't find that line in the script to take it out"})
+            return
+        await asyncio.to_thread(self.review_player.stop)
+        await self._on_script_message(ws, {"text": text})       # type: ignore[arg-type]
+
     def _review(self) -> dict[str, Any]:
         """
         For the reader, on the prompter screen once the read has stopped:
@@ -3648,7 +3745,8 @@ class WebServer:
         lines: list[dict[str, Any]] = []
         if not check.stale and check.results:
             redo = set(check.redo_lines())
-            read = {line["sentence"]: line["best"] for line in check.lines() if not line["retired"]}
+            by_line = {line["sentence"]: line for line in check.lines() if not line["retired"]}
+            read = {k: line["best"] for k, line in by_line.items()}
             for sentence in check.sentences:
                 best = read.get(sentence.index)
                 said = ""
@@ -3657,7 +3755,13 @@ class WebServer:
                     cut = set(best.get("cut") or []) if len(words) == len(best.get("words") or []) else set()
                     said = " ".join(word for n, word in enumerate(words) if n not in cut)
                 state = "retake" if sentence.index in redo else "read" if best else "unread"
-                lines.append({"text": sentence.text, "said": said, "state": state})
+                line = by_line.get(sentence.index)
+                takes = [t for t in (line["takes"] if line else []) if not t.get("falseStart")]
+                lines.append({"text": sentence.text, "said": said, "state": state, "line": sentence.index,
+                              "id": best["id"] if best else None, "redo": bool(best and best.get("redo")),
+                              "rating": (best or {}).get("rating") or "",
+                              "take": takes.index(best) + 1 if best in takes else 0, "takes": len(takes),
+                              "ids": [t["id"] for t in takes]})
         return {"type": "review", "lines": lines}
 
     async def broadcast(self, message: dict[str, object]) -> None:
@@ -3794,6 +3898,7 @@ class WebServer:
                 await ws.close()
         self.websockets.clear()
         self.monitor.stop()
+        self.review_player.stop()
         self.line_check.settle()            # the last take's log is on the drive before it goes
         await self.footage.stop()
         await self.pipeline.stop()
