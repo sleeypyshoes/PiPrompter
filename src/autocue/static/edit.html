@@ -1,27 +1,18 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-gg-theme="midnight">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Autocue · Live Script Editor</title>
+<title>PiPrompter · Live Script Editor</title>
+<!-- The shared GorillaGear theme (static/gg): use its names below, never a typed-in colour -->
+<link rel="stylesheet" href="/gg/gg-theme.css">
 <style>
-    :root {
-        --bg: #0A0A0A;
-        --panel: #141414;
-        --border: #2A2A2A;
-        --text: #EEE;
-        --dim: #888;
-        --accent: #FFD700;
-        --green: #2ecc71;
-        --red: #E63946;
-        --mono: "Courier Prime", "Courier New", monospace;
-    }
     * { box-sizing: border-box; }
-    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+    html, body { margin: 0; height: 100%; background: var(--gg-bg); color: var(--gg-text); }
     body {
         display: flex;
         flex-direction: column;
-        font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+        font-family: var(--gg-font);
         padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     }
     header {
@@ -29,26 +20,26 @@
         align-items: center;
         gap: 10px;
         padding: 10px 14px;
-        border-bottom: 1px solid var(--border);
-        font-family: var(--mono);
+        border-bottom: 1px solid var(--gg-line);
+        font-family: var(--gg-font);
         font-size: 13px;
         letter-spacing: 1px;
         text-transform: uppercase;
     }
-    header .title { color: var(--accent); font-weight: 700; flex: 1; }
-    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--red); display: inline-block; }
-    .dot.ok { background: var(--green); }
+    header .title { color: var(--gg-accent-text); font-weight: 700; flex: 1; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--gg-rec); display: inline-block; }
+    .dot.ok { background: var(--gg-ok); }
     .pill {
-        border: 1px solid var(--border);
+        border: 1px solid var(--gg-line);
         padding: 3px 8px;
-        color: var(--dim);
+        color: var(--gg-muted);
         white-space: nowrap;
     }
-    .pill.live { color: var(--accent); border-color: var(--accent); }
+    .pill.live { color: var(--gg-accent-text); border-color: var(--gg-accent-text); }
     #reading {
         padding: 10px 14px;
-        background: var(--panel);
-        border-bottom: 1px solid var(--border);
+        background: var(--gg-panel);
+        border-bottom: 1px solid var(--gg-line);
         font-size: 15px;
         line-height: 1.4;
         display: flex;
@@ -56,27 +47,27 @@
         align-items: flex-start;
     }
     #reading .label {
-        font-family: var(--mono);
+        font-family: var(--gg-font);
         font-size: 11px;
-        color: var(--dim);
+        color: var(--gg-muted);
         text-transform: uppercase;
         letter-spacing: 1px;
         white-space: nowrap;
         padding-top: 3px;
     }
-    #reading-text { flex: 1; color: #CCC; }
-    #reading-text b { color: var(--accent); font-weight: 700; }
+    #reading-text { flex: 1; color: var(--gg-text); }
+    #reading-text b { color: var(--gg-accent-text); font-weight: 700; }
     #find-btn {
         background: none;
-        border: 1px solid var(--border);
-        color: var(--text);
-        font-family: var(--mono);
+        border: 1px solid var(--gg-line);
+        color: var(--gg-text);
+        font-family: var(--gg-font);
         font-size: 12px;
         padding: 6px 10px;
         cursor: pointer;
         white-space: nowrap;
     }
-    #find-btn:hover { border-color: var(--accent); color: var(--accent); }
+    #find-btn:hover { border-color: var(--gg-accent-text); color: var(--gg-accent-text); }
     textarea {
         flex: 1;
         width: 100%;
@@ -84,25 +75,25 @@
         border: 0;
         outline: none;
         padding: 16px;
-        background: var(--bg);
-        color: var(--text);
-        font-family: var(--mono);
+        background: var(--gg-bg);
+        color: var(--gg-text);
+        font-family: var(--gg-font);
         font-size: 16px; /* 16px stops iOS zooming on focus */
         line-height: 1.6;
     }
     footer {
         padding: 8px 14px;
-        border-top: 1px solid var(--border);
-        font-family: var(--mono);
+        border-top: 1px solid var(--gg-line);
+        font-family: var(--gg-font);
         font-size: 12px;
-        color: var(--dim);
+        color: var(--gg-muted);
         display: flex;
         justify-content: space-between;
         gap: 10px;
     }
-    #save-status.saved { color: var(--green); }
-    #save-status.pending { color: var(--accent); }
-    #save-status.error { color: var(--red); }
+    #save-status.saved { color: var(--gg-ok); }
+    #save-status.pending { color: var(--gg-accent-text); }
+    #save-status.error { color: var(--gg-error-text); }
     #source-script { display: none; }
 </style>
 </head>
@@ -322,6 +313,7 @@
             switch (data.type) {
                 case 'init':
                     textarea.placeholder = 'Type or paste your script (Markdown works).';
+                    if (data.settings && data.settings.theme) document.documentElement.dataset.ggTheme = data.settings.theme;
                     if (lastSentText === null) {
                         textarea.value = data.script || '';
                         lastSentText = textarea.value;

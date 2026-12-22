@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import html
 import os
+import re
 import secrets
 import time
 from collections import deque
@@ -87,6 +88,8 @@ class PinGate:
         if not self.signed_in(request):
             if request.method == "GET" and request.path in ("/", "/remote"):
                 raise web.HTTPFound("/pin")
+            if request.method == "GET" and LOOK.fullmatch(request.raw_path):
+                return await handler(request)
             return web.json_response({"error": "PIN needed"}, status=401)
         if request.path == "/":
             raise web.HTTPFound("/remote")
@@ -144,25 +147,32 @@ def make_gate(config: dict[str, Any] | None, key_path: Path) -> PinGate | None:
     return PinGate(int(config["port"]), pin, load_key(key_path))
 
 
+# What the PIN page is drawn with: the theme's own files, by name, and nothing else. They say nothing about the prompter
+LOOK = re.compile(r"/gg/gg-[a-z0-9-]+[.](css|woff2|svg)")
+
 PIN_PAGE = """<!DOCTYPE html>
-<html lang="en-GB"><head><meta charset="utf-8">
+<html lang="en-GB" data-gg-theme="midnight"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Autocue</title>
+<title>PiPrompter</title>
+<link rel="stylesheet" href="/gg/gg-theme.css">
 <style>
   body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-         background: #0d0d0d; color: #eee; font-family: system-ui, sans-serif; }
+         background: var(--gg-bg); color: var(--gg-text); font-family: var(--gg-font); }
   form { width: 280px; text-align: center; }
-  h1 { font-size: 20px; color: #ffd400; letter-spacing: 2px; }
-  input { width: 100%; box-sizing: border-box; padding: 14px; font-size: 24px; text-align: center;
-          letter-spacing: 6px; background: #1a1a1a; color: #fff; border: 1px solid #333; border-radius: 8px; }
-  button { margin-top: 12px; width: 100%; padding: 14px; font-size: 17px; font-weight: 700;
-           background: #ffd400; color: #000; border: 0; border-radius: 8px; }
-  .msg { color: #ff6b6b; }
+  .gg-lockup { font-size: 48px; margin-bottom: 28px; }
+  input { width: 100%; box-sizing: border-box; padding: 14px; font-size: 24px; text-align: center; font-family: inherit;
+          letter-spacing: 6px; background: var(--gg-panel); color: var(--gg-text); border: 1px solid var(--gg-line);
+          border-radius: var(--gg-radius-sm); }
+  input::placeholder { color: var(--gg-muted); }
+  input:focus-visible, button:focus-visible { outline: 3px solid var(--gg-focus); outline-offset: 2px; }
+  button { margin-top: 12px; width: 100%; min-height: var(--gg-touch); padding: 14px; font: 700 17px var(--gg-font);
+           background: var(--gg-accent); color: var(--gg-on-accent); border: 0; border-radius: var(--gg-radius-sm); }
+  .msg { color: var(--gg-error-text); }
 </style></head>
 <body><form method="post" action="/pin">
-  <h1>AUTOCUE</h1>
+  <div class="gg-lockup centre"><b>PiPrompter</b><span>by <i class="gg-wordmark" role="img" aria-label="GorillaGear"></i></span></div>
   {msg}
-  <input name="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" autofocus>
+  <input name="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" aria-label="PIN" autofocus>
   <button type="submit">Open the remote</button>
 </form></body></html>
 """

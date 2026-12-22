@@ -19,7 +19,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from . import launcher, media, sync
+from . import cameras as bodies
+from . import cards as camera_cards
+from . import launcher, live, media, sync
 from .xml import Nest, Piece, Source, project, sequence
 
 
@@ -33,6 +35,14 @@ class Placed:
     clock: bool = False                     # recorded by the Pi itself: placed by the Pi's own stamp on its first frame
     takes: dict[int, float] = field(default_factory=dict)      # take id -> where its WAV starts in the clip
     by_sound: dict[int, bool] = field(default_factory=dict)
+    before: Placed | None = None            # the file this one carries on from, if the camera cut one recording into several
+
+    def at(self, take_id: int) -> float | None:
+        """Where a take's WAV starts in this clip: before it (negative) if the take began in the file before."""
+        if take_id in self.takes:
+            return self.takes[take_id]
+        earlier = self.before.at(take_id) if self.before is not None else None
+        return None if earlier is None or self.before is None else earlier - self.before.clip.seconds
 
 
 def load(bundle: Path, out: Path) -> tuple[Path, dict[str, Any], list[dict[str, Any]], str]:
@@ -122,50 +132,22 @@ def clips_for(bundle: Path, cameras: list[str]) -> dict[str, list[Path]]:
 
 def by_camera(footage: Path) -> tuple[list[str], dict[str, str]]:
     """
-    A recording's footage, sorted into cameras by the model each clip
-    says it came from: (what to give `make` as its cameras, and which
-    model each letter is). The camera with the most footage is A. One
-    model, or clips that do not say, and it is all camera A as before.
-    Two bodies of one model cannot be told apart this way.
+    A recording's footage, sorted into cameras: (what to give `make` as
+    its cameras, and what each letter's camera is called). Each camera's
+    folder is a camera; clips at the top are told apart by the model they
+    say. The camera with the most footage is A. One camera, or clips that
+    do not say, and it is all camera A.
     """
-    files = sorted(p for p in footage.iterdir() if p.suffix.lower() in media.VIDEO)
-    models: dict[str, list[Path]] = {}
-    for path in files:
-        models.setdefault(media.device(path), []).append(path)
-    if len(models) < 2:
-        return [f"A={footage}"], {}
-    ranked = sorted(models, key=lambda m: (-sum(p.stat().st_size for p in models[m]), m))
-    letters = {model: string.ascii_uppercase[n] for n, model in enumerate(ranked[:26])}
-    return ([f"{letters[model]}={path}" for model in ranked[:26] for path in models[model]],
-            {letter: model or "not said" for model, letter in letters.items()})
+    filed = [f for f in bodies.layout(footage) if f.camera and not f.proxy and f.path.suffix.lower() in media.VIDEO]
+    named = {f.camera: f.label or "not said" for f in sorted(filed, key=lambda f: f.camera)}
+    if len(named) < 2:
+        return ([f"A={f.path}" for f in filed] if bodies.folders(footage) else [f"A={footage}"]), {}
+    return [f"{letter}={f.path}" for letter in named for f in filed if f.camera == letter], named
 
 
 def camera_name(letter: str, model: str = "") -> str:
     """What a camera's folder and bin are called."""
     return f"Camera {letter} ({model})" if model else f"Camera {letter}"
-
-
-def camera_folders(footage: Path) -> dict[str, str]:
-    """
-    Which camera's folder each file of a recording's footage goes in,
-    by the file's name: a clip by the model it says, its sidecar and
-    its proxy with it. Empty when there is one camera: nothing is
-    sorted, and the footage stays as it was.
-    """
-    cameras, models = by_camera(footage)
-    if not models:
-        return {}
-    clips = {Path(spec.partition("=")[2]).stem: camera_name(spec.partition("=")[0], models.get(spec.partition("=")[0], ""))
-             for spec in cameras}
-    folders: dict[str, str] = {}
-    listed = [p for p in footage.iterdir() if p.is_file()]
-    if (footage / "Proxy").is_dir():
-        listed += [p for p in (footage / "Proxy").iterdir() if p.is_file()]
-    for path in listed:
-        own = max((stem for stem in clips if path.stem.startswith(stem)), key=len, default=None)
-        if own is not None:
-            folders[path.name] = clips[own]
-    return folders
 
 
 def in_master(take: dict[str, Any], path: Path | None) -> bool:
@@ -259,17 +241,78 @@ def place(session: dict[str, Any], takes: list[dict[str, Any]], bundle: Path,
                 if own.get(take_id):
                     item.takes[take_id] = match.seconds
                     item.by_sound[take_id] = True
+        parts(group)
         # Takes not found by their own sound go by the clock
         for take_id, wall in walls.items():
             if take_id not in wavs or any(take_id in item.takes for item in group):
                 continue
             for item in group:
                 if item.started is not None and 0 <= wall - item.started <= item.clip.seconds - 0.5:
-                    item.takes[take_id] = wall - item.started
+                    item.takes[take_id] = by_run(item, take_id, takes, wall - item.started)
                     item.by_sound[take_id] = False
                     break
         placed.extend(group)
     return placed, wavs
+
+
+def parts(group: list[Placed]) -> None:
+    """
+    The files of one long recording a camera cut up, put end to end: each
+    begins as the one before it ends. The one with the most takes found
+    in it says when, so one with none of its own (a take that runs on
+    into it is found in neither) is placed too.
+    """
+    of = {item.clip.path: item for item in group}
+    lengths = {path: item.clip.seconds for path, item in of.items()}
+    for paths in camera_cards.recordings(list(of), lengths.get):
+        files = [of[path] for path in paths]
+        placed = [n for n, item in enumerate(files) if item.started is not None]
+        if len(files) < 2 or not placed:
+            continue
+        sure = max(placed, key=lambda n: (sum(files[n].by_sound.values()), not files[n].rough))
+        began = [0.0]
+        for item in files[:-1]:
+            began.append(began[-1] + item.clip.seconds)
+        base = (files[sure].started or 0.0) - began[sure]
+        # One that its own sound puts somewhere else is no part of this after all
+        if any(item.started is not None and item.by_sound and abs(item.started - base - at) > 1 for item, at in zip(files, began, strict=True)):
+            continue
+        for item, at in zip(files, began, strict=True):
+            item.clock, item.rough = item.clock or (item.started is None and not files[sure].rough), item.rough or files[sure].rough
+            item.started = base + at
+        for item, before in zip(files[1:], files, strict=False):
+            item.before = before
+
+
+def by_run(item: Placed, take_id: int, takes: list[dict[str, Any]], clock: float) -> float:
+    """Where a take its own sound did not find is in a clip: as the takes around it in the run's recording say, else the clock."""
+    by_id = {t["id"]: t for t in takes}
+    take = by_id[take_id]
+    if take.get("masterAt") is None:
+        return clock
+    said = sorted(at - by_id[k]["masterAt"] for k, at in item.takes.items()
+                  if item.by_sound.get(k) and by_id[k].get("master") == take.get("master") and by_id[k].get("masterAt") is not None)
+    exact = said[len(said) // 2] + take["masterAt"] if said else clock
+    return exact if abs(exact - clock) <= 1 else clock
+
+
+def at_the_joins(cut: list[dict[str, Any]], known: list[Placed], fps: float) -> list[dict[str, Any]]:
+    """The cutdown's pieces, those that run on from one file of a recording into the next cut there, on a frame."""
+    out = []
+    waiting = list(reversed(cut))
+    while waiting:
+        piece = waiting.pop()
+        for item in known:
+            if not any(after.before is item for after in known):
+                continue
+            at = item.at(piece["take"])
+            inside = at + piece["start"] if at is not None else -1.0
+            first = (round(item.clip.seconds * fps) - round(inside * fps)) / fps
+            if inside >= 0 and first > 0 and first + 0.5 / fps < piece["seconds"] and inside + piece["seconds"] > item.clip.seconds + 0.05:
+                waiting.append({**piece, "at": piece["at"] + first, "start": piece["start"] + first, "seconds": piece["seconds"] - first})
+                piece = {**piece, "seconds": first}
+        out.append(piece)
+    return out
 
 
 def pi_clips(session: dict[str, Any]) -> dict[str, float]:
@@ -327,12 +370,71 @@ def stamp(seconds: float) -> str:
     return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
 
 
+@dataclass
+class Shot:
+    """A stretch of one piece of the cutdown, and the clip of the camera that was live in it."""
+    at: float                   # on the timeline
+    seconds: float
+    first: int                  # frames into the piece
+    item: Placed | None = None  # None: which camera was live is not known, or it has no clip of it
+    start: float = 0.0          # where in the clip
+
+
+def shots(piece: dict[str, Any], wall: float, fps: float, spans: list[tuple[float, float, str]],
+          known: list[Placed]) -> list[Shot]:
+    """
+    A piece of the cutdown split where the live camera changed, on whole
+    frames of the timeline. wall: when the piece begins, on the Pi's
+    clock. spans: (from, until, camera), the camera as the edit names it.
+    Empty when no live camera's clip covers any of it.
+    """
+    base, end = round(piece["at"] * fps), round((piece["at"] + piece["seconds"]) * fps)
+    live_at: list[tuple[int, int, Placed, float]] = []
+    for since, until, camera in spans:
+        for item in known:
+            if item.camera != camera:
+                continue
+            at = item.at(piece["take"])
+            inside = at + piece["start"] if at is not None else wall - item.started
+            # The frames of the piece this camera was live for and this clip has
+            first = max(base, base + math.ceil(round(-inside * fps, 3)),
+                        round((piece["at"] + max(since - wall, 0.0)) * fps))
+            last = min(end, base + math.floor(round((item.clip.seconds + 0.05 - inside) * fps, 3)),
+                       round((piece["at"] + min(until - wall, piece["seconds"])) * fps))
+            if last > first:
+                live_at.append((first, last, item, (round(inside * fps) + first - base) / fps))
+    out: list[Shot] = []
+
+    def add(first: int, last: int, item: Placed | None, start: float) -> None:
+        if last > first:
+            out.append(Shot(first / fps, (last - first) / fps, first - base, item, max(0.0, start)))
+    at = base
+    for first, last, item, start in sorted(live_at, key=lambda x: x[:2]):
+        if last <= at:
+            continue            # two clips of one camera over the same moment: the first will do
+        add(at, first, None, 0.0)
+        begin = max(at, first)
+        add(begin, last, item, start + (begin - first) / fps)
+        at = last
+    if out:
+        add(at, end, None, 0.0)
+    return out
+
+
 def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str, Any]],
           placed: list[Placed], wavs: dict[int, Path], edit: str) -> list[str]:
     """The synced sequence, the cutdown, a subtitle file per clip and the report."""
     out.mkdir(parents=True, exist_ok=True)
     where = places(out)
     audio_dir, subs_dir, xml_dir = where["audio"], where["subtitles"], where["xml"]
+    called: dict[str, Path] = {}
+
+    def own_name(item: Placed) -> str:
+        """What a clip's own files are called: its name, with its camera's letter if another camera has a clip of that name."""
+        stem, n = item.clip.path.stem, 1
+        while called.setdefault(stem.lower(), item.clip.path) != item.clip.path:
+            stem, n = f"{item.clip.path.stem} camera {item.camera}" + (f" {n}" if n > 1 else ""), n + 1
+        return stem
     xml_dir.mkdir(parents=True, exist_ok=True)
     name = title(session, bundle)
     by_id = {t["id"]: t for t in takes}
@@ -405,7 +507,7 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
                 if owner[k] is item and cameras.index(item.camera) == 0 and master(k) is None]
         if mine:
             audio_dir.mkdir(exist_ok=True)
-            target = audio_dir / f"{item.clip.path.stem} prompter mic.wav"
+            target = audio_dir / f"{own_name(item)} prompter mic.wav"
             media.lay_takes(target, item.clip.seconds, rate, mine)
             laid[item.clip.path] = Source(target, item.clip.seconds, item.clip.timecode, channels=1, sample_rate=rate)
 
@@ -541,27 +643,59 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
     # no use for a multi-camera clip. So in the one-import project each cut is of the whole synced timeline,
     # nested: one clip on one track, both angles inside it, with the prompter mic's sound under it.
     nest = Nest(1, f"{name} - Synced", synced_for)
+    # Cuts made live in multicam are followed: the picture goes to the camera that was live. In the nested
+    # version its clip lies on a track above, so every angle is still there underneath. The sound is not cut.
+    spans = live.spans(session) if len(cameras) > 1 else []
+    who = live.who(session, {p.camera: media.device(p.clip.path) for p in reversed(placed)},
+                   {p.camera: bodies.about(p.clip.path) for p in reversed(placed)}) if spans else {}
+    followed = [(since, until, who[camera]) for since, until, camera in spans if camera in who]
     pieces, missing, nested = [], [], []
+    live_pieces = 0
+    asked = len(cut)
+    cut = at_the_joins(cut, known, fps)
     for piece in cut:
         take_id = piece["take"]
         there = False
+        split: list[Shot] = []
         for item in known:
-            if take_id in item.takes:
-                inside = item.takes[take_id] + piece["start"]
+            at = item.at(take_id)
+            if at is not None:
+                inside = at + piece["start"]
+                if item.before is not None and -0.75 / fps < inside < 0:
+                    inside = 0.0                    # cut on the frame nearest to where the file before ends
                 if inside >= 0 and inside + piece["seconds"] <= item.clip.seconds + 0.05:
+                    if not there and followed:
+                        split = shots(piece, item.started + inside, fps, followed, known)
+                        live_pieces += bool(split)
                     if not there:
                         nested.append(Piece(nest, piece["at"], item.started - zero + inside, piece["seconds"],
                                             piece["name"], video=1))
-                    pieces.append(Piece(source(item), piece["at"], inside, piece["seconds"], piece["name"],
-                                        video=cameras.index(item.camera) + 1,
-                                        audio=tracks(item.camera, item.clip.channels)))
+                    whole_cut = Piece(source(item), piece["at"], inside, piece["seconds"], piece["name"],
+                                      video=cameras.index(item.camera) + 1,
+                                      audio=tracks(item.camera, item.clip.channels))
+                    if not split:
+                        pieces.append(whole_cut)
+                    else:
+                        if whole_cut.audio:
+                            pieces.append(replace(whole_cut, video=0))
+                        pieces += [replace(whole_cut, at=shot.at, start=(round(inside * fps) + shot.first) / fps,
+                                           seconds=shot.seconds, audio=()) for shot in split if shot.item is None]
                     long = master(take_id)
                     if long is not None and not there:
                         pieces += mic_piece(take_id, piece, item, inside)
-                    elif item.clip.path in laid and not there:
+                    elif item.clip.path in laid and take_id in item.takes and not there:
                         pieces.append(Piece(laid[item.clip.path], piece["at"], inside, piece["seconds"],
                                             piece["name"], audio=(raw_track,)))
+                    elif not there and take_id not in item.takes and take_id in wavs:
+                        pieces.append(Piece(wav(take_id), piece["at"], piece["start"], piece["seconds"], piece["name"],
+                                            audio=(raw_track,)))     # the rest of a take that began in the file before
                     there = True
+        for shot in split:
+            if shot.item is not None:
+                picture = Piece(source(shot.item), shot.at, shot.start, shot.seconds, piece["name"],
+                                video=cameras.index(shot.item.camera) + 1)
+                pieces.append(picture)
+                nested.append(replace(picture, video=2))
         if not there:
             if take_id in by_id and master(take_id) is not None:
                 pieces += mic_piece(take_id, piece)
@@ -582,8 +716,10 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
 
     # ---- one file to import that brings in everything, in bins; and what the editor double-clicks
     # With more than one camera, each has its own bin inside Footage, named as its folder is
-    bins = ({item.clip.path: camera_name(item.camera, media.device(item.clip.path)) for item in known}
-            if len(cameras) > 1 else None)
+    labels: dict[str, str] = {}
+    for item in sorted(known, key=lambda item: not bodies.about(item.clip.path)):
+        labels[item.camera] = labels.get(item.camera) or bodies.label(item.clip.path)
+    bins = {item.clip.path: camera_name(item.camera, labels[item.camera]) for item in known} if len(cameras) > 1 else None
     (xml_dir / f"{name} - Premiere.xml").write_text(project(name, fps, size, timelines, bins), encoding="utf-8")
     launcher.write(out)
 
@@ -602,7 +738,7 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
                 end = min(end, rows[n][0])
             body += f"{n}\n{stamp(start)} --> {stamp(end)}\n{text}\n\n"
         subs_dir.mkdir(parents=True, exist_ok=True)
-        (subs_dir / f"{item.clip.path.stem}.srt").write_text(body, encoding="utf-8")
+        (subs_dir / f"{own_name(item)}.srt").write_text(body, encoding="utf-8")
 
     # ---- what happened
     for item in placed:
@@ -619,6 +755,14 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
         report.append(f"In no clip: take {', '.join(map(str, lost))} (the camera was not rolling, or the clip is not here).")
     if missing:
         report.append("In the cutdown without a picture: " + "; ".join(missing) + ".")
+    if spans and cut:
+        if live_pieces:
+            report.append(f"The cutdown follows the live cuts in {min(live_pieces, asked)} of its {asked} pieces: "
+                          + ", ".join(f"{name} is camera {letter}" for name, letter in who.items()) + ".")
+        unknown = [name for name in dict.fromkeys(camera for _, _, camera in spans) if name not in who]
+        if unknown:
+            report.append("Live cuts not followed, as it can't be told which clips are the camera's: "
+                          + ", ".join(unknown) + ".")
     if not cut:
         report.append("No cutdown: the Pi's edit (edit_*.json or autocue_*.xml) is not in the folder.")
     def short(path: Path) -> str:
@@ -646,9 +790,8 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
 
 
 def cards() -> list[Path]:
-    """The clip folders of the camera cards in this PC (Sony: PRIVATE/M4ROOT/CLIP)."""
-    return [folder for letter in string.ascii_uppercase
-            for folder in (Path(f"{letter}:/M4ROOT/CLIP"), Path(f"{letter}:/PRIVATE/M4ROOT/CLIP")) if folder.is_dir()]
+    """The clip folders of the camera cards in this PC (conform/cards.py)."""
+    return [folder for letter in string.ascii_uppercase if (folder := camera_cards.card_at(f"{letter}:/")) is not None]
 
 
 def card_clips(window: tuple[float, float], slack: float = 20 * 60, folders: list[Path] | None = None) -> list[Path]:
@@ -660,7 +803,7 @@ def card_clips(window: tuple[float, float], slack: float = 20 * 60, folders: lis
     found = []
     for folder in (cards() if folders is None else folders):
         try:
-            files = sorted(p for p in folder.iterdir() if p.suffix.lower() in media.VIDEO)
+            files = [p for p in camera_cards.sorted_out(folder)[0] if p.suffix.lower() in media.VIDEO]
         except OSError:
             continue
         for path in files:
@@ -716,11 +859,18 @@ def gather(root: Path, takes: list[dict[str, Any]], say=print, folders: list[Pat
         return
     window = (min(times) - 60, max(times) + 60)
     for path in (card_clips(window) if folders is None else card_clips(window, folders=folders)):
+        footage = places(root)["footage"]
+        if any(bodies.same(path, here) for here in footage.rglob(path.name)):
+            continue
+        # Another camera's clip of the same name is never written over: this one goes in a folder of its own
+        folder, n = footage, 1
+        while (folder / path.name).exists() and not bodies.replaces(path, folder / path.name):
+            folder, n = footage / (bodies.folder_name(bodies.body(path)[0] or "Another camera") + (f" {n}" if n > 1 else "")), n + 1
+        folder.mkdir(parents=True, exist_ok=True)
         for extra in (path, path.with_name(path.stem + "M01.XML")):
-            target = places(root)["footage"] / extra.name
-            if extra.is_file() and not (target.is_file() and target.stat().st_size == extra.stat().st_size):
+            if extra.is_file():
                 say(f"  copying {extra.name} from the card ({extra.stat().st_size / 1e6:.0f} MB)...")
-                shutil.copy2(extra, target)
+                shutil.copy2(extra, folder / extra.name)
 
 
 class NoClips(Exception):
@@ -759,8 +909,9 @@ def make(source: Path | None = None, pi: str = "http://autocue.local:8000",
     if footage is not root and not cameras:
         pull(session, footage, pi, say)
         gather(root, takes, say, [clips_from] if clips_from else None)
-    clips = clips_for(footage, list(cameras))
-    if not cameras and clips:
+    sorted_already = not cameras and footage.is_dir() and bool(bodies.folders(footage))
+    clips = clips_for(footage, by_camera(footage)[0] if sorted_already else list(cameras))
+    if not cameras and not sorted_already and clips:
         # What the Pi recorded over USB is its own camera, apart from the clips off the card
         own = [p for p in clips["A"] if p.name in pi_clips(session)]
         rest = [p for p in clips["A"] if p not in own]

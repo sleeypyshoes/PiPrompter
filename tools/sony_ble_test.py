@@ -30,6 +30,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+import contextlib
+
 from autocue import recorder  # noqa: E402
 
 
@@ -139,10 +141,8 @@ def main() -> None:
             p.add_argument("--gap", type=float, default=3.0, help="seconds between presses")
             p.add_argument("--press", choices=("pair", "single"), default="pair")
     args = parser.parse_args()
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(args.run(args))
-    except KeyboardInterrupt:
-        pass
 
 
 if __name__ == "__main__":

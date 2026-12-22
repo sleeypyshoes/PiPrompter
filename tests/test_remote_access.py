@@ -40,6 +40,8 @@ async def sites():
 
     app.router.add_get("/remote", page)
     app.router.add_get("/wifi", page)
+    app.router.add_get("/gg/{name:.*}", page)
+    app.router.add_post("/gg/{name:.*}", page)
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", normal).start()
@@ -69,6 +71,22 @@ class TestPinGate:
     async def test_api_without_pin_refused(self, sites):
         """Other paths (Wi-Fi settings, WebSocket) answer 401 without the PIN."""
         async with sites["session"].get(sites["public"] + "/wifi") as r:
+            assert r.status == 401
+
+    async def test_the_pin_page_can_load_its_look_and_nothing_else(self, sites):
+        """The PIN page is drawn with the theme's own files. Nothing else opens without the PIN, however it is spelled."""
+        from yarl import URL
+        async with sites["session"].get(sites["public"] + "/pin") as r:
+            page = await r.text()
+        assert '<b>PiPrompter</b><span>by <i class="gg-wordmark"' in page and "http" not in page
+        for name in ("gg-theme.css", "gg-inter-latin-400-normal.woff2", "gg-wordmark.svg"):
+            async with sites["session"].get(sites["public"] + "/gg/" + name) as r:
+                assert r.status == 200, name
+        for path in ("/gg/", "/gg/gg-LICENSE-Inter.txt", "/gg/index.html", "/gg/x/gg-theme.css", "/gg/gg-theme.css/..%2f..%2fwifi",
+                     "/gg/%2e%2e/wifi", "/gg/..%2fgg-theme.css", "/gg/gg-theme.css%00", "/gg/gg-theme.css?x=1", "/fonts/gg-theme.css", "/static/gg/gg-theme.css"):
+            async with sites["session"].get(URL(sites["public"] + path, encoded=True), allow_redirects=False) as r:
+                assert r.status == 401, path
+        async with sites["session"].post(sites["public"] + "/gg/gg-theme.css") as r:
             assert r.status == 401
 
     async def test_right_pin_gives_cookie(self, sites):

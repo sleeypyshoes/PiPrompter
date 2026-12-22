@@ -93,6 +93,11 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def escaped(name: str) -> str:
+    """A file's name as rclone's filters take it: brackets, stars and the like meant as themselves."""
+    return re.sub(r"([\\*?\[\]{}])", r"\\\1", name)
+
+
 class Delivery:
     """
     Args:
@@ -252,7 +257,7 @@ class Delivery:
 
     def remote(self, job: dict[str, Any], session: Path) -> str:
         """Where a recording goes in the Drive."""
-        parts = [self.settings["folder"]] + ([safe(job.get("name") or "Untitled")] if self.settings["by_script"] else [])
+        parts = [self.settings["folder"]] + ([safe((job.get("facts") or {}).get("sent_as") or job.get("name") or "Untitled")] if self.settings["by_script"] else [])
         return "/".join(parts + [safe(session.name)])
 
     async def work(self, job: dict[str, Any], queue: Pipeline) -> str:
@@ -267,40 +272,30 @@ class Delivery:
         if not job.get("facts", {}).get("session") or not session.is_dir():
             raise RuntimeError("Make the edit first")
         remote = self.remote(job, session)
-        from .conform.cli import camera_folders, places
+        from .conform.cameras import Filed, layout
+        from .conform.cli import places
         clips_in = places(session)["footage"].name          # Footage, or what the project template calls it
         footage = self.footage(job["stamp"])
-        cameras = await asyncio.get_event_loop().run_in_executor(None, camera_folders, footage) if footage.is_dir() else {}
+        filed: list[Filed] = await asyncio.get_event_loop().run_in_executor(None, layout, footage) if footage.is_dir() else []
         # The edit first, then the small files, then the big ones: the editor can begin while the rest is on its way
         parts: list[tuple[Path, str, list[str], str]] = [
             (session, remote, ["--exclude", "Session/run_*.wav"], "the edit")]
-        # With several cameras, each has its own folder: only its files are named to rclone for it
+        # Footage goes a folder at a time, its files named to rclone: each camera's to its own folder (conform/cameras.py)
         only: dict[int, list[Path]] = {}
+        groups: dict[tuple[bool, str, Path], list[Path]] = {}
+        for item in filed:
+            if self.settings["proxies" if item.proxy else "clips"]:
+                groups.setdefault((not item.proxy, item.into, item.path.parent), []).append(item.path)
+        for (clips, into, folder), files in sorted(groups.items(), key=lambda g: (re.match(r"(Camera [A-Z] [^/]*)?", g[0][1])[0], *g[0])):
+            only[len(parts)] = files
+            parts.append((folder, "/".join(filter(None, [remote, clips_in, into])),
+                          [arg for p in files for arg in ("--include", "/" + escaped(p.name))], "footage" if clips else "proxies"))
 
-        def named(folder: Path, camera: str) -> list[Path]:
-            return sorted(p for p in folder.iterdir() if p.is_file() and cameras.get(p.name, "") == camera
-                          and not p.name.endswith(".part")) if folder.is_dir() else []
-        for camera in sorted(set(cameras.values()) | {""}) if cameras else [None]:
-            sub = f"/{camera}" if camera else ""
-            for kind, folder, to, extra in (("proxies", footage / "Proxy", f"{remote}/{clips_in}{sub}/Proxy", []),
-                                            ("clips", footage, f"{remote}/{clips_in}{sub}", ["--exclude", "Proxy/**"])):
-                if not self.settings[kind] or not folder.is_dir():
-                    continue
-                if camera is not None:
-                    files = named(folder, camera)
-                    if not files:
-                        continue
-                    extra = [arg for p in files for arg in ("--include", "/" + p.name)]
-                    only[len(parts)] = files
-                parts.append((folder, to, extra, "proxies" if kind == "proxies" else "footage"))
-
-        def size(folder: Path, skip: str) -> int:
+        def size(folder: Path) -> int:
             return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file() and not p.name.endswith(".part")
-                       and not (skip == "Session" and p.parent.name == "Session" and p.name.startswith("run_"))
-                       and not (skip == "Proxy" and "Proxy" in p.relative_to(folder).parts))
-        sizes = [sum(p.stat().st_size for p in only[n]) if n in only
-                 else size(folder, "Session" if what == "the edit" else "Proxy" if what == "footage" else "")
-                 for n, (folder, _to, _extra, what) in enumerate(parts)]
+                       and not (p.parent.name == "Session" and p.name.startswith("run_")))
+        sizes = [sum(p.stat().st_size for p in only[n]) if n in only else size(folder)
+                 for n, (folder, _to, _extra, _what) in enumerate(parts)]
         total, before = sum(sizes) or 1, 0
         unshared: list[str] = []
         for (folder, to, extra, what), part in zip(parts, sizes, strict=True):

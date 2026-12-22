@@ -19,7 +19,12 @@ clock from it. Timecodes in the cut list depend on this.
 
 When the battery runs low with no charger, the screens are warned, and
 before it runs flat the Pi is shut down cleanly. The board can miss a charger
-that is in, so a battery whose voltage is rising is never shut down on.
+that is in, so a battery whose voltage is rising is never shut down on. The
+level is only a guess from the voltage, which sags under a load (on
+2026-12-22 a camera was plugged into the Pi to charge, and it turned off with
+most of the battery left): a level is not believed until the battery could
+really have run down that far, and the screens say what is likely. The shutdown gives a minute's warning that anyone can cancel, and it waits
+for a read to end unless the battery is about to go.
 """
 
 from __future__ import annotations
@@ -44,7 +49,13 @@ AGREE = 2.0             # seconds within which two clocks count as the same
 POLL = 20.0             # seconds between battery checks
 CLOCK_EVERY = 60.0      # seconds between clock checks until it is settled
 CLOCK_SETTLED = 3600.0  # and after that
-FLAT_POLLS = 3          # low readings in a row before shutting down
+FLAT_POLLS = 9          # low readings in a row (3 minutes) before the warning that it is shutting down
+JUMP = 12.0             # percent the level may be off by: the wobble of the readings
+FALL = 0.7              # and percent it can really fall from one reading to the next (over 100% an hour)
+SAG_POLLS = 2           # readings lower than it could have fallen before the screens are told
+COUNTDOWN = 60.0        # seconds of warning, with a way to cancel, before shutting down
+KEEP_ON = 10 * 60.0     # seconds "keep it on" holds for
+LAST = 12               # readings kept to say why it shut down
 STEADY = 3              # battery readings the level is the middle one of
 UNPLUGGED_POLLS = 3     # readings in a row without the charger before it counts as out
 RISE_POLLS = 6          # battery voltages looked at to see whether it is charging
@@ -208,19 +219,21 @@ class Ups:
     """
     Args:
         notify: sends a message to every screen
-        shutdown: shuts the Pi down cleanly (returns the message to show)
+        shutdown: shuts the Pi down cleanly; given why (the readings)
         settings: `ups:` from the config file
         ask: asks PiSugar's service; board: the I2C bus; synced: whether the
             system clock has internet time. All replaceable for tests.
     """
 
-    def __init__(self, notify: Notify, shutdown: Callable[[], Any] | None = None,
+    def __init__(self, notify: Notify, shutdown: Callable[[dict[str, Any]], Any] | None = None,
                  settings: dict[str, Any] | None = None, ask: Ask | None = None,
                  board: Any = None, synced: Callable[[], Awaitable[bool]] | None = None,
                  now: Callable[[], float] = time.time,
                  clock: Callable[[], float] = time.monotonic,
-                 remember: Callable[[float], Any] | None = None) -> None:
+                 remember: Callable[[float], Any] | None = None,
+                 busy: Callable[[], bool] | None = None) -> None:
         self.notify = notify
+        self.busy = busy or (lambda: False)     # is a read or a shoot going
         self.shutdown = shutdown
         merged = dict(DEFAULTS)
         merged.update({k: v for k, v in (settings or {}).items() if k in DEFAULTS})
@@ -251,6 +264,12 @@ class Ups:
         self._warned: set[int] = set()
         self._flat = 0
         self._shut = False
+        self._sure: int | None = None       # the last level that could be true
+        self._fell = 0                      # readings since, all lower than a battery can fall
+        self._off_at: float | None = None   # when it shuts down, once it has said so
+        self._keep_until = 0.0
+        self._held = False                  # told that it waits for the read to end
+        self._last: deque[dict[str, Any]] = deque(maxlen=LAST)
         self._clock_due = 0.0
         self._set_tries = 0
         self._sent: dict[str, Any] | None = None
@@ -260,7 +279,8 @@ class Ups:
             self.battery is not None and self.battery <= self.warn_at[0])
         return {"available": self.available, "battery": self.battery,
                 "plugged": self.power, "low": low, "clock": self.clock_state,
-                "minutes_left": self.minutes_left()}
+                "minutes_left": self.minutes_left(),
+                "off_in": None if self._off_at is None else max(0, round(self._off_at - self.clock()))}
 
     # -------------------------------------------------------- power and time left
 
@@ -350,6 +370,7 @@ class Ups:
             self._volts.clear()     # no voltage: go by the charger flag alone
         self.available = reading is not None
         if reading is None:
+            self._off_at = None     # nothing to go by: no countdown left standing
             return
         # The level is worked out from the voltage, which jumps about by
         # several percent as the load and the charger come and go
@@ -366,12 +387,19 @@ class Ups:
 
         self._see_power(plug == "true", self._volts[-1] if self._volts else None)
         self._learn(reading)
+        self._last.append({"at": datetime.fromtimestamp(self.now()).astimezone().isoformat(timespec="seconds"),
+                           "battery": reading, "volts": self._volts[-1] if self._volts else None, "charger": plug})
+        believed = self._believed(battery)
 
         if self.plugged is not False:
             self._warned.clear()
-            self._flat = 0
+            self._stay()
             return
-        passed = {x for x in self.warn_at if battery <= x}
+        if self._fell == SAG_POLLS:
+            await self.notify({"type": "ups_warning", "battery": battery, "message":
+                               "The Pi's voltage dropped suddenly: is something charging from it? Unplug it"})
+        # In a sag the level means nothing: that warning was the one to give
+        passed = {x for x in self.warn_at if battery <= x} if believed else set()
         if passed - self._warned and self.power is not True:
             self._warned |= passed
             await self.notify({"type": "ups_warning", "battery": battery,
@@ -379,20 +407,60 @@ class Ups:
         if self.shutdown_at and battery <= self.shutdown_at:
             charging = self._charging()
             if charging or (charging is None and self._volts):
-                self._flat = 0      # gaining, or just started: look a little longer
+                self._stay()        # gaining, or just started: look a little longer
                 return
             self._flat += 1
-            if self._flat >= FLAT_POLLS and not self._shut and self.shutdown is not None:
-                self._shut = True
-                print(f"[UPS] Battery {battery}% and no charger: shutting down")
-                await self.notify({"type": "ups_warning", "battery": battery,
-                                   "message": f"Battery {battery}%: shutting down to protect the card"})
-                try:
-                    self.shutdown()
-                except ValueError as e:
-                    print(f"[UPS] Couldn't shut down: {e}")
+            if self._flat >= FLAT_POLLS and believed:
+                await self._going(battery)
         else:
-            self._flat = 0
+            self._stay()
+
+    def _believed(self, battery: int) -> bool:
+        """Could the level have fallen this far since the last one that made sense? In a sag it can't."""
+        if self._sure is None or battery >= self._sure - JUMP - FALL * self._fell:
+            self._sure, self._fell = battery, 0
+            return True
+        self._fell += 1
+        return False
+
+    def _stay(self) -> None:
+        self._flat = 0
+        self._off_at = None
+        self._held = False
+
+    async def _going(self, battery: int) -> None:
+        """Low for long enough: say so, wait a minute for somebody to say no, then shut down."""
+        if self._shut or self.shutdown is None or self.clock() < self._keep_until:
+            return
+        if self.busy() and battery > self.shutdown_at // 2:
+            # Never in the middle of a read while there is some battery left; under half of that it cannot wait
+            self._off_at = None
+            if not self._held:
+                self._held = True
+                await self.notify({"type": "ups_warning", "battery": battery, "message":
+                                   f"Battery {battery}%: the Pi turns itself off after this. Plug in the charger"})
+            return
+        if self._off_at is None:
+            self._off_at = self.clock() + COUNTDOWN     # the screens count down from `off_in`
+            print(f"[UPS] Battery {battery}% and no charger: shutting down in {COUNTDOWN:.0f} s")
+        elif self.clock() >= self._off_at:
+            self._shut = True
+            self._off_at = None
+            print(f"[UPS] Battery {battery}%: shutting down")
+            try:
+                self.shutdown({"battery": battery, "volts": self._volts[-1] if self._volts else None,
+                               "charger": self.plugged, "readings": list(self._last)})
+            except ValueError as e:
+                print(f"[UPS] Couldn't shut down: {e}")
+
+    async def keep_on(self) -> None:
+        """Somebody said no: ask again in a while if it is still low."""
+        if self._off_at is None:
+            return
+        self._keep_until = self.clock() + KEEP_ON
+        self._off_at = None
+        print("[UPS] Kept on")
+        await self._tell()
 
     # ------------------------------------------------------------------ clock
 
@@ -454,6 +522,9 @@ class Ups:
     async def poll(self) -> None:
         await self.check_battery()
         await self.check_clock()
+        await self._tell()
+
+    async def _tell(self) -> None:
         state = self.state()
         if state != self._sent:
             self._sent = state
@@ -466,4 +537,7 @@ class Ups:
                 await self.poll()
             except Exception as e:  # noqa: BLE001 - never take the prompter down
                 print(f"[UPS] {type(e).__name__}: {e}")
-            await asyncio.sleep(POLL if self.available or self.board is not None else POLL * 6)
+            wait = POLL if self.available or self.board is not None else POLL * 6
+            if self._off_at is not None:
+                wait = min(wait, max(1.0, self._off_at - self.clock()))
+            await asyncio.sleep(wait)

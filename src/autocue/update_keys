@@ -1,0 +1,2 @@
+# Whose updates this prompter takes: ssh-keygen's allowed signers, one key a line (see releases.py for changing it).
+# There is no key yet: until there is, every update is refused.

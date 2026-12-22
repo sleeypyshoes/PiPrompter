@@ -1,5 +1,5 @@
 """
-Freestyle's three ways (Suhail, 21 Dec, by way of the multicam agent): a new
+Freestyle's three ways (21 Dec, by way of the multicam agent): a new
 freestyle; added to an earlier one (the lines go on its end, in the same
 recording); or put into the script on screen before the line the reader had
 reached (under a heading of their own), the reader carrying on from that line.

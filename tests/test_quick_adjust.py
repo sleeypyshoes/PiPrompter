@@ -5,6 +5,7 @@ narrower. And a strip that says what the buttons do, at the start of a
 read and while paused, so Pause is not a button to be hunted for.
 """
 
+import re
 from pathlib import Path
 
 PAGE = Path(__file__).parent.parent / "src" / "autocue" / "static" / "index.html"
@@ -38,7 +39,7 @@ class TestOneStepOfASetting:
 
     def test_it_says_the_new_value(self):
         adjust = between(page(), "function quickAdjust(what, way)", "function padQuick(")
-        assert "notice(q.name + ': ' + next + (q.unit || ''), 1500);" in adjust
+        assert "toast(q.name + ': ' + next + (q.unit || ''), 'info', 'quick');" in adjust
 
     def test_it_is_kept_for_next_time(self):
         """A seat stays where it was put: saved a moment after the last nudge."""
@@ -86,13 +87,13 @@ class TestTheKeyboard:
 
 class TestTheStripOfHints:
     def test_it_shows_at_the_start_of_a_read_and_while_paused_and_before_recording(self):
-        hints = between(page(), "function hintsRender()", "let noticeTimer = null;")
+        hints = between(page(), "function hintsRender()", "const battMini")
         assert "if (prompterActive() && !menuScope() && (previewing || isPaused || performance.now() < padNav.hintUntil))" in hints
         start = between(page(), "function activatePrompterMode(at = 0)", "function exitPrompter")
         assert "padNav.hintUntil = performance.now() + 8000;" in start
 
     def test_it_says_how_to_record_or_pause_first(self):
-        hints = between(page(), "function hintsRender()", "let noticeTimer = null;")
+        hints = between(page(), "function hintsRender()", "const battMini")
         assert "part('record', 'Record') + part('stop', 'Back') + part('edit', 'Edit the text')" in hints
         assert "part('record', isPaused ? 'Resume' : 'Pause') + part('stop', 'Stop')" in hints
         for part in ("Text size", "Scroll", "Menu"):
@@ -100,12 +101,12 @@ class TestTheStripOfHints:
 
     def test_it_names_the_buttons_as_they_are_set_now(self):
         """A controller's button if one is there, else the key: whichever has been given the job."""
-        hints = between(page(), "function hintsRender()", "let noticeTimer = null;")
+        hints = between(page(), "function hintsRender()", "const battMini")
         assert "const b = Object.keys(controls.pad).find(n => controls.pad[n] === action);" in hints
         assert "if (pad && b !== undefined) return PAD_GLYPHS[b] || PAD_NAMES[b];" in hints
         assert "const k = (controls.keys[action] || [])[0];" in hints
         # Without a controller nothing else would draw it
-        assert "setInterval(hintsRender, 500);" in hints
+        assert re.search(r"setInterval\(.*hintsRender.*, 500\);", hints)
 
     def test_the_help_in_the_menu_has_them_too(self):
         help_ = between(page(), "            help() {", "            storage(d) {")

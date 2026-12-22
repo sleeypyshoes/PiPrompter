@@ -94,7 +94,7 @@ def on_cards() -> str:
     found = cli.cards()
     if not found:
         return "No camera card in this PC."
-    return "  ".join(f"Card in {str(folder)[:2]} ({sum(1 for p in folder.iterdir() if p.suffix.lower() in cli.media.VIDEO)} clips)"
+    return "  ".join(f"Card in {str(folder)[:2]} ({len(cli.camera_cards.sorted_out(folder)[0])} clips)"
                      for folder in found)
 
 

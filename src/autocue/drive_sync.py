@@ -340,6 +340,7 @@ class DriveSync:
         watch: Callable[[], set[str]] | None = None,
         busy: Callable[[], bool] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        on_state: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self.client = client
         self.dest = dest
@@ -352,10 +353,30 @@ class DriveSync:
         self.clock = clock
         self.last_full: float | None = None
         self.last_error: str | None = None
+        self.last_ok: float | None = None       # when the whole folder was last read, by the clock on the wall
+        self.on_state = on_state
+        self._one = asyncio.Lock()              # a check asked for waits for the one being made
         self._task: asyncio.Task[None] | None = None
 
+    @property
+    def problem(self) -> str:
+        """"" while all is well, else "offline" (Google can't be reached) or "folder" (it won't show the folder)."""
+        if self.last_error is None:
+            return ""
+        return "offline" if self.last_error.startswith("cannot reach") else "folder"
+
     async def sync_once(self, only: set[str] | None = None) -> bool:
-        """Run one pass and report changes. Returns True on success."""
+        """Run one pass and report changes. Returns True on success. One at a time."""
+        async with self._one:
+            was = self.problem
+            ok = await self._pass(only)
+            if ok and only is None:
+                self.last_ok = time.time()
+        if self.problem != was and self.on_state is not None:
+            await self.on_state()
+        return ok
+
+    async def _pass(self, only: set[str] | None) -> bool:
         before = snapshot(self.dest)
         error: str | None = None
         try:

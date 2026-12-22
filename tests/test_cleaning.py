@@ -767,10 +767,10 @@ STATIC = Path(__file__).parent.parent / "src" / "autocue" / "static"
 class TestTheScreensNameTheStage:
     def test_the_remote(self):
         remote = (STATIC / "remote.html").read_text(encoding="utf-8")
-        assert "const JOB_NAMES = { clean: 'Sound', ingest: 'Footage', conform: 'Edit', deliver: 'Sent' };" in remote
-        assert "const JOB_ASKS = { clean: 'Clean sound', ingest: 'Ingest now', conform: 'Make edit', deliver: 'Send to editor' };" in remote
-        assert "const JOB_IDLE = { clean: 'not cleaned', ingest: 'not in yet', conform: 'not made', deliver: 'not sent' };" in remote
-        assert "clean: 'Cleaning the sound', ingest: 'Bringing footage in'" in remote
+        assert "const JOB_NAMES = { clean: 'Sound', enhance: 'Enhanced sound', ingest: 'Footage', conform: 'Edit', deliver: 'Sent' };" in remote
+        assert "const JOB_ASKS = { clean: 'Clean sound', enhance: 'Enhance sound', ingest: 'Ingest now', conform: 'Make edit', deliver: 'Send to editor' };" in remote
+        assert "const JOB_IDLE = { clean: 'not cleaned', enhance: 'not made', ingest: 'not in yet', conform: 'not made', deliver: 'not sent' };" in remote
+        assert "clean: 'Cleaning the sound', enhance: 'Enhancing the sound', ingest: 'Bringing footage in'" in remote
         assert "if (done('clean')) return { cls: 'done', text: 'Sound cleaned' };" in remote
 
     def test_the_prompters_list_of_recordings(self):

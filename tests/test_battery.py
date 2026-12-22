@@ -395,7 +395,7 @@ class TestThePages:
         page = (STATIC / "remote.html").read_text(encoding="utf-8")
         assert 'id="batt-pill"' in page and 'id="batt-banner"' in page
         assert "case 'battery':" in page and "fetchBattery()" in page
-        assert "['Battery', 'Devices', 'Wi-Fi', 'System']" in page
+        assert "['Battery', 'Devices', 'Wi-Fi', 'System', 'Software update']" in page
         for field in ("bt-source", "bt-interval", "bt-low", "bt-critical", "bt-forget"):
             assert f'id="{field}"' in page
         assert "min-height: 44px" in page and "inset: -12px -4px" in page

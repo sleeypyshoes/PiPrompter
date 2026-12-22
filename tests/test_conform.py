@@ -819,3 +819,85 @@ class TestTwoCamerasCutAsOneNestedClip:
         text = project("Show", 25, (3840, 2160), [("Show - Synced", whole, []), ("Show - Cutdown", cut, [])])
         assert text.count('<sequence id="sequence-1">') == 1 and text.count('<sequence id="sequence-1"/>') == 1
         assert "<in>300</in><out>400</out><sequence id=\"sequence-1\"/>" in text and text.count("<clip id=") == 1
+
+
+class TestARecordingCutIntoFiles:
+    """Cameras cut a long recording into several files, wherever that falls: in the middle of a take too."""
+
+    def cut_up(self, folder, *at):
+        whole = media.probe(folder / "C0001.MP4")
+        raw = (folder / "C0001.MP4").read_bytes()
+        start = raw.index(b"mdat") + 4
+        sound = np.frombuffer(raw[start:start + int(whole.seconds * RATE) * 4], dtype=">i2")[::2]
+        (folder / "C0001.MP4").unlink()
+        (folder / "C0001M01.XML").unlink()
+        edges = [0, *at, whole.seconds]
+        for n, (a, b) in enumerate(zip(edges, edges[1:], strict=False), start=1):
+            make_mp4(folder / f"GX{n:02d}0001.MP4", sound[round(a * RATE):round(b * RATE)])
+
+    @staticmethod
+    def items(folder, name):
+        text = (folder / name).read_text(encoding="utf-8")
+        files, out = {}, []
+        for item in re.findall(r"<clipitem .*?</clipitem>", text, re.S):
+            ident = re.search(r'<file id="([^"]+)"', item).group(1)
+            named = re.search(r"<file id=[^>]*>\s*<name>([^<]+)</name>", item)
+            if named:
+                files[ident] = named.group(1)
+            n = {k: int(re.search(rf"<{k}>(-?\d+)</{k}>", item).group(1)) for k in ("start", "end", "in", "out")}
+            out.append((files[ident], re.search(r"<name>([^<]*)</name>", item).group(1), n))
+        return out
+
+    @pytest.mark.parametrize("master", [True, False])
+    def test_a_take_across_two_files_keeps_its_picture(self, session, master):
+        folder, rolled, takes = session
+        if master:
+            TestMasters().with_master(folder, rolled, takes)
+        self.cut_up(folder, 17.36)                      # take 3 is said from 15.2 to 20.2
+        assert cli.main([str(folder)]) == 0
+        report = (folder / "Report.txt").read_text(encoding="utf-8")
+        assert "without a picture" not in report and "In no clip" not in report and "NOT PLACED" not in report
+        synced = {name: n for file, name, n in self.items(folder, "Show - Synced.xml") if file.startswith("GX")}
+        assert synced["GX020001.MP4"]["start"] == synced["GX010001.MP4"]["end"]       # end to end: no gap, no overlap
+        third = [(file, n) for file, name, n in self.items(folder, "Show - Cutdown.xml") if name == "Line 3 take 1"]
+        one = next(n for file, n in third if file == "GX010001.MP4")
+        two = next(n for file, n in third if file == "GX020001.MP4")
+        assert one["out"] == round(17.36 * 25) and two["in"] == 0 and two["start"] == one["end"]
+        assert abs(one["in"] - 15.2 * 25) <= 1 and two["end"] - one["start"] == 125
+        # The mic runs on under both, the same moments of it
+        mic = sorted((n for file, n in third if not file.endswith(".MP4")), key=lambda n: n["start"])
+        assert mic[0]["start"] == one["start"] and mic[-1]["end"] == two["end"]
+        for a, b in zip(mic, mic[1:], strict=False):
+            assert b["start"] == a["end"]
+
+    def test_the_mic_and_the_picture_are_the_same_moment_in_both_files(self, session):
+        folder, rolled, takes = session
+        TestMasters().with_master(folder, rolled, takes)
+        self.cut_up(folder, 17.36)
+        assert cli.main([str(folder)]) == 0
+        for file, name, n in self.items(folder, "Show - Cutdown.xml"):
+            if file.startswith("run_"):
+                clip = next(m for f, _n, m in self.items(folder, "Show - Cutdown.xml") if f.startswith("GX") and m["start"] == n["start"])
+                part = next(f for f, _n, m in self.items(folder, "Show - Cutdown.xml") if f.startswith("GX") and m["start"] == n["start"])
+                # The run began a second (25 frames) before the camera
+                assert abs(n["in"] - (clip["in"] + (434 if part.startswith("GX02") else 0) + 25)) <= 1, name
+
+    def test_a_file_with_no_whole_take_in_it_is_placed_by_the_one_before(self, session):
+        folder, rolled, takes = session
+        TestMasters().with_master(folder, rolled, takes)
+        self.cut_up(folder, 31.0)                       # take 4 is said from 30.04 to 32.54: nothing whole after the cut
+        assert cli.main([str(folder)]) == 0
+        report = (folder / "Report.txt").read_text(encoding="utf-8")
+        assert "NOT PLACED" not in report and "without a picture" not in report
+        assert {f for f, name, _n in self.items(folder, "Show - Cutdown.xml") if name == "Line 4 take 1" and f.startswith("GX")} == {
+            "GX010001.MP4", "GX020001.MP4"}
+
+    def test_two_recordings_are_not_joined(self, session):
+        """GX010001 and GX010002: two recordings, each where its own sound puts it."""
+        folder, rolled, takes = session
+        TestMasters().with_master(folder, rolled, takes)
+        self.cut_up(folder, 14.0)
+        (folder / "GX020001.MP4").rename(folder / "GX010002.MP4")
+        assert cli.main([str(folder)]) == 0
+        synced = {name: n for file, name, n in self.items(folder, "Show - Synced.xml") if file.startswith("GX")}
+        assert abs(synced["GX010002.MP4"]["start"] - synced["GX010001.MP4"]["end"]) <= 1

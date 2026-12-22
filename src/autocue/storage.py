@@ -61,8 +61,10 @@ def mount_drives(run: Any = subprocess.run) -> list[str]:
     """
     Mount the USB drives that are plugged in and not mounted (the Pi has
     no desktop to do it): called at start-up when the folder chosen is
-    on a drive that is not there yet. Returns the devices mounted.
+    on a drive that is not there yet. A camera's card is never mounted to
+    write to: each is looked at first. Returns the devices mounted.
     """
+    from .conform.cards import card_at
     from .ingest import LSBLK, usb_filesystems
     try:
         listed = run(["lsblk", "-J", "-b", "-o", LSBLK], capture_output=True, text=True, timeout=10)
@@ -72,9 +74,15 @@ def mount_drives(run: Any = subprocess.run) -> list[str]:
     done = []
     for dev in todo:
         try:
-            if run(["udisksctl", "mount", "--no-user-interaction", "-b", dev],
-                   capture_output=True, text=True, timeout=20).returncode == 0:
-                done.append(dev)
+            mount = ["udisksctl", "mount", "--no-user-interaction", "-b", dev]
+            looked = run([*mount, "-o", "ro"], capture_output=True, text=True, timeout=20)
+            if looked.returncode:
+                continue
+            if card_at(str(looked.stdout or "").strip().split(" at ", 1)[-1].rstrip(".")) is None:
+                run(["udisksctl", "unmount", "--no-user-interaction", "-b", dev], capture_output=True, text=True, timeout=20)
+                if run(mount, capture_output=True, text=True, timeout=20).returncode:
+                    continue
+            done.append(dev)
         except (OSError, subprocess.SubprocessError):
             pass
     return done

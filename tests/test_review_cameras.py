@@ -11,6 +11,7 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from aiohttp import web
 
 from autocue import multicam_link
@@ -51,7 +52,7 @@ class TestTheClock:
         assert player.state()["wall"] is None
 
 
-async def engine(api=2, takes=None, cams=None):
+async def engine(api=2, takes=None, cams=None, keeps=True):
     app = web.Application()
 
     async def ping(_r):
@@ -63,6 +64,10 @@ async def engine(api=2, takes=None, cams=None):
     async def cameras(r):
         return web.json_response({"ok": True, "cameras": (cams or {}).get(r.match_info["id"], [])})
 
+    async def kept(_r):
+        return web.json_response({"ok": True, "on": keeps})
+
+    app.router.add_get("/api/take_pictures", kept)
     app.router.add_get("/api/ping", ping)
     app.router.add_get("/api/takes", listed)
     app.router.add_get("/api/takes/{id}/cameras", cameras)
@@ -91,6 +96,16 @@ class TestMulticamsPictures:
         assert got["up"] and got["api"] == 2
         assert [t["id"] for t in got["takes"]] == ["ours"]
         assert [c["id"] for c in got["takes"][0]["cameras"]] == ["a"]     # a camera with no pictures is left out
+
+    @pytest.mark.parametrize("on, said", [(False, "Review copies are off (multicam: Tools)"), (True, "")])
+    def test_none_kept_because_they_are_switched_off_there_is_said(self, on, said):
+        async def go():
+            runner, url = await engine(api=3, takes=[{"id": "t", "started": {"ts": 10}, "ended": {"ts": 20}}], keeps=on)
+            try:
+                return await multicam_link.take_pictures(url, 0, 30)
+            finally:
+                await runner.cleanup()
+        assert asyncio.run(go())["problem"] == said
 
     def test_an_older_multicam_says_why(self):
         async def go():
@@ -122,7 +137,7 @@ class TestThePage:
 
     def test_rt_goes_to_the_freestyle_button_and_starts_nothing(self):
         html = page()
-        assert "} else if (d.action === 'record') camsToRecord();" in html
+        assert "else if (!cams.recordButton) camsToRecord();" in html
         assert "if (i === 7) { camsToRecord(); return; }" in html
         body = html.split("function camsToRecord() {")[1].split("\n        }")[0]
         assert "sendWs" not in body and "padFocus(document.getElementById('cams-rec'));" in body

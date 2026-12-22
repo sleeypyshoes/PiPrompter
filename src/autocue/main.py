@@ -82,6 +82,7 @@ def script_vocabulary(parsed: Any) -> list[str]:
 
 
 
+BUSY_REST, IDLE_REST = 0.01, 0.05     # seconds between turns of the main loop: in use, and with nothing running
 MASTER_TAIL = 2.0       # seconds the master recording runs on after Stop
 
 class AutocueApp:
@@ -693,6 +694,20 @@ class AutocueApp:
                         "message": f"Something went wrong ({what}). The prompter is still running."})
         await asyncio.sleep(min(2.0, 0.05 * 2 ** min(self._loop_fault_count, 6)))
 
+    async def _rest(self) -> None:
+        """
+        The pause between turns of the main loop: short while the mic is open or a read is on. With
+        nothing running (a hundred turns a second was most of what the prompter cost an idle Pi) it
+        is longer, and ends at once when something is asked: Start, Stop, a freestyle, the meter.
+        """
+        server = self.server
+        if server is None or self.audio is not None or self.transcriber is not None or server.is_prompting:
+            await asyncio.sleep(BUSY_REST)
+            return
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(server.loop_wake.wait(), IDLE_REST)
+        server.loop_wake.clear()
+
     async def _process_loop(self) -> None:
         """Main loop that processes audio and updates position."""
         assert self.server is not None, "Server must be initialized"
@@ -992,8 +1007,7 @@ class AutocueApp:
                 if not self.server.free.on:
                     await self.server.line_check.tick(self.listener.words if self.listener else None)
 
-                # Small sleep to prevent CPU spinning
-                await asyncio.sleep(0.01)
+                await self._rest()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - nothing in here may end the read
@@ -1023,7 +1037,9 @@ class AutocueApp:
             idle_interval=full,
             watch=self.server.drive_watch,
             busy=self.server.drive_busy,
+            on_state=self.server.on_drive_state,
         )
+        self.server.drive = self.drive_sync
         self.drive_sync.start()
         print(f"Drive sync: Google Drive -> {self.scripts_folder}")
 

@@ -73,6 +73,8 @@ class DriveSyncConfig(TypedDict):
 
 class Config(TypedDict):
     """Type definition for the complete configuration."""
+    # Which look the file was saved under (see purple_to_midnight)
+    look: int
     # Transcription settings (new)
     transcription: TranscriptionConfig
     # Legacy settings (deprecated but kept for backward compatibility)
@@ -121,6 +123,9 @@ def mode_of(value: object) -> str:
 
 # Default configuration values
 DEFAULT_CONFIG: Config = {
+    # In every file saved since Midnight became the look (see purple_to_midnight)
+    "look": 2,
+
     # Transcription settings (new)
     "transcription": {
         "provider": "vosk",
@@ -238,11 +243,11 @@ DEFAULT_CONFIG: Config = {
         "lineHeight": 1.6,
         "pastLines": 1,
         "futureLines": 8,
-        "theme": "dark",
-        "highlightColor": "#FFD700",
-        "textColor": "#FFFFFF",
-        "dimColor": "#666666",
-        "backgroundColor": "#1a1a1a",
+        "theme": "midnight",        # and its four colours for the script (THEMES in index.html)
+        "highlightColor": "#D58CFF",
+        "textColor": "#F6EEFF",
+        "dimColor": "#6F5A94",
+        "backgroundColor": "#150A26",
         "skipHeaders": False,
         "mirrorHorizontal": False,
         "mirrorVertical": False,
@@ -345,6 +350,19 @@ def migrate_config(config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
+def purple_to_midnight(file_config: dict[str, Any]) -> dict[str, Any]:
+    """
+    Settings saved while purple was what the prompter came as get Midnight, the look that replaced it.
+
+    Once only: a file saved since then has "look" in it, so purple chosen afterwards stays. The
+    script's own colours are not touched.
+    """
+    display = file_config.get("display")
+    if "look" in file_config or not isinstance(display, dict) or display.get("theme") != "purple":
+        return file_config
+    return {**file_config, "display": {**display, "theme": "midnight"}}
+
+
 _PARTS_CLEARED: set[Path] = set()
 
 
@@ -380,7 +398,7 @@ def load_config(config_path: Path | None = None) -> Config:
             with open(config_path, encoding='utf-8') as f:
                 file_config: dict[str, Any] | None = yaml.safe_load(f)
                 if file_config:
-                    config = _deep_merge(config, file_config)
+                    config = _deep_merge(config, purple_to_midnight(file_config))
         except (OSError, yaml.YAMLError) as e:
             print(f"Warning: Could not load config from {config_path}: {e}")
 

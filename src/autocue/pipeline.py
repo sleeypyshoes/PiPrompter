@@ -166,6 +166,9 @@ class Pipeline:
         for stamp, name in stamps.items():
             job = self.jobs.setdefault(stamp, {"stamp": stamp, "name": name, "link": "", "facts": {},
                                                "stages": {s: fresh() for s in STAGES}})
+            sent = job["stages"].get("deliver") or fresh()
+            if job["name"] != name and (job["link"] or sent["asked"] or sent["state"] != "waiting"):
+                job["facts"].setdefault("sent_as", job["name"])     # renamed since: more of it goes to the folder it has in the Drive
             job["name"] = name
         for stamp in [s for s in self.jobs if s not in stamps]:
             if not any(st["state"] == "running" for st in self.jobs[stamp]["stages"].values()):
@@ -186,6 +189,11 @@ class Pipeline:
         return {stamp for stamp, job in self.jobs.items()
                 if any(st["state"] == "running" or (st["asked"] and st["state"] in ("waiting", "failed"))
                        for st in job["stages"].values())}
+
+    def at_work(self, stamp: str) -> bool:
+        """Whether something is being done for a recording, or is about to be (a failure is neither)."""
+        job = self.jobs.get(stamp) or {"stages": {}}
+        return any(st["state"] == "running" or (st["asked"] and st["state"] == "waiting") for st in job["stages"].values())
 
     # ------------------------------------------------------- asking for work
 

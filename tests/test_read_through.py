@@ -259,7 +259,7 @@ class TestHearingItBackOnThePrompter:
     def test_it_says_when_there_is_nothing_to_hear(self):
         code = (Path(__file__).parents[1] / "src" / "autocue" / "server.py").read_text(encoding="utf-8")
         assert '"No sound was kept of this read"' in code and '"That line has no take to hear"' in code
-        assert "if (data.problem && !data.playing) notice(data.problem, 4000);" in page()
+        assert "if (data.problem && !data.playing) toast(data.problem, 'error');" in page()
 
     async def test_the_pieces_are_one_per_line_in_order(self, server):
         await server._on_script_message(None, {"text": SCRIPT})

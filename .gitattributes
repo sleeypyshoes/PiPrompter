@@ -1,0 +1,6 @@
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.lock text eol=lf
+src/autocue/update_keys text eol=lf
+*.whl binary
+*.yml text eol=lf

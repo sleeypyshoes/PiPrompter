@@ -44,7 +44,7 @@ class TestTheDevicesSection:
     def test_it_has_a_group_and_a_line(self):
         """Filed under System, and its line says how it stands while it is shut."""
         page = remote()
-        assert "['System', ['Battery', 'Devices', 'Wi-Fi', 'System']]," in page
+        assert "['System', ['Battery', 'Devices', 'Wi-Fi', 'System', 'Software update']]," in page
         assert "'Devices': { sum: 'dv-status' }" in between(page, "const SEC_LINE", "(function groupSettings")
 
     def test_it_is_read_from_the_prompter(self):
@@ -109,7 +109,7 @@ class TestTheDevicesSection:
         code = devices_code()
         assert ("const d = await devicesPost('/devices/auto', { kind: 'Game controller' }, "
                 "'Waiting for a controller (up to 40 seconds)…');") in code
-        assert "if (d) flash(`Paired ${d.paired_now || 'a controller'}`, '', 5000);" in code
+        assert "if (d) flash(`Paired ${d.paired_now || 'a controller'}`);" in code
 
     def test_forget_is_asked_twice(self):
         """The first press arms the button (it says Sure?); only the second forgets."""
@@ -124,7 +124,7 @@ class TestTheDevicesSection:
     def test_a_refusal_is_shown_as_the_remote_shows_them(self):
         """The prompter's own words (a 409) in the red flash; and its silence too."""
         post = between(devices_code(), "async function devicesPost(", "$('dv-bt').addEventListener")
-        assert "if (!r.ok) { flash(d.error || 'That did not work', 'ng', 7000); d = null; }" in post
+        assert "if (!r.ok) { flash(d.error || 'That did not work', 'ng'); d = null; }" in post
         assert "catch (err) { flash('The prompter did not answer', 'ng'); }" in post
 
     def test_what_is_going_on_is_said_while_the_prompter_works(self):

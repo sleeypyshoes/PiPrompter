@@ -224,17 +224,18 @@ class TestTheScreens:
             assert said in html
         assert "\"Multicam isn't running\"" in html
 
-    def test_the_rows_never_spill_into_each_other(self):
-        """The user's photo of 21 Dec: wrapped values ran over the rows above and below. One line each now."""
+    def test_long_values_never_spill(self):
+        """The user's photo of 21 Dec: wrapped values ran over their neighbours. A tile keeps its size and cuts them short."""
         html = self.page()
-        assert "#sb-main #sb-status .sb-val { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;" in html
+        assert ".sb-tile > span { display: block; padding: 0 2.2vw; overflow: hidden; text-overflow: ellipsis; }" in html
+        assert "-webkit-line-clamp: 2;" in html
         assert "issues[0] + (issues.length > 1 ? `  +${issues.length - 1}` : '')" in html
         assert "`None of ${cams.length} connected`" in html
 
     def test_record_warns_of_a_problem_and_goes_ahead(self):
         html = self.page()
         start = html[html.index("function recordStart() {"):html.index("function stepOn() {")]
-        assert "if (issues.length) notice(issues.join('  ·  '), 5000);" in start
+        assert "if (issues.length) toast(issues.join('  ·  '), 'warning');" in start
         assert "sendWs({ type: 'start_prompting'" in start
 
     def test_the_peek_is_a_button_anywhere_one_camera_at_a_time(self):

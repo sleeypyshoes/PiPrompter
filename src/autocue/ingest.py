@@ -6,6 +6,10 @@ chosen by their times against the recording's own, copied with their
 sidecar files (and proxies), and every copy is read back and checked.
 The card is only ever read: it is mounted read-only, and nothing on it
 is changed or removed.
+
+Each camera's clips go in a folder of their own (conform/cameras.py):
+two cameras can each have a C0001.MP4, so a clip is here already only if
+its content is, whatever is here by that name.
 """
 
 from __future__ import annotations
@@ -23,13 +27,13 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from .conform import cameras
+from .conform.cards import CLIPS, card_at, kept_as, maker, raw_said, recordings, sorted_out
 from .pipeline import Pipeline, Skip
 
 logger = logging.getLogger(__name__)
 
 VIDEO = (".mp4", ".mov", ".mxf")
-# Where a Sony card keeps its clips: at the top of an exFAT card (SDXC, CFexpress), under PRIVATE on others
-CLIPS = (Path("M4ROOT") / "CLIP", Path("PRIVATE") / "M4ROOT" / "CLIP")
 SLACK = 20 * 60                 # a camera's clock may be this far out (and an hour ahead: summer time)
 NEAR = 8                        # seconds between a camera being told to stop and its clip being written
 BLOCK = 8 << 20
@@ -52,11 +56,6 @@ except ImportError:
     def _hasher() -> Any:
         return hashlib.md5()
     CHECK = "md5"
-
-
-def card_at(mount: Path | str) -> Path | None:
-    """The clip folder of a camera card mounted there, if it is one."""
-    return next((Path(mount) / clips for clips in CLIPS if (Path(mount) / clips).is_dir()), None)
 
 
 def window(lines: Path) -> tuple[float, float] | None:
@@ -110,6 +109,21 @@ def clip_seconds(path: Path) -> float | None:
             _LENGTHS.clear()
         _LENGTHS[key] = seconds
     return _LENGTHS[key]
+
+
+def whole_seconds(parts: list[Path]) -> float | None:
+    """How long a recording runs, all its parts together (None if one does not say)."""
+    lengths = [clip_seconds(p) for p in parts]
+    return None if None in lengths else sum(n for n in lengths if n is not None)
+
+
+def has_sound(path: Path) -> bool:
+    """Whether a film has sound. One whose header cannot be read, or names no tracks, has the benefit of the doubt."""
+    from .conform.media import probe
+    try:
+        return probe(path).channels > 0
+    except Exception:
+        return True
 
 
 def fits(run: tuple[float | None, float], seconds: float | None) -> bool:
@@ -190,45 +204,36 @@ def choose(card: Path, shot: tuple[float, float], proxies: bool = True,
     while it was shot, give or take a clock that is out.
     """
     found: list[tuple[Path, str]] = []
-    try:
-        clips = sorted(p for p in card.iterdir() if p.suffix.lower() in VIDEO)
-    except OSError:
-        return found
+    clips, copies, alone = sorted_out(card)
     sub = card.parent / "SUB"
     ran = [run if isinstance(run, tuple) else (None, run) for run in stops or []]
 
-    def at_a_stop(path: Path, written: float) -> bool:
-        return any(abs(written - offset - run[1]) <= NEAR and fits(run, clip_seconds(path)) for run in ran)
-    for clip in clips:
+    def its(parts: list[Path]) -> bool:
+        """Whether a clip is this recording's, with the rest of its parts if the camera cut it up: it is the last that ends at a stop."""
         try:
-            written = clip.stat().st_mtime
+            written = max(p.stat().st_mtime for p in parts)
         except OSError:
-            continue
+            return False
         if offset is not None and stops:
-            if not at_a_stop(clip, written):
-                continue
-        elif not shot[0] - SLACK <= written <= shot[1] + SLACK + 3600:
-            continue
+            return any(abs(written - offset - run[1]) <= NEAR and fits(run, whole_seconds(parts)) for run in ran)
+        return shot[0] - SLACK <= written <= shot[1] + SLACK + 3600
+    for clip in [clip for parts in recordings(clips, clip_seconds) if its(parts) for clip in parts]:
         found.append((clip, ""))
         sidecar = clip.with_name(clip.stem + "M01.XML")
         if sidecar.is_file():
             found.append((sidecar, ""))
         if proxies and sub.is_dir():
-            found.extend((p, "Proxy") for p in sorted(sub.glob(clip.stem + "S*")) if p.is_file())
+            found.extend((p, "Proxy") for p in sorted(sub.iterdir()) if p.is_file() and p.stem != clip.stem and cameras.root(p.name) == clip.stem)
+        if proxies:
+            found.extend((p, "Proxy") for p in copies.get(clip, ()))
     if proxies and sub.is_dir():
         # A proxy with no clip (a camera sending only its proxies over Wi-Fi): it stands
         # for the clip until that comes, and is chosen by its own time
         masters = {clip.stem for clip in clips}
-        for proxy in sorted(p for p in sub.iterdir() if p.suffix.lower() in VIDEO):
-            if re.sub(r"S\d\d$", "", proxy.stem) in masters:
-                continue
-            try:
-                written = proxy.stat().st_mtime
-            except OSError:
-                continue
-            if (at_a_stop(proxy, written) if offset is not None and stops
-                    else shot[0] - SLACK <= written <= shot[1] + SLACK + 3600):
-                found.append((proxy, ""))
+        alone += [p for p in sorted(sub.iterdir()) if p.suffix.lower() in VIDEO and cameras.root(p.name) not in masters]
+    if proxies:
+        # The edit is synced by sound: a small copy with none cannot stand for its clip
+        found.extend((p, "") for p in alone if its([p]) and has_sound(p))
     return found
 
 
@@ -296,7 +301,7 @@ async def copy_checked(source: Path, target: Path, between: Callable[[int], Awai
     return str(wrote.hexdigest())
 
 
-LSBLK = "NAME,PATH,PKNAME,FSTYPE,LABEL,MOUNTPOINT,TRAN,SIZE,MODEL"
+LSBLK = "NAME,PATH,PKNAME,FSTYPE,LABEL,MOUNTPOINT,TRAN,SIZE,MODEL,UUID"
 
 
 def usb_filesystems(listing: str, kinds: tuple[str, ...]) -> list[dict[str, Any]]:
@@ -327,7 +332,8 @@ def usb_filesystems(listing: str, kinds: tuple[str, ...]) -> list[dict[str, Any]
             up, seen = by_name.get(up.get("pkname")), seen + 1
         if usb:
             found.append({"dev": node["path"], "kind": node["fstype"], "label": node.get("label") or "",
-                          "mount": node.get("mountpoint") or "", "size": int(node.get("size") or 0), "model": model})
+                          "mount": node.get("mountpoint") or "", "size": int(node.get("size") or 0), "model": model,
+                          **({"uuid": str(node["uuid"])} if node.get("uuid") else {})})
     return found
 
 
@@ -400,23 +406,30 @@ class Footage:
                 self.inbox.start()
             else:
                 self.inbox.stop()
-                self.cards.pop(INBOX, None)
+                self._forget_the_inbox()
+
+    def _forget_the_inbox(self, but: set[str] | None = None) -> None:
+        for dev in [d for d, card in self.cards.items() if card.get("inbox") and d not in (but or set())]:
+            del self.cards[dev]
 
     def state(self) -> dict[str, Any]:
         return {**self.settings, "problem": self.problem, "check": CHECK,
                 "wifi": self.inbox.state() if self.inbox is not None else None,
-                "cards": [{k: v for k, v in card.items() if k != "ours"} for card in self.cards.values()]}
+                "cards": [{k: v for k, v in card.items() if k not in ("ours", "account", "uuid", "maker")} for card in self.cards.values()]}
 
     def _look_in_the_inbox(self) -> None:
         """What has come over Wi-Fi is a card like any other, for as long as receiving is on."""
         inbox = self.inbox
         if inbox is None or not self.settings["ftp"] or not inbox.running:
-            self.cards.pop(INBOX, None)
+            self._forget_the_inbox()
             return
-        inbox.sweep()
-        card = self.cards.setdefault(INBOX, {"dev": INBOX, "mount": str(inbox.folder), "name": "Over Wi-Fi",
-                                             "ours": False, "state": "found", "inbox": True, "clips": 0})
-        card["clips"] = inbox.waiting()
+        found = inbox.cards()
+        self._forget_the_inbox({INBOX + key for key, *_ in found})
+        for key, where, ident, about, clips in found:
+            card = self.cards.setdefault(INBOX + key, {
+                "dev": INBOX + key, "mount": str(where), "name": f"{about['name']}, over Wi-Fi" if ident else "Over Wi-Fi",
+                "ours": False, "state": "found", "inbox": True, "clips": 0, "account": ident})
+            card["clips"] = clips
 
     def target(self, stamp: str) -> Path:
         return self.folder / f"footage_{stamp}"
@@ -430,7 +443,7 @@ class Footage:
         before = json.dumps(self.state(), sort_keys=True)
         self._look_in_the_inbox()
         listed = {v["dev"]: v for v in await self.volumes.list()} if self.settings["card"] else {}
-        for dev in [d for d in self.cards if d not in listed and d != INBOX]:
+        for dev in [d for d, card in self.cards.items() if d not in listed and not card.get("inbox")]:
             del self.cards[dev]                         # unplugged
         self.others &= set(listed)
         for dev, volume in listed.items():
@@ -458,8 +471,8 @@ class Footage:
                         await self.volumes.mount(dev, False)
                 continue
             name = volume["label"] or volume["model"] or "Card"
-            self.cards[dev] = {"dev": dev, "mount": mount, "name": name, "ours": ours, "state": "found",
-                               "clips": sum(1 for p in clips.iterdir() if p.suffix.lower() in VIDEO)}
+            self.cards[dev] = {"dev": dev, "mount": mount, "name": name, "ours": ours, "state": "found", "uuid": volume.get("uuid", ""),
+                               "clips": len(sorted_out(clips)[0]), "maker": maker(clips)}
         if self.settings["auto"]:
             # Every look, not only when a card is first seen: a recording made (or a
             # clip finished) since then is picked up too
@@ -474,14 +487,102 @@ class Footage:
 
     def wanted(self, stamp: str, card: dict[str, Any]) -> list[tuple[Path, str]]:
         """The files on a card for a recording that are not on the prompter yet."""
+        have = (self.pipeline.jobs.get(stamp, {}).get("facts", {}).get("footage") or {})
+        return [(path, sub) for path, sub in self.chosen(stamp, card) if self.here(stamp, path, have) is None]
+
+    def chosen(self, stamp: str, card: dict[str, Any]) -> list[tuple[Path, str]]:
+        """The files on a card for a recording, here already or not."""
         folder, shot = card_at(card["mount"]), window(self.folder / f"lines_{stamp}.jsonl")
         if folder is None or shot is None:
             return []
-        have = (self.pipeline.jobs.get(stamp, {}).get("facts", {}).get("footage") or {})
         offset = self.offset(folder, stamp)
         stops = runs(self.folder / f"session_{stamp}.json", self.folder / f"lines_{stamp}.jsonl")
-        return [(path, sub) for path, sub in choose(folder, shot, self.settings["proxies"], stops, offset)
-                if not (path.name in have and (self.target(stamp) / sub / path.name).is_file())]
+        return choose(folder, shot, self.settings["proxies"], stops, offset)
+
+    def here(self, stamp: str, path: Path, have: dict[str, Any]) -> dict[str, Any] | None:
+        """What is noted of a clip if it is among a recording's footage: the clip itself, not only one of its name."""
+        target, name = self.target(stamp), kept_as(path)
+        return next((about for key, about in have.items() if Path(key).name == name and
+                     cameras.same(path, target / about.get("in", "") / (about.get("folder") or "") / name)), None)
+
+    @staticmethod
+    def _clip_of(card: dict[str, Any], path: Path) -> tuple[str, Path, str]:
+        """The clip a file on a card belongs to. Cameras begin their numbers again in a new folder: it is one folder's."""
+        folder = path.parent.parent if path.parent.name in ("CLIP", "SUB") else path.parent
+        return card["dev"], folder, cameras.root(kept_as(path))
+
+    def _camera(self, card: dict[str, Any], files: list[tuple[Path, str]]) -> dict[str, Any]:
+        """
+        Whose clip it is: {id, name, model, serial, multicam}. By the
+        account it was sent with, else by what the clip says of itself,
+        else only by the card it is on (its name is then not known).
+        """
+        body = next((b for b in (cameras.body(path) for path, _sub in files) if b[0]), ("", ""))
+        ident = str(card.get("account") or "")
+        if self.inbox is not None:
+            if ident:
+                self.inbox.learn(ident, body)
+            else:
+                ident = self.inbox.camera_with(body)
+        if ident:
+            about = self.inbox.accounts().get(ident, {})
+            return {"id": f"ftp:{ident}", "name": about.get("name") or ident, "model": body[0], "serial": body[1],
+                    "multicam": about.get("multicam", "")}
+        if body[0]:
+            return {"id": f"{body[0]}:{body[1]}", "name": body[0], "model": body[0], "serial": body[1], "multicam": ""}
+        # A camera's label is often its maker's name for every card; the maker says more than "NO NAME"
+        made_by = card.get("maker") or ""
+        return {"id": "", "name": made_by if made_by not in ("", "Sony") else card["name"], "from": "wifi" if card.get("inbox") else f"card:{card.get('uuid') or card['name']}"}
+
+    def _folder_for(self, stamp: str, card: dict[str, Any], files: list[tuple[Path, str]], have: dict[str, Any]) -> tuple[str, str]:
+        """
+        Which camera's folder a clip goes in (with its sidecar and
+        proxies: they stay together), and the camera's id. "" is the top
+        of the recording's footage, for a camera that is not known.
+        Nothing is ever put where a different file is.
+        """
+        target, said = self.target(stamp), cameras.notes(self.target(stamp))
+        camera = self._camera(card, files)
+        ident = camera["id"] or camera["from"]
+
+        named = [(path, sub, kept_as(path)) for path, sub in files]
+
+        def suits(folder: str) -> bool | None:
+            """None: a clash. True: the rest of the clip is there. False: there is room."""
+            kin = False
+            for path, sub, name in named:
+                if (target / folder / sub / name).exists() and not cameras.replaces(path, target / folder / sub / name):
+                    return None
+                for near in (target / folder, target / folder / cameras.PROXY):
+                    for other in near.iterdir() if near.is_dir() else ():
+                        if other.is_file() and cameras.root(other.name) == cameras.root(name) and other.name != name:
+                            alike = cameras.of_one_clip(path, other)
+                            if alike is False:
+                                return None
+                            kin = kin or alike is True
+            return kin
+        loose = [about for about in have.values() if not about.get("in")]
+        # The top is for one camera that is not known; clips from before there were folders say only which card they were on
+        top = not camera["id"] and all(about.get("camera", ident) == ident and ("camera" in about or about.get("from") == card["name"])
+                                       for about in loose)
+        mine = [folder for folder, about in said.items() if about.get("id") == ident or
+                (camera.get("serial") and (about.get("model"), about.get("serial")) == (camera["model"], camera["serial"]))]
+        rooms = {folder: suits(folder) for folder in ["", *mine]}
+        for folder, room in rooms.items():
+            if room:
+                return folder, ident
+        for folder, room in rooms.items():
+            if room is False and (folder or top):
+                return folder, ident
+        base, n = cameras.folder_name(camera["name"]), 2
+        name = base
+        while name in said or (target / name).exists():
+            name, n = f"{base} {n}", n + 1
+        about = {**{k: v for k, v in camera.items() if k != "from"}, "id": ident}
+        if top and loose:
+            cameras.note(target, "", about)     # the clips at the top are the same camera's, whose names were taken
+        cameras.note(target, name, about)
+        return name, ident
 
     def offset(self, clips: Path, stamp: str | None = None) -> float | None:
         """
@@ -501,14 +602,15 @@ class Footage:
         for session in sessions:
             stops += rolls(session)
         try:
-            files = [p for p in clips.iterdir() if p.suffix.lower() in VIDEO]
+            files, _copies, alone = sorted_out(clips)
             if not files and (clips.parent / "SUB").is_dir():
                 # Only proxies (sent over Wi-Fi): they are written when their clips are
-                files = [p for p in (clips.parent / "SUB").iterdir() if p.suffix.lower() in VIDEO]
-            written = [p.stat().st_mtime for p in files]
+                alone = [p for p in (clips.parent / "SUB").iterdir() if p.suffix.lower() in VIDEO]
+            whole = recordings(files or alone, clip_seconds)
+            written = [max(p.stat().st_mtime for p in parts) for parts in whole]
         except OSError:
             return None
-        return clock_offset(stops, written, [clip_seconds(p) for p in files])
+        return clock_offset(stops, written, [whole_seconds(parts) for parts in whole])
 
     def queue(self, dev: str) -> list[str]:
         """Ask for the ingest of every recording with clips on a card that are not here yet. Returns their stamps."""
@@ -527,7 +629,7 @@ class Footage:
     async def eject(self, dev: str) -> str:
         """Unmount a card so it can be pulled out. Returns "" or why not."""
         card = self.cards.get(dev)
-        if card is None or dev == INBOX:
+        if card is None or card.get("inbox"):
             return "That card is not plugged in"
         if card["state"] == "copying":
             return "Still copying from it"
@@ -550,7 +652,7 @@ class Footage:
         await self.scan()
         if not self.cards:
             raise RuntimeError("Plug in the camera (USB, Mass Storage) or its card, then try again")
-        if set(self.cards) == {INBOX} and not self.cards[INBOX]["clips"] and not job.get("facts", {}).get("footage"):
+        if all(card.get("inbox") and not card["clips"] for card in self.cards.values()) and not job.get("facts", {}).get("footage"):
             # Not a failure: it is filed by itself when the camera sends it
             raise Skip("Nothing has arrived from the camera over Wi-Fi yet")
         stamp = job["stamp"]
@@ -568,6 +670,17 @@ class Footage:
             raise RuntimeError(f"Not enough room: the clips are {total / 1e9:.1f} GB and {free / 1e9:.1f} GB is free")
         done = 0
         started = time.monotonic()
+        clips: dict[tuple[str, Path, str], list[tuple[Path, str]]] = {}
+        for card, path, sub in todo:
+            clips.setdefault(self._clip_of(card, path), []).append((path, sub))
+        where: dict[tuple[str, Path, str], tuple[str, str]] = {}
+        for card in self.cards.values():
+            for path, _sub in self.chosen(stamp, card):
+                # The rest of a clip goes where some of it is already
+                about = self.here(stamp, path, have) if self._clip_of(card, path) in clips else None
+                if about is not None and "camera" in about and all(
+                        not (self.target(stamp) / about.get("in", "") / sub / kept_as(p)).exists() for p, sub in clips[self._clip_of(card, path)]):
+                    where[self._clip_of(card, path)] = about.get("in", ""), about["camera"]
         try:
             for n, (card, path, sub) in enumerate(todo, 1):
                 card["state"] = "copying"
@@ -579,11 +692,19 @@ class Footage:
                     # Each byte is copied, then read back: two passes over the total
                     queue.report(job, "ingest", done / (2 * total) if total else 1.0, label)
                     await queue.clear()         # Start was pressed: wait for Stop
-                check = await copy_checked(path, self.target(stamp) / sub / path.name, between)
-                have[path.name] = {"size": path.stat().st_size, CHECK: check, "from": card["name"],
-                                   "folder": sub, "proxy": sub == "Proxy"}
+                clip, name = self._clip_of(card, path), kept_as(path)
+                if clip not in where:
+                    where[clip] = await asyncio.to_thread(self._folder_for, stamp, card, clips[clip], have)
+                folder, camera = where[clip]
+                before = path.stat()
+                check = await copy_checked(path, self.target(stamp) / folder / sub / name, between)
+                have[f"{folder}/{name}" if folder else name] = {
+                    "size": before.st_size, CHECK: check, "from": card["name"], "folder": sub, "proxy": sub == "Proxy",
+                    "in": folder, "camera": camera}
                 if card.get("inbox"):
-                    path.unlink(missing_ok=True)        # checked and filed: it need not lie in the inbox too
+                    now = path.stat()
+                    if (now.st_size, now.st_mtime_ns) == (before.st_size, before.st_mtime_ns):
+                        path.unlink(missing_ok=True)    # checked and filed: it need not lie in the inbox too
                 queue.save()
             self._proxies_aside(stamp, have)
         finally:
@@ -602,13 +723,15 @@ class Footage:
 
     def _proxies_aside(self, stamp: str, have: dict[str, Any]) -> None:
         """A proxy that stood for its clip goes to the Proxy folder once the clip itself is here."""
-        target = self.target(stamp)
-        for name, about in list(have.items()):
+        for key, about in list(have.items()):
+            target, name = self.target(stamp) / about.get("in", ""), Path(key).name
             stem, suffix = Path(name).stem, Path(name).suffix
-            if about.get("folder") or not re.search(r"S\d\d$", stem):
+            if about.get("folder") or not re.search(r"(S\d\d|_Proxy)$", stem, re.IGNORECASE):
                 continue
-            master = re.sub(r"S\d\d$", "", stem) + suffix
-            if master in have and (target / master).is_file() and (target / name).is_file():
+            # Its clip may be of another kind: a MOV, or RAW
+            master = next((n for end in (suffix, *CLIPS) for n in (cameras.root(name) + end, cameras.root(name) + end.upper())
+                           if (f"{about['in']}/{n}" if about.get("in") else n) in have), "")
+            if master and (target / master).is_file() and (target / name).is_file():
                 (target / "Proxy").mkdir(exist_ok=True)
                 with contextlib.suppress(OSError):
                     os.replace(target / name, target / "Proxy" / name)
@@ -616,11 +739,11 @@ class Footage:
 
     @staticmethod
     def _summary(have: dict[str, Any]) -> str:
-        clips = sum(1 for name, about in have.items() if not about["proxy"] and Path(name).suffix.lower() in VIDEO)
+        clips = sum(1 for name, about in have.items() if not about["proxy"] and Path(name).suffix.lower() in CLIPS)
         proxies = sum(1 for about in have.values() if about["proxy"])
         size = sum(about["size"] for about in have.values())
         return (f"{clips} clip{'' if clips == 1 else 's'}" + (f" and {proxies} prox{'y' if proxies == 1 else 'ies'}" if proxies else "") +
-                f", {size / 1e9:.1f} GB, all checked")
+                f", {size / 1e9:.1f} GB, all checked" + (f". {raw}" if (raw := raw_said([Path(name) for name in have])) else ""))
 
     # ------------------------------------------------------------ the watch
 

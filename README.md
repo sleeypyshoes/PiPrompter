@@ -409,3 +409,13 @@ autocue --list-devices
 | sherpa-lstm-en-2023-02-17             | ~50MB  | LSTM      | Alternative approach  |
 
 **Note**: All models run entirely locally. No internet connection required after download.
+
+## The look
+
+The colours, fonts and wordmark come from the shared GorillaGear theme: the `gg-` files in `src/autocue/static/gg`. They are copies, so
+don't edit them here (a test checks). The pages use the theme's names, never a typed-in colour. Two things are not the theme's: the script on
+the glass, whose font, size and colours are the presenter's own, and the plain black round camera pictures.
+
+The Inter and Jost fonts are under the SIL Open Font Licence (`gg-LICENSE-Inter.txt` and `gg-LICENSE-Jost.txt` beside them), and so are the
+reading fonts (`src/autocue/static/fonts/LICENCE.txt`). The GorillaGear name and wordmark are **not** covered by this project's MIT licence or
+by the font licences: if you fork this, replace them with your own.

@@ -56,6 +56,26 @@ def _boxes(f, start: int, end: int, path: tuple[bytes, ...] = ()):
 DEVICE = re.compile(rb'<Device\b[^>]*\bmodelName="([^"]+)"')
 
 
+MODEL = re.compile(rb"DJI ?(?:Osmo|Action|Pocket|Nano)[\w -]{0,24}|Canon EOS [\w -]{1,20}|NIKON [\w -]{1,16}|HERO\d+(?: [A-Z][a-z]+)?"
+                   rb"|\bD(?:C|MC)-[A-Z0-9]{2,8}")
+
+
+def model_noted(path: Path) -> str:
+    """The camera a clip's own notes (the udta box of an MP4 or MOV) say it is from, for makers other than Sony. "" if none does."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            for where, start, end in _boxes(f, 0, f.tell()):
+                if where[-1] in (b"udta", b"meta"):
+                    f.seek(start)
+                    found = MODEL.search(f.read(min(end - start, 1 << 20)))
+                    if found:
+                        return found.group(0).decode("ascii").strip(" -_")
+    except (OSError, struct.error):
+        pass
+    return ""
+
+
 def device(path: Path, reach: int = 4 << 20) -> str:
     """
     The camera a clip came from, by its model (Sony writes it into the
@@ -76,7 +96,7 @@ def device(path: Path, reach: int = 4 << 20) -> str:
             found = DEVICE.search(head) or DEVICE.search(f.read(reach))
     except OSError:
         return ""
-    return found.group(1).decode("utf-8", "replace") if found else ""
+    return found.group(1).decode("utf-8", "replace") if found else model_noted(path)
 
 
 def probe(path: Path) -> Clip:

@@ -16,6 +16,7 @@ from autocue.config import (
     DEFAULT_CONFIG,
     Config,
     load_config,
+    save_config,
 )
 
 
@@ -62,3 +63,38 @@ def test_load_config_without_scripts_folder():
         # Load and verify defaults to None
         config = load_config(config_path)
         assert config["scripts_folder"] is None
+
+
+class TestPurpleToMidnight:
+    """The look changed on 22 Dec 2026: a saved purple moves to Midnight once, and purple chosen after that stays."""
+
+    SAVED = {"display": {"theme": "purple", "textColor": "#ABCDEF", "fontSize": 72}}
+
+    def write(self, tmp_path, what):
+        path = tmp_path / ".autocue.yaml"
+        path.write_text(yaml.dump(what), encoding="utf-8")
+        return path
+
+    def test_a_saved_purple_moves_and_the_scripts_colours_stay(self, tmp_path):
+        display = load_config(self.write(tmp_path, self.SAVED))["display"]
+        assert (display["theme"], display["textColor"], display["fontSize"]) == ("midnight", "#ABCDEF", 72)
+
+    def test_purple_chosen_afterwards_stays(self, tmp_path):
+        path = self.write(tmp_path, self.SAVED)
+        config = load_config(path)
+        config["display"]["theme"] = "purple"
+        assert save_config(config, path)
+        assert load_config(path)["display"]["theme"] == "purple"
+
+    def test_it_moves_until_something_is_saved(self, tmp_path):
+        path = self.write(tmp_path, self.SAVED)
+        assert [load_config(path)["display"]["theme"] for _ in range(2)] == ["midnight", "midnight"]
+        save_config(load_config(path), path)
+        assert load_config(path)["display"]["theme"] == "midnight"
+
+    @pytest.mark.parametrize("theme", ["dark", "blue", "light"])
+    def test_any_other_theme_is_left(self, tmp_path, theme):
+        assert load_config(self.write(tmp_path, {"display": {"theme": theme}}))["display"]["theme"] == theme
+
+    def test_an_odd_file_does_no_harm(self, tmp_path):
+        assert load_config(self.write(tmp_path, {"display": None, "wordsPerLine": 3}))["wordsPerLine"] == 3

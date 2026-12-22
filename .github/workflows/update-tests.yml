@@ -1,0 +1,38 @@
+# The updater on Linux, on the same kind of processor and Python as the Pi: links, systemd, the real packages, a full
+# card and lost power. It publishes nothing and sees no secrets.
+name: Update tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, pi-updates]
+    paths: ['pi/**', 'src/autocue/updates.py', 'src/autocue/releases.py', 'src/autocue/trial.py', 'tests/power_cut.py', 'tests/test_updates.py', 'tests/test_release*.py', '.github/workflows/**']
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: The packages a Pi gets, each checked against its hash
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy libportaudio2 ffmpeg dmsetup
+          python -m venv "$HOME/venv"
+          "$HOME/venv/bin/python" -m pip install -q --require-hashes --no-deps --only-binary :all: --index-url https://pypi.org/simple \
+            --find-links pi/wheels -r pi/requirements.lock
+          "$HOME/venv/bin/python" -m pip check || true
+          PYTHONPATH=src "$HOME/venv/bin/python" -m autocue.trial "$(mktemp -d)"
+      - name: The updater's own tests
+        run: |
+          "$HOME/venv/bin/python" -m pip install -q pytest pytest-asyncio pytest-aiohttp
+          PYTHONPATH=src "$HOME/venv/bin/python" -m pytest -q tests/test_updates.py tests/test_releases.py tests/test_release_signing.py
+      - name: systemd, lost power and a full card
+        run: sudo --preserve-env=GITHUB_ACTIONS env PYTHONPATH=src "$HOME/venv/bin/python" tests/power_cut.py

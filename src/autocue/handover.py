@@ -29,41 +29,30 @@ def files(session: Path, footage: Path | None = None, clips: bool = True, proxie
     have arrived. The prompter's own working sound (Session/run_*.wav)
     is left out, as it is from Drive: the edit uses the copies in Audio.
     """
-    from .conform.cli import camera_folders, places
+    from .conform.cameras import layout
+    from .conform.cli import places
     found: dict[str, Path] = {}
-    cameras = camera_folders(footage) if footage is not None and footage.is_dir() else {}
 
-    def add(folder: Path, under: str, skip_proxy: bool = False) -> None:
+    def add(folder: Path, under: str) -> None:
         if not folder.is_dir():
             return
         for path in sorted(p for p in folder.rglob("*") if p.is_file()):
             inside = path.relative_to(folder)
-            if path.name.endswith(".part") or (skip_proxy and "Proxy" in inside.parts):
+            if path.name.endswith(".part"):
                 continue
             if not under and inside.parts[:-1][-1:] == ("Session",) and path.name.startswith("run_"):
                 continue
             found.setdefault("/".join(([under] if under else []) + list(inside.parts)), path)
 
-    def sorted_in(folder: Path, under: str, tail: str = "") -> None:
-        """A camera's folder for each file that has one: Footage/Camera A (model)/[Proxy/]clip."""
-        if not folder.is_dir():
-            return
-        for path in sorted(p for p in folder.iterdir() if p.is_file() and not p.name.endswith(".part")):
-            camera = cameras.get(path.name)
-            found.setdefault("/".join([under] + ([camera] if camera else []) + ([tail] if tail else []) + [path.name]), path)
     add(session, "")
-    if footage is not None:
+    if footage is not None and footage.is_dir():
+        # Each camera's clips in its own folder, where there are several (conform/cameras.py)
         clips_in = places(session)["footage"].relative_to(session).as_posix()
-        if cameras:
-            if proxies:
-                sorted_in(footage / "Proxy", clips_in, "Proxy")
-            if clips:
-                sorted_in(footage, clips_in)
-        else:
-            if proxies:
-                add(footage / "Proxy", f"{clips_in}/Proxy")
-            if clips:
-                add(footage, clips_in, skip_proxy=True)
+        filed = layout(footage)
+        for wanted, proxy in ((proxies, True), (clips, False)):
+            for item in filed:
+                if wanted and item.proxy == proxy:
+                    found.setdefault("/".join(filter(None, [clips_in, item.into, item.path.name])), item.path)
     return list(found.items())
 
 

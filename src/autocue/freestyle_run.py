@@ -133,17 +133,20 @@ class FreestyleRun:
                 self._insert = {"text": at["text"], "spoken": before,
                                 "near": (sentence.index / max(1, len(check.sentences))) if sentence is not None else 1.0}
         self.mode, self.target = mode, (target if mode == "add" else "")
+        kept = self._take_so_far(check.events) if by == "multicam" and mode == "new" else []
         if mode == "new":
             check.close()
             check.script_ref, check.script_name = None, "Freestyle"
         check.keep_master = True
         check.start_session(fresh=(mode == "new"))
+        check.events.extend(kept)
         self.on, self.phase, self.by, self.detail = True, "recording", by, ""
         self.started, self.mono = self.wall(), self.clock()
         self.marks, self.lines, self.phrases, self._words = [], 0, [], []
         s.is_paused = False
         s.is_prompting = True
         s.start_prompting_requested = True
+        s.loop_wake.set()
         if by != "multicam":
             s._roll_soon(True)
         await s.broadcast({"type": "prompting_state", "prompting": True, "paused": False,
@@ -161,6 +164,7 @@ class FreestyleRun:
         s = self.server
         self.wants_heard = True
         s.stop_prompting_requested = True
+        s.loop_wake.set()
         s.is_prompting = False
         s.is_listening = False
         s.is_paused = False
@@ -170,6 +174,19 @@ class FreestyleRun:
         self.phase = "transcribing"
         await self._tell()
         print("[FREE] Freestyle shoot stopped")
+
+    def _take_so_far(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """
+        What was logged of the multicam take this shoot follows. multicam says the take has begun a moment
+        before it says the cameras are recording, which is what starts the shoot: so its start (with the
+        camera that was live) and any cut since are already in the recording being put away.
+        """
+        for n in range(len(events) - 1, -1, -1):
+            if events[n].get("event") == "take_ended":
+                break
+            if events[n].get("event") == "take_started":
+                return events[n:] if self.wall() - events[n]["t"] < 60 else []      # an old one never ended: not this take
+        return []
 
     async def cameras_recording(self, on: bool) -> None:
         """The cameras were started or stopped in multicam itself: the shoot follows."""
@@ -368,6 +385,6 @@ class FreestyleRun:
                 takes[n]["rating"], takes[n]["ratedAt"], takes[n]["tidied"] = "bad", takes[n]["at"], True
         for n, cut in (answer.get("cut") or {}).items():
             if 0 <= n < len(takes) and cut:
-                takes[n]["cut"], takes[n]["cutByHand"], takes[n]["tidied"] = sorted(cut), True, True
+                takes[n]["cut"], takes[n]["cutByHand"], takes[n]["tidied"] = sorted(cut), sorted(cut), True
         check._save()
         await self.server.broadcast({"type": "line_check_state", **check.state()})

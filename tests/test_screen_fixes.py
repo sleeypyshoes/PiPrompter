@@ -126,13 +126,13 @@ class TestStartWithNoMicrophone:
     def test_start_says_it_will_run_with_manual_scroll(self):
         index = page("index.html")
         ready = between(index, "function renderStandby() {", "function standbyShow(on) {")
-        assert "+ (micGone ? ': scroll by hand' : '')" in ready      # said on the Microphone row, so Start stays short
+        assert "set('sb-mic-more', micGone ? 'Scroll by hand'" in ready      # said on the Microphone tile, so Start stays short
         assert "document.getElementById('sb-start').disabled = !hasScript;" in ready   # and still can be pressed
 
     def test_the_reader_is_told_how_to_move_the_text(self):
         index = page("index.html")
         listen = between(index, "function setListening(on, microphone = true) {", "function handleMessage(data) {")
-        assert "notice('No microphone: scroll with the triggers, or from the remote'" in listen
+        assert "toast('No microphone: scroll with the triggers, or from the remote'" in listen
 
 
 class TestSideMargin:

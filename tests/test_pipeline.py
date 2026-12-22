@@ -198,7 +198,26 @@ class TestStorage:
                         {"name": "sda2", "path": "/dev/sda2", "fstype": "exfat", "mountpoint": "/media/autocue/B"}]}]}))
             return Ran()
         assert storage.mount_drives(run) == ["/dev/sda1"]
-        assert calls[0][0] == "lsblk" and calls[1] == ["udisksctl", "mount", "--no-user-interaction", "-b", "/dev/sda1"] and len(calls) == 2
+        # Looked at first without a way to write to it, in case it is a camera's card: then as a drive to record on
+        mount = ["udisksctl", "mount", "--no-user-interaction", "-b", "/dev/sda1"]
+        assert calls[0][0] == "lsblk" and calls[1] == [*mount, "-o", "ro"] and calls[2][1] == "unmount" and calls[3:] == [mount]
+
+    def test_a_cameras_card_is_never_mounted_to_write_to_at_start_up(self, tmp_path):
+        (tmp_path / "DCIM" / "DJI_001").mkdir(parents=True)
+        calls = []
+
+        class Ran:
+            returncode, stdout, stderr = 0, "", ""
+
+        def run(command, **options):
+            calls.append(command)
+            ran = Ran()
+            ran.stdout = (json.dumps({"blockdevices": [{"name": "sda", "path": "/dev/sda", "tran": "usb", "children": [
+                {"name": "sda1", "path": "/dev/sda1", "fstype": "exfat", "mountpoint": None}]}]}) if command[0] == "lsblk"
+                else f"Mounted /dev/sda1 at {tmp_path}")
+            return ran
+        storage.mount_drives(run)
+        assert len(calls) == 2 and calls[1][-2:] == ["-o", "ro"]
 
     def test_sound_with_work_still_to_do_is_not_cleared_away(self, tmp_path):
         for stamp in ("1", "2", "3"):
@@ -339,7 +358,7 @@ class TestInTheServer:
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
         # A recording is one line; what was done with it, and what can be, is in its pop-up
         for needle in ('id="rec-pop"', "function recStatus(r)", "function renderPop()", 'data-pop="${r.stamp}"',
-                       "Needs attention", "Earlier recordings (", "Delete recording"):
+                       "Needs attention", "function recBody(r)", "Delete recording"):
             assert needle in page, needle
         assert "job-chip" not in page
         for needle in ('id="job-bar"', "case 'jobs':", 'id="media-drive"', "fetch('/media'", "Send to editor"):

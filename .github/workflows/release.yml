@@ -1,0 +1,161 @@
+# Makes, signs and publishes a release when a version's tag (v1.2.3) is pushed. Nothing is signed until the owner has
+# pressed Approve: the key is a secret of the "release" environment, which only this file's "sign" job names. That job
+# runs none of the project's code, only what is written out below. See tools/release/README.md.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  make:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Refuse a version that is already published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$TAG is already published, and a published release is never replaced" >&2
+            exit 1
+          fi
+      - name: Pack the program
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 tools/release/make.py --tag "$TAG" --out made | tee made.txt
+          { echo "## $TAG, waiting to be signed"; echo '```'; cat made.txt made/plan.json; echo; echo "commit $GITHUB_SHA"; echo '```'
+            echo "Approve only if you asked for this version just now."; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: made
+          path: made/
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    needs: make
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release        # waits here for the owner's Approve, and only then can see the key
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: made
+          path: made
+      - name: Write pi-release.json from the finished files
+        shell: python3 -I {0}
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          import hashlib, json, os, re, tarfile, time, urllib.request
+          from pathlib import Path
+
+          VERSION = r"\d{1,4}\.\d{1,4}\.\d{1,4}"
+          MOST = 200 * 1024 * 1024
+
+          def need(ok, why):
+              if not ok:
+                  raise SystemExit(f"Not signed: {why}")
+
+          def get(url, most):
+              with urllib.request.urlopen(url, timeout=60) as r:
+                  data = r.read(most + 1)
+              need(len(data) <= most, f"{url} is too big")
+              return data
+
+          def part(ver, file, url, data):
+              return {"version": ver, "file": file, "url": url, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+          tag, plan = os.environ["TAG"], json.loads(Path("made/plan.json").read_text(encoding="utf-8"))
+          ours, cams, notes = plan["piprompter"], plan["multicam"], plan["notes"]
+          need(all(isinstance(x, str) for x in (ours, cams, notes, plan["python"])), "the plan isn't right")
+          need(re.fullmatch(VERSION, ours) and tag == f"v{ours}", "the tag and the version differ")
+          need(re.fullmatch(VERSION, cams), "multicam's version isn't one")
+          need(re.fullmatch(r"3\.\d{1,2}", plan["python"]), "the Python isn't one")
+          need(0 < len(notes) <= 2000, "the notes are missing or too long")
+          file = f"piprompter-v{ours}.tar.gz"
+          need(sorted(p.name for p in Path("made").iterdir()) == [file, "plan.json"], "there are other files")
+          data = Path("made", file).read_bytes()
+          need(0 < len(data) <= MOST, "the program is too big")
+          # The keys this very version will trust: read, never run. The signature is tried against them below
+          with tarfile.open(Path("made", file)) as t:
+              keys = t.extractfile(f"piprompter-{ours}/src/autocue/update_keys").read(20_000)
+
+          # multicam's zip straight from its own release, against the SHA-256 published beside it
+          cam_file = f"multicam-viewer-v{cams}.zip"
+          cam_url = f"https://github.com/sleeypyshoes/multicam/releases/download/v{cams}/{cam_file}"
+          zipped = get(cam_url, MOST)
+          said = get(cam_url + ".sha256", 1000).decode("ascii", "replace").split()
+          need(said and said[0].lower() == hashlib.sha256(zipped).hexdigest(), "multicam's zip doesn't match its published SHA-256")
+
+          out = Path("signed")
+          out.mkdir()
+          (out / "pi-release.json").write_bytes(json.dumps({
+              "format": 1, "number": int(time.time()), "notes": notes, "needs": {"python": plan["python"], "machine": "aarch64"},
+              "apps": {"piprompter": part(ours, file, f"https://github.com/sleeypyshoes/PiPrompter/releases/download/{tag}/{file}", data),
+                       "multicam": part(cams, cam_file, cam_url, zipped)}}, indent=1).encode())
+          Path("update_keys").write_bytes(keys)
+          print((out / "pi-release.json").read_text())
+      - name: Sign it, and check the signature as a prompter will
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [ -n "$SIGNING_KEY" ] || { echo "Not signed: there is no SIGNING_KEY in the release environment" >&2; exit 1; }
+          key=$(mktemp -p /dev/shm)       # in memory, never on the disk
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          unset SIGNING_KEY
+          ssh-keygen -q -Y sign -f "$key" -n pi-release@sleeypyshoes.github.io signed/pi-release.json < /dev/null
+          rm -f "$key"
+          ssh-keygen -Y verify -f update_keys -I releases@sleeypyshoes.github.io -n pi-release@sleeypyshoes.github.io \
+            -s signed/pi-release.json.sig < signed/pi-release.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: signed/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write           # to make the release: this job never sees the key
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: all
+      - name: Publish, all the files at once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$TAG is already published, and a published release is never replaced" >&2
+            exit 1
+          fi
+          python3 -I -c 'import json; print(json.load(open("all/made/plan.json", encoding="utf-8"))["notes"])' > notes.txt
+          # A draft until everything is in it: prompters only ever see it whole
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "PiPrompter ${TAG#v}" --notes-file notes.txt \
+            "all/made/piprompter-$TAG.tar.gz" all/signed/pi-release.json all/signed/pi-release.json.sig
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

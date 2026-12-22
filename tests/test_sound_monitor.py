@@ -241,7 +241,7 @@ class TestOnThePrompter:
 
     def test_a_level_in_the_corner_while_the_mic_is_heard_here(self):
         html = page()
-        assert '<div id="mon-float" class="lvl-box" hidden>' in html
+        assert '<div id="mon-float" data-gg-theme="dark" class="lvl-box" hidden>' in html
         show = between(html, "function levelShow() {", "setInterval(")
         assert "!(s && s.monitor && s.monitor.on)" in show
         assert "case 'sound':" in html

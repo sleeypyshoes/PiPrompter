@@ -253,6 +253,12 @@ def kept_spans(take: dict[str, Any], pause: float = 0.0,
     return spans
 
 
+def by_hand(take: dict[str, Any]) -> list[int]:
+    """The words cut from a take by hand. Freestyle recordings made before 2026-12-22 say only True: all its cuts."""
+    hand = take.get("cutByHand")
+    return list(take.get("cut") or []) if hand is True else list(hand or [])
+
+
 def kept_words(take: dict[str, Any], cut: list[int] | None = None) -> list[str]:
     """The words of a take that have not been cut from it."""
     gone = set(take.get("cut") or [] if cut is None else cut)
@@ -550,7 +556,7 @@ class LineCheck:
             take = line["best"]
             if take is None or line["retired"] or not take.get("words"):
                 continue
-            hand = list(take.get("cutByHand") or [])
+            hand = by_hand(take)
             keys = said_keys(line["text"])
             if keys in (said_keys(take["text"]), said_keys(" ".join(kept_words(take, hand)))):
                 cut: list[int] | None = hand
@@ -1509,7 +1515,7 @@ class LineCheck:
             take["tidied"] = True
             if answer:
                 new = {kept[k][0] for k in answer}
-                take["cutByHand"] = sorted(set(take.get("cutByHand") or []) | new)
+                take["cutByHand"] = sorted(set(by_hand(take)) | new)
                 take["cut"] = sorted(set(take.get("cut") or []) | new)
                 done["lines"] += 1
                 done["words"] += len(new)

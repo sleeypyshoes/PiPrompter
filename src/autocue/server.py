@@ -12,6 +12,7 @@ import contextlib
 import gzip
 import json
 import logging
+import os
 import re
 import shutil
 import socket
@@ -26,8 +27,8 @@ from typing import Any
 
 from aiohttp import web
 
+from . import __version__, debug_log, handover, multicam_link, storage
 from . import battery as batteries
-from . import debug_log, handover, multicam_link, storage
 from . import director as director_keys
 from . import online as online_keys
 from . import recorder as recorders
@@ -46,9 +47,10 @@ from .config import (
 from .deliver import Delivery
 from .devices import Bluetooth
 from .devices import inputs as control_devices
+from .drive_sync import DriveSync
 from .enhance import Enhancing
 from .freestyle_run import FreestyleRun
-from .ftpin import Inbox
+from .ftpin import Inbox, addresses
 from .ingest import Footage
 from .linecheck import LineCheck
 from .monitor import Monitor, playing_to
@@ -62,12 +64,14 @@ from .pipeline import Pipeline
 from .power import Power
 from .profiles import Profiles
 from .providers import download_model_with_progress, get_all_available_models, is_model_downloaded
+from .releases import ReleaseError
 from .remote_access import PinGate, make_gate
 from .review_player import ReviewPlayer, pieces_from
 from .script_diff import remap_index
 from .script_parser import ParsedScript, RawToken, parse_script, render_markdown, strip_frontmatter
 from .soundcheck import SoundCheck
 from .takes import TakeLog
+from .updates import Updates, at_home
 from .ups import Board, Ups
 from .wifi import WiFi, WiFiError
 
@@ -75,6 +79,9 @@ logger = logging.getLogger(__name__)
 
 # The reading fonts' file names: nothing with a slash or a dot-dot gets through
 FONT_NAME = re.compile(r"[a-z0-9-]+[.]woff2")
+# The shared theme's, which the PIN page may load too (remote_access.LOOK)
+LOOK_NAME = re.compile(r"gg-[a-z0-9-]+[.](css|woff2|svg)")
+LOOK_TYPES = {"css": "text/css", "woff2": "font/woff2", "svg": "image/svg+xml"}
 
 
 class WordIndexingHTMLParser(HTMLParser):
@@ -232,6 +239,24 @@ def _safe_name(name: str) -> str:
     """A name fit for a file: no path, no characters a disk refuses."""
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", name)
     return re.sub(r"\s+", " ", name).strip(" .")[:60].strip() or "Untitled"
+
+
+SCRIPT_UNDO_S = 30.0        # the remote offers Undo for 10 s; the rest is for a slow connection
+
+
+class _Sending(web.FileResponse):
+    """A file on its way to a computer: until it has gone, its recording is not to be deleted."""
+
+    def __init__(self, path: Path, stamp: str, going: dict[str, int]) -> None:
+        super().__init__(path, chunk_size=1 << 20)
+        self._stamp, self._going = stamp, going
+
+    async def prepare(self, request: web.BaseRequest) -> Any:
+        self._going[self._stamp] = self._going.get(self._stamp, 0) + 1
+        try:
+            return await super().prepare(request)
+        finally:
+            self._going[self._stamp] -= 1
 
 
 def _script_title(text: str) -> str:
@@ -513,6 +538,8 @@ class WebServer:
         self.recorder_settings: dict[str, Any] = dict(load_config().get("recorder") or {})
         # The multicam engine, a program of its own (multicam_link.py): its page is shown full screen
         self.multicam_url = multicam_link.url_of(load_config().get("multicam"))
+        # Its pictures beside the sound in the review: off unless asked for, as it is a lot for a Pi
+        self.review_pictures: bool = (load_config().get("multicam") or {}).get("review_pictures") is True
         self.recorder: recorders.Recorder = recorders.Off()
         self.recorder_link: Callable[[str], Any] = recorders.BleakLink
         self.free = FreestyleRun(self)              # an unscripted shoot (freestyle_run.py)
@@ -546,6 +573,8 @@ class WebServer:
         # Settings to apply now, picked up by the main loop:
         # "audio", "transcription", "tracking", "line_check"
         self.apply_requested: set[str] = set()
+        # Set when something is asked of the main loop, which looks only now and then while nothing runs
+        self.loop_wake: asyncio.Event = asyncio.Event()
         # Where the reader should be after a live script edit (raw token index)
         self.script_position_hint: int | None = None
 
@@ -577,12 +606,13 @@ class WebServer:
         self.net_task: asyncio.Task[None] | None = None
 
         # Restart autocue / reboot / shut down (only on the Pi)
-        self.power: Power = Power(self.broadcast)
+        self.power: Power = Power(self.broadcast, notes=Path(takes_dir) / "power.json")
 
         # PiSugar UPS: battery level, low-battery shutdown, and its clock
         # for when there is no internet time (only on the Pi)
-        self.ups: Ups = Ups(self.broadcast, shutdown=lambda: self.power.request("shutdown"),
-                            settings=load_config().get("ups"), remember=self._ups_remember)
+        self.ups: Ups = Ups(self.broadcast, shutdown=lambda why: self.power.request("shutdown", "battery", why),
+                            settings=load_config().get("ups"), remember=self._ups_remember,
+                            busy=lambda: bool(self.is_prompting or self.free.on))
         self.ups_task: asyncio.Task[None] | None = None
         self.sound_task: asyncio.Task[None] | None = None     # follows headsets connecting (_sound_watch)
 
@@ -590,6 +620,20 @@ class WebServer:
         self.battery = batteries.Battery(self.broadcast, settings=load_config().get("battery"),
                                          remember=self._battery_remember, powered=lambda: self.ups.power)
         self.battery_task: asyncio.Task[None] | None = None
+
+        # Newer versions of the prompter and multicam (updates.py)
+        self.updates = Updates(
+            self.broadcast, self._at_work, port=port,
+            multicam=lambda: multicam_link.version(self.multicam_url),
+            multicam_port=lambda: multicam_link.port_of(self.multicam_url),
+            battery=lambda: (self.ups.battery if self.ups.available else None, self.ups.power is not False))
+        self.updates_task: asyncio.Task[None] | None = None
+
+        # The Google Drive folder kept in step with (main.py sets it), and scripts just deleted, for Undo
+        self.drive: DriveSync | None = None
+        self.drive_task: asyncio.Task[None] | None = None
+        self.deleted_scripts: dict[str, dict[str, Any]] = {}
+        self.copying_out: dict[str, int] = {}       # recordings a computer is taking a file of now
 
         # PIN-protected entrance for the internet (Tailscale Funnel)
         self.gate: PinGate | None = make_gate(
@@ -611,6 +655,7 @@ class WebServer:
         # Scripts edited or saved here: newest first
         # (in folders one deep, by name)
         result["folders"] = []
+        result["drive"] = self._drive_state()  # type: ignore[assignment]
         if self.saved_dir.exists():
             folders = sorted((d for d in self.saved_dir.iterdir() if d.is_dir() and not d.name.startswith(".")),
                              key=lambda d: d.name.lower())
@@ -695,6 +740,7 @@ class WebServer:
         self.app.router.add_get('/edit', self._handle_editor)
         self.app.router.add_get('/remote', self._handle_remote)
         self.app.router.add_get('/fonts/{name}', self._handle_font)
+        self.app.router.add_get('/gg/{name}', self._handle_look)
         self.app.router.add_get('/wifi', self._handle_wifi_status)
         self.app.router.add_get('/net', self._handle_net)
         self.app.router.add_post('/wifi/scan', self._handle_wifi_scan)
@@ -702,6 +748,10 @@ class WebServer:
         self.app.router.add_post('/wifi/forget', self._handle_wifi_forget)
         self.app.router.add_post('/wifi/hotspot', self._handle_wifi_hotspot)
         self.app.router.add_get('/system', self._handle_system_info)
+        self.app.router.add_get('/version', self._handle_version)
+        self.app.router.add_get('/updates', self._handle_updates)
+        self.app.router.add_get('/updates.js', self._handle_updates_script)
+        self.app.router.add_post('/updates/{what:check|install|back|seen}', self._handle_updates_do)
         self.app.router.add_post('/system/{action}', self._handle_system_action)
         self.app.router.add_get('/ups', self._handle_ups)
         self.app.router.add_get('/battery', self._handle_battery)
@@ -740,6 +790,7 @@ class WebServer:
         self.app.router.add_get('/scripts/download', self._handle_script_download)
         self.app.router.add_get('/recorder', self._handle_recorder)
         self.app.router.add_get('/multicam', self._handle_multicam)
+        self.app.router.add_post('/multicam', self._handle_multicam_save)
         self.app.router.add_get('/review/cameras', self._handle_review_cameras)
         self.app.router.add_get('/clips/{name}', self._handle_clip)
         self.app.router.add_get('/preview.jpg', self._handle_preview)
@@ -802,6 +853,17 @@ class WebServer:
         # A font never changes under its name: the browser may keep it
         return web.FileResponse(path, headers={
             "Content-Type": "font/woff2", "Cache-Control": "public, max-age=604800"})
+
+    async def _handle_look(self, request: web.Request) -> web.StreamResponse:
+        """The shared GorillaGear theme's stylesheet, fonts and wordmark (static/gg), and nothing else from there."""
+        name = request.match_info["name"]
+        path = Path(__file__).parent / "static" / "gg" / name
+        kind = LOOK_TYPES.get(name.rpartition(".")[2])
+        if not LOOK_NAME.fullmatch(name) or not kind or not path.is_file():
+            raise web.HTTPNotFound()
+        # A font never changes under its name; the stylesheet does with a new version of the theme
+        keep = "public, max-age=604800" if kind == "font/woff2" else "no-cache"
+        return web.FileResponse(path, headers={"Content-Type": kind, "Cache-Control": keep})
 
     def _page(self, request: web.Request | None, name: str) -> web.Response:
         """
@@ -871,7 +933,62 @@ class WebServer:
     # ----------------------------------------------------------------- system
 
     async def _handle_system_info(self, request: web.Request) -> web.Response:
-        return web.json_response({"available": self.power.available})
+        return web.json_response({"available": self.power.available, "last_off": self.power.last_off, "version": __version__})
+
+    def _at_work(self) -> str:
+        """What the prompter is in the middle of, for an update to wait for; nothing if it is free."""
+        recorder = self.recorder.state()
+        if self.is_prompting:
+            return "A script is being read"
+        if self.free.on:
+            return "A freestyle is being recorded"
+        if recorder.get("rolling") or recorder.get("recording"):
+            return "A camera is recording"
+        if self.sound_check.busy():
+            return "A sound check is running"
+        if any(c["state"] == "copying" for c in self.footage.cards.values()) or (self.footage.inbox and self.footage.inbox.running
+                and any(tray.arriving() for _i, _a, tray in self.footage.inbox.trays())):
+            return "Clips are being copied from a camera"
+        if any(self.pipeline.at_work(stamp) for stamp in self.pipeline.jobs):
+            return "A recording is being worked on or uploaded"
+        if any(self.copying_out.values()):
+            return "A computer is copying a recording"
+        return ""
+
+    def _from_home(self, request: web.Request) -> bool:
+        return not (self.gate and self.gate.is_public(request)) and at_home(request.remote or "", request.headers)
+
+    async def _handle_updates(self, request: web.Request) -> web.Response:
+        return web.json_response({**self.updates.state(), "here": self._from_home(request)}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_updates_script(self, request: web.Request) -> web.StreamResponse:
+        return web.FileResponse(Path(__file__).parent / "static" / "updates.js", headers={"Cache-Control": "no-cache"})
+
+    async def _handle_updates_do(self, request: web.Request) -> web.Response:
+        """Check, install or switch back: only from the prompter or its own network, whatever the page thinks."""
+        if not self._from_home(request):
+            return web.json_response({"error": "Updates can only be started on the prompter's own network"}, status=403)
+        what = request.match_info["what"]
+        try:
+            if what == "check":
+                await self.updates.check()
+            elif what == "seen":
+                await self.updates.seen()
+            elif what == "back":
+                await self.updates.switch_back()
+            else:
+                try:
+                    number = (await request.json())["number"]
+                except (ValueError, KeyError, TypeError):
+                    return web.json_response({"error": "Which update?"}, status=400)
+                await self.updates.install(number)
+        except ReleaseError as e:
+            return web.json_response({"error": str(e)}, status=409)
+        return web.json_response({**self.updates.state(), "here": True})
+
+    async def _handle_version(self, request: web.Request) -> web.Response:
+        """Which version is running: what an update waits to hear (the launcher asks this)."""
+        return web.json_response({"app": "piprompter", "version": __version__})
 
     async def _handle_ups(self, request: web.Request) -> web.Response:
         return web.json_response(self.ups.state())
@@ -914,7 +1031,7 @@ class WebServer:
 
     async def _handle_system_action(self, request: web.Request) -> web.Response:
         try:
-            message = self.power.request(request.match_info["action"])
+            message = self.power.request(request.match_info["action"], request.query.get("by", "")[:20])
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
         return web.json_response({"ok": True, "message": message})
@@ -1020,14 +1137,15 @@ class WebServer:
         """
         import re
 
-        from .conform import apart, cli, media
+        from .conform import apart, cameras, cards, cli, media
         from .pipeline import Skip
         check, stamp = self.line_check, job["stamp"]
         if self.sound_only(stamp):
             return await self._voiceover_work(job, queue)
         footage = self.footage.target(stamp)
-        if not footage.is_dir() or not any(p.suffix.lower() in media.VIDEO for p in footage.iterdir()):
-            raise Skip("No footage to sync yet")
+        filed = [f.path for f in await asyncio.to_thread(cameras.layout, footage) if not f.proxy]
+        if not any(p.suffix.lower() in media.VIDEO for p in filed):
+            raise Skip(cards.raw_said(filed) or "No footage to sync yet")
         if stamp != check.stamp or not check.results:
             raise RuntimeError("Open this recording (Scripts, Recordings), then press Make edit")
         queue.report(job, "conform", 0.1, "Gathering the takes")
@@ -1041,11 +1159,11 @@ class WebServer:
         try:
             # A project template folder put beside the takes is what each session folder starts as
             template = Path(self.takes_dir).parent / "template"
-            # Two cameras' clips lie in the one folder: each camera gets its own track
-            cameras, models = await asyncio.to_thread(cli.by_camera, footage)
+            # Each camera gets its own track
+            specs, models = await asyncio.to_thread(cli.by_camera, footage)
             which.update(models)
             # In a process of its own: on a thread here it held the prompter up for seconds at a time
-            root = await apart.make(bundle, edits=Path(self.media_dir) / "sessions", cameras=cameras,
+            root = await apart.make(bundle, edits=Path(self.media_dir) / "sessions", cameras=specs,
                                     template=template if template.is_dir() else None,
                                     say=lambda line: said.append(str(line)))
         finally:
@@ -1066,7 +1184,8 @@ class WebServer:
         clips = len(re.findall(r"takes? found by sound", report))
         job.setdefault("facts", {})["session"] = str(root)
         return (f"{found} of {takes.group(1) if takes else '?'} takes found by sound in "
-                f"{clips} clip{'' if clips == 1 else 's'}" + (f" from {len(each)} cameras" if len(each) > 1 else ""))
+                f"{clips} clip{'' if clips == 1 else 's'}" + (f" from {len(each)} cameras" if len(each) > 1 else "") +
+                (f". {raw}" if (raw := cards.raw_said(filed)) else ""))
 
     async def _voiceover_work(self, job: dict[str, Any], queue: Pipeline) -> str:
         """
@@ -1118,15 +1237,23 @@ class WebServer:
             s.connect(("10.255.255.255", 1))        # nothing is sent: it only says which address would be used
             address = s.getsockname()[0]
         if not address or address.startswith("127."):
+            # No way out to ask about, as on the prompter's own hotspot: the address it has all the same
+            address = next(iter(addresses()), "")
+        if not address:
             return ""
-        port = request.url.port or 8000
-        return f"http://{address}:{port}/remote"
+        # Asked through the internet entrance, the port in the request is that one's
+        public = self.gate is not None and self.gate.is_public(request)
+        return f"http://{address}:{self.port if public else request.url.port or self.port}/remote"
 
     async def _handle_review_cameras(self, _request: web.Request) -> web.Response:
         """
         The pictures multicam kept of the open recording's takes (HANDOVER-multicam-reply-4.md):
         its takes that overlap ours, each with its cameras. The page shows them from multicam itself.
         """
+        if not self.review_pictures:                # switched off: multicam is not asked at all
+            return web.json_response({"off": True, "url": self.multicam_url, "port": multicam_link.port_of(self.multicam_url),
+                                      "up": False, "api": 0, "takes": [], "problem": ""},
+                                     headers={"Cache-Control": "no-store"})
         check = self.line_check
         spans = []
         for r in check.results:
@@ -1145,8 +1272,25 @@ class WebServer:
         """Whether the multicam engine is running, on which port, and its cameras."""
         return web.json_response(await multicam_link.status(self.multicam_url), headers={"Cache-Control": "no-store"})
 
+    async def _handle_multicam_save(self, request: web.Request) -> web.Response:
+        """The prompter's own settings about multicam: {review_pictures: true or false}."""
+        data = await self._recorder_body(request)
+        if data is None or not isinstance(data.get("review_pictures"), bool):
+            return web.json_response({"error": "Bad request"}, status=400)
+        self.review_pictures = data["review_pictures"]
+        config = load_config()
+        config["multicam"] = {**(config.get("multicam") or {}), "review_pictures": self.review_pictures}
+        save_config(config)
+        await self._recorder_changed()
+        return web.json_response(self._recorder_state())
+
     async def _handle_remote_address(self, request: web.Request) -> web.Response:
-        return web.json_response({"url": self._remote_url(request)}, headers={"Cache-Control": "no-store"})
+        """Where the remote is on the prompter's own network, and that Wi-Fi's name if it is on one."""
+        network = ""
+        with contextlib.suppress(Exception):            # no Wi-Fi to ask about: the address will do
+            network = await self.wifi.name()
+        return web.json_response({"url": await asyncio.to_thread(self._remote_url, request), "network": network},
+                                 headers={"Cache-Control": "no-store"})
 
     async def _handle_remote_qr(self, request: web.Request) -> web.Response:
         """The remote's address as a code to scan, for the prompter's ready screen (needs qrencode, as the Pi has)."""
@@ -1243,7 +1387,11 @@ class WebServer:
         return web.json_response(self.footage.state())
 
     async def _handle_footage_wifi(self, request: web.Request) -> web.Response:
-        """The Wi-Fi inbox: {"do": "password"} makes a new password, {"do": "clear"} removes what is not filed."""
+        """
+        The Wi-Fi inbox. {"do": "password"} makes a new password (with "id", for that camera's login), {"do": "clear"}
+        removes what is not filed, {"do": "add", "name", "multicam"} gives a camera a login of its own,
+        {"do": "change", "id", ...} renames or links it and {"do": "remove", "id"} takes the login away.
+        """
         try:
             data = await request.json()
         except ValueError:
@@ -1251,12 +1399,27 @@ class WebServer:
         inbox = self.footage.inbox
         if not isinstance(data, dict) or inbox is None:
             return web.json_response({"error": "Bad request"}, status=400)
-        if data.get("do") == "password":
+        ident = str(data.get("id") or "")
+        if data.get("do") in ("add", "change", "remove") or (data.get("do") == "password" and ident):
+            try:
+                if data["do"] == "add":
+                    inbox.add(str(data.get("name") or ""), str(data.get("multicam") or ""))
+                elif ident not in inbox.accounts():
+                    raise ValueError("There is no such camera")
+                elif data["do"] == "change":
+                    inbox.change(ident, *(None if data.get(k) is None else str(data[k]) for k in ("name", "multicam")))
+                elif data["do"] == "remove":
+                    inbox.remove(ident)
+                else:
+                    inbox.new_password(ident)
+            except ValueError as e:
+                return web.json_response({"error": str(e)}, status=409)
+        elif data.get("do") == "password":
             inbox.new_password()
         elif data.get("do") == "clear":
             if self.is_prompting or any(c["state"] == "copying" for c in self.footage.cards.values()):
                 return web.json_response({"error": "Not while clips are being filed or the prompter is running"}, status=409)
-            await asyncio.get_event_loop().run_in_executor(None, inbox.clear)
+            await asyncio.get_event_loop().run_in_executor(None, inbox.clear_all)
         else:
             return web.json_response({"error": "Bad request"}, status=400)
         await self.footage.scan()
@@ -1550,7 +1713,7 @@ class WebServer:
                     "bytes": computer["fetched"][stamp], "files": len(had),
                     "of": self.__dict__.get("handover_counts", {}).get(stamp, 0), "at": round(time.time())}
                 self.pipeline.save()
-        return web.FileResponse(path, chunk_size=1 << 20)
+        return _Sending(path, stamp, self.copying_out)
 
     async def _handle_storage_browse(self, request: web.Request) -> web.Response:
         """What is in a folder on the card's recordings or on a plugged-in drive: ?path="""
@@ -1610,6 +1773,29 @@ class WebServer:
             if item["filename"] == filename:
                 return item["name"]
         return Path(filename).stem
+
+    def _drive_state(self) -> dict[str, Any]:
+        """How the Google Drive folder stands, for the remote to say in words."""
+        drive = getattr(self, "drive", None)
+        if drive is None:
+            return {"on": False, "checking": False, "problem": "", "ago": None}
+        return {"on": True, "checking": self.drive_task is not None and not self.drive_task.done(),
+                "problem": drive.problem, "ago": None if drive.last_ok is None else round(time.time() - drive.last_ok)}
+
+    async def on_drive_state(self) -> None:
+        """The Drive folder can no longer be reached, or can again."""
+        await self.broadcast({"type": "drive_state", "drive": self._drive_state()})
+
+    async def _drive_check(self) -> None:
+        drive = self.drive
+        try:
+            if drive is not None:
+                await drive.sync_once()
+        except Exception as e:  # noqa: BLE001 - said to the screens, and tried again later by itself
+            logger.warning("Drive check failed: %s", e)
+        finally:
+            self.drive_task = None
+        await self.on_drive_state()
 
     def _set_loaded(self, filename: str | None, source: str | None) -> None:
         self.loaded_script_filename = filename
@@ -1808,13 +1994,21 @@ class WebServer:
 
     async def _on_delete_recording_message(self, _ws: web.WebSocketResponse | None,
                                            data: dict[str, object]) -> None:
+        stamp = str(data.get("stamp"))
+        why = ("That recording is being made: stop first, then delete it" if (self.is_prompting or self.free.on) and stamp == self.line_check.stamp
+               else "A computer is copying that recording: wait for it, then delete" if self.copying_out.get(stamp) else "")
+        if why:
+            await self.broadcast({"type": "recorder_warning", "message": why})
+            return
         # Discarded straight after the read: what was queued for it, and its cleaning if that has begun, is called off first
         if data.get("force") is True and not self.is_prompting:
             await self.pipeline.drop(str(data.get("stamp")))
-        if str(data.get("stamp")) in self.pipeline.unfinished():
+        if self.pipeline.at_work(stamp):
             await self.broadcast({"type": "recorder_warning",
                                   "message": "That recording still has work queued: wait for it, then delete"})
             return
+        if stamp in self.pipeline.unfinished():     # all that is left of it is what failed: not to be tried again
+            await self.pipeline.drop(stamp)
         if self.line_check.delete_recording(data.get("stamp")):
             with contextlib.suppress(ValueError):
                 storage.clear(self.media_dir, str(data.get("stamp")), "all")       # its footage and edit go with it
@@ -1854,10 +2048,14 @@ class WebServer:
             return
         was = self._saved_ref(old)
         try:
-            target = self._new_saved_file(name, old.parent)
+            # Only its capitals changed: the same file, where the disk takes the two names for one
+            same = old.with_name(f"{name}.md")
+            target = same if same.exists() and same.samefile(old) else self._new_saved_file(name, old.parent)
             old.rename(target)
         except OSError as e:
             logger.warning("Couldn't rename the script: %s", e)
+            await self.broadcast({"type": "recorder_warning", "message": "The script couldn't be renamed"})
+            await self._scripts_changed()
             return
         await self._saved_moved(was, target)
         await self._scripts_changed()
@@ -1869,14 +2067,66 @@ class WebServer:
         if target is None:
             return
         was = self._saved_ref(target)["filename"]
+        loaded = self.loaded_script_source == "saved" and self.loaded_script_filename == was
+        if loaded and self.is_prompting:
+            await self.broadcast({"type": "recorder_warning", "message": "That script is being read: stop first, then delete it"})
+            return
         try:
+            held, st = target.read_bytes(), target.stat()
             target.unlink()
         except OSError as e:
             logger.warning("Couldn't delete the script: %s", e)
             return
-        if self.loaded_script_source == "saved" and self.loaded_script_filename == was:
+        now = time.monotonic()
+        self.deleted_scripts = {k: v for k, v in self.deleted_scripts.items() if now - v["at"] < SCRIPT_UNDO_S}
+        self.deleted_scripts[was] = {"at": now, "held": held, "edited": (st.st_atime_ns, st.st_mtime_ns), "loaded": loaded}
+        if loaded:
             self._set_loaded(None, None)
         await self._scripts_changed()
+
+    async def _on_restore_script_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        """Undo: a script deleted a moment ago is put back where it was, and its recordings are its again."""
+        was = str(data.get("filename") or "")
+        kept = self.deleted_scripts.get(was)
+        if kept is None or time.monotonic() - kept["at"] > SCRIPT_UNDO_S:
+            await self.broadcast({"type": "recorder_warning", "message": "Too late to put that script back"})
+            return
+        place = self.saved_dir / was
+        try:
+            place.parent.mkdir(parents=True, exist_ok=True)
+            target = self._new_saved_file(place.stem, place.parent)
+            target.write_bytes(kept["held"])
+            os.utime(target, ns=kept["edited"])
+        except OSError as e:
+            logger.warning("Couldn't put the script back: %s", e)
+            await self.broadcast({"type": "recorder_warning", "message": "The script couldn't be put back"})
+            return
+        del self.deleted_scripts[was]
+        ref = self._saved_ref(target)
+        if ref["filename"] != was:              # its name was taken in the meantime
+            self.line_check.rename_ref({"filename": was, "source": "saved"}, ref, target.stem)
+        # It was on screen, and nothing else has been put there since
+        if kept["loaded"] and self.loaded_script_filename is None and self.script_text.strip() == kept["held"].decode("utf-8", "replace").replace("\r\n", "\n").strip():
+            self._set_loaded(ref["filename"], "saved")
+        await self._scripts_changed()
+
+    async def _on_copy_script_message(self, ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        """A saved copy of any script in the list. What is on screen stays as it is."""
+        filename, source = str(data.get("filename") or ""), str(data.get("source") or "")
+        text = self._load_sample_script(filename, source)
+        if text is None:
+            return
+        mine = self._saved_file(filename) if source == "saved" else None
+        try:
+            self.saved_dir.mkdir(parents=True, exist_ok=True)
+            target = self._new_saved_file(Path(filename).stem + (" copy" if mine else ""), mine.parent if mine else None)
+            target.write_text(text, encoding="utf-8", newline="\n")
+        except OSError as e:
+            logger.warning("Couldn't copy the script: %s", e)
+            return
+        await self._scripts_changed()
+        if ws is not None:
+            await ws.send_json({"type": "script_copied", **self._saved_ref(target)})
 
     async def _handle_timeline(self, request: web.Request) -> web.Response:
         """The takes to use, in script order, for the remote's playback bar."""
@@ -1957,6 +2207,7 @@ class WebServer:
         now = time.monotonic()
         if now >= self.meter_until:
             self.meter_since = now
+            self.loop_wake.set()        # the mic is to be opened: at once
         self.meter_until = now + 3.0
 
     async def _handle_level(self, request: web.Request) -> web.Response:
@@ -2122,7 +2373,7 @@ class WebServer:
         state = {**self.recorder.state(), "backends": list(recorders.BACKENDS),
                  "press": self.recorder_settings.get("press") or "pair", "busy": self.recorder_busy, "mode": self.mode,
                  # The run's own recording of the mic: what says REC when there is no camera to
-                 "sound": self.line_check.master is not None}
+                 "sound": self.line_check.master is not None, "reviewPictures": self.review_pictures}
         if self.mode != "video":
             # None is brought up: what is set up for video mode is shown as it is, not connected
             state["backend"] = self.recorder_settings.get("backend") or "off"
@@ -2793,6 +3044,7 @@ class WebServer:
             await ws.send_json({"type": "recorder_state", **self._recorder_state()})
             await ws.send_json({
                 "type": "init",
+                "version": __version__,
                 "freestyle": self.free.state(),
                 "script": self.script_text,
                 "scriptHtml": self.script_html,
@@ -2868,6 +3120,8 @@ class WebServer:
             "save_config": self._on_save_config_message,
             "frontend_highlight": self._on_frontend_highlight_message,
             "load_sample": self._on_load_sample_message,
+            "restore_script": self._on_restore_script_message,
+            "copy_script": self._on_copy_script_message,
             "refresh_scripts": self._on_refresh_scripts_message,
             "reload_script": self._on_reload_script_message,
             "toggle_transcript": self._on_toggle_transcript_message,
@@ -2881,6 +3135,7 @@ class WebServer:
             "start_freestyle": self._on_start_freestyle_message,
             "stop_freestyle": self._on_stop_freestyle_message,
             "freestyle_mark": self._on_freestyle_mark_message,
+            "keep_on": self._on_keep_on_message,
             "stop_cameras": self._on_stop_cameras_message,
             "stop_prompting": self._on_stop_prompting_message,
             "pause": self._on_pause_message,
@@ -2948,6 +3203,7 @@ class WebServer:
         """Handle reset message."""
         await self.broadcast({"type": "reset"})
         self.reset_requested = True
+        self.loop_wake.set()
         self.line_check.on_manual_jump()
         self.take_log.position = 0
 
@@ -2965,6 +3221,7 @@ class WebServer:
             "wordIndex": word_index
         })
         self.jump_requested = word_index
+        self.loop_wake.set()
         self.line_check.on_manual_jump()
         # So a live edit straight after a jump keeps the reader here
         self.take_log.position = word_index
@@ -3044,7 +3301,9 @@ class WebServer:
         ws: web.WebSocketResponse,
         _data: dict[str, object]
     ) -> None:
-        """Handle refresh scripts list message."""
+        """Handle refresh scripts list message: the list as it is, at once, while Google Drive is asked."""
+        if self.drive is not None and self.drive_task is None:
+            self.drive_task = asyncio.create_task(self._drive_check())
         # Reload the scripts list from disk
         scripts = self._get_sample_scripts()
         # Send updated list back to the requesting client
@@ -3313,6 +3572,7 @@ class WebServer:
             return      # a freestyle shoot is recording: it has its own Stop
         await self._review_stop_for_read()          # the mic and the sound out are the read's now
         self.start_prompting_requested = True
+        self.loop_wake.set()
         self.is_prompting = True
         # Carry on from where the reader stopped (from the top once the end was reached)
         last = len(self.parsed_script.raw_tokens) - 1 if self.parsed_script else 0
@@ -3341,6 +3601,7 @@ class WebServer:
             await self.free.stop()
             return
         self.stop_prompting_requested = True
+        self.loop_wake.set()
         self.is_prompting = False
         self.is_listening = False
         self.is_paused = False
@@ -3356,6 +3617,10 @@ class WebServer:
 
     async def _on_stop_freestyle_message(self, _ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
         await self.free.stop()
+
+    async def _on_keep_on_message(self, _ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
+        """Not now: the battery is low and the Pi has said it is about to turn itself off."""
+        await self.ups.keep_on()
 
     async def _on_freestyle_mark_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
         ts = data.get("ts")
@@ -3990,6 +4255,8 @@ class WebServer:
 
         if self.ups_task is None and (self.power.available or Board.present()):
             self.ups_task = asyncio.create_task(self.ups.run())
+        if self.updates_task is None and self.updates.launched:
+            self.updates_task = asyncio.create_task(self.updates.run())
         if self.sound_task is None and shutil.which("bluealsa-cli"):
             self.sound_task = asyncio.create_task(self._sound_watch())
         self._battery_start()
@@ -4014,6 +4281,9 @@ class WebServer:
         await self.footage.stop()
         await self.pipeline.stop()
 
+        if self.updates_task:
+            self.updates_task.cancel()
+            self.updates_task = None
         if self.ups_task:
             self.ups_task.cancel()
             self.ups_task = None

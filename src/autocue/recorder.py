@@ -869,6 +869,7 @@ class Multicam:
         self._status = status or multicam_link.status
         self._record_all = record_all or multicam_link.record_all
         self.every = 2.0            # seconds between readings of the engine
+        self.every_told = 20.0      # the same while its live feed tells of every change: only to be safe
         self.confirm = 8.0          # seconds for every camera to say it did as asked
         self.step = 0.4             # seconds between readings while waiting for that
         self.up = False
@@ -888,6 +889,9 @@ class Multicam:
         self.on_mark: Callable[[float], Awaitable[None]] | None = None
         self.feed: Callable[..., Any] | None = None    # opens the live feed (tests give their own)
         self.live = False                       # the feed is up
+        self._told = False                      # and has given the cameras: it tells of each change to them
+        self._tellings = 0                      # how many times it has, so an older reading never undoes one
+        self._look = asyncio.Event()            # read the engine now, not at the next turn
         self.switcher: dict[str, Any] | None = None    # live switching as multicam has it (the tally)
         self.take: dict[str, Any] | None = None        # multicam's take in progress
         self.clock_ms: int | None = None        # multicam's clock less this one, at the last event (with the delay)
@@ -899,14 +903,21 @@ class Multicam:
 
     async def _read(self) -> bool:
         """Read the engine; log what each camera did since. True if anything shown changed."""
+        tellings = self._tellings
         st = await self._status(self.url)
+        # The feed spoke of the cameras while this was asked: it is the newer
+        newer = self._told and tellings != self._tellings
+        return self._take_in(st, self.cameras if newer else st.get("cameras") or [])
+
+    def _take_in(self, st: dict[str, Any], cameras: list[dict[str, Any]]) -> bool:
+        """The engine as just read, or as its feed tells it. True if anything shown changed."""
         before = (self.up, self.problem, [(c["id"], c["name"], c["connected"], c["recording"], c.get("battery"),
                                            c.get("batteryMinutes"), c.get("cardMinutes"), c.get("error")) for c in self.cameras])
         old = {c["id"]: c for c in self.cameras}
         self.up, self.version, self.problem = bool(st.get("up")), str(st.get("version") or ""), str(st.get("problem") or "")
         if self.up:
             self.api = int(st.get("api") or 0)
-        self.cameras = [dict(c) for c in st.get("cameras") or []] if self.up else \
+        self.cameras = [dict(c) for c in cameras] if self.up else \
             [{**c, "connected": False, "recording": None} for c in self.cameras]
         for c in self.cameras:
             was = old.get(c["id"])
@@ -935,7 +946,10 @@ class Multicam:
                 raise
             except Exception as e:  # noqa: BLE001 - never let a reading stop the watch
                 logger.warning("multicam: couldn't read the engine: %s", e)
-            await asyncio.sleep(self.every)
+            told = self.live and self._told and self.up
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._look.wait(), max(self.every, self.every_told) if told else self.every)
+            self._look.clear()
 
     async def connect(self) -> None:
         if self._watch is None:
@@ -968,13 +982,14 @@ class Multicam:
                             with contextlib.suppress(ValueError):
                                 await self.event(msg.json())
             except asyncio.CancelledError:
-                self.live = False
+                self.live = self._told = False
                 raise
             except Exception as e:  # noqa: BLE001 - the engine may simply not be running
                 logger.debug("multicam: live feed: %s", e)
             if self.live:
                 logger.info("multicam: live feed closed")
-            self.live = False
+                self._look.set()                # is it still there? Read now, and every two seconds again
+            self.live = self._told = False
             await asyncio.sleep(3.0)
 
     async def event(self, m: Any) -> None:
@@ -989,7 +1004,14 @@ class Multicam:
         if kind == "snapshot":
             self.switcher = m.get("switcher") if isinstance(m.get("switcher"), dict) else None
             self.take = m.get("take") if isinstance(m.get("take"), dict) else None
+            if isinstance(m.get("cameras"), list):
+                self._cameras_told([c for c in m["cameras"] if isinstance(c, dict)])
+                self._look.set()                # and read once, for what a snapshot has not (its api)
             await self.changed()
+        elif kind == "camera" and self._told:
+            cam = m.get("camera")
+            if isinstance(cam, dict) and self._cameras_told([cam], one=True):
+                await self.changed()
         elif kind == "recording":
             started = m.get("state") == "started"
             confirmed = {str(c.get("id")): c.get("confirmed_at") for c in m.get("cameras") or [] if isinstance(c, dict)}
@@ -1009,7 +1031,15 @@ class Multicam:
             take = m.get("take")
             self.take = take if isinstance(take, dict) and take.get("recording") else None
             if isinstance(take, dict):
-                self.log("multicam", "take_started" if take.get("recording") else "take_ended", id=take.get("id"))
+                more: dict[str, Any] = {}
+                if take.get("recording"):
+                    # Which camera is live as it starts: multicam sends no `switch` for that one
+                    began = take.get("started")
+                    more["ts"] = began.get("ts") if isinstance(began, dict) else None
+                    sw = self.switcher or {}
+                    if sw.get("on") and sw.get("camera_name"):
+                        more.update(live=str(sw["camera_name"]), live_id=sw.get("camera_id"))
+                self.log("multicam", "take_started" if take.get("recording") else "take_ended", id=take.get("id"), **more)
         elif kind == "freestyle_mark":
             # One made inside the prompter's own frame also comes as a message to the page, which logs it
             if not m.get("framed") and isinstance(ts, (int, float)) and self.on_mark is not None:
@@ -1023,6 +1053,24 @@ class Multicam:
             sw = m.get("switcher")
             self.switcher = sw if isinstance(sw, dict) else None
             await self.changed()
+
+    def _cameras_told(self, cams: list[dict[str, Any]], one: bool = False) -> bool:
+        """The cameras as the live feed gives them: all of them, or `one` that changed. True if what is shown did."""
+        from .multicam_link import camera_of
+        self._told = True
+        if not self.up:
+            return False                        # not read yet: the reading asked for brings it all
+        new = [camera_of(c) for c in cams]
+        if one:
+            if not any(c["id"] == new[0]["id"] for c in self.cameras):
+                self._look.set()                # one not known here: the list is read again
+                return False
+            new = [new[0] if c["id"] == new[0]["id"] else c for c in self.cameras]
+        self._tellings += 1
+        changed = self._take_in({"up": True, "version": self.version, "api": self.api}, new)
+        if not self._busy:
+            self._any = self._any_now()         # the feed's own `recording` says who asked; this is not news
+        return changed
 
     async def _all(self, want: bool) -> list[str]:
         self._busy = True

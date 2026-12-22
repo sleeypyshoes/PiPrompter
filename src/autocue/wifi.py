@@ -108,6 +108,13 @@ class WiFi:
 
     # ------------------------------------------------------------ reading
 
+    async def name(self) -> str:
+        """The network the Pi has joined ("" if none): this radio's own list, as a second adapter's is not the one it joined."""
+        if not self.available:
+            return ""
+        _code, out, _ = await self.run("-t", "-f", "ACTIVE,SSID", "device", "wifi", "list", "ifname", IFACE, "--rescan", "no")
+        return next((f[1] for line in out.splitlines() if len(f := split_terse(line)) >= 2 and f[0] == "yes"), "")
+
     async def status(self) -> dict[str, Any]:
         """Current connection, saved networks and the last join attempt."""
         if not self.available:
@@ -124,14 +131,7 @@ class WiFi:
                     address = value.split("/")[0].strip()
         ssid = ""
         if connection and connection != HOTSPOT:
-            # This radio's own list: a second adapter's network is not the one the Pi has joined
-            code, out, _ = await self.run("-t", "-f", "ACTIVE,SSID", "device", "wifi", "list",
-                                          "ifname", IFACE, "--rescan", "no")
-            for line in out.splitlines():
-                f = split_terse(line)
-                if len(f) >= 2 and f[0] == "yes":
-                    ssid = f[1]
-                    break
+            ssid = await self.name()
         hotspot = connection == HOTSPOT
         return {
             "available": True,

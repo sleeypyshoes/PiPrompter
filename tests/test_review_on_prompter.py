@@ -220,7 +220,7 @@ class TestAllTakes:
         rows = page[page.index("function reviewTakeList(l, key) {"):page.index("function reviewAct(")]
         assert 'data-act="hear"' in rows and 'data-act="use"' in rows and "using ? '' :" in rows
         assert "sendWs(rp.playing && rp.take === id ? { type: 'review_stop' } : { type: 'review_play', id })" in page
-        assert "else { sendWs({ type: 'use_take', id }); notice('Using that take', 2000); }" in page
+        assert "else { sendWs({ type: 'use_take', id }); toast('Using that take', 'ok'); }" in page
 
     def test_b_closes_the_takes_then_the_line(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
