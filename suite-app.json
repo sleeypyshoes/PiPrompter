@@ -10,7 +10,7 @@
   "runs_on": ["pi", "windows", "mac"],
   "window": {"desktop": true, "fullscreen": true, "min": [480, 360]},
   "serves": {"port": 8000, "page": "/", "ws": "/ws"},
-  "provides": {"captions": 1, "shoot.fetch": 1, "export.timeline": 1},
+  "provides": {"captions": 1, "scripts": 1, "shoot.fetch": 1, "export.timeline": 1},
   "uses": {"record.all": 1, "switch.live": 1, "take.log": 1, "view.frame": 1},
   "updates": "self"
 }

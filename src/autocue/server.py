@@ -250,6 +250,9 @@ def render_script_with_word_indices(script_text: str) -> tuple[str, int, ParsedS
     return indexed_html, parsed_script.total_raw_tokens, parsed_script
 
 
+LONGEST_SCRIPT = 200_000        # letters in a script another app may add: about four hours of reading
+
+
 def _safe_name(name: str) -> str:
     """A name fit for a file: no path, no characters a disk refuses."""
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", name)
@@ -1143,6 +1146,9 @@ class WebServer:
         self.app.router.add_get('/storage/browse', self._handle_storage_browse)
         self.app.router.add_post('/storage/delete', self._handle_storage_delete)
         self.app.router.add_post('/media', self._handle_media_save)
+        self.app.router.add_get('/scripts', self._handle_scripts)
+        self.app.router.add_post('/scripts', self._handle_script_add)
+        self.app.router.add_post('/scripts/open', self._handle_script_open)
         self.app.router.add_get('/scripts/download', self._handle_script_download)
         self.app.router.add_get('/recorder', self._handle_recorder)
         self.app.router.add_get('/multicam', self._handle_multicam)
@@ -2410,6 +2416,53 @@ class WebServer:
         except OSError as e:
             return web.json_response({"error": f"Couldn't delete it ({e.strerror or e})"}, status=500)
         return web.json_response({"freed": freed})
+
+    # For the suite's other apps, such as the connector in GORILLAGEAR Studio: the screens use /ws
+
+    async def _handle_scripts(self, _request: web.Request) -> web.Response:
+        """The scripts there are, by project, and the one on screen."""
+        found, projects = self._get_sample_scripts(), self.projects.state()
+        return web.json_response({
+            "projects": [{"id": p["id"], "name": p["name"]} for p in projects["projects"]], "current": projects["current"],
+            "scripts": [{"title": s["title"], "filename": s["filename"], "source": s["source"], "path": s["path"],
+                         "project": s.get("project", ""), "edited": s["edited"], "read": s["read"]}
+                        for group in ("saved", "extras", "samples") for s in found[group]],
+            "loaded": self._loaded_script_info(), "prompting": self.is_prompting or self.free.on,
+        }, headers={"Cache-Control": "no-store"})
+
+    async def _handle_script_add(self, request: web.Request) -> web.Response:
+        """Save a new script: {name, text, project?}. Never over one that is there, and what is on screen stays there."""
+        data = await self._recorder_body(request)
+        name, text, project = (str((data or {}).get(k) or "") for k in ("name", "text", "project"))
+        if not name.strip() or not text.strip():
+            return web.json_response({"error": "A script needs a name and some words"}, status=400)
+        if len(text) > LONGEST_SCRIPT:
+            return web.json_response({"error": "That script is too long"}, status=413)
+        if project and self.projects.get(project) is None:
+            return web.json_response({"error": "No such project"}, status=404)
+        try:
+            self.saved_dir.mkdir(parents=True, exist_ok=True)
+            target = self._new_saved_file(name)
+            with target.open("x", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+        except OSError as e:
+            logger.warning("Couldn't save the script: %s", e)
+            return web.json_response({"error": "The script couldn't be saved"}, status=500)
+        self.projects.put_script(self._saved_ref(target), project)
+        await self._scripts_changed()
+        return web.json_response({**self._saved_ref(target), "title": target.stem})
+
+    async def _handle_script_open(self, request: web.Request) -> web.Response:
+        """Put a script on screen: {filename, source}. Not while somebody reads."""
+        data = await self._recorder_body(request) or {}
+        filename, source = str(data.get("filename") or ""), str(data.get("source") or "")
+        text = self._load_sample_script(filename, source) if source in ("saved", "extras", "samples") else None
+        if text is None:
+            return web.json_response({"error": "No such script"}, status=404)
+        if self.is_prompting or self.free.on:
+            return web.json_response({"error": "Somebody is reading. Stop first"}, status=409)
+        await self._open_script(text, filename, source)
+        return web.json_response({"ok": True})
 
     async def _handle_script_download(self, request: web.Request) -> web.Response:
         """A script as a Markdown file: the one named, else the one on screen."""
