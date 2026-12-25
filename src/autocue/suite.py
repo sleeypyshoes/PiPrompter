@@ -87,6 +87,33 @@ def read(path: Path) -> dict[str, Any]:
         return {}
 
 
+async def studio(show: bool = False) -> dict[str, Any]:
+    """
+    GORILLAGEAR Studio, if it is running on this computer: {port, open}, or {}. `open`: other devices may use it too.
+    `show`: also ask it to bring its own window forward, and say in `shown` whether it did.
+    """
+    import asyncio
+
+    import aiohttp
+    port = read(shared_folder() / "running" / "hub.json").get("port")
+    if not isinstance(port, int) or not 0 < port < 65536:
+        return {}
+    at = f"http://127.0.0.1:{port}/api/"
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4 if show else 2, sock_connect=1)) as http:
+            async with http.get(at + "ping", allow_redirects=False) as r:
+                said = await r.json(content_type=None)
+            if not isinstance(said, dict) or said.get("id") != "hub":
+                return {}
+            found = {"port": port, "open": said.get("open") is True}
+            if show:
+                async with http.post(at + "window/show", json={}, allow_redirects=False) as r:
+                    found["shown"] = r.status == 200
+            return found
+    except (aiohttp.ClientError, asyncio.TimeoutError, TimeoutError, ValueError, OSError):
+        return {}
+
+
 async def recording_elsewhere(before: str = "") -> str:
     """
     Which other app of the suite, running on this computer, says it is recording or prompting ("" if none). `before`: what

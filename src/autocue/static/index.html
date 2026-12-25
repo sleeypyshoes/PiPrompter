@@ -560,6 +560,7 @@
         #sb-address:has(#sb-url:empty) { display: none; }
         #standby #sb-top .sb-btn { flex: none; margin-left: 0.8vw; font-size: 1.6vw; padding: 0.6vw 1.3vw; white-space: nowrap; }
         #standby #sb-top #sb-to-remote { margin-left: auto; }
+        #standby #sb-top #studio-home:not([hidden]) { margin-left: auto; } #studio-home:not([hidden]) + #sb-to-remote { margin-left: 0.8vw !important; } #studio-home[hidden] { display: none; }
         #standby #sb-full[hidden] { display: none; }
         /* The buttons stay on one row, so nothing above them is ever pushed up into the rows or the phone's code */
         #sb-main #sb-actions { flex-wrap: nowrap; min-width: 0; }
@@ -1703,6 +1704,7 @@
             <div id="sb-main">
                 <div id="sb-top">
                     <div class="sb-kicker" id="sb-kicker">Ready</div>
+                    <button class="sb-btn" id="studio-home" title="Back to GORILLAGEAR Studio" hidden>Home</button>
                     <button class="sb-btn" id="sb-to-remote" onclick="openRemote()">Remote</button>
                     <button class="sb-btn" id="sb-show-me" onclick="showMe.open()">Show me how</button>
                     <button class="sb-btn" id="sb-full" onclick="toggleFullscreen()">Full screen</button>
@@ -2217,6 +2219,7 @@ Ready when you are."></textarea>
     <script src="/sound-pick.js"></script>
     <script src="/clearing.js"></script>
     <script src="/show-me.js"></script>
+    <script src="/studio-home.js"></script>
     <script>
         let ws = null;
         let totalWords = 0;  // Set by server
@@ -7513,13 +7516,21 @@ Ready when you are."></textarea>
         pinButton();
 
         // Where the remote is, for a phone: its address, and the same as a code to scan
-        fetch('/remote-address').then(r => r.json()).then(d => {
-            if (!d.url) return;
-            document.getElementById('sb-url').textContent = d.url.replace('http://', '');
-            const qr = document.getElementById('sb-qr');
-            qr.onload = () => { qr.hidden = false; };
-            qr.src = '/remote-qr.svg';
-        }).catch(() => {});
+        // With Studio running it is Studio's, where the remote is one press away. Looked at again, as Studio comes and goes
+        let doorShown = '';
+        function doorLook() {
+            if (doorShown && !document.getElementById('sb-remote').offsetParent) return;
+            fetch('/remote-address').then(r => r.json()).then(d => {
+                if (!d.door || d.door === doorShown) return;
+                doorShown = d.door;
+                document.getElementById('sb-url').textContent = d.door.replace('http://', '').replace(/\/$/, '');
+                const qr = document.getElementById('sb-qr');
+                qr.onload = () => { qr.hidden = false; };
+                qr.src = '/remote-qr.svg?t=' + Date.now();
+            }).catch(() => {});
+        }
+        doorLook();
+        setInterval(doorLook, 10000);
         setInterval(() => { if (!cams.open) renderStandby(); }, 2000);
 
         // Populate sample scripts dropdown

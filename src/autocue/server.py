@@ -1100,6 +1100,7 @@ class WebServer:
         self.app.router.add_get('/keep-awake.mp4', self._handle_prompter_part)
         self.app.router.add_get('/prompter.js', self._handle_prompter_part)
         self.app.router.add_get('/prompter-screens.js', self._handle_prompter_part)
+        self.app.router.add_get('/studio-home.js', self._handle_prompter_part)
         self.app.router.add_get('/fonts/{name}', self._handle_font)
         self.app.router.add_get('/gg/{name}', self._handle_look)
         self.app.router.add_get('/wifi', self._handle_wifi_status)
@@ -1138,6 +1139,8 @@ class WebServer:
         self.app.router.add_get('/media', self._handle_media)
         self.app.router.add_get('/handover', self._handle_handover)
         self.app.router.add_get('/remote-address', self._handle_remote_address)
+        self.app.router.add_get('/studio', self._handle_studio)
+        self.app.router.add_post('/studio', self._handle_studio)
         self.app.router.add_get('/remote-qr.svg', self._handle_remote_qr)
         self.app.router.add_get(OPENS_MULTICAM, self._handle_open_multicam)
         self.app.router.add_get('/handover/settings', self._handle_handover_settings)
@@ -1847,8 +1850,30 @@ class WebServer:
         network = ""
         with contextlib.suppress(Exception):            # no Wi-Fi to ask about: the address will do
             network = await self.wifi.name()
-        return web.json_response({"url": await asyncio.to_thread(self._remote_url, request), "network": network},
-                                 headers={"Cache-Control": "no-store"})
+        url, door = await asyncio.gather(asyncio.to_thread(self._remote_url, request), self._front_door(request))
+        return web.json_response({"url": url, "door": door or url, "network": network}, headers={"Cache-Control": "no-store"})
+
+    async def _front_door(self, request: web.Request) -> str:
+        """
+        Where a phone starts: GORILLAGEAR Studio, which opens the remote and the cameras. "" where Studio isn't running
+        here, isn't open to other devices, or can't be reached the way this was asked: then it starts at the remote.
+        """
+        remote = await asyncio.to_thread(self._remote_url, request)
+        if not remote or self.gate is not None and self.gate.is_public(request):
+            return ""
+        found = await suite.studio()
+        return f"http://{urlparse(remote).hostname}:{found['port']}/" if found.get("open") else ""
+
+    async def _handle_studio(self, request: web.Request) -> web.Response:
+        """
+        The Home button. GET: {port} of the Studio this device can go back to, 0 if there is none. POST: go there. On the
+        computer itself Studio brings its own window forward (`shown`); anywhere else the page goes to Studio's address.
+        """
+        public = self.gate is not None and self.gate.is_public(request)
+        here = not public and request.remote in ("127.0.0.1", "::1") and request.url.host in HERE
+        found = {} if public else await suite.studio(show=here and request.method == "POST")
+        port = found.get("port", 0) if here or found.get("open") else 0
+        return web.json_response({"port": port, "shown": found.get("shown") is True}, headers={"Cache-Control": "no-store"})
 
     def _multicam_here(self) -> bool:
         """Whether the multicam it uses is on this same computer: only that one shares its sign-in."""
@@ -1874,6 +1899,8 @@ class WebServer:
         if not url:
             return web.Response(status=404)
         to = request.query.get("to", "")
+        if not to:
+            url = await self._front_door(request) or url
         if to:      # a setting to open at, by its name in the remote
             if not re.fullmatch(r"[a-z0-9-]{1,40}", to):
                 return web.Response(status=400)
@@ -4208,7 +4235,7 @@ class WebServer:
         return self._page(request, "prompter.html")
 
     async def _handle_prompter_part(self, request: web.Request) -> web.StreamResponse:
-        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js") if request.path == "/" + n)
+        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js") if request.path == "/" + n)
         kind = "video/mp4" if name.endswith("mp4") else "text/javascript; charset=utf-8"
         return web.FileResponse(Path(__file__).parent / "static" / name, headers={"Content-Type": kind, "Cache-Control": "no-cache"})
 
