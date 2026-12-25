@@ -4,7 +4,7 @@
   "name": "PiPrompter",
   "kind": "app",
   "by": "GORILLAGEAR",
-  "version": "0.19.2",
+  "version": "0.20.0",
   "api": 1,
   "repo": "https://github.com/sleeypyshoes/PiPrompter",
   "runs_on": ["pi", "windows", "mac"],
