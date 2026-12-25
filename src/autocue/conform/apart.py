@@ -18,10 +18,13 @@ import asyncio
 import contextlib
 import json
 import os
+import signal
 import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
+
+from ..still import end, hold
 
 
 def _lower() -> None:
@@ -30,17 +33,46 @@ def _lower() -> None:
         os.nice(15)
 
 
+def signalled(child: Any, name: str) -> None:
+    """Send a signal to a child started in a session of its own, and to whatever it has started (ffmpeg, say)."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        if hasattr(os, "killpg"):
+            os.killpg(child.pid, getattr(signal, name))
+        elif name == "SIGKILL" and child.returncode is None:
+            end(child.pid)
+
+
+async def held_while(child: Any, busy: Callable[[], bool], every: float = 0.5) -> None:
+    """Hold a child (and what it has started) still for as long as `busy` says so, and let it go again."""
+    let_go: Callable[[], None] | None = None
+    try:
+        while child.returncode is None:
+            if busy() and let_go is None:
+                let_go = hold(child.pid)
+            elif let_go is not None and not busy():
+                let_go()
+                let_go = None
+            await asyncio.sleep(every)
+    finally:                        # never left standing still with nobody to let it go
+        if let_go is not None and (child.returncode is None or sys.platform == "win32"):
+            let_go()
+
+
 async def make(source: Path, edits: Path, cameras: Iterable[str] = (), template: Path | None = None,
-               say: Callable[[str], None] = print) -> Path:
-    """cli.make, in a process of its own. Returns the session folder; raises RuntimeError with what went wrong."""
+               say: Callable[[str], None] = print, without: Iterable[str] | None = None, into: Path | None = None,
+               alone: str = "", busy: Callable[[], bool] | None = None) -> Path:
+    """cli.make, in a process of its own. Returns the session folder; raises RuntimeError with what went wrong
+    (cli.Missing if a camera would not be in it). While `busy` says so it is stopped in its tracks: recording comes first."""
     wanted = {"source": str(source), "edits": str(edits), "cameras": list(cameras),
-              "template": str(template) if template else None}
+              "template": str(template) if template else None, "without": None if without is None else list(without),
+              "into": str(into) if into else None, "alone": alone}
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[2]), env.get("PYTHONPATH", "")]))
     child = await asyncio.create_subprocess_exec(
         sys.executable, "-m", "autocue.conform.apart", env=env, limit=1 << 22,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        **({"preexec_fn": _lower} if os.name == "posix" else {}))
+        **({"preexec_fn": _lower, "start_new_session": True} if os.name == "posix" else {}))
+    holder = asyncio.ensure_future(held_while(child, busy)) if busy is not None else None
     assert child.stdin is not None and child.stdout is not None and child.stderr is not None
     grumbles = asyncio.ensure_future(child.stderr.read())
     ended: dict[str, Any] = {}
@@ -60,11 +92,17 @@ async def make(source: Path, edits: Path, cameras: Iterable[str] = (), template:
         await child.wait()
     except BaseException:           # stopped from outside (the queue paused, the prompter closing): the work stops too
         if child.returncode is None:
-            child.kill()
+            signalled(child, "SIGKILL")
         grumbles.cancel()
         raise
+    finally:
+        if holder is not None:
+            holder.cancel()
     if ended.get("root"):
         return Path(ended["root"])
+    if ended.get("missing") is not None:
+        from .cli import Missing
+        raise Missing(str(ended.get("error")), [str(c) for c in ended["missing"]], bool(ended.get("coming")))
     last = (await grumbles).decode("utf-8", "replace").strip().splitlines()
     raise RuntimeError(str(ended.get("error") or (last[-1] if last else "The edit stopped without saying why")))
 
@@ -82,7 +120,11 @@ def main() -> int:
     try:
         root = cli.make(Path(wanted["source"]), edits=Path(wanted["edits"]), cameras=list(wanted.get("cameras") or []),
                         template=Path(wanted["template"]) if wanted.get("template") else None,
-                        say=lambda line: tell(say=str(line)))
+                        say=lambda line: tell(say=str(line)), without=wanted.get("without"),
+                        into=Path(wanted["into"]) if wanted.get("into") else None, alone=str(wanted.get("alone") or ""))
+    except cli.Missing as e:
+        tell(error=str(e), missing=e.cameras, coming=e.coming)
+        return 1
     except SystemExit as e:         # the tool's way of saying what is wrong
         tell(error=str(e.code))
         return 1

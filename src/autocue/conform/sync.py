@@ -42,7 +42,9 @@ def find(take: np.ndarray, clip: np.ndarray, spectrum: np.ndarray | None = None,
     best = int(np.argmax(score))
     guard = RATE // 2
     rest = np.concatenate((score[:max(0, best - guard)], score[best + guard:]))
-    floor = float(np.max(rest)) if len(rest) else 0.0
+    if not len(rest):       # a take almost as long as the clip fits in one place only, right or wrong: that says nothing
+        return None
+    floor = float(np.max(rest))
     peak = float(score[best])
     strength = peak / floor if floor > 0 else (10.0 if peak > 0 else 0.0)
     return Match(best / RATE, strength)

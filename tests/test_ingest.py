@@ -106,6 +106,19 @@ class TestChoosing:
         # One stop, and a clip an hour before as well as the right one: either could be it
         assert ingest.clock_offset([SHOT], [SHOT + 5, SHOT + 3605]) is None
 
+    def test_one_clip_of_about_the_right_length_is_no_reason_to_think_the_clock_many_hours_out(self):
+        """A clip of the afternoon went with a freestyle of the night before (22 Dec 2026)."""
+        night = [(SHOT, SHOT + 27), (SHOT + 1, SHOT + 27.4), (SHOT + 1, SHOT + 28)]       # three cameras, one stop
+        later = SHOT + 27 + 14 * 3600 - 120
+        assert ingest.clock_offset(night, [later], [25.0]) is None
+        assert ingest.clock_offset(night, [later, later + 600], [25.0, 25.0]) is None
+        # Two clips that agree on it are: a camera set to another country's time
+        both = [*night, (SHOT + 300, SHOT + 340)]
+        assert ingest.clock_offset(both, [later, later + 313], [25.0, 40.0]) == pytest.approx(14 * 3600 - 120, abs=2)
+        # An hour behind, one clip still tells it, whatever else the day held
+        test = (SHOT + 50000, SHOT + 50093)
+        assert ingest.clock_offset([*night, test], [later, test[1] - 3559], [25.0, 93.0]) == pytest.approx(-3559, abs=1)
+
     def test_with_the_clock_known_only_the_runs_own_clips_are_chosen(self, tmp_path):
         folder = make_card(tmp_path / "card", {"C0047": SHOT + 3647 - 290, "C0048": SHOT + 3658, "C0049": SHOT + 3673,
                                                "C0050": SHOT + 3904}, proxies=False)
@@ -250,10 +263,11 @@ class TestFootage:
         monkeypatch.setattr(ingest, "copy_checked", broken)
         await footage.scan()
         await settle(lambda: all(queue.jobs[s]["stages"]["ingest"]["state"] == "failed" for s in (STAMP, OTHER)))
+        before = len(tries)
         for _ in range(3):
             await footage.scan()
         await asyncio.sleep(0.05)
-        assert len(tries) == 2
+        assert len(tries) == before and "could be read" in queue.jobs[STAMP]["stages"]["ingest"]["message"]
 
     async def test_it_waits_to_be_asked_when_not_set_to_begin_by_itself(self, rig):
         footage, queue, volumes, media, card = rig

@@ -1,0 +1,40 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box} body{margin:0;width:1920px;height:1080px;background:#0d0619;overflow:hidden;font-family:Segoe UI,Arial,sans-serif;color:#f6eeff}
+#top{height:110px;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:600}
+.p{position:absolute;top:110px;width:945px;height:860px;background:#150a26;overflow:hidden}
+#a{left:0}#b{left:975px}.n{position:absolute;z-index:5;left:0;right:0;top:0;height:78px;background:#24123f;font-size:38px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.s{position:absolute;left:70px;right:40px;top:0;font-family:Georgia,serif;font-size:50px;line-height:1.6;will-change:transform}
+.s span.r{color:#6f5a94}.s span.c{color:#d58cff}
+.eye{position:absolute;left:0;right:0;top:404px;border-top:2px solid #d58cff;opacity:.4;z-index:4}
+.eye:before{content:'';position:absolute;left:14px;top:-15px;border:15px solid transparent;border-left:22px solid #d58cff}
+.me{position:absolute;height:9px;border-radius:5px;background:#ffcf5a;z-index:3}
+.far{position:absolute;z-index:7;left:0;right:0;text-align:center;font-size:32px;font-weight:700;color:#1b0f2d;background:#ffcf5a;padding:8px;display:none}
+#bot{position:absolute;bottom:0;height:110px;left:0;right:0;display:flex;align-items:center;justify-content:center;gap:26px;font-size:36px}
+#bot b{font-size:26px;font-weight:600;color:#a994c9}#bot em{font-style:normal;font-size:26px;font-weight:700;border-radius:20px;padding:6px 20px;background:#ffcf5a;color:#1b0f2d}
+#top small{font-size:28px;font-weight:400;color:#c3b2dd;margin-left:26px}
+</style></head><body><div id="top"></div>
+<div class="p" id="a"><div class="n">Today</div><div class="eye"></div><div class="me"></div><div class="far"></div><div class="s"></div></div>
+<div class="p" id="b"><div class="n">New</div><div class="eye"></div><div class="me"></div><div class="far"></div><div class="s"></div></div>
+<div id="bot"><b>Being said now</b><span></span><em>Not in the script</em></div>
+<script src="pace.js"></script><script>
+const EYE=404; let D,F,els={},rows=[],first=[],mid=[];
+function setup(d){ D=d; for(const id of ['a','b']){ const s=document.querySelector('#'+id+' .s'); s.innerHTML=''; els[id]=[]; let sen=null,p;
+    for(const [w,t,x] of d.shown){ if(x!==sen){p=document.createElement('div');s.append(p);sen=x;} const e=document.createElement('span');e.textContent=t;p.append(e,' ');els[id].push([w,e]); } }
+  rows=[]; first=[]; for(const [w,e] of els.a){ const y=e.offsetTop+e.offsetHeight/2; if(!rows.length||y-rows.at(-1)>20){rows.push(y);first.push(w);} }
+  // both screens run through the whole recording, so what they show at any moment depends on everything before it
+  const f=new PaceFollower(); f.reset(d.from||0,0); let io=0,in_=0,old=d.old[0]?.[1]??0,heard=d.from||0,y=rows[lineOf(old)]; F=[]; let it=0;
+  for(let n=0;n<=d.seconds*50;n++){ const t=n/50; while(io<d.old.length&&d.old[io][0]<=t)old=d.old[io++][1]; while(in_<d.new.length&&d.new[in_][0]<=t){const e=d.new[in_++];f.hear(e[1],e[0],!e[2]);if(e[2])heard=e[1];}
+    const g=rows[lineOf(old)]; y+=(g-y)*(1-Math.exp(-.2)); while(it<d.truth.length-1&&d.truth[it+1][0]<=t)it++;
+    F.push([y,yOf(Math.max(0,f.tick(t))),old,heard,d.truth[it][1]]); } }
+function lineOf(w){let a=0,b=first.length-1;while(a<b){const m=(a+b+1)>>1;first[m]<=w?a=m:b=m-1;}return a;}
+function yOf(w){const i=lineOf(w),n=(first[i+1]??first[i]+8)-first[i],h=(rows[i+1]??rows[i]+80)-rows[i];return rows[i]-h/2+h*Math.min(1,(w-first[i])/n);}
+function show(t,title,sub){ const f=F[Math.min(F.length-1,Math.round(t*50))]; document.getElementById('top').innerHTML=''; const h=document.createElement('span'); h.textContent=title; const q=document.createElement('small'); q.textContent=sub||''; document.getElementById('top').append(h,q);
+  let n=-1; while(n<D.said.length-1&&D.said[n+1][0]<=t)n++; const w=D.said[n], live=w&&t<w[1]+.7;
+  let from=n; while(from>0&&n-from<7&&D.said[from][0]-D.said[from-1][1]<1.2&&!/[.?!]$/.test(D.said[from-1][2]))from--;
+  document.querySelector('#bot span').textContent=live?D.said.slice(from,n+1).map(x=>x[2]).join(' '):'(pause)'; document.querySelector('#bot em').style.display=live&&!w[3]?'':'none';
+  for(const [id,y,at] of [['a',f[0],f[2]],['b',f[1],f[3]]]){ const box=document.getElementById(id), dy=EYE-y; box.querySelector('.s').style.transform=`translate3d(0,${dy.toFixed(2)}px,0)`; let me=null;
+    for(let k=0;k<els[id].length;k++){const [v,e]=els[id][k],nx=els[id][k+1]?.[0]??1e9,c=nx<=at?'r':(id==='a'&&v<=at&&at<nx?'c':'');if(e.className!==c)e.className=c; if(w&&v<=f[4]&&f[4]<nx)me=e;}
+    const mark=box.querySelector('.me'),far=box.querySelector('.far'),m=me?me.offsetTop+me.offsetHeight/2+dy:0; mark.style.display=live&&w[3]&&me?'':'none';
+    if(me){mark.style.left=(70+me.offsetLeft)+'px';mark.style.width=me.offsetWidth+'px';mark.style.top=(m+26)+'px';}
+    far.style.display=m>=850||m<=90?'block':'none'; far.style.top=m>=850?'802px':'78px'; far.textContent=m>=850?'The reader is further down the script':'The reader is further up the script'; } }
+</script></body></html>

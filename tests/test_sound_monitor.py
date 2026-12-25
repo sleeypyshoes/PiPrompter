@@ -86,7 +86,7 @@ class TestTheDefault:
         assert monitor.write_default("bluealsa:DEV=02:00:00:00:00:11,PROFILE=a2dp", path=rc) == ""
         text = rc.read_text(encoding="utf-8")
         assert text.startswith(monitor.MARK)
-        assert 'playback.pcm { type plug slave.pcm "bluealsa:DEV=02:00:00:00:00:11,PROFILE=a2dp" }' in text
+        assert 'playback.pcm { type plug slave { pcm "bluealsa:DEV=02:00:00:00:00:11,PROFILE=a2dp" rate 48000 channels 2 } }' in text
         assert 'capture.pcm "sysdefault"' in text
 
     def test_the_pis_own_choice_takes_ours_away(self, tmp_path):
@@ -230,18 +230,18 @@ class TestTheServer:
 
 
 class TestOnThePrompter:
-    def test_the_devices_page_has_sound_with_its_level(self):
+    def test_the_audio_page_has_the_output_with_its_level(self):
         html = page()
-        assert "devices: ['devices', 'sound']" in html
-        draw = between(html, "devices(d) {", "storage(d) {")
+        assert "sound: ['soundpage', 'sound']" in html
+        draw = between(html, "            sound(d) {", "storage(d) {")
         for wanted in ("mxPick('snd-out', 'Play through'", "mxSwitch('snd-monitor', 'Hear the mic live through it'",
                        "mxPick('snd-volume', 'Its volume'", '<div class="lvl" id="mx-level">'):
             assert wanted in draw
-        assert "'snd-monitor': v => ['devices', '/sound', { monitor: v }]" in html
+        assert "'snd-monitor': v => ['sound', '/sound', { monitor: v }]" in html
 
     def test_a_level_in_the_corner_while_the_mic_is_heard_here(self):
         html = page()
-        assert '<div id="mon-float" class="lvl-box" hidden>' in html
+        assert '<div id="mon-float" data-gg-theme="dark" class="lvl-box" hidden>' in html
         show = between(html, "function levelShow() {", "setInterval(")
         assert "!(s && s.monitor && s.monitor.on)" in show
         assert "case 'sound':" in html
@@ -265,7 +265,7 @@ class TestOnThePhone:
     def test_the_prompters_sound_can_be_set_from_the_phone(self):
         html = page("remote.html")
         # With the mic's own settings, where it is looked for, not with Devices
-        at = html.index('<span>Microphone</span>')
+        at = html.index('<b>The microphone, in detail</b>')
         assert at < html.index('<div id="dv-sound"></div>') < html.index('<div class="section-title">', at + 1)
         assert "Output: the prompter plays through" in html
         draw = between(html, "function renderSound()", "async function soundSave(")

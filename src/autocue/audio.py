@@ -170,7 +170,7 @@ class AudioConverter:
 
 
 GAIN_RANGE = 24.0                   # the most the gain can be turned up or down, in decibels
-RATES = (0, 44100, 48000, 88200, 96000)     # the rates that can be asked of the mic (0: its own)
+RATES = (0, 44100, 48000, 88200, 96000)     # the rates that can be asked of the mic (0: 48 kHz, as cameras record, or its own)
 
 
 class MasterTape:
@@ -323,7 +323,7 @@ class AudioCapture:
         # Open the device at its own rate and in float, not at the recogniser's
         # 16 kHz: what a master recording (see MasterTape) is made from
         self.full = full
-        self.want_rate = int(rate or 0)     # the rate asked of the device (0: its own); it gives what it can
+        self.want_rate = int(rate or 0)     # the rate asked of the device (0: 48 kHz if it can); it gives what it can
         self.gain_db = 0.0
         self.gain = 1.0
         self.master: MasterTape | None = None
@@ -371,7 +371,8 @@ class AudioCapture:
             channel_options = [1] + ([max_ch] if max_ch != 1 else [])
 
         rates: list[int] = []
-        order = (self.want_rate or native_rate, native_rate, 48000, 44100, self.sample_rate) if self.full else (self.sample_rate, native_rate, 48000, 44100)
+        # 48 kHz unless asked otherwise, as every camera records: an adapter may call 44.1 its own rate and do both
+        order = (self.want_rate or 48000, native_rate, 48000, 44100, self.sample_rate) if self.full else (self.sample_rate, native_rate, 48000, 44100)
         for r in order:
             if r not in rates:
                 rates.append(r)

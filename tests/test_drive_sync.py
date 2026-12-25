@@ -489,16 +489,23 @@ class TestServerScriptsChanged:
         names = [s["filename"] for s in server.sent[0]["samples"]["extras"]]
         assert names == ["new_show.md"]
 
-    async def test_keeps_place_while_prompting(self, server):
-        """Mid-take, an inserted sentence keeps the reader on the same word."""
+    async def test_never_changes_during_a_read(self, server):
+        """The text being read stays as it is; what was edited in Drive comes on screen when the read is over."""
         await self._load(server, "show.md", "One two three four five six.")
         server.is_prompting = True
         server.take_log.position = 3  # "four"
         (server.folder / "show.md").write_text(
             "New opening line. One two three four five six.", encoding="utf-8")
         await server.on_scripts_changed({"show.md"}, False)
+        assert server.script_text == "One two three four five six."
+        assert [(m["type"], m["drive"]["waiting"]) for m in server.sent] == [("drive_state", True)]
+        await server.drive_after_read()             # not yet: it is still being read
+        assert server.script_text == "One two three four five six."
+        server.is_prompting = False
+        await server.drive_after_read()
+        assert server.script_text == "New opening line. One two three four five six." and not server.drive_waiting
         tokens = [t.text for t in server.parsed_script.raw_tokens]
-        assert tokens[server.sent[0]["wordIndex"]] == "four"
+        assert tokens[next(m for m in server.sent if m["type"] == "script_updated")["wordIndex"]] == "four"
 
 
 class TestServerDriveHooks:

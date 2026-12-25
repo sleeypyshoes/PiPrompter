@@ -29,6 +29,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .safefile import free_path
+
 RATINGS = ("", "good", "ng")
 
 
@@ -89,7 +91,9 @@ class TakeLog:
         self.out_dir = Path(out_dir)
         self.words: list[str] = list(words)
         self.fps = fps
-        self.clock = clock
+        self._clock = clock
+        # Counted on from the start of the session by the steady clock, as the recording's own times are (linecheck.py)
+        self._began: tuple[float, float] | None = None
         self.takes: list[Take] = []
         self.file: Path | None = None
         self.script_name = ""
@@ -111,6 +115,9 @@ class TakeLog:
     def in_session(self) -> bool:
         return self.file is not None
 
+    def clock(self) -> float:
+        return self._clock() if self._began is None else self._began[0] + time.monotonic() - self._began[1]
+
     def set_script(self, words: Sequence[str], name: str = "") -> None:
         """
         Set the script words used for excerpts. A session in progress carries
@@ -128,9 +135,10 @@ class TakeLog:
             self.end_session()
         self.takes = []
         self.position = position
+        self._began = (self._clock(), time.monotonic()) if self._clock is time.time else None
         stamp = datetime.fromtimestamp(self.clock()).strftime("%Y-%m-%d_%H-%M-%S")
         self.out_dir.mkdir(parents=True, exist_ok=True)
-        self.file = self.out_dir / f"takes_{stamp}.csv"
+        self.file = free_path(self.out_dir / f"takes_{stamp}.csv")
         take = self._begin(position, "")
         self.save()
         return take

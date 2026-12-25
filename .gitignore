@@ -9,3 +9,4 @@ scripts/
 profiling_results
 build
 *.coverage
+dist/

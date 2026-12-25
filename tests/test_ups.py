@@ -82,7 +82,7 @@ class World:
     """Everything a Ups touches, faked."""
 
     def __init__(self, battery="80", plugged="true", system=NOW, rtc=NOW, synced=True,
-                 settings=None, board=True):
+                 settings=None, board=True, busy=False):
         self.system = system.timestamp()
         self.mono = 0.0
         self.board = FakeBoard(rtc) if board else None
@@ -90,9 +90,11 @@ class World:
         self.synced = synced
         self.sent: list[dict] = []
         self.shutdowns = 0
+        self.why = None
+        self.busy = busy
         self.ups = Ups(self._notify, shutdown=self._shutdown, settings=settings,
                        ask=self.service, board=self.board if board else _NoBoard(),
-                       synced=self._synced, now=lambda: self.system, clock=lambda: self.mono)
+                       synced=self._synced, now=lambda: self.system, clock=lambda: self.mono, busy=lambda: self.busy)
         if not board:
             self.ups.board = None
 
@@ -102,9 +104,18 @@ class World:
     async def _synced(self):
         return self.synced
 
-    def _shutdown(self):
+    def _shutdown(self, why):
         self.shutdowns += 1
+        self.why = why
         return "Shutting down"
+
+    async def polls(self, n=1, **answers):
+        """n readings, 20 seconds apart."""
+        for name, value in answers.items():
+            self.service.answers[{"battery": "get battery", "volts": "get battery_v", "plugged": "get battery_power_plugged"}[name]] = str(value)
+        for _ in range(n):
+            await self.ups.poll()
+            self.mono += 20
 
     def warnings(self):
         return [m for m in self.sent if m["type"] == "ups_warning"]
@@ -251,15 +262,97 @@ class TestBattery:
         assert w.ups.plugged is False and len(w.warnings()) == 1
 
     async def test_shuts_down_when_nearly_flat(self):
-        """At 5% on battery, after three readings in a row, the Pi shuts down, once."""
+        """At 5% for three minutes on battery: a minute's warning, then the Pi shuts down, once."""
         w = World(battery="5", plugged="false")
-        await w.ups.poll()
-        await w.ups.poll()
+        await w.polls(8)
+        assert w.ups.state()["off_in"] is None
+        await w.polls(1)
+        assert w.sent[-1]["type"] == "ups_state" and w.sent[-1]["off_in"] == 60 and w.shutdowns == 0
+        await w.polls(2)
         assert w.shutdowns == 0
-        await w.ups.poll()
+        await w.polls(1)
         assert w.shutdowns == 1
-        assert "shutting down" in w.warnings()[-1]["message"]
-        await w.ups.poll()
+        assert w.why["battery"] == 5 and w.why["charger"] is False and len(w.why["readings"]) == 12
+        assert set(w.why["readings"][0]) == {"at", "battery", "volts", "charger"}
+        await w.polls(3)
+        assert w.shutdowns == 1
+
+    @pytest.mark.parametrize("on_for", [1, 3, 9, 30, 75])
+    async def test_a_load_plugged_in_never_shuts_down(self, on_for):
+        """22 Dec 2026: a camera put on to charge from the Pi. Down at once, down while it is in (up to 25
+        minutes here), and back when it is pulled out: said once each time, never shut down on."""
+        w = World(battery="74", plugged="false")
+        await w.polls(5, volts=3.773)
+        await w.polls(on_for, battery=5, volts=3.32)
+        assert w.ups.state()["off_in"] is None
+        said = [m["message"] for m in w.warnings()]
+        assert said == (["The Pi's voltage dropped suddenly: is something charging from it? Unplug it"] if on_for > 2 else [])
+        await w.polls(5, battery=72, volts=3.76)
+        await w.polls(6, battery=6, volts=3.33)
+        assert w.shutdowns == 0 and len(w.warnings()) == len(said) + 1
+
+    async def test_a_load_left_in_until_it_is_really_flat(self):
+        """Low from the sag, then low for good: it still gives its minute and shuts down."""
+        w = World(battery="30", plugged="false")
+        await w.polls(3, volts=3.5)
+        await w.polls(40, battery=3, volts=3.29)
+        assert w.shutdowns == 1 and any(m.get("off_in") == 60 for m in w.sent)
+
+    async def test_sags_that_come_and_go_never_shut_down(self):
+        w = World(battery="60", plugged="false")
+        for _ in range(12):
+            await w.polls(7, battery=4, volts=3.3)
+            await w.polls(3, battery=59, volts=3.65)
+        assert w.shutdowns == 0 and not any(m.get("off_in") for m in w.sent)
+
+    async def test_a_fall_that_lasts_is_believed(self):
+        """A worn battery really can collapse: believed once it could have run down that far."""
+        w = World(battery="40", plugged="false")
+        await w.polls(5, volts=3.5)
+        await w.polls(42, battery=4, volts=3.3)
+        assert w.shutdowns == 1
+
+    async def test_an_ordinary_run_down_shuts_down_near_the_level(self):
+        """Four percent a minute, much faster than it ever falls: warned and off before it is flat."""
+        w = World(battery="30", plugged="false")
+        level = 30.0
+        while not w.shutdowns and level > 0:
+            await w.polls(1, battery=level, volts=round(3.1 + level / 150, 3))
+            level -= 0.4
+        assert w.shutdowns == 1 and level > 0
+        assert [m["battery"] for m in w.warnings()] == [20, 10]
+
+    async def test_somebody_can_keep_it_on(self):
+        """Ten minutes, then it asks again."""
+        w = World(battery="5", plugged="false")
+        await w.polls(9)
+        await w.ups.keep_on()
+        assert w.sent[-1]["off_in"] is None
+        await w.polls(29)
+        assert w.shutdowns == 0 and w.ups.state()["off_in"] is None
+        await w.polls(6)
+        assert w.shutdowns == 1
+
+    async def test_the_charger_going_in_stops_the_countdown(self):
+        w = World(battery="5", plugged="false")
+        await w.polls(10)
+        await w.polls(6, plugged="true")
+        assert w.shutdowns == 0 and w.ups.state()["off_in"] is None
+
+    async def test_a_read_is_not_cut_off(self):
+        """It says so and waits for the end; under half the level it cannot wait, and still gives its minute."""
+        w = World(battery="5", plugged="false", busy=True)
+        await w.polls(40)
+        assert w.shutdowns == 0 and "after this" in w.warnings()[-1]["message"] and len(w.warnings()) == 2
+        w.busy = False
+        await w.polls(1)
+        assert w.ups.state()["off_in"] == 40 and w.shutdowns == 0
+        w.busy = True
+        await w.polls(3)
+        assert w.shutdowns == 0
+        await w.polls(3, battery=2)
+        assert any(m.get("off_in") == 60 for m in w.sent[-3:])
+        await w.polls(3)
         assert w.shutdowns == 1
 
     async def test_one_low_reading_does_not_shut_down(self):
@@ -282,8 +375,7 @@ class TestBattery:
 
     async def _volts(self, w, volts):
         for v in volts:
-            w.service.answers["get battery_v"] = str(v)
-            await w.ups.poll()
+            await w.polls(1, volts=v)
 
     async def test_no_shutdown_while_the_voltage_rises(self):
         """The charger flag says out, but the battery is gaining: stay up (2026-12-19)."""
@@ -295,15 +387,15 @@ class TestBattery:
     async def test_a_falling_voltage_still_shuts_down(self):
         """Really on battery: down once there are enough readings to tell."""
         w = World(battery="4", plugged="false")
-        await self._volts(w, [3.30 - 0.002 * i for i in range(7)])
+        await self._volts(w, [3.30 - 0.002 * i for i in range(13)])
         assert w.shutdowns == 0
-        await self._volts(w, [3.286])
+        await self._volts(w, [3.274 - 0.002 * i for i in range(5)])
         assert w.shutdowns == 1
 
     async def test_a_steady_voltage_still_shuts_down(self):
         """Wobble is not charging."""
         w = World(battery="4", plugged="false")
-        await self._volts(w, [3.300, 3.303, 3.299, 3.302, 3.298, 3.301, 3.300, 3.302])
+        await self._volts(w, [3.300, 3.303, 3.299, 3.302, 3.298, 3.301, 3.300, 3.302] * 3)
         assert w.shutdowns == 1
 
     async def test_shuts_down_when_the_charging_stops(self):
@@ -311,7 +403,7 @@ class TestBattery:
         w = World(battery="4", plugged="false")
         await self._volts(w, [3.30 + 0.01 * i for i in range(8)])
         assert w.shutdowns == 0
-        await self._volts(w, [3.36 - 0.01 * i for i in range(8)])
+        await self._volts(w, [3.36 - 0.01 * i for i in range(20)])
         assert w.shutdowns == 1
 
     async def test_shutdown_can_be_turned_off(self):
@@ -325,11 +417,10 @@ class TestBattery:
         """Off the Pi the power buttons refuse (ValueError): carry on."""
         w = World(battery="2", plugged="false")
 
-        def refuse():
+        def refuse(_why):
             raise ValueError("Only on the Pi")
         w.ups.shutdown = refuse
-        for _ in range(4):
-            await w.ups.poll()
+        await w.polls(16)
         assert w.ups.state()["battery"] == 2
 
     async def test_levels_come_from_settings(self):
@@ -443,6 +534,78 @@ class TestClock:
         assert w.ups.state()["battery"] == 80 and w.ups.state()["clock"] == ""
 
 
+class TestNoBoard:
+    """The board taken out of the Pi (it ran without one from 2026-12-22), or answering only now and then."""
+
+    class Out(FakeBoard):
+        """The I2C bus is there, and nothing answers on it."""
+
+        out = True
+
+        def _count(self):
+            super()._count()
+            if self.out:
+                raise OSError(121, "Remote I/O error")
+
+    def world(self, synced=True):
+        w = World(synced=synced)
+        w.ups.board = w.board = self.Out(NOW)
+        w.service.answers = {}
+        return w
+
+    async def test_it_is_said_once_and_its_clock_left_alone(self, capsys):
+        """An hour without one: one line in the log, no write tried, and every screen told there is none."""
+        w = self.world()
+        await w.polls(180)
+        assert w.board.writes == [] and w.ups.state()["board"] is False and w.ups.state()["clock"] == ""
+        assert capsys.readouterr().out.count("[UPS]") == 1
+        assert [m["board"] for m in w.sent if m["type"] == "ups_state"] == [None, False]
+        assert w.warnings() == [] and w.shutdowns == 0
+
+    async def test_not_said_at_the_first_miss(self):
+        """Two minutes of silence, not one: PiSugar's service starts after the prompter does."""
+        w = self.world()
+        await w.polls(5)
+        assert w.ups.state()["board"] is None
+
+    async def test_it_is_noticed_again_by_itself(self, capsys):
+        """Put back: its battery shows, and its clock is set again, with nothing pressed."""
+        w = self.world()
+        await w.polls(12)
+        w.board.out = False
+        w.board.set(NOW - timedelta(hours=3))
+        w.service.answers = {"get battery": "64", "get battery_power_plugged": "true"}
+        await w.polls(4)
+        assert w.ups.state()["board"] is True and w.ups.state()["battery"] == 64 and w.board.when() == NOW
+        assert "The battery board is back" in capsys.readouterr().out
+
+    async def test_a_board_that_answers_now_and_then_is_there(self):
+        """One answer in five, as the real one does on a bad day: still a board, and never "none"."""
+        w = self.world()
+        for n in range(60):
+            w.service.answers = {"get battery": "50", "get battery_power_plugged": "true"} if n % 5 == 0 else {}
+            await w.polls()
+            assert w.ups.state()["board"] is True
+
+    async def test_without_internet_the_clock_is_said_to_be_doubtful(self):
+        """No board and no internet: nothing keeps the time, and System says so."""
+        w = self.world(synced=False)
+        await w.polls(10)
+        assert "the time may be wrong" in w.ups.state()["clock"] and "rtc_rtc2pi" not in w.service.asked
+
+    async def test_a_level_from_before_is_forgotten(self):
+        """80% before it was taken out, 12% when it is back: a new start, not a sudden sag."""
+        w = World(battery="80", plugged="false")
+        await w.polls(3)
+        w.service.answers = {}
+        w.ups.board = w.board = self.Out(NOW)
+        await w.polls(8)
+        assert w.ups.state()["battery"] is None
+        w.service.answers = {"get battery": "60", "get battery_power_plugged": "true"}
+        await w.polls(4)
+        assert w.ups.state()["battery"] == 60 and w.warnings() == []
+
+
 class TestPiSugarService:
     async def test_asks_over_tcp(self, unused_tcp_port):
         """One command out, 'name: value' back."""
@@ -473,8 +636,8 @@ class TestServerRoute:
         srv = WebServer(samples_dir=str(tmp_path), takes_dir=str(tmp_path / "t"))
         assert ("GET", "/ups") in {(r.method, r.resource.canonical) for r in srv.app.router.routes()}
         state = json.loads((await srv._handle_ups(None)).body)
-        assert state == {"available": False, "battery": None, "plugged": None,
-                         "low": False, "clock": "", "minutes_left": None}
+        assert state == {"available": False, "board": None, "battery": None, "plugged": None,
+                         "low": False, "clock": "", "minutes_left": None, "off_in": None}
         srv.power.available = False
         with pytest.raises(ValueError):
-            srv.ups.shutdown()
+            srv.ups.shutdown({"battery": 5})

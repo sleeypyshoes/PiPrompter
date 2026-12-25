@@ -172,7 +172,7 @@ class TestThePage:
             assert f", {act}" in page, act
         assert "sendWs({ type: 'flag_take', id: l.id, redo: !l.redo });" in page
         assert "sendWs({ type: 'delete_line', line: key });" in page
-        assert "Press again to delete the line" in page
+        assert "Press again to delete" in page and "Press again: out of the script" in page
 
     def test_the_bar_seeks(self):
         page = self.page()
@@ -190,7 +190,9 @@ class TestTheControllerInTheReview:
         """Moving up through This recording shows each card's top, and the first in a list takes it to its top."""
         page = (STATIC / "index.html").read_text(encoding="utf-8")
         assert "const row = el.closest('.ft-step, .sb-line, .setting-row, .ft-switch');" in page
-        assert "if (list && padItems(list)[0] === el) list.scrollTop = 0;" in page
+        assert "const its = list ? padItems(list) : [];" in page and "if (its[0] === el) list.scrollTop = 0;" in page
+        # And the last takes it to its end, so that what is under it is seen too
+        assert "its[its.length - 1] === el && list.id === 'sb-ft-steps') list.scrollTop = list.scrollHeight;" in page
 
 
 class TestAllTakes:
@@ -211,16 +213,16 @@ class TestAllTakes:
         assert '"takeList": [{"id": t["id"], "n": n, "rating": t.get("rating") or "",' in code
         assert 'take_id = self._int_or_none(data.get("id"))' in code
         assert "pieces = await asyncio.to_thread(self._take_piece, take_id)" in code
-        assert '"problem": "That take\'s sound was not kept"' in code
+        assert '"problem": "That read\'s sound was not kept"' in code
 
     def test_the_prompter_has_all_takes_not_before_and_after(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
-        assert "b('takes', reviewTakesOpen === key ? 'Hide the takes' : `All takes (${l.takes})`, 'takes')" in page
+        assert "b('takes', reviewTakesOpen === key ? 'Hide the reads' : `All reads (${l.takes})`, 'takes')" in page
         assert "'Take before'" not in page and "'Take after'" not in page
         rows = page[page.index("function reviewTakeList(l, key) {"):page.index("function reviewAct(")]
         assert 'data-act="hear"' in rows and 'data-act="use"' in rows and "using ? '' :" in rows
         assert "sendWs(rp.playing && rp.take === id ? { type: 'review_stop' } : { type: 'review_play', id })" in page
-        assert "else { sendWs({ type: 'use_take', id }); notice('Using that take', 2000); }" in page
+        assert "else { sendWs({ type: 'use_take', id }); toast('Using that read', 'ok'); }" in page
 
     def test_b_closes_the_takes_then_the_line(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
@@ -229,12 +231,12 @@ class TestAllTakes:
     def test_the_bar_keeps_the_reads_place_while_a_take_plays(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
         assert "if (!data.take) { readAt = data.at || 0; readTotal = data.total || readTotal; }" in page
-        assert "? 'Take: ' + mmss(rp.at) + ' / ' + mmss(rp.total) : mmss(readAt) + ' / ' + mmss(total)" in page
+        assert "? 'Read: ' + mmss(rp.at) + ' / ' + mmss(rp.total) : mmss(readAt) + ' / ' + mmss(total)" in page
 
     def test_the_remote_lists_them_too(self):
         page = (STATIC / "remote.html").read_text(encoding="utf-8")
         assert 'tags += `<span class="tag pick" data-line="${line.takes[0].id}"' in page
         assert "if (line.best && every.length > 1 && takesOpen === line.takes[0].id) {" in page
-        assert '`<button type="button" class="play" data-id="${t.id}" title="Hear this take">▶</button>`' in page
+        assert '`<button type="button" class="play" data-id="${t.id}" title="Hear this read">▶</button>`' in page
         assert "const choose = e.target.closest('.take-use[data-id]');" in page
-        assert "if (send({ type: 'use_take', id: parseInt(choose.dataset.id, 10) })) flash('Using that take');" in page
+        assert "if (send({ type: 'use_take', id: parseInt(choose.dataset.id, 10) })) flash('Using that read');" in page

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en-GB" data-gg-theme="midnight"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PiPrompter</title>
+<link rel="stylesheet" href="/gg/gg-theme.css">
+<style>
+  /* What a phone or computer that hasn't been let in sees, whatever it opened (camera_access.py) */
+  body { margin: 0; min-height: 100vh; min-height: 100dvh; box-sizing: border-box; padding: 24px; display: flex; align-items: safe center; justify-content: center;
+         background: var(--gg-bg); color: var(--gg-text); font: 17px/1.45 var(--gg-font); }
+  main { width: 100%; max-width: 340px; text-align: center; }
+  .gg-lockup { font-size: 48px; margin-bottom: 28px; }
+  p { margin: 0 0 16px; }
+  #number { font-size: 56px; font-weight: 700; letter-spacing: 5px; line-height: 1.1; }
+  input { width: 100%; box-sizing: border-box; min-height: 52px; padding: 0 14px; font: 22px var(--gg-font); text-align: center; letter-spacing: 5px;
+          background: var(--gg-panel); color: var(--gg-text); border: 1px solid var(--gg-line); border-radius: var(--gg-radius-sm); }
+  button { width: 100%; min-height: 52px; padding: 0 14px; font: 700 17px var(--gg-font); background: var(--gg-accent); color: var(--gg-on-accent);
+           border: 0; border-radius: var(--gg-radius-sm); }
+  button.quiet { background: var(--gg-panel); color: var(--gg-text); border: 1px solid var(--gg-line); }
+  input:focus-visible, button:focus-visible { outline: 3px solid var(--gg-focus); outline-offset: 2px; }
+  form { margin-top: 12px; display: grid; gap: 10px; }
+  section { margin-top: 28px; }
+  #bad { color: var(--gg-error-text); margin-top: 16px; } [hidden] { display: none !important; }
+</style></head>
+<body><main>
+  <div class="gg-lockup centre"><b>PiPrompter</b><span>by <i class="gg-wordmark" role="img" aria-label="GorillaGear"></i></span></div>
+  <p id="say" role="status">This device hasn’t been let in yet.</p>
+  <p id="number" hidden></p>
+  <button id="ask" type="button">Ask to come in</button>
+  <p id="bad" role="alert"></p>
+  <section aria-label="PIN">
+    <p>Or type the PIN: press Show PIN on the prompter’s front page. It’s only needed once on this device, for the prompter and the cameras.</p>
+    <form id="form"><input id="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off" aria-label="PIN"><button class="quiet" type="submit">Let this device in</button></form>
+  </section>
+</main>
+<script src="/camera-access.js"></script>
+<script>
+  'use strict';
+  const $ = id => document.getElementById(id);
+  let waiting = false;
+  async function post(body) {
+    try {
+      const r = await fetch('/camera-access', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return await r.json();
+    } catch (e) { return { error: 'Could not reach the PiPrompter' }; }
+  }
+  function show(d) {
+    if (d.me === 'allowed' || d.shut === false) { location.reload(); return; }
+    $('bad').textContent = d.error || '';
+    if (!d.me) return;
+    waiting = d.me === 'waiting';
+    $('say').textContent = !waiting ? 'This device hasn’t been let in yet.'
+      : d.reading ? 'Asked. Someone is reading, so the others see it when the read ends. This is your number:'
+      : 'Asked. Press Allow on a device that’s in already, or on the prompter’s own screen. This is your number:';
+    $('number').hidden = !waiting;
+    $('number').textContent = waiting ? d.number : '';
+    $('ask').textContent = waiting ? 'Stop asking' : 'Ask to come in';
+    $('ask').className = waiting ? 'quiet' : '';
+  }
+  async function look() {
+    try {
+      const r = await fetch('/camera-access', { cache: 'no-store' }), d = r.ok ? await r.json() : {};
+      if (waiting && d.me === 'new') d.error = 'Nobody answered. You can ask again.';
+      if (waiting && d.me === 'no') d.error = 'Someone chose Not now.';
+      if (waiting || d.me === 'allowed' || d.shut === false || d.me === 'waiting') show(d);
+    } catch (e) { /* it is restarting: looked for again */ }
+  }
+  $('ask').addEventListener('click', async () => show(await post({ do: waiting ? 'cancel' : 'ask', name: deviceName() })));
+  $('form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const pin = $('pin').value.trim();
+    $('pin').value = '';
+    if (pin) show(await post({ do: 'pin', pin, name: deviceName() }));
+  });
+  setInterval(look, 2000);
+  look();
+</script></body></html>

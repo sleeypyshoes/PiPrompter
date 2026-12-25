@@ -9,6 +9,7 @@ on the Pi and are skipped where there is none.
 import asyncio
 import hashlib
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -198,6 +199,12 @@ class TestWhatFfmpegIsTold:
         assert args[args.index("[x]") + 1: args.index("[x]") + 6] == ["-c:a", "pcm_f32le", "-f", "f32le", "a"]
         assert args[args.index("[y]") + 1: args.index("[y]") + 6] == ["-c:a", "pcm_f32le", "-f", "f32le", "b"]
 
+    def test_the_gentler_two_turn_a_hum_down_and_do_not_cut_it_out(self):
+        for noise, depth in (("very_light", ":m=0.5"), ("light", ":m=0.5"), ("auto", ""), ("strong", "")):
+            g = graph(cleaning.first({**DEFAULTS, "noise": noise}, Path("r"), [Path("a"), Path("b")], LOOK, [50.0, 100.0]))
+            assert "bandreject=f=50:width_type=h:width=2," in g         # under the voice: all of it, whatever is asked
+            assert re.search(r"bandreject=f=100:width_type=h:width=[\d.]+([^,\[]*)", g)[1] == depth, noise
+
     def test_the_rumble_filter_is_two_stages(self):
         for hz in (60, 80, 100):
             g = graph(cleaning.first({**DEFAULTS, "rumble": hz}, Path("r"), [Path("a"), Path("b")], LOOK, []))
@@ -372,7 +379,7 @@ async def rig(tmp_path):
 
 class TestTheCleanStage:
     def test_it_is_a_stage_of_its_own_before_the_footage(self):
-        assert STAGES == ("clean", "enhance", "ingest", "conform", "deliver") and OPTIONAL == {"clean", "enhance"}
+        assert STAGES == ("clean", "enhance", "ingest", "conform", "sync", "deliver") and OPTIONAL == {"clean", "enhance"}
 
     async def test_each_run_gets_a_clean_file_beside_it_and_the_raw_is_untouched(self, rig):
         queue, cleaner, runs = rig
@@ -712,7 +719,7 @@ class TestInThePrompter:
 
     async def test_the_stage_is_there_to_be_asked_for(self, server):
         state = body(await server._handle_jobs(None))
-        assert state["stages"] == ["clean", "enhance", "ingest", "conform", "deliver"] and "clean" in state["available"]
+        assert state["stages"] == ["clean", "enhance", "ingest", "conform", "sync", "deliver"] and "clean" in state["available"]
         assert "enhance" in state["available"]
 
     async def test_a_recordings_runs_are_found_by_its_session_file(self, server):
@@ -743,7 +750,7 @@ class TestInThePrompter:
         stage = server.pipeline.jobs[server.line_check.stamp]["stages"]["clean"]
         assert stage["state"] == "waiting" and stage["asked"] is False
 
-    async def test_a_run_with_no_take_in_it_is_dropped_and_nothing_is_asked(self, server):
+    async def test_a_run_with_no_take_in_it_is_kept_and_nothing_is_asked(self, server):
         await read_a_line(server)
         check = server.line_check
         check.audio_dir.mkdir(parents=True, exist_ok=True)
@@ -751,7 +758,7 @@ class TestInThePrompter:
         check.begin_master(SimpleNamespace(path=path, began=None, rate=48000, seconds=3.0, bits=32))
         check.end_master()
         server.pipeline.sync(check.recordings())
-        assert not path.exists() and server.pipeline.jobs[check.stamp]["stages"]["clean"]["asked"] is False
+        assert path.is_file() and check.masters and server.pipeline.jobs[check.stamp]["stages"]["clean"]["asked"] is False
 
     def test_a_take_log_by_itself_needs_nobody_to_tell(self, tmp_path):
         from autocue.linecheck import LineCheck
@@ -767,17 +774,17 @@ STATIC = Path(__file__).parent.parent / "src" / "autocue" / "static"
 class TestTheScreensNameTheStage:
     def test_the_remote(self):
         remote = (STATIC / "remote.html").read_text(encoding="utf-8")
-        assert "const JOB_NAMES = { clean: 'Sound', ingest: 'Footage', conform: 'Edit', deliver: 'Sent' };" in remote
-        assert "const JOB_ASKS = { clean: 'Clean sound', ingest: 'Ingest now', conform: 'Make edit', deliver: 'Send to editor' };" in remote
-        assert "const JOB_IDLE = { clean: 'not cleaned', ingest: 'not in yet', conform: 'not made', deliver: 'not sent' };" in remote
-        assert "clean: 'Cleaning the sound', ingest: 'Bringing footage in'" in remote
+        assert "const JOB_NAMES = { clean: 'Sound', enhance: 'Enhanced sound', ingest: 'Footage', conform: 'Edit', sync: 'All cameras', deliver: 'Sent' };" in remote
+        assert "const JOB_ASKS = { clean: 'Clean sound', enhance: 'Enhance online (sends the sound to Auphonic)', ingest: 'Ingest now', conform: 'Make edit', sync: 'Sync all cameras', deliver: 'Send to editor' };" in remote
+        assert "const JOB_IDLE = { clean: 'not cleaned', enhance: 'not made', ingest: 'not in yet', conform: 'not made', sync: 'not synced', deliver: 'not sent' };" in remote
+        assert "clean: 'Cleaning the sound', enhance: 'Enhancing the sound', ingest: 'Bringing footage in'" in remote
         assert "if (done('clean')) return { cls: 'done', text: 'Sound cleaned' };" in remote
 
     def test_the_prompters_list_of_recordings(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
         draw = page[page.index("function recRow("):page.index("function renderRecs()")]
-        assert "const names = { clean: 'Sound', ingest: 'Footage', conform: 'Edit', deliver: 'Google Drive' };" in draw
-        assert "const ask = { clean: 'Clean the sound', ingest: 'Copy the footage', conform: 'Make the edit', deliver: 'Upload' };" in draw
+        assert "const names = { clean: 'Sound', enhance: 'Enhanced', ingest: 'Footage', conform: 'Edit', sync: 'All cameras', deliver: 'Google Drive' };" in draw
+        assert "const ask = { clean: 'Clean the sound', enhance: 'Enhance online (Auphonic)', ingest: 'Copy the footage', conform: 'Make the edit', sync: 'Sync all cameras',\n                deliver: job && job.facts && job.facts.clips_held ? " in draw
         assert "await mxPost('recordings', '/jobs', { stamp, stage: act.dataset.act })" in page
 
     def test_the_ready_screens_sound_row_says_how_the_cleaning_is_going(self):

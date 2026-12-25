@@ -166,7 +166,7 @@ class TestFinishingByHand:
         step = between(page(), "function stepOn() {", "const RUN = {")
         assert "const next = nextSentenceStart(currentWordIndex);" in step
         assert "jumpToWordIndex(next === currentWordIndex ? Math.max(0, prompterView.wordEls.length - 1) : next);" in step
-        assert "on: () => stepOn()," in between(page(), "const RUN = {", "};")
+        assert "else stepOn(); }," in between(page(), "const RUN = {", "};")       # a row at a time at a steady speed
 
 
 class TestStopAndEdit:
@@ -176,7 +176,8 @@ class TestStopAndEdit:
         assert "0: 'edit', 1: 'stop', 2: 'again', 3: 'lines'" in pad and "9: 'record'" in pad
         assert "'good'" not in pad and "'ng'" not in pad
         run = between(page(), "const RUN = {", "};")
-        assert "stop: () => exitPrompter()," in run and "edit: () => lineEditOpen()," in run
+        assert "stop: () => exitPrompter()," in run
+        assert "edit: () => { if (mover.lost) mover.set('steady'); else lineEditOpen(); }," in run     # A takes the offer while it is up
         keys = between(page(), "const KEY_DEFAULT = {", "};")
         assert "record: [' '], stop: ['Escape'], edit: ['e']" in keys
 
@@ -258,8 +259,8 @@ class TestHearingItBackOnThePrompter:
 
     def test_it_says_when_there_is_nothing_to_hear(self):
         code = (Path(__file__).parents[1] / "src" / "autocue" / "server.py").read_text(encoding="utf-8")
-        assert '"No sound was kept of this read"' in code and '"That line has no take to hear"' in code
-        assert "if (data.problem && !data.playing) notice(data.problem, 4000);" in page()
+        assert '"No sound was kept of this read"' in code and '"That line has no read to hear"' in code
+        assert "if (data.problem && !data.playing) toast(data.problem, 'error');" in page()
 
     async def test_the_pieces_are_one_per_line_in_order(self, server):
         await server._on_script_message(None, {"text": SCRIPT})
@@ -288,7 +289,7 @@ class TestAfterTheRead:
     def test_discard_is_pressed_twice(self):
         drop = between(page(), "function reviewDiscard() {", "setTimeout(footageLoad, 800);")
         assert "if (Date.now() - discardArmed > 4000) {" in drop
-        assert "b.textContent = 'Press again to delete this recording';" in drop
+        assert "b.textContent = 'Press again to delete this session';" in drop
         assert "sendWs({ type: 'delete_recording', stamp: n.open.stamp, force: true });" in drop
 
     async def test_a_discarded_recording_is_gone_with_what_was_queued_for_it(self, server):

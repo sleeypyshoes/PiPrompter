@@ -5,7 +5,11 @@ replaced in one step, never emptied and rewritten.
 
 import json
 import os
+import subprocess
+import sys
 import threading
+import time
+from pathlib import Path
 
 import pytest
 import yaml
@@ -166,3 +170,85 @@ class TestTheSettingsFile:
         part.write_text("a save in hand", encoding="utf-8")       # later reads leave a save that is being made alone
         load_config(path)
         assert part.exists()
+
+
+WRITER = """
+import json, sys, time
+from pathlib import Path
+from autocue import shoot, suite
+what, folder, me, go = sys.argv[1], Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4])
+Path(str(go) + me).touch()
+while not go.exists():
+    time.sleep(0.001)
+for n in range(25):
+    if what == "shoot":
+        said = shoot.write(folder, "Intro", 1.7e9, 25, [], [{"id": f"{me}-{n}"}], [])
+        assert said == "", said
+    else:
+        def add(old):
+            time.sleep(0.002)
+            return {**old, f"{me}-{n}": 1}
+        suite._write(folder / "apps" / "piprompter.json", add)
+"""
+
+HOLDER = """
+import os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT)
+if sys.platform == "win32":
+    import msvcrt
+    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+else:
+    import fcntl
+    fcntl.flock(fd, fcntl.LOCK_EX)
+print("held", flush=True)
+time.sleep(60)
+"""
+
+
+def another(code, *args, **more):
+    env = {**os.environ, "PYTHONPATH": str(Path(safefile.__file__).parent.parent)}
+    return subprocess.Popen([sys.executable, "-c", code, *map(str, args)], env=env, text=True, **more)
+
+
+class TestLocked:
+    """Files that the suite's other apps write too."""
+
+    @pytest.mark.parametrize("what", ["shoot", "suite"])
+    def test_two_programs_writing_at_once_lose_nothing_of_each_others(self, what, tmp_path):
+        folder, go = tmp_path / "shared", tmp_path / "go"
+        folder.mkdir()
+        both = [another(WRITER, what, folder, me, go, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for me in "ab"]
+        until = time.monotonic() + 30
+        while not all(Path(str(go) + me).exists() for me in "ab") and time.monotonic() < until:
+            time.sleep(0.01)
+        go.touch()
+        said = [p.communicate(timeout=60)[0] for p in both]
+        assert [p.returncode for p in both] == [0, 0] and said == ["", ""], said
+        wanted = {f"{me}-{n}" for me in "ab" for n in range(25)}
+        if what == "shoot":
+            path = folder / "shoot.json"
+            assert {t["id"] for t in json.loads(path.read_text(encoding="utf-8"))["takes"]} == wanted
+        else:
+            path = folder / "apps" / "piprompter.json"
+            assert set(json.loads(path.read_text(encoding="utf-8"))) == wanted
+        assert sorted(p.name for p in path.parent.iterdir()) == [path.name, path.name + ".lock"]      # the lock stays, and no parts
+
+    def test_another_apps_lock_is_kept_to_and_ends_with_that_app(self, tmp_path):
+        """HOLDER is written out as the suite's rule says, without our code."""
+        path = tmp_path / "shoot.json"
+        holder = another(HOLDER, str(path) + ".lock", stdout=subprocess.PIPE)
+        try:
+            assert holder.stdout.readline().strip() == "held"
+            with pytest.raises(TimeoutError, match="another program is using shoot.json"), safefile.locked(path, 0.2):
+                pass
+        finally:
+            holder.kill()
+            holder.communicate()
+        with safefile.locked(path, 5):
+            pass
+
+    def test_a_write_that_fails_lets_go(self, tmp_path):
+        with pytest.raises(ValueError), safefile.locked(tmp_path / "a.json"):
+            raise ValueError
+        with safefile.locked(tmp_path / "a.json", 0):
+            pass

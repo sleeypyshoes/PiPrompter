@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en-GB" data-gg-theme="midnight"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Prompter">
+<meta name="format-detection" content="telephone=no">
+<title>PiPrompter: this screen</title>
+<link rel="stylesheet" href="/gg/gg-theme.css">
+<!-- A phone or tablet as the prompter's screen (prompter_screens.py): the script alone, moving with the reader. It only
+     follows: Start, Stop and the rest are on the remote. Its text size, sides and mirroring are its own, kept on it.
+     Older iPads are used for this, so no newer JavaScript than Safari 13.4 has: no ?. and no ?? -->
+<style>
+    @font-face { font-family: "Merriweather"; font-weight: 400; font-display: swap; src: url("/fonts/merriweather-400.woff2") format("woff2"); }
+    @font-face { font-family: "Merriweather"; font-weight: 700; font-display: swap; src: url("/fonts/merriweather-700.woff2") format("woff2"); }
+    @font-face { font-family: "Crimson Pro"; font-weight: 400; font-display: swap; src: url("/fonts/crimson-pro-400.woff2") format("woff2"); }
+    @font-face { font-family: "Crimson Pro"; font-weight: 700; font-display: swap; src: url("/fonts/crimson-pro-700.woff2") format("woff2"); }
+    @font-face { font-family: "Playfair Display"; font-weight: 400; font-display: swap; src: url("/fonts/playfair-display-400.woff2") format("woff2"); }
+    @font-face { font-family: "Playfair Display"; font-weight: 700; font-display: swap; src: url("/fonts/playfair-display-700.woff2") format("woff2"); }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--gg-picture); }
+    body { color: var(--gg-text); font: 17px/1.4 var(--gg-font); -webkit-text-size-adjust: 100%; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+    /* Behind everything, the size of the screen, and never seen: browsers keep the screen on for a film that is playing */
+    #awake { position: fixed; top: 0; left: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
+
+    #glass { position: fixed; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; background: var(--page, var(--gg-picture));
+             -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
+    #glass.mirror { transform: scale(-1, 1); } #glass.flip { transform: scale(1, -1); } #glass.mirror.flip { transform: scale(-1, -1); }
+    #script { position: relative; padding: 0 var(--sides, 6vw); font-family: var(--font-family, "Merriweather", Georgia, serif); font-size: var(--size, 48px);
+              line-height: var(--line-height, 1.6); color: var(--text); overflow-wrap: break-word; will-change: transform; }
+    #eye { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid var(--now); opacity: 0.35; pointer-events: none; }
+    #eye::before { content: ''; position: absolute; left: 0; top: -0.35em; font-size: var(--size, 48px); border-top: 0.35em solid transparent; border-bottom: 0.35em solid transparent; border-left: 0.5em solid var(--now); }
+
+    /* The script as the prompter's own page draws it (index.html) */
+    #script p { margin: 0.3em 0; }
+    .word { transition: color 0.35s linear; }
+    .word.spoken { color: var(--dim); }
+    #script.steady .word.spoken { color: var(--text); }
+    .word.retake { color: #ff4d4d; } .word.retake.spoken { color: #8f3030; }
+    #script.retaking .word { color: var(--dim); } #script.retaking .word.retake { color: #8f3030; }
+    #script.retaking .word.retake-now { color: #ff4d4d; } #script.retaking .word.retake-now.spoken { color: #8f3030; }
+    #script h1, #script h2, #script h3, #script h4, #script h5, #script h6 { margin: 0.3em 0; font-weight: 700; font-family: var(--gg-font); }
+    #script h1 { font-size: 1.5em; } #script h2 { font-size: 1.3em; } #script h3 { font-size: 1.15em; }
+    #script em, #script i { font-style: italic; color: #FFA057; }
+    #script ul, #script ol { margin: 0.2em 0; padding-left: 1.5em; } #script li { margin: 0.1em 0; }
+    #script blockquote { border-left: 4px solid var(--now); margin: 0.5em 0; padding: 0.8em 1em; }
+    #script hr { border: none; border-top: 2px solid var(--now); margin: 1em 0; opacity: 0.3; }
+    #script.skip-headers h1, #script.skip-headers h2, #script.skip-headers h3, #script.skip-headers h4, #script.skip-headers h5, #script.skip-headers h6 { opacity: 0.55; }
+
+    /* What the reader has to know, at the foot and turned like the text */
+    #said { position: absolute; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: 90%; padding: 8px 18px; border-radius: var(--gg-radius-sm);
+            background: var(--gg-panel); color: var(--gg-text); border: 1px solid var(--gg-line); font-size: clamp(16px, 2.6vmin, 24px); font-weight: 700; text-align: center; pointer-events: none; }
+    #said.warn { background: var(--gg-warn); color: var(--gg-on-warn); border-color: var(--gg-warn); }
+    #retake { position: absolute; left: 50%; top: calc(10px + env(safe-area-inset-top)); transform: translateX(-50%); padding: 4px 16px; border-radius: var(--gg-radius-sm); background: var(--gg-picture);
+              color: var(--gg-error-text); border: 2px solid; font-size: clamp(16px, 3vmin, 30px); font-weight: 700; white-space: nowrap; pointer-events: none; }
+
+    button, a.btn { font: 700 17px var(--gg-font); color: var(--gg-text); background: var(--gg-raised); border: 1px solid var(--gg-line); border-radius: var(--gg-radius-sm); min-height: 48px; min-width: 48px; padding: 0 16px;
+             display: inline-flex; align-items: center; justify-content: center; text-decoration: none; cursor: pointer; }
+    button:focus-visible, a:focus-visible { outline: 3px solid var(--gg-focus); outline-offset: 2px; }
+    button.go { background: var(--gg-accent); border-color: var(--gg-accent); color: var(--gg-on-accent); }
+    button[aria-pressed="true"] { background: var(--gg-accent); border-color: var(--gg-accent); color: var(--gg-on-accent); }
+
+    /* The settings of this screen. Never mirrored: they are touched with the device in the hand */
+    #bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 12px calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+           background: var(--gg-panel); border-top: 1px solid var(--gg-line); max-height: 100%; overflow-y: auto; }
+    #bar .set { display: flex; flex-wrap: wrap; justify-content: center; margin: -5px; } #bar .set > * { margin: 5px; }
+    .step { display: inline-flex; align-items: center; } .step span { min-width: 112px; padding: 0 8px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .hint { color: var(--gg-muted); font-size: 15px; text-align: center; margin-top: 10px; } .hint:empty { display: none; }
+
+    #card { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 6; overflow-y: auto; background: var(--gg-bg); display: flex; padding: 24px; }
+    #card main { width: 100%; max-width: 440px; margin: auto; text-align: center; }
+    #card .gg-lockup { font-size: 44px; margin-bottom: 24px; }
+    #card h1 { font-size: 24px; line-height: 1.25; margin-bottom: 10px; } #card p { margin-bottom: 18px; }
+    #card button, #card a.btn { width: 100%; margin-bottom: 12px; } #card button.go { min-height: 60px; font-size: 20px; }
+    #card .tip { color: var(--gg-muted); font-size: 15px; margin: 10px 0 0; }
+</style></head>
+<body>
+<video id="awake" src="/keep-awake.mp4" playsinline webkit-playsinline preload="auto" disablepictureinpicture disableremoteplayback aria-hidden="true" tabindex="-1" title="PiPrompter"></video>
+<div id="glass">
+    <div id="script"></div>
+    <div id="eye"></div>
+    <div id="retake" role="status" hidden></div>
+    <div id="said" role="status" hidden></div>
+</div>
+<div id="bar" role="dialog" aria-label="This screen" hidden>
+    <div class="set">
+        <span class="step"><button type="button" id="size-less" aria-label="Smaller text">−</button><span id="size-now"></span><button type="button" id="size-more" aria-label="Larger text">+</button></span>
+        <span class="step"><button type="button" id="sides-less" aria-label="Narrower sides">−</button><span id="sides-now"></span><button type="button" id="sides-more" aria-label="Wider sides">+</button></span>
+        <button type="button" id="mirror" aria-pressed="false">Mirror left/right</button>
+        <button type="button" id="flip" aria-pressed="false">Upside down</button>
+        <button type="button" id="full" hidden>Full screen</button>
+        <a class="btn" href="/remote">Open the remote</a>
+        <button type="button" class="go" id="done">Done</button>
+    </div>
+    <p class="hint" id="sleepy"></p>
+</div>
+<div id="card"><main>
+    <div class="gg-lockup centre"><b>PiPrompter</b><span>by <i class="gg-wordmark" role="img" aria-label="GorillaGear"></i></span></div>
+    <h1 id="card-title">Use this device as the prompter</h1>
+    <p>The script shows here and moves with the reader. Start and stop it from the remote on another device.</p>
+    <button type="button" id="card-mirror" aria-pressed="false">Mirror it, for prompter glass</button>
+    <button type="button" class="go" id="begin">Show the script</button>
+    <a class="btn" href="/remote">Back to the remote</a>
+    <p class="tip">To change how it looks, touch the script. During a read, press and hold.</p>
+    <p class="tip" id="tip"></p>
+</main></div>
+<script src="/camera-access.js"></script>
+<script src="/pace.js"></script>
+<script src="/glide.js"></script>
+<script src="/prompter.js"></script>
+</body></html>

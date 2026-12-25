@@ -6,12 +6,17 @@ chosen by their times against the recording's own, copied with their
 sidecar files (and proxies), and every copy is read back and checked.
 The card is only ever read: it is mounted read-only, and nothing on it
 is changed or removed.
+
+Each camera's clips go in a folder of their own (conform/cameras.py):
+two cameras can each have a C0001.MP4, so a clip is here already only if
+its content is, whatever is here by that name.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import hashlib
 import json
 import logging
@@ -20,24 +25,36 @@ import re
 import shutil
 import time
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .pipeline import Pipeline, Skip
+from . import footlist, ftpin, unlined
+from .conform import cameras
+from .conform.cards import CLIPS, card_at, kept_as, maker, raw_said, recordings, sorted_out
+from .pipeline import CLEARED, Pipeline, Skip
+from .safefile import write_safely
+from .storage import LOW
 
 logger = logging.getLogger(__name__)
 
 VIDEO = (".mp4", ".mov", ".mxf")
-# Where a Sony card keeps its clips: at the top of an exFAT card (SDXC, CFexpress), under PRIVATE on others
-CLIPS = (Path("M4ROOT") / "CLIP", Path("PRIVATE") / "M4ROOT" / "CLIP")
 SLACK = 20 * 60                 # a camera's clock may be this far out (and an hour ahead: summer time)
+FILED = 40                      # of a camera's clips here already, how many are asked about its clock
+USUAL = 3600 + 300              # seconds a camera's clock is out by without anyone wondering: summer time, and some drift
+ALONE = 64                      # seconds off the hour or half hour that one clip on its own is believed at
 NEAR = 8                        # seconds between a camera being told to stop and its clip being written
 BLOCK = 8 << 20
+LOOSE_WAIT = 600.0              # seconds clips that match no session are left for the person to place, before they get a shoot of their own
+LOOSE_SOON = 60.0               # and with no session of late to put them with: only long enough for another card to be found
+LOOSE_GAP = 2 * 3600            # and how long without filming makes another shoot
+LOOSE_AGE = 36 * 3600           # clips older than this are left on the card: it may hold months of other work
 DEFAULTS: dict[str, Any] = {
     "card": True,               # look for a camera or card plugged into the Pi
     "auto": True,               # begin by itself when one is plugged in
     "proxies": True,            # bring the camera's proxy files too
     "edit": True,               # make the edit by itself once the footage is in
+    "loose": True,              # a shoot of their own for clips that belong to no session (filmed without the prompter)
     "ftp": False,               # take clips the camera sends over Wi-Fi (FTP)
 }
 INBOX = "wifi"                  # what arrives over Wi-Fi, in the list of cards
@@ -52,11 +69,6 @@ except ImportError:
     def _hasher() -> Any:
         return hashlib.md5()
     CHECK = "md5"
-
-
-def card_at(mount: Path | str) -> Path | None:
-    """The clip folder of a camera card mounted there, if it is one."""
-    return next((Path(mount) / clips for clips in CLIPS if (Path(mount) / clips).is_dir()), None)
 
 
 def window(lines: Path) -> tuple[float, float] | None:
@@ -112,6 +124,21 @@ def clip_seconds(path: Path) -> float | None:
     return _LENGTHS[key]
 
 
+def whole_seconds(parts: list[Path]) -> float | None:
+    """How long a recording runs, all its parts together (None if one does not say)."""
+    lengths = [clip_seconds(p) for p in parts]
+    return None if None in lengths else sum(n for n in lengths if n is not None)
+
+
+def has_sound(path: Path) -> bool:
+    """Whether a film has sound. One whose header cannot be read, or names no tracks, has the benefit of the doubt."""
+    from .conform.media import probe
+    try:
+        return probe(path).channels > 0
+    except Exception:
+        return True
+
+
 def fits(run: tuple[float | None, float], seconds: float | None) -> bool:
     """
     Whether a clip could be the one a run made, going by how long each
@@ -130,9 +157,13 @@ def fits(run: tuple[float | None, float], seconds: float | None) -> bool:
 def rolls(session: Path) -> list[tuple[float, float]]:
     """Every time a camera was rolled and stopped in a recording, as (rolled, stopped) by the Pi's clock."""
     try:
-        events = json.loads(session.read_text(encoding="utf-8")).get("events") or []
+        about = json.loads(session.read_text(encoding="utf-8"))
+        events = about.get("events") or []
     except (OSError, ValueError, AttributeError):
         return []
+    if about.get("unlined") and not events:         # from before those were kept with it: the cameras roll with the run
+        return [(float(m["started"]), float(m["started"]) + float(m["seconds"])) for m in about.get("masters") or []
+                if isinstance(m, dict) and m.get("started") and m.get("seconds")]
     found: list[tuple[float, float]] = []
     began: dict[str, float] = {}
     for event in events:
@@ -146,19 +177,22 @@ def rolls(session: Path) -> list[tuple[float, float]]:
     return found
 
 
-def clock_offset(stops: list[Any], written: list[float], lengths: list[float | None] | None = None) -> float | None:
+def clock_offset(stops: list[Any], written: list[float], lengths: list[float | None] | None = None, sure: bool = False) -> float | None:
     """
     How far a camera's clock is ahead of the Pi's, worked out from the
     card: a clip is written when its recording stops, so the right
     offset is the one at which the most stops have a clip written just
     then. Only offsets a clock would have are considered (a whole or
     half hour out for a time zone or summer time, give or take five
-    minutes of drift). None if nothing lines up, or two answers do
-    equally well.
+    minutes of drift). More than an hour or so takes two clips that
+    agree: one of about the right length is found by chance among a day's
+    recordings (22 Dec 2026: a clip shot at 15:15 went with a freestyle
+    of 01:20), and so does one more than a minute off the hour, or anything
+    when `sure` is asked for. None if nothing lines up, or two answers do equally well.
     stops: when each run stopped, or (rolled, stopped) so that a clip of
     the wrong length (given in `lengths`, beside `written`) has no say.
     """
-    votes: dict[int, list[float]] = {}
+    votes: dict[int, list[tuple[float, int, float]]] = {}       # (offset, clip, stop)
     for run in stops:
         run = run if isinstance(run, tuple) else (None, run)
         for n, at in enumerate(written):
@@ -166,18 +200,46 @@ def clock_offset(stops: list[Any], written: list[float], lengths: list[float | N
                 continue
             d = at - run[1]
             if abs(d) <= 15 * 3600 and abs(d - round(d / 1800) * 1800) <= 300:
-                votes.setdefault(round(d / 4), []).append(d)
-    if not votes:
-        return None
+                votes.setdefault(round(d / 4), []).append((d, n, run[1]))
 
     def weight(key: int) -> int:
-        return sum(len(votes.get(k, ())) for k in (key - 1, key, key + 1))
-    ranked = sorted(votes, key=lambda k: (-weight(k), abs(k)))
+        # Clips and stops that agree. Every camera stops at once: that is one stop, however many there were
+        near = [v for k in (key - 1, key, key + 1) for v in votes.get(k, ())]
+        stopped = sorted(at for _d, _n, at in near)
+        return min(len({n for _d, n, _at in near}), sum(1 for i, at in enumerate(stopped) if not i or at - stopped[i - 1] > NEAR))
+    likely = [k for k in votes if weight(k) > 1 or
+              (not sure and abs(k * 4) <= USUAL and abs(k * 4 - round(k * 4 / 1800) * 1800) <= ALONE)]
+    if not likely:
+        return None
+    ranked = sorted(likely, key=lambda k: (-weight(k), abs(k)))
     best = ranked[0]
     if any(weight(k) == weight(best) and abs(k - best) > 2 for k in ranked[1:]):
         return None                         # as likely one as another: not known
-    near = [d for k in (best - 1, best, best + 1) for d in votes.get(k, ())]
+    near = [d for k in (best - 1, best, best + 1) for d, _n, _at in votes.get(k, ())]
     return sum(near) / len(near)
+
+
+def with_its_own(clip: Path, sub: Path, copies: dict[Path, list[Path]], proxies: bool) -> list[tuple[Path, str]]:
+    """A clip on a card with its sidecar and its proxy, each with the folder to put it in."""
+    found = [(clip, "")]
+    sidecar = clip.with_name(clip.stem + "M01.XML")
+    if sidecar.is_file():
+        found.append((sidecar, ""))
+    if proxies and sub.is_dir():
+        found.extend((p, "Proxy") for p in sorted(sub.iterdir()) if p.is_file() and p.stem != clip.stem and cameras.root(p.name) == clip.stem)
+    if proxies:
+        found.extend((p, "Proxy") for p in copies.get(clip, ()))
+    return found
+
+
+def all_on(card: Path, proxies: bool = True) -> list[list[tuple[Path, str]]]:
+    """Every clip on a card with what belongs to it, a list for each (a proxy with no clip stands for its own)."""
+    clips, copies, alone = sorted_out(card)
+    sub = card.parent / "SUB"
+    if sub.is_dir():
+        masters = {clip.stem for clip in clips}
+        alone += [p for p in sorted(sub.iterdir()) if p.suffix.lower() in VIDEO and cameras.root(p.name) not in masters]
+    return [with_its_own(clip, sub, copies, proxies) for clip in clips] + [[(p, "")] for p in alone if proxies]
 
 
 def choose(card: Path, shot: tuple[float, float], proxies: bool = True,
@@ -190,45 +252,29 @@ def choose(card: Path, shot: tuple[float, float], proxies: bool = True,
     while it was shot, give or take a clock that is out.
     """
     found: list[tuple[Path, str]] = []
-    try:
-        clips = sorted(p for p in card.iterdir() if p.suffix.lower() in VIDEO)
-    except OSError:
-        return found
+    clips, copies, alone = sorted_out(card)
     sub = card.parent / "SUB"
     ran = [run if isinstance(run, tuple) else (None, run) for run in stops or []]
 
-    def at_a_stop(path: Path, written: float) -> bool:
-        return any(abs(written - offset - run[1]) <= NEAR and fits(run, clip_seconds(path)) for run in ran)
-    for clip in clips:
+    def its(parts: list[Path]) -> bool:
+        """Whether a clip is this recording's, with the rest of its parts if the camera cut it up: it is the last that ends at a stop."""
         try:
-            written = clip.stat().st_mtime
+            written = max(p.stat().st_mtime for p in parts)
         except OSError:
-            continue
+            return False
         if offset is not None and stops:
-            if not at_a_stop(clip, written):
-                continue
-        elif not shot[0] - SLACK <= written <= shot[1] + SLACK + 3600:
-            continue
-        found.append((clip, ""))
-        sidecar = clip.with_name(clip.stem + "M01.XML")
-        if sidecar.is_file():
-            found.append((sidecar, ""))
-        if proxies and sub.is_dir():
-            found.extend((p, "Proxy") for p in sorted(sub.glob(clip.stem + "S*")) if p.is_file())
+            return any(abs(written - offset - run[1]) <= NEAR and fits(run, whole_seconds(parts)) for run in ran)
+        return shot[0] - SLACK <= written <= shot[1] + SLACK + 3600
+    for clip in [clip for parts in recordings(clips, clip_seconds) if its(parts) for clip in parts]:
+        found += with_its_own(clip, sub, copies, proxies)
     if proxies and sub.is_dir():
         # A proxy with no clip (a camera sending only its proxies over Wi-Fi): it stands
         # for the clip until that comes, and is chosen by its own time
         masters = {clip.stem for clip in clips}
-        for proxy in sorted(p for p in sub.iterdir() if p.suffix.lower() in VIDEO):
-            if re.sub(r"S\d\d$", "", proxy.stem) in masters:
-                continue
-            try:
-                written = proxy.stat().st_mtime
-            except OSError:
-                continue
-            if (at_a_stop(proxy, written) if offset is not None and stops
-                    else shot[0] - SLACK <= written <= shot[1] + SLACK + 3600):
-                found.append((proxy, ""))
+        alone += [p for p in sorted(sub.iterdir()) if p.suffix.lower() in VIDEO and cameras.root(p.name) not in masters]
+    if proxies:
+        # The edit is synced by sound: a small copy with none cannot stand for its clip
+        found.extend((p, "") for p in alone if its([p]) and has_sound(p))
     return found
 
 
@@ -296,7 +342,7 @@ async def copy_checked(source: Path, target: Path, between: Callable[[int], Awai
     return str(wrote.hexdigest())
 
 
-LSBLK = "NAME,PATH,PKNAME,FSTYPE,LABEL,MOUNTPOINT,TRAN,SIZE,MODEL"
+LSBLK = "NAME,PATH,PKNAME,FSTYPE,LABEL,MOUNTPOINT,TRAN,SIZE,MODEL,UUID"
 
 
 def usb_filesystems(listing: str, kinds: tuple[str, ...]) -> list[dict[str, Any]]:
@@ -327,7 +373,8 @@ def usb_filesystems(listing: str, kinds: tuple[str, ...]) -> list[dict[str, Any]
             up, seen = by_name.get(up.get("pkname")), seen + 1
         if usb:
             found.append({"dev": node["path"], "kind": node["fstype"], "label": node.get("label") or "",
-                          "mount": node.get("mountpoint") or "", "size": int(node.get("size") or 0), "model": model})
+                          "mount": node.get("mountpoint") or "", "size": int(node.get("size") or 0), "model": model,
+                          **({"uuid": str(node["uuid"])} if node.get("uuid") else {})})
     return found
 
 
@@ -373,53 +420,161 @@ class Footage:
 
     Args:
         pipeline: the job queue (this registers itself as its ingest worker)
-        folder: where recordings are kept: footage goes in footage_<stamp>/ there
+        folder: where recordings are kept
+        home: gives the folder a recording's clips are in, by its stamp, and makes it if asked to (shootfolder.Shoots.clips).
+            Without one they go in footage_<stamp>/ beside the recordings, as they did before there were shoot folders
         changed: called (and awaited) when what it shows has changed
     """
 
     def __init__(self, pipeline: Pipeline, folder: Path | str, changed: Callable[[], Awaitable[None]] | None = None,
-                 volumes: Any = None, refresh: Callable[[], Any] | None = None, inbox: Any = None) -> None:
+                 volumes: Any = None, refresh: Callable[[], Any] | None = None, inbox: Any = None,
+                 home: Callable[[str, bool], Path] | None = None) -> None:
+        self.home = home
         self.pipeline, self.folder, self.changed = pipeline, Path(folder), changed
         self.refresh = refresh          # brings the queue's jobs up to date with the recordings there are
         self.volumes = volumes or Volumes()
         self.inbox = inbox              # what the camera sends over Wi-Fi (ftpin.Inbox), if that can be had
         self.settings = dict(DEFAULTS)
+        self.since = 0.0                # when work was last set to go by itself: a shoot begun before then waits for the person (0: none does)
+        self._began: dict[str, tuple[Any, float]] = {}
+        pipeline.old = self.old
         self.cards: dict[str, dict[str, Any]] = {}      # dev -> {dev, mount, name, clips, ours, state}
         self.others: set[str] = set()                   # plugged-in drives that are not cards: left alone
+        self.unmatched: list[dict[str, Any]] = []       # clips that belong to no recording as far as can be told
+        self._strays: dict[str, tuple[Any, list[dict[str, Any]], list[dict[str, Any]]]] = {}
+        self.waiting: list[dict[str, Any]] = []         # clips on the cards that are some recording's and not here yet
+        self.copying: dict[str, Any] | None = None      # the recording being copied and how far each clip of it is
+        self._receiving: dict[str, tuple[int, float, float]] = {}       # what is coming over Wi-Fi: (bytes, when, speed)
+        self.receiving: list[dict[str, Any]] = []
+        self.moved_on: Callable[[], Awaitable[None]] | None = None      # called about once a second while copying
+        self._said = 0.0
         self.problem = ""
+        self.filed: Callable[[str], None] | None = None                 # called (on a thread) once a recording's clips are in
         self.sound_only: Callable[[str], bool] = lambda stamp: False    # a recording made with no cameras, by its stamp
+        self.tests: Any = None          # the camera tests (cameratest.Tests): their clips are no recording's
+        self._test_clips: dict[str, tuple[Any, set[Path]]] = {}
+        self.took_a_test = False
+        self._loose: dict[str, float] = {}      # clips that match no session -> since when
+        self._loose_file = self.folder / "loose_clips.json"         # those given a shoot of their own before: never twice, even if it was deleted
         self.every = 3.0
         self._task: asyncio.Future[None] | None = None
         pipeline.register("ingest", self.work)
 
     def configure(self, settings: dict[str, Any] | None) -> None:
         self.settings = {**DEFAULTS, **{k: bool(v) for k, v in (settings or {}).items() if k in DEFAULTS}}
+        since = (settings or {}).get("since")
+        self.since = float(since) if isinstance(since, (int, float)) and not isinstance(since, bool) else 0.0
         (self.pipeline.auto.add if self.settings["edit"] else self.pipeline.auto.discard)("conform")
+        for name, by_itself in (("ingest", self.settings["auto"]), ("conform", self.settings["edit"])):
+            (self.pipeline.manual.discard if by_itself else self.pipeline.manual.add)(name)
         if self.inbox is not None:
             if self.settings["ftp"]:
                 self.inbox.start()
             else:
                 self.inbox.stop()
-                self.cards.pop(INBOX, None)
+                self._forget_the_inbox()
+
+    def _forget_the_inbox(self, but: set[str] | None = None) -> None:
+        for dev in [d for d, card in self.cards.items() if card.get("inbox") and d not in (but or set())]:
+            del self.cards[dev]
 
     def state(self) -> dict[str, Any]:
-        return {**self.settings, "problem": self.problem, "check": CHECK,
+        return {**self.settings, "problem": self.problem, "check": CHECK, "unmatched": self.unmatched, "list": self.coming(),
                 "wifi": self.inbox.state() if self.inbox is not None else None,
-                "cards": [{k: v for k, v in card.items() if k != "ours"} for card in self.cards.values()]}
+                "cards": [{k: v for k, v in card.items() if k not in ("ours", "account", "uuid", "maker")} for card in self.cards.values()]}
+
+    def coming(self) -> dict[str, Any]:
+        """Every clip coming in and come in, for the screens (footlist.py)."""
+        cut_off = [n for _i, _a, tray in self.inbox.trays() for n in tray.incomplete()] if self.inbox is not None and self.settings["ftp"] and \
+            self.inbox.running else []
+        return footlist.build(self.pipeline.jobs, self.copying, self.waiting, self.unmatched, self.receiving, sorted(set(cut_off)),
+                              any(not c.get("inbox") for c in self.cards.values()), self.pipeline.busy())
+
+    def _look_at_whats_arriving(self) -> None:
+        """How much of each file coming over Wi-Fi is here, and how fast it comes."""
+        now, rows, seen = time.monotonic(), [], {}
+        if self.inbox is not None and self.settings["ftp"] and self.inbox.running:
+            for _ident, about, tray in self.inbox.trays():
+                for path, name, size in tray.receiving():
+                    was = self._receiving.get(path)
+                    speed = (size - was[0]) / (now - was[1]) if was and now - was[1] > 0.5 else was[2] if was else 0.0
+                    seen[path] = (size, now, max(0.0, speed))
+                    rows.append({"name": name, "camera": about.get("name") or "Over Wi-Fi", "size": None, "got": size,
+                                 "speed": round(speed) if speed > 0 else None})
+        self._receiving, self.receiving = seen, rows
 
     def _look_in_the_inbox(self) -> None:
         """What has come over Wi-Fi is a card like any other, for as long as receiving is on."""
         inbox = self.inbox
         if inbox is None or not self.settings["ftp"] or not inbox.running:
-            self.cards.pop(INBOX, None)
+            self._forget_the_inbox()
             return
-        inbox.sweep()
-        card = self.cards.setdefault(INBOX, {"dev": INBOX, "mount": str(inbox.folder), "name": "Over Wi-Fi",
-                                             "ours": False, "state": "found", "inbox": True, "clips": 0})
-        card["clips"] = inbox.waiting()
+        found = inbox.cards()
+        if self.tests is not None and self.tests.tests:
+            for _key, where, ident, about, _clips in found:
+                self._take_the_tests(where, about.get("multicam", "") if ident else "")
+            found = inbox.cards()
+        self._forget_the_inbox({INBOX + key for key, *_ in found})
+        for key, where, ident, about, clips in found:
+            card = self.cards.setdefault(INBOX + key, {
+                "dev": INBOX + key, "mount": str(where), "name": f"{about['name']}, over Wi-Fi" if ident else "Over Wi-Fi",
+                "ours": False, "state": "found", "inbox": True, "clips": 0, "account": ident})
+            card["clips"] = clips
 
-    def target(self, stamp: str) -> Path:
-        return self.folder / f"footage_{stamp}"
+    def _take_the_tests(self, where: Path, camera: str) -> None:
+        """A camera test's clip that came over Wi-Fi goes to the test, before anything looks for the recording it is from."""
+        folder = card_at(str(where))
+        for files in all_on(folder, True) if folder is not None else []:
+            test = self.tests.is_test(files[0][0], arrived=True)
+            if test is not None:
+                try:
+                    self.tests.take(test, [path for path, _sub in files], camera)
+                    self.took_a_test = True
+                except OSError as e:        # it stays where it is, still known for a test's
+                    logger.warning("Couldn't put a test clip away: %s", e)
+
+    def _tests_on(self, card: dict[str, Any], folder: Path) -> set[Path]:
+        """The files on a card that a camera test made: left alone, and never a recording's."""
+        if self.tests is None or not self.tests.tests:
+            return set()
+        every = all_on(folder, True)
+        try:
+            known = (self.tests.version, len(self.pipeline.jobs), tuple((str(f[0][0]), f[0][0].stat().st_mtime) for f in every))
+        except OSError:
+            known = None
+        dev = str(card.get("dev") or card["mount"])
+        if known is None or self._test_clips.get(dev, (None,))[0] != known:
+            offset = self.offset(folder)
+            self._test_clips[dev] = (known, {path for f in every if self.tests.is_test(f[0][0], offset) for path, _sub in f})
+        return self._test_clips[dev][1]
+
+    def old(self, job: dict[str, Any]) -> bool:
+        """
+        Whether a shoot was begun before work was set to go by itself: nothing is copied, made or sent of it then unless
+        the person asks. An old card put in for something else must not send last year's work to anyone.
+        """
+        if not self.since:
+            return False
+        stamp, span = str(job["stamp"]), job["facts"].get("loose")
+        if span:
+            return float(span[1]) < self.since          # clips filmed without the prompter
+        lines = self.folder / f"lines_{stamp}.jsonl"
+        try:
+            seen = lines.stat().st_mtime_ns, lines.stat().st_size
+        except OSError:
+            seen = None
+        if stamp not in self._began or self._began[stamp][0] != seen:
+            shot = window(lines) if seen is not None else None
+            try:
+                began = shot[0] + 60 if shot is not None else datetime.strptime(stamp, "%Y-%m-%d_%H-%M-%S").timestamp()
+            except ValueError:
+                began = 0.0
+            self._began[stamp] = (seen, began)
+        return self._began[stamp][1] < self.since
+
+    def target(self, stamp: str, wanted: bool = False) -> Path:
+        """The folder a recording's clips are in. `wanted`: clips are about to go there."""
+        return self.home(stamp, wanted) if self.home is not None else self.folder / f"footage_{stamp}"
 
     # ------------------------------------------------------------ the cards
 
@@ -427,10 +582,13 @@ class Footage:
         """Look at what is plugged in: mount a new card (read-only) and queue its clips. True if anything changed."""
         if not self.settings["card"] and not self.settings["ftp"]:
             return False
+        if self.tests is not None and self.tests.busy:
+            return False                # until the camera test is over, its clips can't be told from a recording's
         before = json.dumps(self.state(), sort_keys=True)
         self._look_in_the_inbox()
+        self._look_at_whats_arriving()
         listed = {v["dev"]: v for v in await self.volumes.list()} if self.settings["card"] else {}
-        for dev in [d for d in self.cards if d not in listed and d != INBOX]:
+        for dev in [d for d, card in self.cards.items() if d not in listed and not card.get("inbox")]:
             del self.cards[dev]                         # unplugged
         self.others &= set(listed)
         for dev, volume in listed.items():
@@ -458,30 +616,423 @@ class Footage:
                         await self.volumes.mount(dev, False)
                 continue
             name = volume["label"] or volume["model"] or "Card"
-            self.cards[dev] = {"dev": dev, "mount": mount, "name": name, "ours": ours, "state": "found",
-                               "clips": sum(1 for p in clips.iterdir() if p.suffix.lower() in VIDEO)}
+            self.cards[dev] = {"dev": dev, "mount": mount, "name": name, "ours": ours, "state": "found", "uuid": volume.get("uuid", ""),
+                               "clips": len(sorted_out(clips)[0]), "maker": maker(clips)}
         if self.settings["auto"]:
             # Every look, not only when a card is first seen: a recording made (or a
             # clip finished) since then is picked up too
             for dev, card in self.cards.items():
                 if card["state"] in ("found", "safe"):
                     self.queue(dev)
-        if json.dumps(self.state(), sort_keys=True) == before:
+        elif self.refresh is not None:
+            self.refresh()
+        self._look_for_strays()
+        self._shoot_of_their_own()
+        if json.dumps(self.state(), sort_keys=True) == before and not self.took_a_test:
             return False
+        self.took_a_test = False
         if self.changed is not None:
             await self.changed()
         return True
 
     def wanted(self, stamp: str, card: dict[str, Any]) -> list[tuple[Path, str]]:
         """The files on a card for a recording that are not on the prompter yet."""
+        facts = self.pipeline.jobs.get(stamp, {}).get("facts", {})
+        if facts.get("cleared"):
+            return []                   # they were here, and are on Google Drive: a card put in again brings nothing back
+        have, unread = facts.get("footage") or {}, facts.get("unread") or {}
+        return [(path, sub) for path, sub in self.chosen(stamp, card)
+                if (not unread or self._told_apart(path) not in unread) and self.here(stamp, path, have) is None]
+
+    @staticmethod
+    def _told_apart(path: Path) -> str:
+        """What a file that could not be read is remembered by: its name and size (nothing in it can be relied on)."""
+        try:
+            return f"{path.name} {path.stat().st_size}"
+        except OSError:
+            return path.name
+
+    def try_again(self, stamp: str) -> None:
+        """The person asks for the copy again: what could not be read is tried again too."""
+        if stamp in self.pipeline.jobs:
+            self.pipeline.jobs[stamp]["facts"].pop("unread", None)
+
+    def chosen(self, stamp: str, card: dict[str, Any]) -> list[tuple[Path, str]]:
+        """The files on a card for a recording, here already or not."""
         folder, shot = card_at(card["mount"]), window(self.folder / f"lines_{stamp}.jsonl")
-        if folder is None or shot is None:
+        if folder is None:
             return []
-        have = (self.pipeline.jobs.get(stamp, {}).get("facts", {}).get("footage") or {})
+        facts = self.pipeline.jobs.get(stamp, {}).get("facts", {})
+        if facts.get("cleared"):
+            # Only the very clips it had. One that never came in is not on Google Drive either: it is nobody's, and is said to be
+            had, there = set(facts["cleared"].get("prints") or ()), set(facts["cleared"].get("there") or ())
+            # Those of its time that the Drive has by name and exact size: taken off the prompter by hand before it was cleared
+            its = {path for path, _sub in self._by_time(stamp, folder, shot) if self._told_apart(path) in there} if there and shot is not None else set()
+            return [f for files in all_on(folder, self.settings["proxies"])
+                    if files[0][0] in its or cameras.fingerprint(files[0][0]) in had for f in files]
+        picked, turned_away = set(facts.get("picked") or ()), set(facts.get("not_here") or ())
+        found = self._by_time(stamp, folder, shot) if shot is not None else []
+        tests = self._tests_on(card, folder)
+        found = [(path, sub) for path, sub in found if path not in tests] if tests else found
+        if not picked and not turned_away:
+            return found
+        # What the person said goes before what the times say
+        its = {path for path, _sub in found}
+        out: list[tuple[Path, str]] = []
+        for files in all_on(folder, self.settings["proxies"]):
+            ident = cameras.fingerprint(files[0][0])
+            if files[0][0] in tests:
+                continue
+            if ident in picked or (ident not in turned_away and files[0][0] in its):
+                out += files
+        return out
+
+    def _by_time(self, stamp: str, folder: Path, shot: tuple[float, float]) -> list[tuple[Path, str]]:
+        """The files on a card that are a recording's by when they were written."""
         offset = self.offset(folder, stamp)
         stops = runs(self.folder / f"session_{stamp}.json", self.folder / f"lines_{stamp}.jsonl")
-        return [(path, sub) for path, sub in choose(folder, shot, self.settings["proxies"], stops, offset)
-                if not (path.name in have and (self.target(stamp) / sub / path.name).is_file())]
+        found = choose(folder, shot, self.settings["proxies"], stops, offset)
+        if offset is not None or not found:
+            return found
+        # With nothing to tell the camera's clock by, a clip written within the hour might be any of the recordings
+        # made then: it goes with this one only if no other is as likely. Else it waits to be told whose it is
+        rivals = [w for s in self.pipeline.jobs if s != stamp and (w := window(self.folder / f"lines_{s}.jsonl")) is not None]
+        sure = {cameras.root(kept_as(path)) for path, sub in found if not sub and path.suffix.lower() != ".xml" and
+                self._likeliest(path, shot, rivals)}
+        return [(path, sub) for path, sub in found if cameras.root(kept_as(path)) in sure]
+
+    @staticmethod
+    def _likeliest(path: Path, shot: tuple[float, float], rivals: list[tuple[float, float]]) -> bool:
+        """Whether a clip was written during one recording and clearly not another, by the camera's clock as it is."""
+        try:
+            written = path.stat().st_mtime
+        except OSError:
+            return False
+
+        def off(w: tuple[float, float]) -> float:
+            return max(w[0] + 60 - written, written - (w[1] - 60), 0.0)      # a window has a minute on either side of the takes
+        mine, others = off(shot), [off(w) for w in rivals if w[0] - SLACK <= written <= w[1] + SLACK + 3600]
+        return not others or (mine <= 180 and mine + 30 < min(others))
+
+    # ------------------------------------------------- put with a recording by hand
+
+    def _look_for_strays(self) -> None:
+        """The clips on the cards that belong to no recording as far as can be told, for the person to say (`unmatched`)."""
+        strays: list[dict[str, Any]] = []
+        due: list[dict[str, Any]] = []
+        for dev, card in self.cards.items():
+            folder = card_at(card["mount"])
+            if folder is None:
+                continue
+            try:
+                every = all_on(folder, self.settings["proxies"])
+                known = tuple((str(f[0][0]), (st := f[0][0].stat()).st_size, st.st_mtime) for f in every)
+            except OSError:
+                continue
+            said = str(self.tests.version if self.tests is not None else 0) + json.dumps([[s, j["facts"].get("picked"), j["facts"].get("not_here"), len(j["facts"].get("footage") or ()), bool(j["facts"].get("cleared"))]
+                               for s, j in sorted(self.pipeline.jobs.items())])
+            if self._strays.get(dev, (None,))[0] != (known, said):
+                its, todo = set(), []
+                for stamp, job in self.pipeline.jobs.items():
+                    files, have = self.chosen(stamp, card), job["facts"].get("footage") or {}
+                    its |= {path for path, _sub in files}
+                    if job["facts"].get("cleared"):
+                        continue
+                    todo += [{"name": path.name, "camera": cameras.body(path)[0] or card["name"], "size": path.stat().st_size, "stamp": stamp,
+                              **({"wifi": True} if card.get("inbox") else {})}
+                             for path, sub in files if not sub and path.suffix.lower() in CLIPS and self.here(stamp, path, have) is None]
+                tests = self._tests_on(card, folder)
+                left = sorted((f for f in every if f[0][0] not in its and f[0][0] not in tests), key=lambda f: -f[0][0].stat().st_mtime)
+                newest = left[0][0][0].stat().st_mtime if left else 0
+                # A card may hold months of other work: only what was shot around the newest is asked about
+                rows = [{"dev": dev, "id": cameras.fingerprint(f[0][0]), "name": f[0][0].name,
+                         "camera": cameras.body(f[0][0])[0] or card["name"], "size": f[0][0].stat().st_size,
+                         "written": f[0][0].stat().st_mtime, "seconds": clip_seconds(f[0][0]),
+                         **({"wifi": True} if card.get("inbox") else {}),
+                         **({"undated": True} if card.get("inbox") and ftpin.written(f[0][0]) is None else {})}
+                        for f in left[:20] if newest - f[0][0].stat().st_mtime < 24 * 3600]
+                self._strays[dev] = ((known, said), rows, todo)
+            strays += self._strays[dev][1]
+            due += self._strays[dev][2]
+        self._strays = {dev: kept for dev, kept in self._strays.items() if dev in self.cards}
+        self.unmatched, self.waiting = strays, due
+
+    def _read_lately(self) -> bool:
+        """Whether there is a session of the last day or so that a clip could be put with: made at the prompter, not of loose clips."""
+        for stamp, job in self.pipeline.jobs.items():
+            with contextlib.suppress(ValueError):
+                if not job["facts"].get("loose") and abs(time.time() - datetime.strptime(stamp, "%Y-%m-%d_%H-%M-%S").timestamp()) < LOOSE_AGE:
+                    return True
+        return False
+
+    def _from_before(self, clip: dict[str, Any]) -> bool:
+        """Whether a clip was begun before work was set to go by itself, or came over Wi-Fi and can't say when: a camera may send last week's."""
+        return bool(self.since) and (bool(clip.get("undated")) or clip["written"] - (clip["seconds"] or 0) < self.since)
+
+    def _shoot_of_their_own(self) -> None:
+        """
+        Clips that belong to no session, once every clip that does is in: something was filmed without the prompter. The
+        latest of them, as far back as there is no long pause, are brought in as one shoot. Whatever the cameras' clocks say
+        otherwise is left for the person, as before: one can still be put with a session by hand, before or after.
+        """
+        now = time.monotonic()
+        self._loose = {c["id"]: self._loose.get(c["id"], now) for c in self.unmatched if c["id"]}
+        if not (self.settings["loose"] and self.settings["auto"]) or not self._loose or self.copying is not None:
+            return
+        if any(st["state"] == "running" or (st["asked"] and st["state"] == "waiting") for j in self.pipeline.jobs.values() for st in [j["stages"]["ingest"]]):
+            return
+        if self.inbox is not None and any(tray.arriving() for _i, _a, tray in self.inbox.trays()):
+            return
+        try:
+            before = set(json.loads(self._loose_file.read_text(encoding="utf-8"))["clips"])
+        except (OSError, ValueError, KeyError, TypeError):
+            before = set()
+        spans = sorted(((c["written"] - (c["seconds"] or 0), c["written"], c) for c in self.unmatched
+                        if c["id"] and c["id"] not in before and abs(time.time() - c["written"]) < LOOSE_AGE and not self._from_before(c)), key=lambda s: s[1])
+        if not spans:
+            return
+        group = [spans[-1]]
+        for span in reversed(spans[:-1]):
+            if min(s[0] for s in group) - span[1] > LOOSE_GAP:
+                break
+            group.append(span)
+        if any(now - self._loose[c["id"]] < (LOOSE_WAIT if self._read_lately() else min(LOOSE_SOON, LOOSE_WAIT)) for _a, _b, c in group):
+            return                          # the person may be about to say whose they are, or more may be coming
+        size = sum(c["size"] for _a, _b, c in group)
+        free = shutil.disk_usage(self.folder).free
+        if size + LOW > free:
+            self.problem = f"Not enough room for the clips filmed without the prompter: {size / 1e9:.1f} GB, and {free / 1e9:.1f} GB is free"
+            return
+        began, ended = min(s[0] for s in group), max(s[1] for s in group)
+        # Another card of the same shoot, or the rest of a long one: it joins what was made of the first
+        to = next((stamp for stamp, job in sorted(self.pipeline.jobs.items(), reverse=True) if (span := job["facts"].get("loose"))
+                   and span[0] - LOOSE_GAP <= ended and began <= span[1] + LOOSE_GAP and not self.pipeline.at_work(stamp)
+                   and not self.old(job) and not job["facts"].get("cleared")), None)
+        try:
+            if to is None:
+                to = unlined.bare(self.folder, began, "", datetime.fromtimestamp(began).strftime("Shoot %d %b %Y %H.%M"))
+            write_safely(self._loose_file, json.dumps({"clips": sorted({*before, *(c["id"] for _a, _b, c in group)})[-5000:]}))
+        except OSError as e:
+            self.problem = f"Couldn't make a shoot for the clips filmed without the prompter: {e.strerror or e}"
+            return
+        if self.refresh is not None:
+            self.refresh()
+        if to not in self.pipeline.jobs:
+            return
+        facts = self.pipeline.jobs[to]["facts"]
+        was = facts.get("loose") or [began, ended]
+        facts["loose"] = [min(was[0], began), max(was[1], ended)]
+        facts["picked"] = sorted({*(facts.get("picked") or ()), *(c["id"] for _a, _b, c in group)})
+        self.pipeline.ask(to, "ingest")
+        self._look_for_strays()
+
+    def _changed_since_the_edit(self, stamp: str) -> None:
+        """A recording's clips are not what its edit was made from: it is to be made again, when the person asks."""
+        stages = self.pipeline.jobs[stamp]["stages"]
+        for name, words in (("conform", "Its clips have changed: press Make edit again"), ("deliver", "Its clips have changed since it was sent")):
+            if stages.get(name, {}).get("state") in ("done", "failed", "skipped"):
+                stages[name].update(state="waiting", asked=False, progress=None, message=words)
+        self.pipeline.jobs[stamp]["facts"].pop("edit_missing", None)
+        self.pipeline.come(stamp)           # an edit asked for before this clip was in
+
+    def pick(self, dev: str, ident: str, to: str) -> str:
+        """Say which recording a clip not matched yet belongs to: it is copied there like any other. Returns "" or why not."""
+        clip = next((c for c in self.unmatched if c["dev"] == dev and c["id"] == ident), None)
+        if clip is None:
+            return "That clip is not there any more"
+        if to == "new":
+            # None of them: it becomes a recording of its own, so that it is kept and can be sent
+            try:
+                to = unlined.bare(self.folder, clip["written"] - (clip["seconds"] or 0), Path(clip["name"]).stem)
+            except OSError as e:
+                return f"Couldn't make a session for it: {e.strerror or e}"
+            if self.refresh is not None:
+                self.refresh()
+        if to not in self.pipeline.jobs:
+            return "That session is gone"
+        if self.pipeline.jobs[to]["facts"].get("cleared"):
+            return CLEARED
+        facts = self.pipeline.jobs[to].setdefault("facts", {})
+        facts["picked"] = sorted({*(facts.get("picked") or ()), ident})
+        facts["not_here"] = [i for i in facts.get("not_here") or () if i != ident]
+        problem = self.pipeline.ask(to, "ingest")
+        self._look_for_strays()
+        return problem
+
+    def _its_own(self, stamp: str, key: str) -> str:
+        """A new recording for a clip that is in the wrong one and belongs to none. Returns its stamp ("" if it cannot be made)."""
+        about = (self.pipeline.jobs[stamp]["facts"].get("footage") or {}).get(key)
+        if about is None or self.pipeline.at_work(stamp):
+            return stamp if about is None else ""
+        clip = self.target(stamp) / about.get("in", "") / (about.get("folder") or "") / Path(key).name
+        try:
+            made = unlined.bare(self.folder, clip.stat().st_mtime - (clip_seconds(clip) or 0), clip.stem)
+        except OSError:
+            return ""
+        if self.refresh is not None:
+            self.refresh()
+        return made
+
+    def move(self, stamp: str, key: str, to: str) -> str:
+        """
+        Take a clip out of one recording's footage and put it in another's,
+        with its sidecar and proxy: the files are moved, not copied again,
+        and the first is not given it back from the card. Returns "" or why not.
+        """
+        jobs = self.pipeline.jobs
+        if to == "new" and stamp in jobs:
+            to = self._its_own(stamp, key)
+        if stamp not in jobs or to not in jobs or stamp == to:
+            return "That session is gone" if stamp != to else "It is in that session already"
+        if any(jobs[s]["facts"].get("cleared") for s in (stamp, to)):
+            return CLEARED
+        if self.pipeline.at_work(stamp) or self.pipeline.at_work(to):
+            return "Something is being done for one of those sessions: try again when it is finished"
+        have, theirs = (jobs[s].setdefault("facts", {}).setdefault("footage", {}) for s in (stamp, to))
+        if key not in have:
+            return "That clip is not there any more"
+        room, clip = have[key].get("in", ""), cameras.root(Path(key).name)
+        group = [k for k, about in have.items() if about.get("in", "") == room and cameras.root(Path(k).name) == clip]
+        source = self.target(stamp)
+        try:
+            target = self.target(to, True)
+        except OSError as e:
+            return f"Couldn't make a folder for it: {e.strerror or e}"
+
+        def lies(base: Path, folder: str, k: str) -> Path:
+            return base / folder / (have[k].get("folder") or "") / Path(k).name
+        if not all(lies(source, room, k).is_file() for k in group):
+            return "Some of that clip's files are missing, so it was left where it is"
+        about = cameras.notes(source).get(room)
+        folder, n = room, 2
+        while any(lies(target, folder, k).exists() for k in group) or (
+                about and cameras.notes(target).get(folder, about).get("id") != about.get("id")):
+            folder, n = f"{room or 'Camera'} {n}", n + 1
+        idents = {cameras.fingerprint(lies(source, room, k)) for k in group if Path(k).suffix.lower() != ".xml"} - {""}
+        moved: list[tuple[Path, Path]] = []
+        try:
+            for k in group:
+                old, new = lies(source, room, k), lies(target, folder, k)
+                new.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(old, new)
+                moved.append((old, new))
+        except OSError as e:
+            for old, new in reversed(moved):            # all of it or none
+                with contextlib.suppress(OSError):
+                    os.replace(new, old)
+            return f"Couldn't move it: {e.strerror or e}"
+        if about:
+            cameras.note(target, folder, about)
+        for k in group:
+            kept = {**have.pop(k), "in": folder}
+            theirs[f"{folder}/{Path(k).name}" if folder else Path(k).name] = kept
+        for d in (source / room / cameras.PROXY, source / room):
+            with contextlib.suppress(OSError):
+                if d != source:
+                    d.rmdir()                           # only if nothing is left in it
+        for s, add, drop in ((stamp, "not_here", "picked"), (to, "picked", "not_here")):
+            facts = jobs[s]["facts"]
+            facts[add] = sorted({*(facts.get(add) or ()), *idents})
+            facts[drop] = [i for i in facts.get(drop) or () if i not in idents]
+            self._changed_since_the_edit(s)
+            if self.filed is not None:
+                self.filed(s)
+            stage = jobs[s]["stages"]["ingest"]
+            if facts["footage"]:
+                stage.update(state="done", asked=False, progress=1.0, message=self._summary(facts["footage"]))
+            else:
+                stage.update(state="waiting", asked=False, progress=None, message="Its clip was moved to another session")
+        self.pipeline.save()
+        logger.info("Moved %s (%d files) from %s to %s", key, len(group), stamp, to)
+        self._look_for_strays()
+        return ""
+
+    def here(self, stamp: str, path: Path, have: dict[str, Any]) -> dict[str, Any] | None:
+        """What is noted of a clip if it is among a recording's footage: the clip itself, not only one of its name."""
+        if not have:
+            return None
+        target, name = self.target(stamp), kept_as(path)
+        return next((about for key, about in have.items() if Path(key).name == name and
+                     cameras.same(path, target / about.get("in", "") / (about.get("folder") or "") / name)), None)
+
+    @staticmethod
+    def _clip_of(card: dict[str, Any], path: Path) -> tuple[str, Path, str]:
+        """The clip a file on a card belongs to. Cameras begin their numbers again in a new folder: it is one folder's."""
+        folder = path.parent.parent if path.parent.name in ("CLIP", "SUB") else path.parent
+        return card["dev"], folder, cameras.root(kept_as(path))
+
+    def _camera(self, card: dict[str, Any], files: list[tuple[Path, str]]) -> dict[str, Any]:
+        """
+        Whose clip it is: {id, name, model, serial, multicam}. By the
+        account it was sent with, else by what the clip says of itself,
+        else only by the card it is on (its name is then not known).
+        """
+        body = next((b for b in (cameras.body(path) for path, _sub in files) if b[0]), ("", ""))
+        ident = str(card.get("account") or "")
+        if self.inbox is not None:
+            if ident:
+                self.inbox.learn(ident, body)
+            else:
+                ident = self.inbox.camera_with(body)
+        if ident:
+            about = self.inbox.accounts().get(ident, {})
+            return {"id": f"ftp:{ident}", "name": about.get("name") or ident, "model": body[0], "serial": body[1],
+                    "multicam": about.get("multicam", "")}
+        if body[0]:
+            return {"id": f"{body[0]}:{body[1]}", "name": body[0], "model": body[0], "serial": body[1], "multicam": ""}
+        # A camera's label is often its maker's name for every card; the maker says more than "NO NAME"
+        made_by = card.get("maker") or ""
+        return {"id": "", "name": made_by if made_by not in ("", "Sony") else card["name"], "from": "wifi" if card.get("inbox") else f"card:{card.get('uuid') or card['name']}"}
+
+    def _folder_for(self, stamp: str, card: dict[str, Any], files: list[tuple[Path, str]], have: dict[str, Any]) -> tuple[str, str]:
+        """
+        Which camera's folder a clip goes in (with its sidecar and
+        proxies: they stay together), and the camera's id. "" is the top
+        of the recording's footage, for a camera that is not known.
+        Nothing is ever put where a different file is.
+        """
+        target, said = self.target(stamp), cameras.notes(self.target(stamp))
+        camera = self._camera(card, files)
+        ident = camera["id"] or camera["from"]
+
+        named = [(path, sub, kept_as(path)) for path, sub in files]
+
+        def suits(folder: str) -> bool | None:
+            """None: a clash. True: the rest of the clip is there. False: there is room."""
+            kin = False
+            for path, sub, name in named:
+                if (target / folder / sub / name).exists() and not cameras.replaces(path, target / folder / sub / name):
+                    return None
+                for near in (target / folder, target / folder / cameras.PROXY):
+                    for other in near.iterdir() if near.is_dir() else ():
+                        if other.is_file() and cameras.root(other.name) == cameras.root(name) and other.name != name:
+                            alike = cameras.of_one_clip(path, other)
+                            if alike is False:
+                                return None
+                            kin = kin or alike is True
+            return kin
+        loose = [about for about in have.values() if not about.get("in")]
+        # The top is for one camera that is not known; clips from before there were folders say only which card they were on
+        top = not camera["id"] and all(about.get("camera", ident) == ident and ("camera" in about or about.get("from") == card["name"])
+                                       for about in loose)
+        mine = [folder for folder, about in said.items() if about.get("id") == ident or
+                (camera.get("serial") and (about.get("model"), about.get("serial")) == (camera["model"], camera["serial"]))]
+        rooms = {folder: suits(folder) for folder in ["", *mine]}
+        for folder, room in rooms.items():
+            if room:
+                return folder, ident
+        for folder, room in rooms.items():
+            if room is False and (folder or top):
+                return folder, ident
+        base, n = cameras.folder_name(camera["name"]), 2
+        name = base
+        while name in said or (target / name).exists():
+            name, n = f"{base} {n}", n + 1
+        about = {**{k: v for k, v in camera.items() if k != "from"}, "id": ident}
+        if top and loose:
+            cameras.note(target, "", about)     # the clips at the top are the same camera's, whose names were taken
+        cameras.note(target, name, about)
+        return name, ident
 
     def offset(self, clips: Path, stamp: str | None = None) -> float | None:
         """
@@ -490,44 +1041,61 @@ class Footage:
         have been put right between recordings), by every recording on
         the prompter otherwise.
         """
-        if stamp is not None:
-            own = self._offset(clips, [self.folder / f"session_{stamp}.json"])
-            if own is not None:
-                return own
-        return self._offset(clips, list(self.folder.glob("session_*.json")))
+        every = list(self.folder.glob("session_*.json"))
+        one = [self.folder / f"session_{stamp}.json"] if stamp is not None else None
+        # Two clips that agree say it for certain. That goes before one clip's word, which may be chance: what the same
+        # camera's clips here already say counts too (22 Dec 2026: a clip left over went with a read two minutes after it)
+        for sessions, sure in ((one, True), (every, True), (one, False), (every, False)):
+            if sessions is not None and (found := self._offset(clips, sessions, sure)) is not None:
+                return found
+        return None
 
-    def _offset(self, clips: Path, sessions: list[Path]) -> float | None:
+    def _filed(self, model: str) -> list[Path]:
+        """The clips of one camera that are in recordings already, the latest first."""
+        found = [self.target(stamp) / about.get("in", "") / (about.get("folder") or "") / Path(key).name
+                 for stamp, job in sorted(self.pipeline.jobs.items(), reverse=True)
+                 for key, about in (job["facts"].get("footage") or {}).items()
+                 if not about.get("proxy") and Path(key).suffix.lower() in VIDEO and str(about.get("camera") or "").split(":")[0] == model]
+        return [p for p in found[:FILED] if p.is_file()]
+
+    def _offset(self, clips: Path, sessions: list[Path], sure: bool = False) -> float | None:
         stops: list[tuple[float, float]] = []
         for session in sessions:
             stops += rolls(session)
         try:
-            files = [p for p in clips.iterdir() if p.suffix.lower() in VIDEO]
+            files, _copies, alone = sorted_out(clips)
             if not files and (clips.parent / "SUB").is_dir():
                 # Only proxies (sent over Wi-Fi): they are written when their clips are
-                files = [p for p in (clips.parent / "SUB").iterdir() if p.suffix.lower() in VIDEO]
-            written = [p.stat().st_mtime for p in files]
+                alone = [p for p in (clips.parent / "SUB").iterdir() if p.suffix.lower() in VIDEO]
+            whole = recordings(files or alone, clip_seconds)
+            model = cameras.body(whole[0][0])[0] if whole else ""
+            whole += [[p] for p in self._filed(model)] if model else []
+            written = [max(p.stat().st_mtime for p in parts) for parts in whole]
         except OSError:
             return None
-        return clock_offset(stops, written, [clip_seconds(p) for p in files])
+        return clock_offset(stops, written, [whole_seconds(parts) for parts in whole], sure)
 
     def queue(self, dev: str) -> list[str]:
-        """Ask for the ingest of every recording with clips on a card that are not here yet. Returns their stamps."""
-        card, asked = self.cards[dev], []
+        """Ask for the ingest of every recording with clips on a card that are not here yet, but for the old ones. Returns their stamps."""
+        card, asked, left = self.cards[dev], [], False
         if self.refresh is not None:
             self.refresh()
         for stamp in sorted(self.pipeline.jobs):
             stage = self.pipeline.jobs[stamp]["stages"]["ingest"]
-            if stage["state"] == "failed" or (stage["state"] == "waiting" and stage["asked"]):
-                continue                    # a failure waits for Retry; one already queued needs no asking
+            if self.old(self.pipeline.jobs[stamp]) and not self.pipeline.jobs[stamp]["facts"].get("cut_off"):
+                left = left or bool(self.wanted(stamp, card))
+                continue                    # it waits for the person: only a copy they asked for is carried on with
+            if (stage["state"] == "failed" and not self.pipeline.jobs[stamp]["facts"].get("cut_off")) or (stage["state"] == "waiting" and stage["asked"]):
+                continue                    # a failure waits for Retry, unless only the card had gone; one already queued needs no asking
             if self.wanted(stamp, card) and not self.pipeline.ask(stamp, "ingest"):
                 asked.append(stamp)
-        card["state"] = "queued" if asked else card["state"] if card["state"] == "queued" else "safe"
+        card["state"] = "queued" if asked else card["state"] if card["state"] == "queued" else "found" if left else "safe"
         return asked
 
     async def eject(self, dev: str) -> str:
         """Unmount a card so it can be pulled out. Returns "" or why not."""
         card = self.cards.get(dev)
-        if card is None or dev == INBOX:
+        if card is None or card.get("inbox"):
             return "That card is not plugged in"
         if card["state"] == "copying":
             return "Still copying from it"
@@ -550,43 +1118,116 @@ class Footage:
         await self.scan()
         if not self.cards:
             raise RuntimeError("Plug in the camera (USB, Mass Storage) or its card, then try again")
-        if set(self.cards) == {INBOX} and not self.cards[INBOX]["clips"] and not job.get("facts", {}).get("footage"):
+        if all(card.get("inbox") and not card["clips"] for card in self.cards.values()) and not job.get("facts", {}).get("footage"):
             # Not a failure: it is filed by itself when the camera sends it
             raise Skip("Nothing has arrived from the camera over Wi-Fi yet")
         stamp = job["stamp"]
-        if window(self.folder / f"lines_{stamp}.jsonl") is None:
-            raise Skip("No takes in this recording")
+        if window(self.folder / f"lines_{stamp}.jsonl") is None and not job.get("facts", {}).get("picked"):
+            raise Skip("No reads in this session")
         have: dict[str, Any] = job.setdefault("facts", {}).setdefault("footage", {})
         todo = [(card, path, sub) for card in list(self.cards.values()) for path, sub in self.wanted(stamp, card)]
         if not todo:
             if have:
                 return self._summary(have)
-            raise Skip("No clips of this recording on the card")
+            raise Skip("No clips of this session on the card")
         total = sum(path.stat().st_size for _card, path, _sub in todo)
         free = shutil.disk_usage(self.folder).free
         if total + 1e9 > free:
             raise RuntimeError(f"Not enough room: the clips are {total / 1e9:.1f} GB and {free / 1e9:.1f} GB is free")
-        done = 0
+        await asyncio.to_thread(self.target, stamp, True)       # its folder, made if it has none
+        job["facts"].pop("cut_off", None)
+        done, failed = 0, []
         started = time.monotonic()
+        clips: dict[tuple[str, Path, str], list[tuple[Path, str]]] = {}
+        for card, path, sub in todo:
+            clips.setdefault(self._clip_of(card, path), []).append((path, sub))
+        where: dict[tuple[str, Path, str], tuple[str, str]] = {}
+        for card in self.cards.values():
+            for path, _sub in self.chosen(stamp, card):
+                # The rest of a clip goes where some of it is already
+                about = self.here(stamp, path, have) if self._clip_of(card, path) in clips else None
+                if about is not None and "camera" in about and all(
+                        not (self.target(stamp) / about.get("in", "") / sub / kept_as(p)).exists() for p, sub in clips[self._clip_of(card, path)]):
+                    where[self._clip_of(card, path)] = about.get("in", ""), about["camera"]
+        # A line for each clip, its proxy and sidecar counted in with it
+        lines: dict[tuple[str, Path, str], dict[str, Any]] = {}
+        for clip, files in clips.items():
+            main = next((p for p, sub in files if not sub and p.suffix.lower() in CLIPS), files[0][0])
+            lines[clip] = {"name": main.name, "camera": cameras.body(main)[0] or self.cards.get(clip[0], {}).get("name", "Camera"),
+                           "size": sum(p.stat().st_size for p, _sub in files), "did": 0, "speed": 0.0}
+        self.copying = {"stamp": stamp, "since": time.time(), "clips": list(lines.values())}
         try:
             for n, (card, path, sub) in enumerate(todo, 1):
                 card["state"] = "copying"
+                line, block = lines[self._clip_of(card, path)], time.monotonic()
                 label = f"Copying {n} of {len(todo)}, {total / 1e9:.1f} GB"
 
-                async def between(size: int, label: str = label) -> None:
-                    nonlocal done
+                async def between(size: int, label: str = label, line: dict[str, Any] = line) -> None:
+                    nonlocal done, block
                     done += size
+                    line["did"] += size
+                    now = time.monotonic()
+                    fast = size / max(1e-6, now - block)
+                    line["speed"] = 0.9 * line["speed"] + 0.1 * fast if line["speed"] else fast
+                    if self.moved_on is not None and now - self._said >= 1.0:
+                        self._said = now
+                        await self.moved_on()
                     # Each byte is copied, then read back: two passes over the total
                     queue.report(job, "ingest", done / (2 * total) if total else 1.0, label)
+                    waited = time.time()
                     await queue.clear()         # Start was pressed: wait for Stop
-                check = await copy_checked(path, self.target(stamp) / sub / path.name, between)
-                have[path.name] = {"size": path.stat().st_size, CHECK: check, "from": card["name"],
-                                   "folder": sub, "proxy": sub == "Proxy"}
+                    if self.copying is not None:
+                        self.copying["since"] += time.time() - waited
+                    block = time.monotonic()
+                clip, name = self._clip_of(card, path), kept_as(path)
+                was, long = done, 0
+                try:
+                    before = path.stat()
+                    long = before.st_size
+                    if clip not in where:
+                        where[clip] = await asyncio.to_thread(self._folder_for, stamp, card, clips[clip], have)
+                    folder, camera = where[clip]
+                    try:
+                        check = await copy_checked(path, self.target(stamp) / folder / sub / name, between)
+                    except OSError as e:
+                        if e.errno == errno.ENOSPC or not self._still_there(card):
+                            raise
+                        done = was                      # once more: a reader can stumble
+                        check = await copy_checked(path, self.target(stamp) / folder / sub / name, between)
+                except OSError as e:
+                    if e.errno == errno.ENOSPC:
+                        raise RuntimeError("The prompter's drive is full: make room, then ask for the copy again. What was copied is kept") from e
+                    if not self._still_there(card):
+                        job["facts"]["cut_off"] = True          # it goes on by itself when the card is back
+                        raise RuntimeError(f"{card['name']} was unplugged before it was all copied. Plug it in again: it carries on from there") from e
+                    # One bad file never stops the rest: it is said, and left out until the person asks for it again
+                    logger.warning("Couldn't copy %s: %s", path, e)
+                    job["facts"].setdefault("unread", {})[self._told_apart(path)] = name
+                    failed.append(name)
+                    queue.note(job, "ingest", f"{name} ({line['camera']}) could not be read and was left out")
+                    done = was + 2 * long
+                    continue
+                have[f"{folder}/{name}" if folder else name] = {
+                    "size": before.st_size, CHECK: check, "from": card["name"], "folder": sub, "proxy": sub == "Proxy",
+                    "in": folder, "camera": camera, "at": round(time.time())}
                 if card.get("inbox"):
-                    path.unlink(missing_ok=True)        # checked and filed: it need not lie in the inbox too
+                    now = path.stat()
+                    if (now.st_size, now.st_mtime_ns) == (before.st_size, before.st_mtime_ns):
+                        path.unlink(missing_ok=True)    # checked and filed: it need not lie in the inbox too
                 queue.save()
+                if name == line["name"]:
+                    line["key"] = f"{folder}/{name}" if folder else name        # in, but its proxy or sidecar still to come
+                line["kept"] = line["did"] >= 2 * line["size"]
             self._proxies_aside(stamp, have)
+            if failed and not have:
+                raise RuntimeError(f"None of the clips could be read ({', '.join(failed[:3])}{f' and {len(failed) - 3} more' if len(failed) > 3 else ''}). "
+                                   "Try the card in another reader, then ask for the copy again")
+            if self.filed is not None:
+                await asyncio.to_thread(self.filed, stamp)
+            job["facts"].pop("edit_missing", None)      # the camera an edit was short of may be here now
+            queue.come(stamp)                           # and an edit asked for before goes once this is done
         finally:
+            self.copying = None
             for card in self.cards.values():
                 if card["state"] == "copying":
                     card["state"] = "found"
@@ -598,17 +1239,26 @@ class Footage:
                                             for s in queue.jobs) else "safe"
         if self.changed is not None:
             await self.changed()
-        return self._summary(have)
+        return self._summary(have) + (f". {len(failed)} could not be read" if failed else "")
+
+    def _still_there(self, card: dict[str, Any]) -> bool:
+        """Whether a card can still be read at all."""
+        try:
+            return card_at(card["mount"]) is not None and any(os.scandir(card["mount"]))
+        except OSError:
+            return False
 
     def _proxies_aside(self, stamp: str, have: dict[str, Any]) -> None:
         """A proxy that stood for its clip goes to the Proxy folder once the clip itself is here."""
-        target = self.target(stamp)
-        for name, about in list(have.items()):
+        for key, about in list(have.items()):
+            target, name = self.target(stamp) / about.get("in", ""), Path(key).name
             stem, suffix = Path(name).stem, Path(name).suffix
-            if about.get("folder") or not re.search(r"S\d\d$", stem):
+            if about.get("folder") or not re.search(r"(S\d\d|_Proxy)$", stem, re.IGNORECASE):
                 continue
-            master = re.sub(r"S\d\d$", "", stem) + suffix
-            if master in have and (target / master).is_file() and (target / name).is_file():
+            # Its clip may be of another kind: a MOV, or RAW
+            master = next((n for end in (suffix, *CLIPS) for n in (cameras.root(name) + end, cameras.root(name) + end.upper())
+                           if (f"{about['in']}/{n}" if about.get("in") else n) in have), "")
+            if master and (target / master).is_file() and (target / name).is_file():
                 (target / "Proxy").mkdir(exist_ok=True)
                 with contextlib.suppress(OSError):
                     os.replace(target / name, target / "Proxy" / name)
@@ -616,11 +1266,11 @@ class Footage:
 
     @staticmethod
     def _summary(have: dict[str, Any]) -> str:
-        clips = sum(1 for name, about in have.items() if not about["proxy"] and Path(name).suffix.lower() in VIDEO)
+        clips = sum(1 for name, about in have.items() if not about["proxy"] and Path(name).suffix.lower() in CLIPS)
         proxies = sum(1 for about in have.values() if about["proxy"])
         size = sum(about["size"] for about in have.values())
         return (f"{clips} clip{'' if clips == 1 else 's'}" + (f" and {proxies} prox{'y' if proxies == 1 else 'ies'}" if proxies else "") +
-                f", {size / 1e9:.1f} GB, all checked")
+                f", {size / 1e9:.1f} GB, all checked" + (f". {raw}" if (raw := raw_said([Path(name) for name in have])) else ""))
 
     # ------------------------------------------------------------ the watch
 

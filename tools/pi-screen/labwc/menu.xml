@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<openbox_menu>
+  <menu id="root-menu" label="">
+    <item label="Remote"><action name="Execute"><command>sh -c '"$SCREEN_DIR/open.sh" remote'</command></action></item>
+    <item label="Multicam"><action name="Execute"><command>sh -c '"$SCREEN_DIR/open.sh" multicam'</command></action></item>
+  </menu>
+</openbox_menu>

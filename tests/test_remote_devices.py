@@ -109,7 +109,7 @@ class TestTheDevicesSection:
         code = devices_code()
         assert ("const d = await devicesPost('/devices/auto', { kind: 'Game controller' }, "
                 "'Waiting for a controller (up to 40 seconds)…');") in code
-        assert "if (d) flash(`Paired ${d.paired_now || 'a controller'}`, '', 5000);" in code
+        assert "if (d) flash(`Paired ${d.paired_now || 'a controller'}`);" in code
 
     def test_forget_is_asked_twice(self):
         """The first press arms the button (it says Sure?); only the second forgets."""
@@ -124,7 +124,7 @@ class TestTheDevicesSection:
     def test_a_refusal_is_shown_as_the_remote_shows_them(self):
         """The prompter's own words (a 409) in the red flash; and its silence too."""
         post = between(devices_code(), "async function devicesPost(", "$('dv-bt').addEventListener")
-        assert "if (!r.ok) { flash(d.error || 'That did not work', 'ng', 7000); d = null; }" in post
+        assert "if (!r.ok) { flash(d.error || 'That did not work', 'ng'); d = null; }" in post
         assert "catch (err) { flash('The prompter did not answer', 'ng'); }" in post
 
     def test_what_is_going_on_is_said_while_the_prompter_works(self):
@@ -183,13 +183,13 @@ class TestTheSoundCleaningSection:
     def test_it_has_a_group_and_a_line(self):
         """Filed under Post, with its own switch on its line and the preset beside it."""
         page = remote()
-        assert "['Post', ['Sound cleaning', 'Card reader'," in page
+        assert "['Post', ['Footage', 'After filming', 'Sound cleaning', 'Card reader'," in page
         assert "'Sound cleaning': { sel: 'cl-processing', none: 'off', opt: 'cl-preset', off: 'Off: raw only' }" in between(page, "const SEC_LINE", "(function groupSettings")
 
     def test_it_starts_by_saying_what_cleaning_is(self):
         """In plain words, straight under the title."""
         markup = settings_markup()
-        says = ('<div class="note">After each recording the prompter makes a clean copy of the sound beside the original: '
+        says = ('<div class="note">After each session the prompter makes a clean copy of the sound beside the original: '
                 "noise, hum and rumble taken out, mouth clicks, pops and harsh S sounds softened, the level evened out "
                 "and set to a standard loudness, and the gaps between words turned down. The original is never changed.</div>")
         assert says in markup
@@ -212,7 +212,7 @@ class TestTheSoundCleaningSection:
                   "['deess', 'De-ess (harsh S sounds)'],", "['eq', 'Tone'],", "['level', 'Even out the level'],",
                   "['Breaths'],", "['breath_db', 'Turn down by'],", "['Level and loudness'],",
                   "['ceiling', 'Peak ceiling'],", "['Enhanced clean online'],", "['Output'],", "['bits', 'The clean file'],",
-                  "['check', 'Check the clean after each recording (on this phone)'],"]
+                  "['check', 'Say when the sound of a session is cleaned'],"]
         places = [rows.index(w) for w in wanted]
         assert places == sorted(places)
 
@@ -233,7 +233,7 @@ class TestTheSoundCleaningSection:
         for line in (
             "preset: { voiceover: 'Voiceover', podcast: 'Podcast', tidy: 'Just tidy', post: 'Leave it for post', custom: 'Custom' },",
             "engine: { deepfilter: 'DeepFilterNet (best)', classic: 'Classic', off: 'Off' },",
-            "noise: { auto: 'By itself', off: 'Off', light: 'Light', medium: 'Medium', strong: 'Strong' },",
+            "noise: { auto: 'By itself', off: 'Off', very_light: 'Very light', light: 'Light', medium: 'Medium', strong: 'Strong' },",
             "blend: { 0: 'None', 5: '5%', 10: '10%', 20: '20%', 30: '30%' },",
             "gaps: { 0: 'Off', 6: '6 dB', 10: '10 dB', 15: '15 dB' },",
             "tones: { auto: 'Find and take out', off: 'Leave' },",
@@ -311,7 +311,7 @@ class TestBothSectionsAreThereInAudioMode:
         page = remote()
         only = between(page, "const VIDEO_ONLY = [", "];")
         assert "'Devices'" not in only and "'Sound cleaning'" not in only
-        assert "const VIDEO_ONLY = ['Camera Control', 'USB Webcam', 'Card reader', 'Camera Wi-Fi'];" in page
+        assert "const VIDEO_ONLY = ['Camera Control', 'USB Webcam', 'Footage', 'Card reader', 'Camera Wi-Fi'];" in page
 
     def test_each_is_a_section_of_its_own_by_the_name_the_mode_goes_by(self):
         """A section is hidden by its title: these two are titles, and each has a group to go in."""
@@ -328,6 +328,6 @@ class TestTheHouseStyle:
         """The owner finds they read as machine-written: the sentence is written another way."""
         markup = settings_markup()
         for part in (devices_code(), cleaning_code(),
-                     between(markup, '<div class="section-title">Sound cleaning</div>', '<div class="section-title">The edit</div>'),
+                     between(markup, '<div class="section-title">Sound cleaning</div>', '<div class="section-title">Delivery</div>'),
                      between(markup, '<div class="section-title">Devices</div>', '<div class="section-title">System</div>')):
             assert chr(0x2014) not in part

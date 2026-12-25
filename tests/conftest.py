@@ -6,7 +6,13 @@
 Shared fixtures and configuration for all tests.
 """
 
+import os
+import tempfile
+
 import pytest
+
+# No test says on this computer that a prompter is installed or running here
+os.environ["GORILLAGEAR_STUDIO_DIR"] = tempfile.mkdtemp(prefix="studio-")
 
 # Sample script content commonly used in tracker tests
 SAMPLE_SCRIPT = """# Welcome to Autocue
@@ -82,3 +88,16 @@ def sample_script():
 def _no_real_asoundrc(tmp_path, monkeypatch):
     """No test writes the real ~/.asoundrc: on the Pi that is where the prompter's sound goes."""
     monkeypatch.setattr("autocue.monitor.ASOUNDRC", tmp_path / ".asoundrc-under-test")
+
+
+@pytest.fixture(autouse=True)
+def _a_computer_of_its_own(tmp_path_factory, monkeypatch):
+    """Autocue Edit's own key is made where the tests are, never in the home folder of the person running them."""
+    from autocue.conform import pull
+    monkeypatch.setattr(pull, "KEY_FILE", tmp_path_factory.getbasetemp() / "autocue-device-key")
+
+
+@pytest.fixture(autouse=True)
+def _devices_of_its_own(tmp_path, monkeypatch):
+    """Each test has its own shared folder: the devices let in and the PIN are there."""
+    monkeypatch.setenv("GORILLAGEAR_STUDIO_DIR", str(tmp_path / "studio-under-test"))

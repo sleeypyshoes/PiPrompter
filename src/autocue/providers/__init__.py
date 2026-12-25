@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..transcription_provider import ModelInfo, TranscriptionProvider
-from .vosk_provider import VoskProvider
+from .vosk_provider import VoskProvider, model_folder
 
 # Try to import Sherpa provider
 try:
@@ -104,9 +104,7 @@ def is_model_downloaded(provider_name: str, model_id: str) -> bool:
         model_info = VoskProvider.MODELS.get(model_id)
         if not model_info:
             return False
-        cache_dir = Path.home() / ".cache" / "autocue" / "models"
-        model_path = cache_dir / model_info["dir"]
-        return model_path.exists()
+        return model_folder(model_info["dir"]).exists()
     elif provider_name == "sherpa":
         # Check if model is downloaded even if sherpa-onnx isn't installed
         # This allows checking cache without requiring the library

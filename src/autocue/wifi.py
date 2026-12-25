@@ -5,8 +5,13 @@ Lets the remote show the current network and whether there is internet,
 scan, join a network (with a password, or a hidden one by name), forget
 saved networks and switch the Pi's own hotspot on or back to automatic.
 
-The Pi has one Wi-Fi radio: joining a network ends the hotspot, so a
-phone on the hotspot loses the connection. Joining therefore runs in the
+The Pi may have one Wi-Fi radio or two. `radios` says what each is doing
+and `main_radio` which one the Pi's traffic really uses (the lowest route
+metric), never by its name: the numbers can swap at a restart. With two,
+the other is the standby: another way in, on an address of its own.
+
+With one radio joining a network ends the hotspot, so a phone on the
+hotspot loses the connection. Joining therefore runs in the
 background after the request has been answered, and if it fails the Pi
 goes back to automatic (a known network if in range, else the hotspot) so
 the user can reconnect and see what went wrong.
@@ -19,9 +24,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shutil
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 import aiohttp
@@ -30,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 HOTSPOT = "autocue-hotspot"
 LINK = "autocue-link"     # the Pi's own network on a second Wi-Fi adapter, if one is fitted
-IFACE = "wlan0"
+IFACE = "wlan0"           # the radio when nothing says which: the built-in one, where the hotspot is
 KNOWN_PRIORITY = "10"     # saved networks win over the hotspot (-10)
 CONNECT_WAIT = 30         # seconds nmcli waits for a connection
 
@@ -55,6 +62,71 @@ def split_terse(line: str) -> list[str]:
         i += 1
     fields.append("".join(cur))
     return fields
+
+
+@dataclass
+class Radio:
+    """One Wi-Fi adapter: what it is joined to, and how its traffic goes out."""
+    device: str
+    connection: str = ""        # the saved entry in use, which need not be the network's name
+    address: str = ""
+    gateway: str = ""
+    metric: int = 1 << 30       # of its way out: the lowest is the one used
+    mac: str = ""
+
+    @property
+    def joined(self) -> bool:
+        """On someone's Wi-Fi, rather than running a network of the Pi's own."""
+        return bool(self.connection and self.address) and self.connection not in (HOTSPOT, LINK)
+
+
+def parse_radios(out: str) -> list[Radio]:
+    """The Wi-Fi adapters in `nmcli -t -f ... device show`."""
+    found: list[Radio] = []
+    kinds: dict[str, str] = {}
+    for line in out.splitlines():
+        key, _, value = line.partition(":")
+        value = value.replace("\\:", ":").strip()
+        if key == "GENERAL.DEVICE":
+            found.append(Radio(value))
+        elif found:
+            r = found[-1]
+            if key == "GENERAL.TYPE":
+                kinds[r.device] = value
+            elif key == "GENERAL.HWADDR":
+                r.mac = value.upper()
+            elif key == "GENERAL.CONNECTION":
+                r.connection = value
+            elif key.startswith("IP4.ADDRESS") and not r.address:
+                r.address = value.split("/")[0]
+            elif key == "IP4.GATEWAY":
+                r.gateway = value
+            elif key.startswith("IP4.ROUTE") and "dst = 0.0.0.0/0" in value:
+                way = re.search(r"mt = (\d+)", value)
+                if way:
+                    r.metric = min(r.metric, int(way[1]))
+    return [r for r in found if kinds.get(r.device) == "wifi"]
+
+
+async def radios(run: Runner) -> list[Radio]:
+    code, out, _ = await run("-t", "-f", "GENERAL.DEVICE,GENERAL.TYPE,GENERAL.HWADDR,GENERAL.CONNECTION,IP4.ADDRESS,IP4.GATEWAY,IP4.ROUTE",
+                             "device", "show")
+    return parse_radios(out) if code == 0 else []
+
+
+def main_radio(found: list[Radio]) -> Radio:
+    """The adapter the Pi's traffic uses; with none on a Wi-Fi, the one that has the hotspot or would have it."""
+    joined = sorted((r for r in found if r.joined), key=lambda r: (r.metric, r.device))
+    if joined:
+        return joined[0]
+    return next((r for r in found if r.connection == HOTSPOT), None) or next((r for r in found if r.device == IFACE), None) \
+        or next(iter(found), Radio(IFACE))
+
+
+def standby_radio(found: list[Radio]) -> Radio | None:
+    """The other adapter, while it is on a Wi-Fi too."""
+    main = main_radio(found)
+    return next((r for r in sorted(found, key=lambda r: r.metric) if r.joined and r is not main), None)
 
 
 async def run_nmcli(*args: str, timeout: float = CONNECT_WAIT + 15) -> tuple[int, str, str]:
@@ -96,6 +168,7 @@ class WiFi:
         self.busy = False                     # a join is in progress
         self.last_result: dict[str, Any] | None = None
         self._task: asyncio.Task[None] | None = None
+        self._next_try, self._failed = 0.0, 0       # see tidy
 
     def _unavailable(self) -> dict[str, Any]:
         return {"available": False, "message": "Wi-Fi settings only work on the Pi"}
@@ -108,37 +181,31 @@ class WiFi:
 
     # ------------------------------------------------------------ reading
 
+    async def name(self, device: str = "") -> str:
+        """The network the Pi has joined ("" if none), or that one adapter has: each has a list of its own."""
+        if not self.available:
+            return ""
+        device = device or main_radio(await radios(self.run)).device
+        _code, out, _ = await self.run("-t", "-f", "ACTIVE,SSID", "device", "wifi", "list", "ifname", device, "--rescan", "no")
+        return next((f[1] for line in out.splitlines() if len(f := split_terse(line)) >= 2 and f[0] == "yes"), "")
+
     async def status(self) -> dict[str, Any]:
         """Current connection, saved networks and the last join attempt."""
         if not self.available:
             return self._unavailable()
-        connection, address = "", ""
-        code, out, _ = await self.run("-t", "-f", "GENERAL.CONNECTION,IP4.ADDRESS",
-                                      "device", "show", IFACE)
-        if code == 0:
-            for line in out.splitlines():
-                key, _, value = line.partition(":")
-                if key == "GENERAL.CONNECTION":
-                    connection = value.strip()
-                elif key.startswith("IP4.ADDRESS") and not address:
-                    address = value.split("/")[0].strip()
-        ssid = ""
-        if connection and connection != HOTSPOT:
-            # This radio's own list: a second adapter's network is not the one the Pi has joined
-            code, out, _ = await self.run("-t", "-f", "ACTIVE,SSID", "device", "wifi", "list",
-                                          "ifname", IFACE, "--rescan", "no")
-            for line in out.splitlines():
-                f = split_terse(line)
-                if len(f) >= 2 and f[0] == "yes":
-                    ssid = f[1]
-                    break
+        found = await radios(self.run)
+        main, other = main_radio(found), standby_radio(found)
+        connection = main.connection if main.connection != LINK else ""
         hotspot = connection == HOTSPOT
+        ssid = await self.name(main.device) if connection and not hotspot else ""
         return {
             "available": True,
             "connection": connection,
             "ssid": ssid or (connection if connection and not hotspot else ""),
-            "address": address,
+            "address": main.address if connection else "",
+            "standby": {"ssid": await self.name(other.device), "address": other.address} if other else None,
             "hotspot": hotspot,
+            "hotspotOn": any(r.connection == HOTSPOT for r in found),     # it can be, on the other adapter, while the Pi is on Wi-Fi
             "hotspotSsid": await self._hotspot_ssid(),
             "link": await self.link(),
             "internet": False if hotspot or not connection else await self.internet(),
@@ -155,7 +222,7 @@ class WiFi:
         the studio's Wi-Fi to be a hotspot.
         """
         code, out, _ = await self.run("-t", "-f", "NAME,DEVICE", "connection", "show", "--active")
-        if code != 0 or not any(split_terse(line)[:1] == [LINK] and split_terse(line)[1:2] not in ([], [""], [IFACE])
+        if code != 0 or not any(split_terse(line)[:1] == [LINK] and split_terse(line)[1:2] not in ([], [""])
                                 for line in out.splitlines()):
             return None
         _, ssid, _ = await self.run("-g", "802-11-wireless.ssid", "connection", "show", LINK)
@@ -166,17 +233,36 @@ class WiFi:
         code, out, _ = await self.run("-g", "802-11-wireless.ssid", "connection", "show", HOTSPOT)
         return out.strip() if code == 0 else ""
 
-    async def saved(self) -> list[str]:
-        """Saved Wi-Fi networks (not the hotspot)."""
+    async def entries(self) -> list[dict[str, Any]]:
+        """
+        Every saved entry for someone's Wi-Fi. One network can have
+        several, each for one adapter or one band: {name, ssid, band, mac,
+        device, priority, auto}.
+        """
         code, out, _ = await self.run("-t", "-f", "NAME,TYPE", "connection", "show")
-        if code != 0:
-            return []
-        names = []
-        for line in out.splitlines():
+        found = []
+        for line in out.splitlines() if code == 0 else []:
             f = split_terse(line)
-            if len(f) >= 2 and f[1] == "802-11-wireless" and f[0] != HOTSPOT:
-                names.append(f[0])
-        return sorted(names, key=str.lower)
+            if len(f) < 2 or f[1] != "802-11-wireless" or f[0] in (HOTSPOT, LINK):
+                continue
+            _, said, _ = await self.run("-t", "-f", "802-11-wireless.ssid,802-11-wireless.band,802-11-wireless.mac-address,"
+                                        "connection.interface-name,connection.autoconnect,connection.autoconnect-priority",
+                                        "connection", "show", "id", f[0])
+            about = {k: v.replace("\\:", ":").strip() for k, _, v in (x.partition(":") for x in said.splitlines())}
+            priority = about.get("connection.autoconnect-priority", "")
+            found.append({"name": f[0], "ssid": about.get("802-11-wireless.ssid") or f[0], "band": about.get("802-11-wireless.band", ""),
+                          "mac": about.get("802-11-wireless.mac-address", "").upper(), "device": about.get("connection.interface-name", ""),
+                          "priority": int(priority) if priority.lstrip("-").isdigit() else 0, "auto": about.get("connection.autoconnect") != "no"})
+        return found
+
+    @staticmethod
+    def suits(entry: dict[str, Any], radio: Radio) -> bool:
+        """Whether an entry may be used on this adapter."""
+        return entry["mac"] in ("", radio.mac) and entry["device"] in ("", radio.device)
+
+    async def saved(self) -> list[str]:
+        """Saved Wi-Fi networks, each once however many entries it has (not the Pi's own)."""
+        return sorted({e["ssid"] for e in await self.entries()}, key=str.lower)
 
     async def scan(self) -> list[dict[str, Any]]:
         """Networks in range, strongest first, one entry per name."""
@@ -191,6 +277,7 @@ class WiFi:
                                           "device", "wifi", "list", "--rescan", "no")
         best: dict[str, dict[str, Any]] = {}
         hotspot_ssid = await self._hotspot_ssid()
+        ours = await self.name()            # two adapters can be on two networks: "in use" is the main one's
         for line in out.splitlines():
             f = split_terse(line)
             if len(f) < 4 or not f[1] or f[1] == hotspot_ssid:
@@ -200,7 +287,7 @@ class WiFi:
             except ValueError:
                 signal = 0
             net = {"ssid": f[1], "signal": signal,
-                   "secure": f[3] not in ("", "--"), "inUse": f[0] == "*"}
+                   "secure": f[3] not in ("", "--"), "inUse": f[1] == ours}
             if f[1] not in best or signal > best[f[1]]["signal"]:
                 best[f[1]] = net
         return sorted(best.values(), key=lambda n: (-n["inUse"], -n["signal"]))
@@ -224,24 +311,44 @@ class WiFi:
     async def _join(self, ssid: str, password: str, hidden: bool) -> None:
         # Give the reply time to reach the phone before the radio switches
         await asyncio.sleep(1.5)
-        saved = await self.saved()
-        existed = ssid in saved
+        found = await radios(self.run)
+        radio, second = main_radio(found), len(found) > 1
+        entries = [e for e in await self.entries() if e["ssid"] == ssid]
+        made = f"{ssid} (new)" if entries else ssid
         try:
-            if existed and not password:
-                await self._ok("--wait", str(CONNECT_WAIT), "connection", "up", "id", ssid)
+            if radio.joined and await self.name(radio.device) == ssid:
+                # Nothing to do, and joining again could only break what works
+                self.last_result = {"ssid": ssid, "ok": True, "time": time.time(), "message": f"Already on {ssid}"}
+                return
+            if entries and not password:
+                mine = sorted((e for e in entries if self.suits(e, radio)), key=lambda e: -e["priority"])
+                if not mine:
+                    raise WiFiError("it is saved for the other adapter only: give its password")
+                for n, e in enumerate(mine, 1):         # 5 GHz first, then the backup
+                    try:
+                        await self._ok("--wait", str(CONNECT_WAIT), "connection", "up", "id", e["name"], "ifname", radio.device)
+                        break
+                    except WiFiError:
+                        if n == len(mine):
+                            raise
             else:
-                if existed:  # new password for a saved network: start afresh
-                    await self.run("connection", "delete", "id", ssid)
-                args = ["--wait", str(CONNECT_WAIT), "device", "wifi", "connect", ssid,
-                        "ifname", IFACE]
+                args = ["--wait", str(CONNECT_WAIT), "device", "wifi", "connect", ssid, "ifname", radio.device]
+                if entries:
+                    args += ["name", made]
                 if password:
                     args += ["password", password]
                 if hidden:
                     args += ["hidden", "yes"]
                 await self._ok(*args)
-            # Known networks win over the hotspot, as the installer sets up
-            await self.run("connection", "modify", "id", ssid,
-                           "connection.autoconnect-priority", KNOWN_PRIORITY)
+                # Known networks win over the hotspot, as the installer sets up; and this adapter stays the main one
+                await self.run("connection", "modify", "id", made, "connection.autoconnect-priority", KNOWN_PRIORITY,
+                               *(("ipv4.route-metric", "100", "ipv6.route-metric", "100") if second else ()))
+                if entries:
+                    # The new password works, so the entries that were there take it and stay as they are otherwise
+                    for e in entries:
+                        await self.run("connection", "modify", "id", e["name"], "802-11-wireless-security.psk", password)
+                    if any(self.suits(e, radio) for e in entries):
+                        await self.run("connection", "modify", "id", made, "connection.autoconnect", "no")
             self.last_result = {"ssid": ssid, "ok": True, "time": time.time(),
                                 "message": f"Joined {ssid}"}
             logger.info("Wi-Fi: joined %s", ssid)
@@ -249,19 +356,24 @@ class WiFi:
             self.last_result = {"ssid": ssid, "ok": False, "time": time.time(),
                                 "message": f"Couldn't join {ssid}: {e}"}
             logger.warning("Wi-Fi: couldn't join %s: %s", ssid, e)
-            if not existed or password:
-                # Don't keep a profile with a wrong password
-                await self.run("connection", "delete", "id", ssid)
-            await self._automatic()
+            if not entries or password:
+                # Don't keep an entry with a wrong password; the ones that were there are untouched
+                await self.run("connection", "delete", "id", made)
+            await self._automatic(device=radio.device)
         finally:
             self.busy = False
 
     async def forget(self, name: str) -> None:
         if not self.available:
             raise WiFiError("Wi-Fi settings only work on the Pi")
-        if name == HOTSPOT or name not in await self.saved():
+        entries = [e for e in await self.entries() if e["ssid"] == name]
+        if not entries:
             raise WiFiError("Not a saved network")
-        await self._ok("connection", "delete", "id", name)
+        using = {r.connection for r in await radios(self.run)}
+        if any(e["name"] in using for e in entries):
+            raise WiFiError(f"The prompter is using {name} now. Join another network first")
+        for e in entries:
+            await self._ok("connection", "delete", "id", e["name"])
 
     RETRIES = (4, 6, 10)    # seconds to let each scan finish before trying to join
 
@@ -284,8 +396,11 @@ class WiFi:
             asyncio.get_running_loop().call_later(
                 1.5, lambda: asyncio.ensure_future(self._automatic(drop_hotspot=True)))
 
-    async def _automatic(self, drop_hotspot: bool = False) -> None:
+    async def _automatic(self, drop_hotspot: bool = False, device: str = "") -> None:
         """A known network if one is in range, otherwise the hotspot."""
+        if not device:
+            found = await radios(self.run)
+            device = next((r.device for r in found if r.connection == HOTSPOT), "") or main_radio(found).device
         if drop_hotspot:
             await self.run("connection", "down", HOTSPOT)
         # A radio that has just stopped being a hotspot sees nothing for a
@@ -294,10 +409,73 @@ class WiFi:
         for wait in self.RETRIES:
             await self.run("device", "wifi", "rescan")
             await asyncio.sleep(wait)
-            code, _, _ = await self.run("--wait", "20", "device", "connect", IFACE)
+            code, _, _ = await self.run("--wait", "20", "device", "connect", device)
             if code == 0:
                 return
+        if any(r.joined for r in await radios(self.run)):
+            return          # the other adapter is on a network: the Pi can be reached, and the hotspot could take that away
         await self.run("connection", "up", HOTSPOT)
+
+    # ------------------------------------------------------ putting it right
+
+    WAITS = (5 * 60, 15 * 60, 60 * 60)      # between tries, longer each time one fails: the router is not to be hammered
+
+    async def tidy(self, clients: Callable[[str], Awaitable[int | None]]) -> str:
+        """
+        Called now and then while nothing is being read, recorded or sent.
+        Puts right what NetworkManager leaves as it fell: an adapter that
+        went to 2.4 GHz though 5 GHz is back, and a standby that became a
+        hotspot nobody asked for while the other adapter is on Wi-Fi.
+        Returns what was done ("" for nothing).
+        """
+        now = time.monotonic()
+        if not self.available or self.busy or now < self._next_try:
+            return ""
+        found = await radios(self.run)
+        main, done = main_radio(found), None
+        if not main.joined:
+            return ""
+        spot = next((r for r in found if r.connection == HOTSPOT), None)
+        self.busy = True
+        try:
+            if spot is not None:
+                _, wanted, _ = await self.run("-g", "connection.autoconnect-priority", "connection", "show", HOTSPOT)
+                if wanted.strip() == "-10" and await clients(spot.device) == 0:
+                    code, _, _ = await self.run("--wait", "20", "device", "connect", spot.device)
+                    if code != 0:
+                        await self.run("connection", "up", HOTSPOT)
+                    done = ("The standby is back on Wi-Fi", code == 0)
+            elif standby_radio(found) is not None:       # with no other way in it stays where it is
+                done = await self._to_five(main)
+        finally:
+            self.busy = False
+        if done is None:
+            return ""
+        what, ok = done
+        self._failed = 0 if ok else min(self._failed + 1, len(self.WAITS))
+        self._next_try = now + self.WAITS[max(0, self._failed - 1)]
+        (logger.info if ok else logger.warning)("Wi-Fi: %s%s", "" if ok else "didn't work: ", what)
+        return what if ok else ""
+
+    async def _to_five(self, main: Radio) -> tuple[str, bool] | None:
+        """Back to the 5 GHz entry, if the network has one for this adapter and it is on the 2.4 GHz one."""
+        entries = await self.entries()
+        here = next((e for e in entries if e["name"] == main.connection), None)
+        if here is None or here["band"] == "a":
+            return None
+        five = next((e for e in entries if e["band"] == "a" and e["ssid"] == here["ssid"] and e["auto"] and self.suits(e, main)), None)
+        if five is None:
+            return None
+        await self.run("device", "wifi", "rescan", "ifname", main.device)
+        await asyncio.sleep(4)
+        _, out, _ = await self.run("-t", "-f", "SSID,FREQ", "device", "wifi", "list", "ifname", main.device, "--rescan", "no")
+        seen = [split_terse(line) for line in out.splitlines()]
+        if not any(len(f) >= 2 and f[0] == here["ssid"] and int(f[1].split()[0]) >= 4900 for f in seen if len(f) >= 2 and f[1][:1].isdigit()):
+            return "5 GHz is not in range", False
+        code, _, _ = await self.run("--wait", str(CONNECT_WAIT), "connection", "up", "id", five["name"], "ifname", main.device)
+        if code != 0:
+            await self.run("--wait", str(CONNECT_WAIT), "connection", "up", "id", here["name"], "ifname", main.device)
+        return "back to 5 GHz", code == 0
 
 
 class WiFiError(Exception):

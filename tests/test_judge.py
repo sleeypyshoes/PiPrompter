@@ -966,7 +966,8 @@ class TestServerRoutes:
         assert len(check.sentences) == 4
         await server._on_start_prompting_message(None, {})
         assert check.in_session and check.cutlist.name.startswith("cutlist_")
-        assert server.sent[-2]["type"] == "line_check_state" and server.sent[-2]["results"] == []
+        told = next(m for m in reversed(server.sent) if m["type"] == "line_check_state")
+        assert told["results"] == []
         await server.send_position(check.sentences[1].first_raw, 0, 0, 100.0, False)
         assert check._active == 1
         await server._on_jump_to_message(None, {"wordIndex": check.sentences[3].first_raw})

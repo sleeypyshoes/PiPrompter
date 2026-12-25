@@ -361,7 +361,7 @@ class Online:
                     wait = self.retry[min(tries, len(self.retry) - 1)]
                     tries += 1
                     if self.clock() - began + wait > self.max_age or not self.active:
-                        print(f"[ONLINE] Gave up on a take: {e}")
+                        print(f"[ONLINE] Gave up on a read: {e}")
                         break
                     await self._tell()
                     await asyncio.sleep(wait)

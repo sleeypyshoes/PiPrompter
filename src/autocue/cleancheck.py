@@ -1,101 +1,96 @@
 """
-The check after a recording (HANDOVER-sound.md, Part E). With the
-setting on (cleaning `check`, on out of the box), each run cleaned puts a
-card on the remote (never the prompter's screen): twenty seconds of it
-with speech in, to hear raw, clean and enhanced (once made), and Keep,
-Adjust or Skip. Skip keeps the clean files but has this recording's edit
-and delivery go raw only (the job's `facts["versions"]`). Nobody need
-answer: the clean stands and everything carries on.
+Hearing a recording's sound: as recorded, cleaned on the prompter, and
+enhanced online. The screens play the files themselves (sound-pick.js),
+so nothing is cut or copied for it: what is worked out here is a small
+picture of each and how loud its speech is, so that one version is not
+liked better for being louder.
+
+`Kept` is which of them the user chose for a recording (the job's
+`facts["sound"]`): it is the one switched on in the edit. Nobody has to
+choose. Without a choice the cleaned is on, and the others are beside it,
+switched off.
 """
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from .wavs import read_wav, wav_header, wav_info
+from .wavs import read_wav, wav_info
 
-EXCERPT_S = 20.0
+KINDS = ("raw", "clean", "enhanced")
+BARS = 160              # in the picture of a run
+LOOK_S = 0.15           # of the sound under each bar is looked at: a long run costs no more than a short one
 
-
-def loudest_stretch(path: Path, seconds: float = EXCERPT_S) -> float:
-    """Where the stretch of `seconds` with the most sound in it begins (speech, not pauses), in seconds."""
-    rate, length = wav_info(path)
-    if not rate or length <= seconds:
-        return 0.0
-    tenths: list[float] = []
-    at = 0.0
-    while at < length:
-        _, x = read_wav(path, at, 60.0)
-        step = max(1, rate // 10)
-        whole = len(x) // step * step
-        if whole:
-            tenths.extend((x[:whole].astype(np.float64).reshape(-1, step) ** 2).mean(axis=1).tolist())
-        at += 60.0
-    power = np.asarray(tenths)
-    span = int(seconds * 10)
-    if len(power) <= span:
-        return 0.0
-    sums = np.convolve(power, np.ones(span), "valid")
-    return round(int(np.argmax(sums)) / 10, 1)
+_seen: dict[tuple[str, int, int], dict[str, Any]] = {}
 
 
-def excerpt(src: Path, dst: Path, start: float, seconds: float = EXCERPT_S) -> bool:
-    """A 24-bit piece of a WAV, for a phone to play. False if the file is not there."""
-    rate, _ = wav_info(src) if Path(src).is_file() else (0, 0)
-    if not rate:
-        return False
-    _, x = read_wav(src, start, seconds)
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    with open(dst, "wb") as f:
-        f.write(wav_header(rate, len(x), 1, 24))
-        whole = np.round(np.clip(x, -1, 1 - 1 / 8388608) * 8388607).astype("<i4")
-        f.write(whole.view(np.uint8).reshape(-1, 4)[:, :3].tobytes())
-    return True
+def look(path: Path) -> dict[str, Any] | None:
+    """How long a WAV is, its picture (0 to 100 a bar) and how loud its speech is in dB. None if it cannot be read."""
+    try:
+        about = path.stat()
+        key = (str(path), about.st_size, int(about.st_mtime))
+        if key in _seen:
+            return _seen[key]
+        rate, seconds = wav_info(path)
+        if not rate or seconds <= 0:
+            return None
+        step, peaks, power = seconds / BARS, [], []
+        for n in range(BARS):
+            _, x = read_wav(path, n * step, min(LOOK_S, step))
+            peaks.append(float(np.abs(x).max()) if len(x) else 0.0)
+            power.append(float((x.astype(np.float64) ** 2).mean()) if len(x) else 0.0)
+    except (OSError, ValueError):
+        return None
+    loud = np.sort(np.asarray(power))[-max(1, BARS * 3 // 10):].mean()        # the speech, not the pauses
+    top = max(peaks) or 1.0
+    found = {"seconds": round(seconds, 2), "bars": [round(100 * (p / top) ** 0.7) for p in peaks],
+             "db": round(10 * float(np.log10(max(loud, 1e-10))), 1)}
+    if len(_seen) > 200:
+        _seen.clear()
+    _seen[key] = found
+    return found
+
+
+def run_sound(files: dict[str, Path]) -> dict[str, Any] | None:
+    """One run: its versions that are there, each with its picture and how far to turn it down to match the quietest."""
+    have = {kind: found for kind in KINDS if kind in files and files[kind].is_file() and (found := look(files[kind])) is not None}
+    if "raw" not in have:
+        return None
+    speech = [v["db"] for v in have.values() if v["db"] > -70]
+    quiet = min(speech) if speech else 0.0
+    return {"seconds": have["raw"]["seconds"],
+            "have": {kind: {"bars": v["bars"], "gain": round(min(1.0, 10 ** ((quiet - v["db"]) / 20)), 3)} for kind, v in have.items()}}
+
+
+def used(kept: str | None, runs: list[dict[str, Any]], versions: str = "all") -> str:
+    """The version the edit has switched on: the one kept if it is there, else the cleaned."""
+    have = {kind for run in runs for kind in run["have"]}
+    if kept in have:
+        return str(kept)
+    if versions == "raw":
+        return "raw"
+    return next((kind for kind in ("clean", "enhanced") if kind in have), "raw")
 
 
 class CleanCheck:
-    """The card: one at a time, the latest run cleaned."""
+    """The one message that sound was cleaned: which recordings since the last answer, the latest last."""
 
-    def __init__(self, folder: Path) -> None:
-        self.folder = Path(folder)
-        self.card: dict[str, Any] | None = None
+    def __init__(self) -> None:
+        self.waiting: dict[str, str] = {}
 
-    def file(self, kind: str) -> Path:
-        return self.folder / f"{kind}.wav"
+    def offer(self, stamp: str, name: str) -> None:
+        self.waiting.pop(stamp, None)
+        self.waiting[stamp] = name
 
-    def offer(self, stamp: str, name: str, master: Path, clean: Path, enhanced: Path | None = None) -> dict[str, Any]:
-        """A run was cleaned: its card, with the three pieces cut from the same place."""
-        start = loudest_stretch(master)
-        have = {"raw": excerpt(master, self.file("raw"), start), "clean": excerpt(clean, self.file("clean"), start),
-                "enhanced": bool(enhanced) and excerpt(enhanced, self.file("enhanced"), start)}
-        if not have["enhanced"]:
-            self.file("enhanced").unlink(missing_ok=True)
-        self.card = {"stamp": stamp, "name": name, "run": master.name, "from": start, "have": have,
-                     "made": time.time(), "answer": None}
-        return self.card
-
-    def enhanced(self, stamp: str, master: Path, enhanced: Path) -> bool:
-        """The enhanced version of the run on the card arrived: added to it."""
-        card = self.card
-        if card is None or card["stamp"] != stamp or card["run"] != master.name or card["answer"] is not None:
-            return False
-        card["have"]["enhanced"] = excerpt(enhanced, self.file("enhanced"), card["from"])
-        card["made"] = time.time()
-        return card["have"]["enhanced"]
-
-    def answer(self, what: str) -> dict[str, Any] | None:
-        """keep, adjust (the card stays, for Clean again) or skip. Returns the card answered."""
-        if self.card is None or what not in ("keep", "adjust", "skip"):
-            return None
-        self.card["answer"] = None if what == "adjust" else what
-        card = self.card
-        if what != "adjust":
-            self.card = None
-        return card
+    def answer(self, stamp: str | None = None) -> None:
+        """Heard, kept or closed: it is not asked about again."""
+        if stamp is None:
+            self.waiting.clear()
+        else:
+            self.waiting.pop(stamp, None)
 
     def state(self) -> dict[str, Any]:
-        return {"card": self.card}
+        return {"waiting": [{"stamp": s, "name": n} for s, n in self.waiting.items()]}

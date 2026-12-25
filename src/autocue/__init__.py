@@ -9,7 +9,8 @@ A teleprompter application that uses local AI (Vosk) to track your speech
 and automatically scroll through your script in real-time.
 """
 
-__version__ = "0.1.0"
+# The one place the version is written: pyproject.toml, the pages and the releases all read it from here
+__version__ = "0.19.1"
 
 from .audio import AudioCapture, list_devices
 from .main import AutocueApp

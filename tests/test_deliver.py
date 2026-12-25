@@ -38,7 +38,7 @@ only = [args[i + 1] for i, a in enumerate(args) if a == "--include"]     # as rc
 done = 0
 for path in sorted(source.rglob("*")):
     rel = path.relative_to(source).as_posix()
-    if path.is_dir() or any(fnmatch.fnmatch(rel, s) or (s.endswith("/**") and rel.startswith(s[:-2])) for s in skip):
+    if path.is_dir() or any(fnmatch.fnmatch("/" + rel if s[0] == "/" else rel, s) or (s.endswith("/**") and rel.startswith(s[:-2])) for s in skip):
         continue
     if only and "/" + rel not in only:
         continue
@@ -53,8 +53,8 @@ for path in sorted(source.rglob("*")):
 def rig(tmp_path):
     media = tmp_path / "media"
     session = media / "sessions" / "2026-12-04 1000 Camera review"
-    for rel, size in (("Camera review - Synced.xml", 500), ("Audio/run_01.wav", 9000), ("Session/run_01.wav", 9000),
-                      ("Session/lines.jsonl", 100)):
+    for rel, size in (("Camera review - Synced.xml", 500), ("Audio/run_01.wav", 9000), ("Session/run_01.wav", 9000), ("Session/clean_run_01.wav", 9), ("Session/enhanced_run_01.wav", 9),
+                      ("Session/lines.jsonl", 100), ("shoot.json.lock", 0)):
         (session / rel).parent.mkdir(parents=True, exist_ok=True)
         (session / rel).write_bytes(bytes(size))
     footage = media / f"footage_{STAMP}"
@@ -240,6 +240,75 @@ class TestSending:
         copies = [c for c in calls if "copy" in c]
         assert len(copies) == 1 and copies[0][copies[0].index("--bwlimit") + 1] == "2.5M"
         assert not (tool / "drive" / "Autocue" / "Camera review" / "2026-12-04 1000 Camera review" / "Footage").exists()
+
+    def timeline(self, delivery, queue, *clips):
+        """An edit as it is written: naming the full clips where they lie on the prompter."""
+        footage = delivery.footage(STAMP)
+        note = b'<Device manufacturer="Sony" modelName="%s" serialNo="1"/>'
+        for model, name in (("ILCE-7M4", "C0001.MP4"), ("ILCE-7M3", "C0001.MP4")):
+            (footage / model / "Proxy").mkdir(parents=True, exist_ok=True)
+            (footage / model / name).write_bytes(bytes(40_000 if model == "ILCE-7M4" else 9_000) + note % model.encode())
+        (footage / "ILCE-7M4" / "Proxy" / "C0001S03.MP4").write_bytes(bytes(500))
+        session = Path(queue.jobs[STAMP]["facts"]["session"])
+        (session / "Review - Premiere.xml").write_text("<xmeml>" + "".join(
+            f"<pathurl>file://localhost/home/my%20takes/footage_{STAMP}/{c}</pathurl>" for c in clips) +
+            "<pathurl>file://localhost/x/Audio/run_01.wav</pathurl></xmeml>", encoding="utf-8")
+
+    def copied(self, tool):
+        return sorted(p.name for p in (tool / "drive").rglob("*.MP4")) if (tool / "drive").exists() else []
+
+    async def test_an_edit_is_not_sent_without_the_clips_it_needs(self, rig):
+        """Sending clips was off: the Drive got a project neither camera could be found from, and it said Sent."""
+        delivery, queue, tool, tmp = rig
+        signed_in(delivery)
+        delivery.configure({"destination": "drive", "clips": False})
+        self.timeline(delivery, queue, "ILCE-7M4/C0001.MP4", "ILCE-7M3/C0001.MP4")
+        with pytest.raises(RuntimeError, match=r"full clips from the ILCE-7M3 and ILCE-7M4 \(1 MB\).*Ask again to send them too"):
+            await self.run(delivery, queue)
+        assert not (tool / "calls.jsonl").exists()                      # nothing at all went, not the edit either
+        assert queue.jobs[STAMP]["facts"]["clips_held"] > 49_000
+        await self.run(delivery, queue)                                 # pressed again: they go too, this once and after
+        assert self.copied(tool).count("C0001.MP4") == 2
+        assert "clips_held" not in queue.jobs[STAMP]["facts"] and delivery.settings["clips"] is False
+        await self.run(delivery, queue)
+
+    async def test_nor_with_a_clip_that_is_not_here(self, rig):
+        delivery, queue, tool, tmp = rig
+        signed_in(delivery)
+        self.timeline(delivery, queue, "ILCE-7M4/C0001.MP4", "ILCE-7M3/C0001.MP4", "ILCE-7M3/C0009.MP4")
+        with pytest.raises(RuntimeError, match="uses C0009.MP4, not on the prompter"):
+            await self.run(delivery, queue)
+        self.timeline(delivery, queue, "ILCE-7M4/C0001.MP4", "ILCE-7M3/C0001.MP4")
+        (delivery.footage(STAMP) / "ILCE-7M3" / "C0001.MP4").unlink()   # the other camera's of that name is still here
+        (delivery.footage(STAMP) / "ILCE-7M3" / "C0002.MP4").write_bytes(b"another")
+        with pytest.raises(RuntimeError, match="uses C0001.MP4, not on the prompter"):
+            await self.run(delivery, queue)
+        assert not (tool / "calls.jsonl").exists()
+
+    async def test_the_prompters_own_list_of_takes_never_holds_an_edit_up(self, rig):
+        """It names the original sound, which is kept beside the recordings: every shoot was refused for it (25 Dec 2026)."""
+        from autocue.shootfolder import tidy
+        delivery, queue, tool, tmp = rig
+        signed_in(delivery)
+        self.timeline(delivery, queue, "ILCE-7M4/C0001.MP4")
+        root = Path(queue.jobs[STAMP]["facts"]["session"])
+        own = root / "Session"
+        own.mkdir(exist_ok=True)
+        (own / f"autocue_{STAMP}.xml").write_text("<xmeml><pathurl>run_01_10-00-02.wav</pathurl></xmeml>", encoding="utf-8")
+        original = tmp / f"audio_{STAMP}" / "run_01_10-00-02.wav"
+        original.parent.mkdir(exist_ok=True)
+        for path in (own / original.name, original):
+            path.write_bytes(b"sound")
+        tidy(root, tmp, STAMP)
+        assert "Sent" not in await self.run(delivery, queue)
+        assert self.copied(tool).count("C0001.MP4") == 2
+
+    async def test_with_clips_on_it_goes_without_a_word(self, rig):
+        delivery, queue, tool, tmp = rig
+        signed_in(delivery)
+        self.timeline(delivery, queue, "ILCE-7M4/C0001.MP4", "ILCE-7M3/C0001.MP4")
+        await self.run(delivery, queue)
+        assert self.copied(tool).count("C0001.MP4") == 2 and "with_clips" not in queue.jobs[STAMP]["facts"]
 
     async def test_it_says_what_is_missing(self, rig):
         delivery, queue, tool, tmp = rig

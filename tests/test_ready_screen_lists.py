@@ -152,12 +152,12 @@ class TestCallingWorkOff:
 class TestWhatThePrompterIsBusyWith:
     def test_the_ready_screen_has_a_strip_for_it(self):
         html = page()
-        assert '<div id="sb-now"><span id="sb-now-text"></span><span class="sb-bar"><i id="sb-now-bar"></i></span></div>' in html
+        assert '<div id="sb-now"><span id="sb-now-text"><span id="sb-now-name"></span><span id="sb-now-what"></span></span><span class="sb-bar"><i id="sb-now-bar"></i></span></div>' in html
 
     def test_it_names_the_recording_the_work_how_far_and_how_long(self):
         now = between(page(), "function renderNow() {", "function renderFootage() {")
         assert 'if (s.state === "running" && !found) found = { j, name, s };' in now
-        assert "`${found.j.name}: ${JOB_DOING[found.name] || found.name}${pct}${etaWords(found.s)}`" in now
+        assert "say(found.j.name, `: ${JOB_DOING[found.name] || found.name}${pct}${etaWords(found.s)}`)" in now
         assert 'document.getElementById("sb-now-bar").style.width = Math.round((found.s.progress || 0) * 100) + "%";' in now
         doing = between(page(), "const JOB_DOING = {", "};")
         for words in ("cleaning the sound", "copying the footage", "making the edit", "uploading to Google Drive"):
@@ -165,7 +165,7 @@ class TestWhatThePrompterIsBusyWith:
 
     def test_a_computer_fetching_is_said_too(self):
         now = between(page(), "function renderNow() {", "function renderFootage() {")
-        assert 'fetching.name + " is fetching a recording"' in now
+        assert 'fetching.name + " is fetching a session"' in now
 
     def test_it_follows_the_work_without_waiting_to_ask(self):
         """The prompter tells every screen as the work goes: the ready screen draws from that."""
@@ -223,13 +223,15 @@ class TestThisRecordingsPane:
         assert 'sw("sb-ft-autoclean", cl && cl.settings && cl.settings.auto, !!(cl && cl.settings));' in render
         act = between(html, "async function footageDo(what) {", "const dayOf =")
         assert 'await mxPost("cleaning", "/cleaning", { auto: !(cl && cl.settings && cl.settings.auto) });' in act
-        assert ".ft-switch.on .ft-knob { background: var(--signal-green); }" in html
+        assert ".ft-switch.on .ft-knob { background: var(--gg-accent); }" in html
 
-    def test_a_row_that_is_going_has_a_bar_and_the_time_left(self):
+    def test_a_row_that_is_going_has_a_bar_and_the_time_left_is_said_once(self):
         html = page()
         now = between(html, "function footageNow() {", "function renderNow() {")
-        assert 'const pct = s => (s.progress != null ? " " + Math.round(s.progress * 100) + "%" : "") + etaWords(s);' in now
-        assert 'row("Copying" + pct(ingest) + ": leave the camera plugged in", "busy", ingest)' in now
+        assert 'const pct = s => s.progress != null ? " " + Math.round(s.progress * 100) + "%" : "";' in now and "etaWords" not in now
+        assert "${pct}${etaWords(found.s)}" in between(html, "function renderNow() {", "function renderFootage() {")      # under Working on
+        # Only while a camera or card on the cable is being read: over Wi-Fi there is nothing to leave plugged in
+        assert 'row("Copying" + pct(ingest) + (cards.some(c => c.state === "copying") ? ", keep the camera plugged in" : ""), "busy", ingest)' in now
         assert 's.state === "running" ? row(doing + pct(s), "busy", s)' in now
         render = between(html, "function renderFootage() {", "async function footageDo(")
         assert '(bar && r.p != null ? `<span class="sb-bar"><i style="width: ${Math.round(r.p * 100)}%"></i></span>` : "")' in render
@@ -329,13 +331,10 @@ class TestTheMicrophoneRow:
         short = between(html, "function micShort(mic) {", "}")
         assert ".replace(/\\s*[(]hw:.*$/, '')" in short and ".replace(/:\\s*(USB\\s+)?Audio$/i, '')" in short
         assert "(mic.label || mic.name)" in short
-        # One line a row since 21 Dec (wrapped values spilled over their neighbours), with room above and below it
-        assert "#sb-main #sb-status .sb-val { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; line-height: 1.3; padding: 0.15vh 0; }" in html
-        assert "#sb-main #sb-status { padding: 1vw 1.2vw 1vw 0; margin-right: 19vw; column-gap: 1.2vw; }" in html   # room for a highlight's outline
 
-    def test_a_row_button_highlighted_does_not_slide_the_rows_up(self):
-        """Sound check highlighted scrolled the rows inside their box, cutting the Microphone row's top (2026-12-21)."""
-        assert "else if (!el.closest('#sb-status')) (row || el).scrollIntoView(" in page()
+    def test_a_tile_highlighted_does_not_slide_the_screen(self):
+        """Sound check highlighted once scrolled its box, cutting the top off (2026-12-21)."""
+        assert "else if (!el.closest('#sb-tiles')) (row || el).scrollIntoView(" in page()
 
 
 class TestTheLibrary:
@@ -343,34 +342,35 @@ class TestTheLibrary:
 
     def test_one_button_where_there_were_two(self):
         html = page()
-        assert '>Library</button>' in html and 'id="sb-recordings-btn"' not in html
+        assert '>Library</div>' in html and 'id="sb-recordings-btn"' not in html
         assert '<div id="sb-recs"' not in html and "sb-recs-list" not in html
-        assert "['main', 'review', 'footage', 'scripts', 'check'].forEach(p => { document.getElementById('sb-' + p).hidden = p !== name; });" in html
+        assert "['main', 'review', 'footage', 'scripts', 'check', 'cams'].forEach(p => { document.getElementById('sb-' + p).hidden = p !== name; });" in html
 
     def test_a_script_says_how_many_recordings_it_has_coloured_by_the_latest(self):
         draw = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
         assert "recs.forEach(x => { const k = refKey(x.r.script); if (known.has(k)) recsOf.set(k, [...(recsOf.get(k) || []), x]); });" in draw
         assert '<span class="sb-rec-count ${its[0].safe.cls}">${its.length} recording${its.length === 1 ? \'\' : \'s\'}</span>' in draw
         html = page()
-        for cls, colour in (("safe", "var(--signal-green)"), ("busy", "var(--signal-amber)"), ("only", "#ff4d4d")):
+        for cls, colour in (("safe", "var(--gg-ok)"), ("busy", "var(--gg-accent-text)"), ("only", "var(--gg-error-text)")):
             assert f".sb-rec-count.{cls} {{ color: {colour}; }}" in html, cls
 
-    def test_a_script_opens_out_to_read_it_and_its_recordings(self):
+    def test_a_script_is_read_with_one_press_and_more_opens_it_out(self):
         html = page()
         draw = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
-        assert 'data-read="${encodeURIComponent(key)}">&#9654; Read this</button>' in draw
+        assert 'data-read="${encodeURIComponent(key)}">` +' in draw and 'data-script="${encodeURIComponent(key)}" aria-expanded=' in draw
         assert "its.map(x => recRow(x, can, true)).join('')" in draw and "Not recorded yet" in draw
         # Under its script a recording leads with when it was, not the script's name again
         assert "${escapeHtml(under ? when : r.name)}" in between(page(), "function recRow(", "function renderRecs()")
         press = between(html, "document.getElementById('sb-list').addEventListener('click', async e => {", "\n        });")
         assert "scriptShown = scriptShown === key ? null : key;" in press
-        assert "ws.send(JSON.stringify({ type: 'load_sample', filename: item.filename, source: item.source || 'samples' }));" in press
+        assert "ws.send(JSON.stringify({ type: 'load_sample', filename: item.filename, source: item.source || 'samples' }));" in between(html, "function scriptRead(item) {", "function pjChosen(")
+        assert "scriptRead(standbyAll().find(" in press
 
     def test_a_recording_whose_script_is_gone_has_a_folder_of_its_own(self):
         draw = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
         assert "const orphans = recs.filter(x => !known.has(refKey(x.r.script))).sort(newest);" in draw
-        assert "if (!depth && orphans.length) html += folderRow(ORPHANS, orphans.length, 'recording', true);" in draw
-        assert "const ORPHANS = 'Recordings without a script';" in page()
+        assert "if (!depth && orphans.length) html += folderRow(loose, orphans.length, 'recording', true);" in draw
+        assert "const ORPHANS = 'Sessions without a script';" in page()
 
     def test_a_recording_knows_its_script(self):
         assert "refKey = ref => (ref && typeof ref === 'object' && ref.filename ? (ref.source || 'samples') + '|' + ref.filename : '')" in page()
@@ -387,16 +387,16 @@ class TestTheLibrary:
         draw = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
         assert "document.getElementById('sb-sort').hidden = view === 'recordings';" in draw
         assert "document.getElementById('sb-recsort').hidden = view !== 'recordings';" in draw
-        assert "html = rows.map(x => recRow(x, can)).join('') || '<div class=\"sb-row-more\">Nothing recorded yet.</div>';" in draw
+        assert "html = rows.map(x => recRow(x, can)).join('') || `<div" in draw and "'Nothing recorded yet.'" in draw
 
 
 class TestTheListOfRecordings:
     def test_a_line_each_with_the_day_the_lines_the_takes_and_the_mode(self):
         draw = between(page(), "function recRow(", "function renderRecs()")
-        assert "[under ? '' : when, `${r.lines} line${r.lines === 1 ? '' : 's'}`, `${r.takes} take${r.takes === 1 ? '' : 's'}`, r.mode === 'audio' ? 'Audio' : 'Video']" in draw
+        assert "[under ? '' : when, `${r.lines} line${r.lines === 1 ? '' : 's'}`, `${r.takes} read${r.takes === 1 ? '' : 's'}`, r.mode === 'audio' ? 'Audio' : 'Video']" in draw
         assert "${r.current ? ' (open now)' : ''}" in draw
 
-    def test_green_is_backed_up_amber_is_being_worked_on_red_is_only_here(self):
+    def test_green_is_backed_up_the_accent_is_being_worked_on_red_is_only_here(self):
         html = page()
         safe = between(html, "function recSafe(r, job) {", "function renderRecs() {")
         assert "if (r.drive && r.computer) return { cls: 'safe', text: 'On Drive and ' + r.computer };" in safe
@@ -406,7 +406,7 @@ class TestTheListOfRecordings:
         assert "return { cls: 'only', text: 'Only on the prompter' };" in safe
         # Work that is going comes before all: it is what is happening to it now
         assert safe.index("if (going)") < safe.index("if (r.drive && r.computer)")
-        for cls, colour in (("safe", "var(--signal-green)"), ("busy", "var(--signal-amber)"), ("only", "#ff4d4d")):
+        for cls, colour in (("safe", "var(--gg-ok)"), ("busy", "var(--gg-accent-text)"), ("only", "var(--gg-error-text)")):
             assert f".sb-rec-safe.{cls} {{ color: {colour}; }}" in html, cls
 
     def test_it_opens_out_for_the_rest(self):

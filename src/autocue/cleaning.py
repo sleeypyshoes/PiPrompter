@@ -82,8 +82,8 @@ from .wavs import read_wav, wav_info
 
 logger = logging.getLogger(__name__)
 
-STRENGTH = {"light": 6, "medium": 12, "strong": 20}     # the classic noise reduction, in dB
-LIMIT = {"light": 12, "medium": 20, "strong": None, "auto": None}   # DeepFilterNet's most taken off, dB (None: all it can)
+STRENGTH = {"very_light": 3, "light": 6, "medium": 12, "strong": 20}     # the classic noise reduction, in dB
+LIMIT = {"very_light": 6, "light": 12, "medium": 20, "strong": None, "auto": None}   # DeepFilterNet's most taken off, dB (None: all it can)
 # What a preset sets. "auto" noise reduction picks its strength from the recording itself
 PRESETS: dict[str, dict[str, Any]] = {
     "voiceover": {"engine": "deepfilter", "noise": "auto", "blend": 0, "learn": True, "rumble": 80, "tones": "auto",
@@ -103,7 +103,7 @@ PRESETS: dict[str, dict[str, Any]] = {
 CHOICES: dict[str, tuple[Any, ...]] = {
     "preset": ("voiceover", "podcast", "tidy", "post", "custom"),
     "engine": ("deepfilter", "classic", "off"),
-    "noise": ("auto", "off", "light", "medium", "strong"),
+    "noise": ("auto", "off", "very_light", "light", "medium", "strong"),
     "blend": (0, 5, 10, 20, 30),            # percent of the sound before the engine mixed back
     "rumble": (0, 60, 80, 100),             # Hz; 0 is off
     "tones": ("auto", "off"),
@@ -124,8 +124,19 @@ CHOICES: dict[str, tuple[Any, ...]] = {
 SWITCHES = ("auto", "learn", "plosives", "breath_keep", "mp3", "check")
 SOUND = (*PRESETS["voiceover"], "bits")     # the settings that make one clean file differ from another
 # The simple view's one Noise control: how hard the noise is taken out and how far the gaps between words go down, together
-NOISE_LEVELS: dict[str, dict[str, Any]] = {"gentle": {"noise": "light", "gaps": 6}, "standard": {"noise": "auto", "gaps": 10},
+NOISE_LEVELS: dict[str, dict[str, Any]] = {"very_gentle": {"noise": "very_light", "gaps": 6}, "gentle": {"noise": "light", "gaps": 6}, "standard": {"noise": "auto", "gaps": 10},
                                            "strong": {"noise": "strong", "gaps": 15}}
+NOISE_SAYS = {      # what each does, for the screens
+    "very_gentle": "Takes a little of the noise off, and leaves your voice almost as it was.",
+    "gentle": "Takes more of the noise off. Hums are turned down, not cut out.",
+    "standard": "Takes off all the noise it can. The normal setting.",
+    "strong": "The same as full strength, with the gaps between words turned down further.",
+    "custom": "Your own mix, set under More settings.",
+}
+# The gentler two leave some of a hum in: a notch taken right through a note the voice shares makes the voice waver. Measured
+# on a real read beside a loud computer (22 Dec 2026): its level jumped 0.66 dB from one moment to the next with whole
+# notches, 0.47 with half ones, 0.37 with none. Under HALF_FROM there is no voice to spare
+HALF_NOTCH, HALF_FROM = ("very_light", "light"), 80
 DEFAULTS: dict[str, Any] = {"auto": True, "processing": "auto", "preset": "voiceover", **PRESETS["voiceover"], "bits": 24, "mp3": False,
                             "check": True,     # the check after each recording (a card on the remote): the user, 2026-12-21
                             **ENHANCE_DEFAULTS}
@@ -221,6 +232,22 @@ def clean_path(master: Path) -> Path:
 
 def note_path(master: Path) -> Path:
     return clean_path(master).with_suffix(".json")
+
+
+def note_of(master: Path) -> dict[str, Any] | None:
+    """What is noted of a master's clean file (its settings and its report), if it is of the master as it is now."""
+    try:
+        note = json.loads(note_path(master).read_text(encoding="utf-8"))
+        ok = clean_path(master).is_file() and note.get("size") == master.stat().st_size and isinstance(note.get("report"), dict)
+        return note if ok else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def level_of(master: Path) -> str | None:
+    """Which of the Noise choices a master's clean file was made with (or custom); None without one."""
+    note = note_of(master)
+    return noise_level(note.get("settings") or {}) if note else None
 
 
 def is_clean(master: Path, settings: dict[str, Any]) -> bool:
@@ -369,7 +396,8 @@ def first(settings: dict[str, Any], src: Path, outs: list[Path], look: dict[str,
     parts = [f"[0:a]{pin}"]
     if settings["rumble"]:
         parts += [f"highpass=f={settings['rumble']}"] * 2
-    parts += [f"bandreject=f={f:g}:width_type=h:width={notch_width(f):g}" for f in tones]
+    half = settings["noise"] in HALF_NOTCH
+    parts += [f"bandreject=f={f:g}:width_type=h:width={notch_width(f):g}" + (":m=0.5" if half and f >= HALF_FROM else "") for f in tones]
     end = f"{pin},apad=whole_len={frames},atrim=end_sample={frames}"
     if settings["clicks"] != "off":
         gentle, hard = CLICKS[settings["clicks"]]
@@ -596,14 +624,16 @@ async def clean(src: Path, dst: Path, settings: dict[str, Any],
                 tell: Callable[[float, str], None] | None = None, ffmpeg: str = "ffmpeg",
                 words: list[tuple[float, float]] | None = None,
                 deepfilter: list[str] | None = None, lines: list[tuple[float, int]] | None = None,
-                breaths: list[tuple[float, float]] | None = None) -> dict[str, Any]:
+                breaths: list[tuple[float, float]] | None = None,
+                tones: list[float] | None = None) -> dict[str, Any]:
     """
     Make the clean file of a recording. `words`: when each word was said
     (seconds into the recording), if the take log has them. `deepfilter`:
     how to run DeepFilterNet, if it is installed. `lines`: where each line
     begins (seconds) and how many words it has. `breaths`: the breaths
     found last time (seconds), so a change of treatment needs no new
-    search. Returns facts for the
+    search. `tones`: the hums, if they are known already (a sample is too
+    short to find them in). Returns facts for the
     report: how long it is, what was found and done, how loud it was and
     is now, the noise between words before and after.
     """
@@ -616,7 +646,8 @@ async def clean(src: Path, dst: Path, settings: dict[str, Any],
     rate, frames = look["rate"], look["frames"]
     seconds = frames / rate
     gaps, gaps_from = gaps_of(look, words)
-    tones = await in_background(lambda: find_tones(src, look)) if settings["tones"] == "auto" else []
+    if tones is None or settings["tones"] != "auto":
+        tones = await in_background(lambda: find_tones(src, look)) if settings["tones"] == "auto" else []
     plosives = (await in_background(lambda: find_plosives(src, look, word_starts(gaps, frames) if gaps_from == "words" else None))
                 if settings["plosives"] else [])
     if breaths is not None:
@@ -762,10 +793,15 @@ class Cleaner:
     def state(self) -> dict[str, Any]:
         """For the screens."""
         return {"settings": {**self.settings, "noise_level": noise_level(self.settings)}, "presets": PRESETS,
-                "choices": {**{k: list(v) for k, v in CHOICES.items()}, "noise_level": [*NOISE_LEVELS, "custom"]},
+                "choices": {**{k: list(v) for k, v in CHOICES.items()}, "noise_level": [*NOISE_LEVELS, "custom"]}, "noiseSays": NOISE_SAYS,
                 "available": shutil.which(self.tool) is not None, "deepfilter": self.deepfilter is not None}
 
-    def _from_takes(self, what: str, stamp: str, run: str) -> Any:
+    def settings_for(self, stamp: str) -> dict[str, Any]:
+        """The settings one recording is cleaned with: as they are now, and the strength chosen for it if there is one."""
+        facts = (self.pipeline.jobs.get(stamp) or {}).get("facts") or {}
+        return {**self.settings, **NOISE_LEVELS.get(str(facts.get("noise_level")), {})}
+
+    def from_takes(self, what: str, stamp: str, run: str) -> Any:
         """What the take log says of one run; None if it has nothing, or cannot be read (the level then finds the gaps)."""
         if self.takes is None:
             return None
@@ -776,7 +812,7 @@ class Cleaner:
             return None
 
     @staticmethod
-    def _breaths_before(master: Path) -> list[tuple[float, float]] | None:
+    def breaths_before(master: Path) -> list[tuple[float, float]] | None:
         """The breaths found when the run was last cleaned, if it has not changed since: no need to look again."""
         try:
             note = json.loads(note_path(master).read_text(encoding="utf-8"))
@@ -803,7 +839,7 @@ class Cleaner:
         made, tried = 0, set()
         while True:
             # Looked at afresh each time round: a run recorded while this worked is cleaned too
-            settings, runs = dict(self.settings), self.masters(stamp)
+            settings, runs = self.settings_for(stamp), self.masters(stamp)
             todo = [m for m in runs if not is_clean(m, settings) and m not in tried]
             if not todo:
                 break
@@ -814,10 +850,10 @@ class Cleaner:
             def tell(done: float, words: str, at: int = at, of: int = len(runs)) -> None:
                 queue.report(job, "clean", (at + done) / of, words + (f": run {at + 1} of {of}" if of > 1 else ""))
             run = f"{master.parent.name}/{master.name}"
-            said, lines = self._from_takes("speech_in_runs", stamp, run), self._from_takes("lines_in_runs", stamp, run)
+            said, lines = self.from_takes("speech_in_runs", stamp, run), self.from_takes("lines_in_runs", stamp, run)
             report = await self.cleaner(master, clean_path(master), settings, tell=tell, ffmpeg=tool,
                                         words=said, deepfilter=self.deepfilter, lines=lines,
-                                        breaths=self._breaths_before(master))
+                                        breaths=self.breaths_before(master))
             note_path(master).write_text(json.dumps(
                 {"settings": sound_of(settings), "size": master.stat().st_size, "report": report}, indent=1), encoding="utf-8")
             if self.takes is not None:

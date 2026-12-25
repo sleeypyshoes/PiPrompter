@@ -52,6 +52,11 @@ class TrackingSettings(TypedDict):
     backtrack_threshold: int
     max_jump_distance: int
     skip_headers: bool
+    follow: str         # "smooth" (finds the place anywhere, scrolls at the reader's pace) or "classic" (word by word, the old way)
+    scroll_feel: str    # how quickly the smooth way corrects itself: "slower", "normal" or "quicker"
+    mover: str          # what moves the script: "voice", or "steady" (a regular teleprompter)
+    steady_wpm: int | None      # its speed, words a minute (None: the reader's own pace once known)
+    learned_wpm: int | None
 
 
 class TranscriptionConfig(TypedDict):
@@ -73,6 +78,8 @@ class DriveSyncConfig(TypedDict):
 
 class Config(TypedDict):
     """Type definition for the complete configuration."""
+    # Which look the file was saved under (see purple_to_midnight)
+    look: int
     # Transcription settings (new)
     transcription: TranscriptionConfig
     # Legacy settings (deprecated but kept for backward compatibility)
@@ -121,6 +128,9 @@ def mode_of(value: object) -> str:
 
 # Default configuration values
 DEFAULT_CONFIG: Config = {
+    # In every file saved since Midnight became the look (see purple_to_midnight)
+    "look": 2,
+
     # Transcription settings (new)
     "transcription": {
         "provider": "vosk",
@@ -156,6 +166,7 @@ DEFAULT_CONFIG: Config = {
     "sound": {"out": "", "volume": 100},
     # Finished recordings fetched by a computer on the same network (Autocue Edit): on or off,
     # the one computer they go to ("" for any that asks), and what goes
+    "device_access": {"on": True},      # off: the PiPrompter alone lets anyone in. The switch for the whole suite is security.json (camera_access.py)
     "handover": {"on": True, "to": "", "clips": True, "proxies": True},
 
     # Scripts folder (optional - set to a folder path to show extra scripts in UI)
@@ -181,7 +192,7 @@ DEFAULT_CONFIG: Config = {
         "enabled": False,
         "keep_audio": True,     # keep each take's sound, to play back in the remote
         "auto_tidy": False,     # Claude tidies each line as its accurate words arrive (needs a key)
-        "trim_pauses": 1.5,     # seconds: longer silences inside a take are cut short (0: never)
+        "shorten_pauses": 0,    # seconds: longer silences inside a line are cut short in the edit (0: never). Was trim_pauses, on unasked
         "audio_bits": 32,       # each run's whole recording: 32 (float), 24 or 16 bits
         "gain_db": 0.0,          # the mic turned up or down, in decibels
         "audio_rate": 0,         # the sample rate asked of the mic (0: its own)
@@ -238,11 +249,11 @@ DEFAULT_CONFIG: Config = {
         "lineHeight": 1.6,
         "pastLines": 1,
         "futureLines": 8,
-        "theme": "dark",
-        "highlightColor": "#FFD700",
-        "textColor": "#FFFFFF",
-        "dimColor": "#666666",
-        "backgroundColor": "#1a1a1a",
+        "theme": "midnight",        # and its four colours for the script (THEMES in index.html)
+        "highlightColor": "#D58CFF",
+        "textColor": "#F6EEFF",
+        "dimColor": "#6F5A94",
+        "backgroundColor": "#150A26",
         "skipHeaders": False,
         "mirrorHorizontal": False,
         "mirrorVertical": False,
@@ -262,6 +273,11 @@ DEFAULT_CONFIG: Config = {
         "max_jump_distance": 50,
         # Skip headers during tracking (headers still displayed but not tracked)
         "skip_headers": False,
+        "follow": "smooth",
+        "scroll_feel": "normal",
+        "mover": "voice",
+        "steady_wpm": None,
+        "learned_wpm": None,
     },
 }
 
@@ -345,6 +361,19 @@ def migrate_config(config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
+def purple_to_midnight(file_config: dict[str, Any]) -> dict[str, Any]:
+    """
+    Settings saved while purple was what the prompter came as get Midnight, the look that replaced it.
+
+    Once only: a file saved since then has "look" in it, so purple chosen afterwards stays. The
+    script's own colours are not touched.
+    """
+    display = file_config.get("display")
+    if "look" in file_config or not isinstance(display, dict) or display.get("theme") != "purple":
+        return file_config
+    return {**file_config, "display": {**display, "theme": "midnight"}}
+
+
 _PARTS_CLEARED: set[Path] = set()
 
 
@@ -380,7 +409,7 @@ def load_config(config_path: Path | None = None) -> Config:
             with open(config_path, encoding='utf-8') as f:
                 file_config: dict[str, Any] | None = yaml.safe_load(f)
                 if file_config:
-                    config = _deep_merge(config, file_config)
+                    config = _deep_merge(config, purple_to_midnight(file_config))
         except (OSError, yaml.YAMLError) as e:
             print(f"Warning: Could not load config from {config_path}: {e}")
 

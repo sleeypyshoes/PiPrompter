@@ -48,6 +48,7 @@ QUIET_SPEECH = -24.0    # speech under this (dBFS, its loud moments) wants the m
 TARGET_SPEECH = -18.0   # what "turn it up about N dB" aims for
 NOISY_GAP = 30.0        # less than this between speech and noise is a noisy room
 HOT_PEAK = -3.0         # peaks over this: too loud
+HUM = "Turn the mic away from the computer or fan. Cleaning takes some of it out, but not all"
 NO_SPEECH = 6.0         # the line less than this over the room: no speech at all
 
 
@@ -93,6 +94,36 @@ def warnings(room: dict[str, Any] | None, line: dict[str, Any], tones: list[floa
     for hz in tones[:3]:
         out.append(f"A hum or fan at {round(hz)} Hz")
     return out
+
+
+def verdict(result: dict[str, Any], warned: list[str] | None = None) -> dict[str, Any] | None:
+    """
+    The one thing to say about a test, and the one thing to do about it:
+    {good, say, do, gain}. The worst comes first; the rest waits for the
+    next test. `gain` is how many decibels would put a quiet voice right.
+    """
+    line, room = result.get("line"), result.get("room")
+    if not line:
+        return None
+    warned = result.get("warnings") or [] if warned is None else warned
+    speech, tones = line.get("speech"), result.get("tones") or []
+
+    def said(start: str) -> bool:
+        return any(w.startswith(start) for w in warned)
+    if said("No speech"):
+        return {"good": False, "say": "I couldn't hear you", "do": "Check the microphone is on and near you, then test again", "gain": 0}
+    if said("Too loud"):
+        return {"good": False, "say": "You're too loud", "do": "Turn the input level down, or move back a little", "gain": 0}
+    if said("Turn the mic up"):
+        more = min(24, max(1, round(TARGET_SPEECH - speech)))
+        return {"good": False, "say": "You're too quiet", "do": "Move closer, or turn the input level up, then test again", "gain": more}
+    if said("The room is noisy"):
+        if tones:
+            return {"good": False, "say": "Your room is noisy, with a steady hum", "do": HUM, "gain": 0}
+        return {"good": False, "say": "Your room is noisy", "do": "Turn the mic away from the noise, switch it off, or move closer to the mic", "gain": 0}
+    if tones:
+        return {"good": False, "say": "There's a steady hum", "do": HUM, "gain": 0}
+    return {"good": True, "say": "Your sound is good", "do": "Nothing to change" if room else "Nothing to change. Listen to it below", "gain": 0}
 
 
 class SoundCheck:
@@ -201,6 +232,16 @@ class SoundCheck:
         if self.phase in ("room", "line"):
             self.phase, self.problem = "failed", "A read began, so the sound check stopped"
 
+    async def lost(self) -> None:
+        """The microphone went in the middle: the test stops there and says so."""
+        if self.phase not in ("room", "line"):
+            return
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+        self._recording, self._tape = None, None
+        self.phase, self.problem = "failed", "The microphone was unplugged. Plug it in and test again"
+        await self._tell()
+
     async def cancel(self) -> None:
         if self._task is not None and not self._task.done() and self._task is not asyncio.current_task():
             self._task.cancel()
@@ -294,7 +335,7 @@ class SoundCheck:
         left = max(0.0, self.until - time.monotonic()) if self.phase in ("room", "line") else 0.0
         have = {k: self.file(k).is_file() for k in ("raw", "clean", "enhanced")} if self.phase in ("done", "failed", "cleaning") else {}
         return {"phase": self.phase, "onlyRoom": self.only_room, "line": self.line_text, "left": round(left, 1),
-                "result": self.result, "problem": self.problem, "have": have, "made": self.made,
+                "result": self.result, "problem": self.problem, "verdict": verdict(self.result), "have": have, "made": self.made,
                 "enhancing": self.enhancing, "room": room_note(self.room_file)}
 
     async def _tell(self) -> None:

@@ -2,13 +2,14 @@
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 import pytest
 
 from autocue import storage
 from autocue.linecheck import prune_audio
-from autocue.pipeline import Pipeline, Skip
+from autocue.pipeline import NotYet, Pipeline, Skip
 
 RECS = [{"stamp": "2026-12-04_10-00-00", "name": "First"}, {"stamp": "2026-12-04_11-00-00", "name": "Second"}]
 A, B = RECS[0]["stamp"], RECS[1]["stamp"]
@@ -46,7 +47,7 @@ class TestJobs:
         q = Pipeline(tmp_path)
         q.sync(RECS)
         assert q.ask(A, "ingest") == "Nothing is set up to do that yet"
-        assert q.ask("nope", "ingest") == "No such recording" and q.unfinished() == set()
+        assert q.ask("nope", "ingest") == "No such session" and q.unfinished() == set()
 
     async def test_a_stage_runs_and_says_how_it_went(self, queue):
         seen = []
@@ -198,14 +199,35 @@ class TestStorage:
                         {"name": "sda2", "path": "/dev/sda2", "fstype": "exfat", "mountpoint": "/media/autocue/B"}]}]}))
             return Ran()
         assert storage.mount_drives(run) == ["/dev/sda1"]
-        assert calls[0][0] == "lsblk" and calls[1] == ["udisksctl", "mount", "--no-user-interaction", "-b", "/dev/sda1"] and len(calls) == 2
+        # Looked at first without a way to write to it, in case it is a camera's card: then as a drive to record on
+        mount = ["udisksctl", "mount", "--no-user-interaction", "-b", "/dev/sda1"]
+        assert calls[0][0] == "lsblk" and calls[1] == [*mount, "-o", "ro"] and calls[2][1] == "unmount" and calls[3:] == [mount]
+
+    def test_a_cameras_card_is_never_mounted_to_write_to_at_start_up(self, tmp_path):
+        (tmp_path / "DCIM" / "DJI_001").mkdir(parents=True)
+        calls = []
+
+        class Ran:
+            returncode, stdout, stderr = 0, "", ""
+
+        def run(command, **options):
+            calls.append(command)
+            ran = Ran()
+            ran.stdout = (json.dumps({"blockdevices": [{"name": "sda", "path": "/dev/sda", "tran": "usb", "children": [
+                {"name": "sda1", "path": "/dev/sda1", "fstype": "exfat", "mountpoint": None}]}]}) if command[0] == "lsblk"
+                else f"Mounted /dev/sda1 at {tmp_path}")
+            return ran
+        storage.mount_drives(run)
+        assert len(calls) == 2 and calls[1][-2:] == ["-o", "ro"]
 
     def test_sound_with_work_still_to_do_is_not_cleared_away(self, tmp_path):
-        for stamp in ("1", "2", "3"):
+        stamps = [f"2026-12-0{n}_10-00-00" for n in (1, 2, 3)]
+        for stamp in stamps:
             (tmp_path / f"audio_{stamp}").mkdir()
             (tmp_path / f"audio_{stamp}" / "take.wav").write_bytes(bytes(1_000_000))
-        gone = prune_audio(tmp_path, 1.5, tmp_path / "audio_3", held={"1"})
-        assert [p.name for p in gone] == ["audio_2"] and (tmp_path / "audio_1").is_dir()
+        later = time.time() + 400 * 86400
+        gone = prune_audio(tmp_path, 1.5, tmp_path / f"audio_{stamps[2]}", held={stamps[0]}, sent=dict.fromkeys(stamps, later), now=later)
+        assert [p.name for p in gone] == [f"audio_{stamps[1]}"] and (tmp_path / f"audio_{stamps[0]}").is_dir()
 
 
 class TestInTheServer:
@@ -252,7 +274,7 @@ class TestInTheServer:
         state = json.loads((await server._handle_jobs(None)).body)
         assert [j["name"] for j in state["jobs"]] == ["Second", "First"]
         r = await server._handle_jobs_ask(self.Asked({"stamp": A, "stage": "polish"}))
-        assert r.status == 409 and json.loads(r.body)["error"] == "No such recording"
+        assert r.status == 409 and json.loads(r.body)["error"] == "No such session"
 
         async def ingest(job, q):
             await asyncio.sleep(60)
@@ -273,16 +295,16 @@ class TestInTheServer:
         footage = server.footage.target(A)
         footage.mkdir(parents=True)
         (footage / "C0001.MP4").write_bytes(b"x")
-        with pytest.raises(RuntimeError, match="Open this recording"):
+        with pytest.raises(RuntimeError, match="can't be read"):
             await server._conform_work(job, server.pipeline)
-        # The recording is the one open: its edit is bundled, synced with the footage, and the bundle cleared away
+        # The session is the one open: its edit is bundled, synced with the footage, and the bundle cleared away
         bundle = tmp_path / "ssd" / "autocue_x.zip"
         bundle.parent.mkdir(parents=True, exist_ok=True)
         bundle.write_bytes(b"zip")
         server.line_check.results = [{"id": 1}]
         monkeypatch.setattr(type(server.line_check), "stamp", property(lambda self: A))
 
-        async def bundled():
+        async def bundled(check=None):
             return bundle
         monkeypatch.setattr(server, "_edit_bundle", bundled)
         seen = {}
@@ -331,15 +353,15 @@ class TestInTheServer:
         assert "Synced.xml" in (root / "READ ME FIRST.txt").read_text(encoding="utf-8")
 
     def test_the_edit_follows_the_footage_by_itself_unless_switched_off(self, server):
-        assert server.pipeline.auto == {"conform"} and "conform" in server.pipeline.workers
+        assert server.pipeline.auto == {"conform", "sync"} and "conform" in server.pipeline.workers
         server.footage.configure({"edit": False})
-        assert server.pipeline.auto == set()
+        assert server.pipeline.auto == {"sync"}
 
     def test_the_remote_shows_them(self):
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
-        # A recording is one line; what was done with it, and what can be, is in its pop-up
+        # A session is one line; what was done with it, and what can be, is in its pop-up
         for needle in ('id="rec-pop"', "function recStatus(r)", "function renderPop()", 'data-pop="${r.stamp}"',
-                       "Needs attention", "Earlier recordings (", "Delete recording"):
+                       "Needs attention", "function recBody(r)", "Delete session"):
             assert needle in page, needle
         assert "job-chip" not in page
         for needle in ('id="job-bar"', "case 'jobs':", 'id="media-drive"', "fetch('/media'", "Send to editor"):
@@ -479,3 +501,41 @@ class TestStorageOverTheWeb:
             assert (await server._handle_storage_delete(self.Asked({"path": str(path)}))).status == 409
         r = await server._handle_storage_delete(self.Asked({"path": str(drive / "Other")}))
         assert r.status == 200 and json.loads(r.body)["freed"] == 8000 and not (drive / "Other").exists()
+
+
+class TestWaitingForAClip:
+    """An edit asked for before a camera's clip is in: nothing is wrong, so it is not a failure, and it goes by itself."""
+
+    async def test_it_waits_and_goes_once_the_clip_is_in(self, queue):
+        ready, asked = [], []
+
+        async def conform(job, q):
+            asked.append(job["stamp"])
+            if not ready:
+                raise NotYet("Waiting for the A7III's clip", ["A7III"])
+            return "Made"
+        queue.register("conform", conform)
+        assert queue.ask(A, "conform") == ""
+        stage = queue.jobs[A]["stages"]["conform"]
+        await settle(lambda: stage.get("waits"))
+        assert (stage["state"], stage["message"], stage["asked"]) == ("waiting", "Waiting for the A7III's clip", False)
+        await asyncio.sleep(0.1)
+        assert asked == [A]             # not tried over and over meanwhile
+        ready.append(1)
+        queue.come(B)
+        await asyncio.sleep(0.1)
+        assert asked == [A]             # another recording's clip is not this one's
+        queue.come(A)
+        await settle(lambda: stage["state"] == "done")
+        assert asked == [A, A] and stage["message"] == "Made" and "waits" not in stage
+
+    async def test_a_clip_coming_in_starts_nothing_that_was_not_waiting_for_it(self, queue):
+        ran = []
+
+        async def conform(job, q):
+            ran.append(job["stamp"])
+            return ""
+        queue.register("conform", conform)
+        queue.come(A)
+        await asyncio.sleep(0.1)
+        assert ran == [] and queue.jobs[A]["stages"]["conform"]["state"] == "waiting"

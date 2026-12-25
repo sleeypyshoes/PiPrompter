@@ -12,6 +12,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .safefile import LOCK
+
+HERE_ONLY = ("jobs.json",)      # how far the work here is: nothing to the computer it is sent to
 DEFAULTS: dict[str, object] = {"on": True, "to": "", "clips": True, "proxies": True}
 
 
@@ -26,44 +29,40 @@ def files(session: Path, footage: Path | None = None, clips: bool = True, proxie
     """
     Every file of a session as (where it goes in the folder, where it is
     here): the small ones first, so an editor can begin before the clips
-    have arrived. The prompter's own working sound (Session/run_*.wav)
+    have arrived. The prompter's own copies of the sound (Session/run_*.wav)
     is left out, as it is from Drive: the edit uses the copies in Audio.
+    Clips that lie in the shoot folder keep the folders they have there;
+    ones kept apart from it are put in it as Drive has them.
     """
-    from .conform.cli import camera_folders, places
+    from .conform.cameras import layout
+    from .conform.cli import places
+    from .deliver import OWN_COPIES
     found: dict[str, Path] = {}
-    cameras = camera_folders(footage) if footage is not None and footage.is_dir() else {}
+    within = footage is not None and session in footage.parents
 
-    def add(folder: Path, under: str, skip_proxy: bool = False) -> None:
+    def add(folder: Path, under: str) -> None:
         if not folder.is_dir():
             return
         for path in sorted(p for p in folder.rglob("*") if p.is_file()):
             inside = path.relative_to(folder)
-            if path.name.endswith(".part") or (skip_proxy and "Proxy" in inside.parts):
+            if path.name.endswith((".part", LOCK)) or path.name in HERE_ONLY and len(inside.parts) == 1:
                 continue
-            if not under and inside.parts[:-1][-1:] == ("Session",) and path.name.startswith("run_"):
+            if within and footage in path.parents:
+                continue                                # the clips come last, and only if they are wanted
+            if not under and inside.parts[:-1][-1:] == ("Session",) and path.name.startswith(OWN_COPIES):
                 continue
             found.setdefault("/".join(([under] if under else []) + list(inside.parts)), path)
 
-    def sorted_in(folder: Path, under: str, tail: str = "") -> None:
-        """A camera's folder for each file that has one: Footage/Camera A (model)/[Proxy/]clip."""
-        if not folder.is_dir():
-            return
-        for path in sorted(p for p in folder.iterdir() if p.is_file() and not p.name.endswith(".part")):
-            camera = cameras.get(path.name)
-            found.setdefault("/".join([under] + ([camera] if camera else []) + ([tail] if tail else []) + [path.name]), path)
     add(session, "")
-    if footage is not None:
+    if footage is not None and footage.is_dir():
+        # Each camera's clips in its own folder, where there are several (conform/cameras.py)
         clips_in = places(session)["footage"].relative_to(session).as_posix()
-        if cameras:
-            if proxies:
-                sorted_in(footage / "Proxy", clips_in, "Proxy")
-            if clips:
-                sorted_in(footage, clips_in)
-        else:
-            if proxies:
-                add(footage / "Proxy", f"{clips_in}/Proxy")
-            if clips:
-                add(footage, clips_in, skip_proxy=True)
+        filed = layout(footage)
+        for wanted, proxy in ((proxies, True), (clips, False)):
+            for item in filed:
+                if wanted and item.proxy == proxy:
+                    where = item.path.relative_to(footage).as_posix() if within else "/".join(filter(None, [item.into, item.path.name]))
+                    found.setdefault(f"{clips_in}/{where}", item.path)
     return list(found.items())
 
 

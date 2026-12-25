@@ -1,0 +1,174 @@
+"""
+PiPrompter as one app of the GORILLAGEAR Studio suite: what it can do,
+and how the other apps on this computer find it.
+
+suite-app.json says what it is (the same file is at the top of the
+repo). Two small files in a folder the suite shares say that it is
+installed and that it is running. Neither proves anything: whoever
+finds one asks GET /api/ping before believing it. Nothing here is
+needed for the prompter to work, so nothing here ever stops it.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import socket
+import sys
+import time
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .safefile import locked, write_safely
+
+APP = "piprompter"
+API = 1                         # goes up when what this app's messages say changes
+WAIT = 2.0                      # seconds for another app to let go of a shared file: the start waits for it
+MANIFEST = Path(__file__).with_name("suite-app.json")
+
+
+def shared_folder() -> Path:
+    """The folder every app of the suite uses on this computer, for this user."""
+    chosen = os.environ.get("GORILLAGEAR_STUDIO_DIR")       # tests, and a second copy beside the real one
+    if chosen:
+        return Path(chosen)
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA")
+        return (Path(base) if base else Path.home() / "AppData" / "Local") / "GorillaGear" / "Studio"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "GorillaGear" / "Studio"
+    return Path.home() / ".local" / "share" / "gorillagear" / "studio"
+
+
+def machine() -> str:
+    """This computer's name, which its clock is known by."""
+    return socket.gethostname().split(".")[0] or "this computer"
+
+
+def manifest() -> dict[str, Any]:
+    """The manifest, with the version that is running."""
+    from . import __version__
+    return {**json.loads(MANIFEST.read_text(encoding="utf-8")), "version": __version__, "api": API}
+
+
+def machine_kind() -> str:
+    """What sort of computer this is: pi, windows, mac or linux."""
+    if sys.platform == "win32":
+        return "windows"
+    if sys.platform == "darwin":
+        return "mac"
+    with contextlib.suppress(OSError):
+        if b"raspberry pi" in Path("/proc/device-tree/model").read_bytes().lower():
+            return "pi"
+    return "linux"
+
+
+def ping(inside: bool = True, busy: list[str] | None = None, let_in: str = "") -> dict[str, Any]:
+    """
+    The answer to GET /api/ping. `inside`: asked by a device that has been let in; any other is not told the process id.
+    `busy`: what is going on that heavy work elsewhere must wait for (recording, prompting), and nothing else.
+    `let_in`: the page where a device can ask to come in, which then sends it on to multicam (its PIN page offers it).
+    """
+    from . import __version__
+    return {"app": APP, "version": __version__, "api": API, **({"pid": os.getpid()} if inside else {}),
+            "suite": 1, "id": APP, "machine": machine(), "machine_kind": machine_kind(), "busy": busy or [], "ts": round(time.time() * 1000),
+            **({"let_in": let_in} if let_in else {})}
+
+
+def read(path: Path) -> dict[str, Any]:
+    """One of the shared files ({} if it is not there or can't be read)."""
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+async def recording_elsewhere(before: str = "") -> str:
+    """
+    Which other app of the suite, running on this computer, says it is recording or prompting ("" if none). `before`: what
+    was last said. One too slow to answer counts as it did then: a weak machine is slowest while it records.
+    """
+    import asyncio
+
+    import aiohttp
+
+    async def ask(name: str, port: int) -> str:
+        try:
+            async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2, sock_connect=1)) as http, http.get(f"http://127.0.0.1:{port}/api/ping") as r):
+                said = await r.json(content_type=None)
+        except aiohttp.ServerTimeoutError:
+            return ""                       # nobody takes the call: gone, not slow (Windows refuses a closed port only after 2 seconds)
+        except (asyncio.TimeoutError, TimeoutError):
+            return name if name == before else ""
+        except (aiohttp.ClientError, ValueError, OSError):
+            return ""
+        busy = said.get("busy") if isinstance(said, dict) else None
+        return name if isinstance(busy, list) and {"recording", "prompting"} & {str(b) for b in busy} else ""
+    try:
+        files = [p for p in sorted((shared_folder() / "running").glob("*.json")) if p.stem != APP]
+    except OSError:
+        return ""
+    there = [(p.stem, port) for p in files if isinstance(port := read(p).get("port"), int) and 0 < port < 65536]
+    return next((name for name in await asyncio.gather(*(ask(*each) for each in there)) if name), "")
+
+
+def _write(path: Path, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+    """`change`: from what is in the file to what is to be, with the file locked in between."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with locked(path, WAIT):
+            write_safely(path, json.dumps(change(read(path)), indent=1))
+    except OSError as e:
+        print(f"[SUITE] couldn't write {path.name}: {e}")
+
+
+class Presence:
+    """
+    This copy's two files. `launch`: the program and arguments that open
+    it, [] for a service that is always running, None for a copy run
+    from its source, which is not said to be installed.
+    """
+
+    def __init__(self, launch: list[str] | None) -> None:
+        self.launch = launch
+        self.installed_file = shared_folder() / "apps" / f"{APP}.json"
+        self.running_file = shared_folder() / "running" / f"{APP}.json"
+
+    def opened(self, port: int) -> None:
+        """At every start."""
+        if self.launch is not None:
+            now = manifest()
+
+            def installed(old: dict[str, Any]) -> dict[str, Any]:
+                same = old.get("version") == now["version"] and old.get("launch") == self.launch
+                return {**now, "launch": self.launch, "installed_at": (old.get("installed_at") if same else None)
+                        or datetime.now().astimezone().isoformat(timespec="seconds")}
+            _write(self.installed_file, installed)
+        _write(self.running_file, lambda _old: {"port": port, "pid": os.getpid()})
+
+    def closed(self) -> None:
+        """On closing. Another copy's file is left as it is."""
+        if read(self.running_file).get("pid") != os.getpid():
+            return
+        with contextlib.suppress(OSError), locked(self.running_file, WAIT):
+            if read(self.running_file).get("pid") == os.getpid():       # still ours, now that no other can write it
+                self.running_file.unlink(missing_ok=True)
+
+    def uninstalled(self) -> None:
+        """This copy is being removed. Another copy's file is left as it is."""
+        with contextlib.suppress(OSError), locked(self.installed_file, WAIT):
+            if self.launch is not None and read(self.installed_file).get("launch") == self.launch:
+                self.installed_file.unlink(missing_ok=True)
+
+
+def this_copy() -> Presence:
+    """How this copy was started: an installed program, a service (the Pi's), or from its source."""
+    if getattr(sys, "frozen", False):
+        return Presence([sys.executable])
+    if sys.platform.startswith("linux") and os.environ.get("INVOCATION_ID"):       # started by systemd
+        return Presence([])
+    return Presence(None)

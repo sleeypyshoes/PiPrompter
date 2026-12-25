@@ -6,6 +6,8 @@ import re
 import struct
 import wave
 import zipfile
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -210,14 +212,15 @@ class TestConform:
         assert cli.main([str(bundle), "--edits", str(edits)]) == 0
         root = edits / "2026-12-04 0100 Show"
         assert sorted(p.name for p in root.iterdir()) == [
-            "Audio", "Footage", "Open in Premiere (Windows).bat", "Report.txt", "Session", "Show - Cutdown.srt",
-            "Show - Cutdown.xml", "Show - Premiere.xml", "Show - Synced.xml", "Subtitles"]
+            "Audio", "Footage", "Misc", "Open in Premiere (Windows).bat", "XML", "shoot.json", "shoot.json.lock"]
+        assert sorted(p.name for p in (root / "Misc").iterdir()) == ["Report.txt", "Session", "Subtitles"]
+        assert sorted(p.name for p in (root / "XML").iterdir()) == ["Show - Cutdown.srt", "Show - Cutdown.xml", "Show - Premiere.xml", "Show - Synced.xml"]
         assert sorted(p.name for p in (root / "Footage").iterdir()) == ["C0001.MP4", "C0001M01.XML"]
-        assert (root / "Session" / "take_0001.wav").is_file() and (root / "Subtitles" / "C0001.srt").is_file()
-        assert "Footage/C0001.MP4" in (root / "Show - Synced.xml").read_text(encoding="utf-8")
+        assert (root / "Misc" / "Session" / "take_0001.wav").is_file() and (root / "Misc" / "Subtitles" / "C0001.srt").is_file()
+        assert "Footage/C0001.MP4" in (root / "XML" / "Show - Synced.xml").read_text(encoding="utf-8")
         # Run again on the folder: it is done again in place
-        (root / "Show - Synced.xml").unlink()
-        assert cli.main([str(root)]) == 0 and (root / "Show - Synced.xml").is_file()
+        (root / "XML" / "Show - Synced.xml").unlink()
+        assert cli.main([str(root)]) == 0 and (root / "XML" / "Show - Synced.xml").is_file()
 
     def test_a_session_folder_is_made_from_the_template_folder(self, session, tmp_path_factory, monkeypatch):
         """The template's own folders are used, whatever their case, and its project is named for the script."""
@@ -237,7 +240,7 @@ class TestConform:
         assert files == ["Audio/C0001 prompter mic.wav", "MIsc/Report.txt", "MIsc/Subtitles/C0001.srt",
                          "Open in Premiere (Windows).bat", "Premiere/Show.prproj", "VIdeo/C0001.MP4", "VIdeo/C0001M01.XML",
                          "XML/Show - Cutdown.srt", "XML/Show - Cutdown.xml", "XML/Show - Premiere.xml",
-                         "XML/Show - Synced.xml"]
+                         "XML/Show - Synced.xml", "shoot.json", "shoot.json.lock"]
         assert (root / "MIsc" / "Session" / "take_0001.wav").is_file()
         assert "VIdeo/C0001.MP4" in (root / "XML" / "Show - Synced.xml").read_text(encoding="utf-8")
         # Done again, the edit in the project is not touched and nothing is copied over it
@@ -261,14 +264,14 @@ class TestConform:
         asked = []
 
         def urlopen(url, timeout=0):
-            asked.append(url)
+            asked.append(url.full_url)
             return open(bundle, "rb")
-        monkeypatch.setattr(cli.urllib.request, "urlopen", urlopen)
+        monkeypatch.setattr(cli.fetching.urllib.request, "urlopen", urlopen)
         monkeypatch.setattr(cli, "card_clips", lambda window, slack=1200: sorted(card.glob("*.MP4")))
         edits = tmp_path_factory.mktemp("edits")
         assert cli.main(["--pi", "http://pi.test:8000/", "--edits", str(edits)]) == 0
         assert asked == ["http://pi.test:8000/line-check/edit.zip"]
-        assert (edits / "2026-12-04 0100 Show" / "Show - Synced.xml").is_file()
+        assert (edits / "2026-12-04 0100 Show" / "XML" / "Show - Synced.xml").is_file()
 
     def test_with_no_folder_named_the_edit_goes_under_the_home_folder_as_it_is_now(self, session, tmp_path_factory, monkeypatch):
         """The default was worked out once, when the file was loaded, so a home folder set after that was missed."""
@@ -308,12 +311,14 @@ class TestForTheEditor:
         assert list(bins) == ["Footage", "Audio", "Sequences"]
         assert [c.findtext("name") for c in bins["Footage"].findall("children/clip")] == ["C0001.MP4"]
         assert [c.findtext("name") for c in bins["Audio"].findall("children/clip")] == ["C0001 prompter mic.wav"]
-        assert [s.findtext("name") for s in bins["Sequences"].findall("children/sequence")] == ["Show - Synced", "Show - Cutdown"]
+        take, = bins["Sequences"].findall("children/bin")       # one bin for each take, with its number and name
+        assert take.findtext("name") == "01 Show" and not bins["Sequences"].findall("children/sequence")
+        assert [s.findtext("name") for s in take.findall("children/sequence")] == ["Show - Everything in sync", "Show - Auto cut"]
         # Each file is described once (in its bin) and referred to after; every piece of a timeline belongs to its clip
         described = [f.get("id") for f in tree.iter("file") if f.find("pathurl") is not None]
         assert sorted(described) == sorted(set(described)) and len(described) == 2
         masters = {c.get("id") for c in tree.iter("clip")}
-        pieces = [i for s in tree.iter("sequence") for i in s.iter("clipitem")]
+        pieces = [i for s in tree.iter("sequence") for i in s.iter("clipitem") if i.find("file") is not None]
         assert pieces and all(i.findtext("masterclipid") in masters for i in pieces)
         ids = [i.get("id") for i in tree.iter("clipitem")]
         assert len(ids) == len(set(ids))
@@ -397,20 +402,20 @@ class TestTwoCameras:
     def test_each_camera_has_its_own_bin_inside_footage(self):
         import xml.etree.ElementTree as ET
         from pathlib import Path
-        from autocue.conform.xml import Piece, Source, project
+        from autocue.conform.xml import Piece, Source, Timeline, project
         a = Source(Path("/f/C20261205_0013.MP4"), 30.0, 0.0, (3840, 2160), 2, 48000)
         b = Source(Path("/f/C0051.MP4"), 30.0, 0.0, (1920, 1080), 2, 48000)
         mic = Source(Path("/f/run_01.wav"), 30.0, 0.0, None, 1, 48000)
         pieces = [Piece(a, 0.0, 0.0, 30.0, "a", video=1, audio=(1, 2)), Piece(b, 0.0, 0.0, 30.0, "b", video=2, audio=(3, 4)),
                   Piece(mic, 0.0, 0.0, 30.0, "mic", audio=(5,))]
         cameras = {a.path: "Camera A (ILCE-7M4)", b.path: "Camera B (ILCE-7M3)"}
-        tree = ET.fromstring(project("Show", 25, (3840, 2160), [("Show - Synced", pieces, [])], cameras).split("<!DOCTYPE xmeml>")[1])
+        tree = ET.fromstring(project("Show", 25, (3840, 2160), [Timeline("Show - Synced", pieces)], cameras).split("<!DOCTYPE xmeml>")[1])
         footage = next(x for x in tree.findall("project/children/bin") if x.findtext("name") == "Footage")
         inside = {x.findtext("name"): [c.findtext("name") for c in x.findall("children/clip")] for x in footage.findall("children/bin")}
         assert inside == {"Camera A (ILCE-7M4)": ["C20261205_0013.MP4"], "Camera B (ILCE-7M3)": ["C0051.MP4"]}
         assert footage.findall("children/clip") == []
         # One camera, or none named: the clips lie in Footage itself, as before
-        tree = ET.fromstring(project("Show", 25, (3840, 2160), [("Show - Synced", pieces, [])]).split("<!DOCTYPE xmeml>")[1])
+        tree = ET.fromstring(project("Show", 25, (3840, 2160), [Timeline("Show - Synced", pieces)]).split("<!DOCTYPE xmeml>")[1])
         footage = next(x for x in tree.findall("project/children/bin") if x.findtext("name") == "Footage")
         assert len(footage.findall("children/clip")) == 2 and footage.findall("children/bin") == []
 
@@ -462,6 +467,9 @@ class TestAClipThatIsNotTheRecordings:
         assert "C0000.MP4" not in (folder / "Show - Synced.xml").read_text(encoding="utf-8")
 
 
+ORIGINAL, CLEANED, ENHANCED = (f"Show - Sound {n}.wav" for n in ("1 Original", "2 Cleaned", "3 Enhanced"))
+
+
 class TestMasters:
     """Each run of the mic is one long recording: the edits cut into it, and no new sound files are made."""
 
@@ -499,7 +507,7 @@ class TestMasters:
         report = (folder / "Report.txt").read_text(encoding="utf-8")
         assert "4 takes, 4 takes found by sound" in report and "each run whole" in report
         # Nothing is cut up: the one file made is the run itself, whole, begun on one of the clip's frames
-        assert [p.name for p in (folder / "Audio").iterdir()] == ["run_01_01-00-00.wav"]
+        assert [p.name for p in (folder / "Audio").iterdir()] == [ORIGINAL]
 
         def items(name):
             text = (folder / name).read_text(encoding="utf-8")
@@ -509,22 +517,22 @@ class TestMasters:
                 out.append((re.search(r"<name>([^<]*)</name>", item).group(1), number))
             return text, out
         text, synced = items("Show - Synced.xml")
-        assert "run_01_01-00-00.wav" in text
-        mic = [n for name, n in synced if name == "Prompter mic"]
+        assert ORIGINAL in text
+        mic = [n for name, n in synced if name == "Sound 1 Original"]
         clip = [n for name, n in synced if name == "C0001.MP4"]
         # The run began a second before the camera: it sits first, whole, and the clip a second (25 frames) in
         assert mic == [{"start": 0, "end": 1025, "in": 0, "out": 1025}] and clip[0]["start"] == 25
         # The same sound at the same frame of both: a take's first sample in the clip is its first in the run
         from autocue.wavs import read_wav
-        run = read_wav(folder / "Audio" / "run_01_01-00-00.wav", 4.0, 0.5)[1]
+        run = read_wav(folder / "Audio" / ORIGINAL, 4.0, 0.5)[1]
         cam = media.clip_audio(media.probe(folder / "C0001.MP4"))[int(3.0 * media.RATE):int(3.5 * media.RATE)]
         mono = run[:len(run) - len(run) % 6].reshape(-1, 6).mean(axis=1)
         assert np.corrcoef(mono[:len(cam)], cam[:len(mono)])[0, 1] > 0.95
         text, cutdown = items("Show - Cutdown.xml")
-        first = [n for name, n in cutdown if name == "Line 1 take 1"]
+        first = [n for name, n in cutdown if name in ("Line 1 take 1", "Sound 1 Original - Line 1 take 1")]
         # Take 1 is said from 3.0 s into the clip, 4.0 s into the run: picture and sound cut at the same moment
         assert {(n["in"], n["out"] - n["in"]) for n in first} == {(75, 100), (100, 100)}
-        assert text.count("take_0001.wav") == 0 and "run_01_01-00-00.wav" in text
+        assert text.count("take_0001.wav") == 0 and ORIGINAL in text
 
     def with_versions(self, folder, rolled, takes, versions=None):
         """The run's clean and enhanced files beside it (quieter copies), its breaths in the session file."""
@@ -546,32 +554,36 @@ class TestMasters:
         """The audio tracks holding the prompter mic: (switched on, the files on it)."""
         out = []
         for body in re.findall(r"<track>(.*?)</track>", text.split("<audio>", 1)[-1], re.S):
-            files = set(re.findall(r"<name>([^<]*run_01_01-00-00\.wav)</name>", body))
+            files = set(re.findall(r"<name>(Show - Sound \d [^<]*\.wav)</name>", body))
             if files:
-                out.append(("<enabled>FALSE</enabled>" not in body[:30], files))
+                heard = set(re.findall(r"<enabled>(\w+)</enabled>", body))
+                assert len(heard) == 1 and not body.startswith("<enabled>")      # said of each clip: Premiere ignores it on a track
+                out.append((heard == {"TRUE"}, files))
         return out
 
-    def test_the_clean_and_enhanced_runs_go_above_the_raw_one_switched_off(self, session):
+    def test_the_original_cleaned_and_enhanced_are_there_by_name_with_the_cleaned_on(self, session):
         folder, rolled, takes = session
         self.with_versions(folder, rolled, takes)
         assert cli.main([str(folder)]) == 0
         audio = folder / "Audio"
-        assert (audio / "run_01_01-00-00.wav").is_file()
-        assert (audio / "Clean" / "clean_run_01_01-00-00.wav").is_file() and (audio / "Enhanced" / "enhanced_run_01_01-00-00.wav").is_file()
+        assert sorted(p.relative_to(audio).as_posix() for p in audio.rglob("*")) == [ORIGINAL, CLEANED, ENHANCED]
         from autocue.wavs import read_wav
-        _, raw = read_wav(audio / "run_01_01-00-00.wav")
-        _, enh = read_wav(audio / "Enhanced" / "enhanced_run_01_01-00-00.wav")
-        assert len(enh) == len(raw) and np.allclose(enh, raw * 0.25, atol=1e-6)      # padded the same: in step with the picture
+        _, raw = read_wav(audio / ORIGINAL)
+        _, enh = read_wav(audio / ENHANCED)
+        _, cleaned = read_wav(audio / CLEANED)
+        assert len(enh) == len(raw) == len(cleaned) and np.allclose(cleaned, raw * 0.5, atol=1e-6)
+        assert np.allclose(enh, raw * 0.25, atol=1e-6)      # padded the same: in step with the picture
         for name in ("Show - Synced.xml", "Show - Cutdown.xml"):
             text = (folder / name).read_text(encoding="utf-8")
             tracks = self.mic_tracks(text)
-            assert [on for on, _ in tracks] == [True, False, False], name
-            assert [f for _, f in tracks] == [{"enhanced_run_01_01-00-00.wav"}, {"clean_run_01_01-00-00.wav"}, {"run_01_01-00-00.wav"}]
+            assert [on for on, _ in tracks] == [False, True, False], name
+            assert [f for _, f in tracks] == [{ORIGINAL}, {CLEANED}, {ENHANCED}]
             spans = [re.findall(r"<start>(\d+)</start><end>(\d+)</end><in>(\d+)</in>", body)
-                     for body in re.findall(r"<track>(.*?)</track>", text.split("<audio>", 1)[-1], re.S) if "run_01_01" in body]
+                     for body in re.findall(r"<track>(.*?)</track>", text.split("<audio>", 1)[-1], re.S) if "Show - Sound" in body]
+            assert len(spans) == 3 and spans[0]
             assert spans[0] == spans[1] == spans[2]        # all cut at the same points
         report = (folder / "Report.txt").read_text(encoding="utf-8")
-        assert "from the top: enhanced" in report and "Only the top one is switched on" in report
+        assert "from the top: 1 Original, 2 Cleaned, 3 Enhanced" in report and "Only 2 Cleaned is switched on" in report
 
     def test_each_breath_is_marked_on_the_synced_timeline(self, session):
         folder, rolled, takes = session
@@ -585,16 +597,52 @@ class TestMasters:
         folder, rolled, takes = session
         self.with_versions(folder, rolled, takes, versions="processed")
         assert cli.main([str(folder)]) == 0
-        assert not (folder / "Audio" / "run_01_01-00-00.wav").exists()
+        assert sorted(p.name for p in (folder / "Audio").rglob("*.wav")) == [CLEANED, ENHANCED]
         tracks = self.mic_tracks((folder / "Show - Cutdown.xml").read_text(encoding="utf-8"))
-        assert [f for _, f in tracks] == [{"enhanced_run_01_01-00-00.wav"}, {"clean_run_01_01-00-00.wav"}]
+        assert tracks == [(True, {CLEANED}), (False, {ENHANCED})]
+
+    @pytest.mark.parametrize("kept", ["raw", "clean", "enhanced"])
+    def test_the_one_the_user_kept_is_the_one_switched_on(self, session, kept):
+        folder, rolled, takes = session
+        self.with_versions(folder, rolled, takes)
+        edit = folder / "edit_2026-12-04_01-00-00.json"
+        edit.write_text(json.dumps({**json.loads(edit.read_text(encoding="utf-8")), "versions": "all", "sound": kept}), encoding="utf-8")
+        assert cli.main([str(folder)]) == 0
+        order = {"raw": ORIGINAL, "clean": CLEANED, "enhanced": ENHANCED}
+        for xml in ("Show - Synced.xml", "Show - Cutdown.xml"):
+            tracks = self.mic_tracks((folder / xml).read_text(encoding="utf-8"))
+            assert tracks == [(kind == kept, {file}) for kind, file in order.items()]        # the others stay, off
 
     def test_with_no_other_versions_it_is_as_before(self, session):
         folder, rolled, takes = session
         self.with_master(folder, rolled, takes)
         assert cli.main([str(folder)]) == 0
         text = (folder / "Show - Synced.xml").read_text(encoding="utf-8")
-        assert "<enabled>FALSE</enabled>" not in text and not (folder / "Audio" / "Clean").exists()
+        assert self.mic_tracks(text) == [(True, {ORIGINAL})]
+        assert [p.name for p in (folder / "Audio").rglob("*")] == [ORIGINAL]
+
+    def test_made_again_on_a_folder_that_was_sent(self, session):
+        """What is sent has no Session/run_...wav and the like: the sounds come from Audio, by the names there, and nothing is left double."""
+        folder, rolled, takes = session
+        self.with_versions(folder, rolled, takes)
+        assert cli.main([str(folder)]) == 0
+        before = {p.name: p.read_bytes() for p in (folder / "Audio").rglob("*.wav")}
+        tracks = self.mic_tracks((folder / "Show - Cutdown.xml").read_text(encoding="utf-8"))
+        for own in folder.glob("*run_01_01-00-00.wav"):
+            own.unlink()
+        assert cli.main([str(folder)]) == 0
+        assert self.mic_tracks((folder / "Show - Cutdown.xml").read_text(encoding="utf-8")) == tracks and len(tracks) == 3
+        assert {p.name for p in (folder / "Audio").rglob("*.wav")} == set(before)
+
+    def test_an_edit_from_before_the_names_is_made_again_with_them(self, session):
+        folder, rolled, takes = session
+        self.with_versions(folder, rolled, takes)
+        audio = folder / "Audio"
+        for kind, own in (("", audio), ("clean_", audio / "Clean"), ("enhanced_", audio / "Enhanced")):
+            own.mkdir(exist_ok=True)
+            (folder / f"{kind}run_01_01-00-00.wav").rename(own / f"{kind}run_01_01-00-00.wav")
+        assert cli.main([str(folder)]) == 0
+        assert sorted(p.relative_to(audio).as_posix() for p in audio.rglob("*")) == [ORIGINAL, CLEANED, ENHANCED]
 
     def test_a_zip_puts_the_runs_with_the_sound(self, session, tmp_path_factory, monkeypatch):
         folder, rolled, takes = session
@@ -610,9 +658,9 @@ class TestMasters:
         edits = tmp_path_factory.mktemp("edits")
         assert cli.main([str(bundle), "--edits", str(edits)]) == 0
         root = edits / "2026-12-04 0100 Show"
-        assert [p.name for p in (root / "Audio").iterdir()] == ["run_01_01-00-00.wav"]
-        assert (root / "Session" / "run_01_01-00-00.wav").is_file()      # as the Pi made it, untouched
-        assert "Audio/run_01_01-00-00.wav" in (root / "Show - Cutdown.xml").read_text(encoding="utf-8")
+        assert [p.name for p in (root / "Audio").iterdir()] == [ORIGINAL]
+        assert (root / "Misc" / "Session" / "run_01_01-00-00.wav").is_file()      # as the Pi made it, untouched
+        assert f"Audio/{ORIGINAL}".replace(" ", "%20") in (root / "XML" / "Show - Cutdown.xml").read_text(encoding="utf-8")
         assert cli.main([str(root)]) == 0                           # and again on the folder, the runs where they now are
 
 
@@ -666,9 +714,9 @@ class TestPiClips:
             headers = {"Content-Length": str(len(clip))}
 
         def urlopen(url, timeout=0):
-            asked.append(url)
+            asked.append(url.full_url)
             return Reply(clip)
-        monkeypatch.setattr(cli.urllib.request, "urlopen", urlopen)
+        monkeypatch.setattr(cli.fetching.urllib.request, "urlopen", urlopen)
         footage = tmp_path_factory.mktemp("footage")
         said: list[str] = []
         session_data = json.loads((folder / "session_2026-12-04_01-00-00.json").read_text(encoding="utf-8"))
@@ -680,7 +728,7 @@ class TestPiClips:
 
         def gone(url, timeout=0):
             raise OSError("no route")
-        monkeypatch.setattr(cli.urllib.request, "urlopen", gone)
+        monkeypatch.setattr(cli.fetching.urllib.request, "urlopen", gone)
         (footage / "usb_2026-12-04_01-00-00.mov").unlink()
         cli.pull(session_data, footage, "http://pi.test:8000/", said.append)
         assert "couldn't fetch it" in said[-1]
@@ -764,40 +812,38 @@ class TestMadeApart:
         assert "await apart.make(bundle" in source and "in_background(work)" not in source
 
 
-class TestTwoCamerasCutAsOneNestedClip:
-    """
-    With two cameras the angles lie one above the other. Cut up like that
-    the cuts are hard to see, and no use for a multi-camera clip: so each
-    cut is of the whole synced timeline, nested, one clip on one track.
-    """
+class TestTwoCamerasOnOneTrack:
+    """With two cameras the cut has one picture track of multicam clips (more in test_three_timelines.py)."""
 
     def tree(self, folder):
         import xml.etree.ElementTree as ET
         text = (folder / "Show - Premiere.xml").read_text(encoding="utf-8")
         found = {s.findtext("name"): s for s in ET.fromstring(text.split("<!DOCTYPE xmeml>")[1]).iter("sequence") if s.find("media") is not None}
-        return found["Show - Synced"], found["Show - Cutdown"]
+        return found["Show - Everything in sync"], found["Show - Auto cut"], found
 
-    def test_each_cut_is_the_synced_timeline_nested_with_the_mic_under_it(self, session):
+    def test_each_cut_is_a_multicam_with_its_sound_linked(self, session):
         folder, _, takes = session
         import shutil
         shutil.copyfile(folder / "C0001.MP4", folder / "C0051.MP4")      # the second camera heard the same room
         cli.make(folder, cameras=[f"A={folder / 'C0001.MP4'}", f"B={folder / 'C0051.MP4'}"], say=lambda line: None)
-        synced, cutdown = self.tree(folder)
+        synced, cutdown, every = self.tree(folder)
+        assert len(every) == 2
         # The synced timeline is as before: an angle on each of two video tracks
         assert [len(t.findall("clipitem")) for t in synced.findall("media/video/track")] == [1, 1]
-        # The cutdown: one video track, every clip on it the synced timeline by its id, no file of its own
+        # The cut: one video track, every clip on it the one multicam, no file of its own
         tracks = cutdown.findall("media/video/track")
         assert len(tracks) == 1
         cuts = tracks[0].findall("clipitem")
-        assert len(cuts) == 4 and all(c.find("file") is None and c.find("sequence").get("id") == synced.get("id") for c in cuts)
+        assert len(cuts) == 4 and all(c.find("file") is None and c.find("multiclip").get("id") == "multiclip-1" for c in cuts)
         assert [c.findtext("name") for c in cuts] == [f"Line {n} take 1" for n in (1, 2, 3, 4)]
         # Each begins in the synced timeline where its take lies there (its marker is at the same frame, give or take one)
         marks = sorted(int(m.findtext("in")) for m in synced.findall("marker"))
         assert all(abs(int(c.findtext("in")) - mark) <= 1 for c, mark in zip(cuts, marks))
         assert all(int(c.findtext("out")) - int(c.findtext("in")) == int(c.findtext("end")) - int(c.findtext("start")) for c in cuts)
-        # Its sound is the prompter mic's alone, on the first audio track, cut at the same places
+        # Its sound is Everything in sync, a stereo pair, cut at the same places
         sound = cutdown.findall("media/audio/track")
-        assert len(sound) == 1 and len(sound[0].findall("clipitem")) == 4
+        assert len(sound) == 2 and all(len(t.findall("clipitem")) == 4 for t in sound)
+        assert all(c.find("sequence").get("id") == synced.get("id") for t in sound for c in t.findall("clipitem"))
         assert [c.findtext("start") for c in sound[0].findall("clipitem")] == [c.findtext("start") for c in cuts]
         # The cutdown as a file of its own cannot name another timeline: it stays as it was, the angles one above the other
         flat = (folder / "Show - Cutdown.xml").read_text(encoding="utf-8")
@@ -806,16 +852,135 @@ class TestTwoCamerasCutAsOneNestedClip:
     def test_one_camera_is_cut_as_it_always_was(self, session):
         folder, _, _ = session
         cli.make(folder, say=lambda line: None)
-        _, cutdown = self.tree(folder)
+        _, cutdown, _ = self.tree(folder)
         cuts = cutdown.findall("media/video/track")[0].findall("clipitem")
         assert len(cuts) == 4 and all(c.find("file") is not None and c.find("sequence") is None for c in cuts)
 
     def test_a_nested_timeline_is_named_by_its_id_and_is_no_clip_in_a_bin(self):
         from pathlib import Path
-        from autocue.conform.xml import Nest, Piece, Source, project
+        from autocue.conform.xml import Nest, Piece, Source, Timeline, project
         a = Source(Path("/f/C0001.MP4"), 30.0, 0.0, (3840, 2160), 2, 48000)
         whole = [Piece(a, 0.0, 0.0, 30.0, "a", video=1, audio=(1, 2))]
         cut = [Piece(Nest(1, "Show - Synced", 30.0), 0.0, 12.0, 4.0, "Line 1 take 1", video=1)]
-        text = project("Show", 25, (3840, 2160), [("Show - Synced", whole, []), ("Show - Cutdown", cut, [])])
+        text = project("Show", 25, (3840, 2160), [Timeline("Show - Synced", whole), Timeline("Show - Cutdown", cut)])
         assert text.count('<sequence id="sequence-1">') == 1 and text.count('<sequence id="sequence-1"/>') == 1
         assert "<in>300</in><out>400</out><sequence id=\"sequence-1\"/>" in text and text.count("<clip id=") == 1
+
+
+class TestARecordingCutIntoFiles:
+    """Cameras cut a long recording into several files, wherever that falls: in the middle of a take too."""
+
+    def cut_up(self, folder, *at):
+        whole = media.probe(folder / "C0001.MP4")
+        raw = (folder / "C0001.MP4").read_bytes()
+        start = raw.index(b"mdat") + 4
+        sound = np.frombuffer(raw[start:start + int(whole.seconds * RATE) * 4], dtype=">i2")[::2]
+        (folder / "C0001.MP4").unlink()
+        (folder / "C0001M01.XML").unlink()
+        edges = [0, *at, whole.seconds]
+        for n, (a, b) in enumerate(zip(edges, edges[1:], strict=False), start=1):
+            make_mp4(folder / f"GX{n:02d}0001.MP4", sound[round(a * RATE):round(b * RATE)])
+
+    @staticmethod
+    def items(folder, name):
+        text = (folder / name).read_text(encoding="utf-8")
+        files, out = {}, []
+        for item in re.findall(r"<clipitem .*?</clipitem>", text, re.S):
+            ident = re.search(r'<file id="([^"]+)"', item).group(1)
+            named = re.search(r"<file id=[^>]*>\s*<name>([^<]+)</name>", item)
+            if named:
+                files[ident] = named.group(1)
+            n = {k: int(re.search(rf"<{k}>(-?\d+)</{k}>", item).group(1)) for k in ("start", "end", "in", "out")}
+            out.append((files[ident], re.search(r"<name>([^<]*)</name>", item).group(1), n))
+        return out
+
+    @pytest.mark.parametrize("master", [True, False])
+    def test_a_take_across_two_files_keeps_its_picture(self, session, master):
+        folder, rolled, takes = session
+        if master:
+            TestMasters().with_master(folder, rolled, takes)
+        self.cut_up(folder, 17.36)                      # take 3 is said from 15.2 to 20.2
+        assert cli.main([str(folder)]) == 0
+        report = (folder / "Report.txt").read_text(encoding="utf-8")
+        assert "without a picture" not in report and "In no clip" not in report and "NOT PLACED" not in report
+        synced = {name: n for file, name, n in self.items(folder, "Show - Synced.xml") if file.startswith("GX")}
+        assert synced["GX020001.MP4"]["start"] == synced["GX010001.MP4"]["end"]       # end to end: no gap, no overlap
+        third = [(file, n) for file, name, n in self.items(folder, "Show - Cutdown.xml") if name in ("Line 3 take 1", "Sound 1 Original - Line 3 take 1")]
+        one = next(n for file, n in third if file == "GX010001.MP4")
+        two = next(n for file, n in third if file == "GX020001.MP4")
+        assert one["out"] == round(17.36 * 25) and two["in"] == 0 and two["start"] == one["end"]
+        assert abs(one["in"] - 15.2 * 25) <= 1 and two["end"] - one["start"] == 125
+        # The mic runs on under both, the same moments of it
+        mic = sorted((n for file, n in third if not file.endswith(".MP4")), key=lambda n: n["start"])
+        assert mic[0]["start"] == one["start"] and mic[-1]["end"] == two["end"]
+        for a, b in zip(mic, mic[1:], strict=False):
+            assert b["start"] == a["end"]
+
+    def test_the_mic_and_the_picture_are_the_same_moment_in_both_files(self, session):
+        folder, rolled, takes = session
+        TestMasters().with_master(folder, rolled, takes)
+        self.cut_up(folder, 17.36)
+        assert cli.main([str(folder)]) == 0
+        looked = 0
+        for file, name, n in self.items(folder, "Show - Cutdown.xml"):
+            if file == ORIGINAL:
+                looked += 1
+                clip = next(m for f, _n, m in self.items(folder, "Show - Cutdown.xml") if f.startswith("GX") and m["start"] == n["start"])
+                part = next(f for f, _n, m in self.items(folder, "Show - Cutdown.xml") if f.startswith("GX") and m["start"] == n["start"])
+                # The run began a second (25 frames) before the camera
+                assert abs(n["in"] - (clip["in"] + (434 if part.startswith("GX02") else 0) + 25)) <= 1, name
+        assert looked >= 4
+
+    def test_a_file_with_no_whole_take_in_it_is_placed_by_the_one_before(self, session):
+        folder, rolled, takes = session
+        TestMasters().with_master(folder, rolled, takes)
+        self.cut_up(folder, 31.0)                       # take 4 is said from 30.04 to 32.54: nothing whole after the cut
+        assert cli.main([str(folder)]) == 0
+        report = (folder / "Report.txt").read_text(encoding="utf-8")
+        assert "NOT PLACED" not in report and "without a picture" not in report
+        assert {f for f, name, _n in self.items(folder, "Show - Cutdown.xml") if name == "Line 4 take 1" and f.startswith("GX")} == {
+            "GX010001.MP4", "GX020001.MP4"}
+
+    def test_two_recordings_are_not_joined(self, session):
+        """GX010001 and GX010002: two recordings, each where its own sound puts it."""
+        folder, rolled, takes = session
+        TestMasters().with_master(folder, rolled, takes)
+        self.cut_up(folder, 14.0)
+        (folder / "GX020001.MP4").rename(folder / "GX010002.MP4")
+        assert cli.main([str(folder)]) == 0
+        synced = {name: n for file, name, n in self.items(folder, "Show - Synced.xml") if file.startswith("GX")}
+        assert abs(synced["GX010002.MP4"]["start"] - synced["GX010001.MP4"]["end"]) <= 1
+
+
+class TestAClipNotInYet:
+    def test_it_is_told_apart_from_clips_that_do_not_line_up(self, monkeypatch):
+        clip = SimpleNamespace(path=Path("A.MP4"))
+        placed = [SimpleNamespace(camera="A", started=1.0, clip=clip)]
+        rolled = {"events": [{"event": "recording", "camera": name} for name in ("A7III", "A7IV")]}
+        monkeypatch.setattr(cli.media, "device", lambda path: "ILCE-7M4")
+        monkeypatch.setattr(cli.bodies, "about", lambda path: {})
+        monkeypatch.setattr(cli.live, "who", lambda *a: {"A7IV": "A"})
+        with pytest.raises(cli.Missing) as told:
+            cli.all_there(rolled, placed, [])
+        assert told.value.coming and told.value.cameras == ["A7III"]
+        cli.all_there(rolled, placed, ["A7III"])            # asked for without it: made
+        placed[0].started = None
+        with pytest.raises(cli.Missing) as told:
+            cli.all_there(rolled, placed, [])
+        assert not told.value.coming                        # its clip is here, and is not this recording's
+
+
+def test_the_read_me_names_each_sound_the_one_on_and_why_one_is_not_there(tmp_path):
+    from autocue.server import WebServer
+    server = WebServer(takes_dir=str(tmp_path / "takes"), media_dir=str(tmp_path / "takes"))
+    root = tmp_path / "2026-12-22 2021 Freestyle"
+    note = cli.places(root)["session"] / cli.SOUNDS
+    note.parent.mkdir(parents=True)
+    note.write_text(json.dumps({"run_01.wav": {"raw": "F - Sound 1 Original.wav", "clean": "F - Sound 2 Cleaned.wav"}}), encoding="utf-8")
+    job = {"stamp": "2026-12-22_20-21-00", "facts": {"edit_sound": "clean"},
+           "stages": {"enhance": {"state": "failed", "message": "Not used. Auphonic put 6 s in front of it"}}}
+    said = server._sounds_said(job, root)
+    assert [line for line in said.splitlines() if "SWITCHED ON" in line] == [line for line in said.splitlines() if "Sound 2 Cleaned: " in line]
+    assert "F - Sound 1 Original.wav" in said and "Sound 3 Enhanced: NOT HERE. Not used. Auphonic put 6 s in front of it." in said
+    job["stages"] = {}
+    assert "Sound 3 Enhanced: NOT HERE. it is only made when you press Enhance." in server._sounds_said(job, root)

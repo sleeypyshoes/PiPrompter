@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from .judge import Heard
 
 PIECE = 60.0        # seconds of the mic track read at a time, for the online transcript
+TWICE = 1.5         # seconds after the start in which a stop from a button is the same press again: ignored
 CAPTIONS_KEEP = 40.0
 CAPTIONS_SHOWN = 8
 MODES = ("new", "add", "insert")
@@ -60,6 +61,10 @@ class FreestyleRun:
         self.mode = "new"
         self.target = ""                # add: the freestyle's file (Freestyle/<name>.md)
         self._insert: dict[str, Any] | None = None     # insert: the line it goes before, as it read
+        self.next_name = ""             # what the next one is to be called ("" is Freestyle with its date)
+        self.name = ""                  # and this one, or the last
+        self.made: dict[str, str] | None = None        # the script made of the last one
+        self.stamp = ""                 # its recording
 
     # ------------------------------------------------------------ the state
 
@@ -67,7 +72,32 @@ class FreestyleRun:
         return {"type": "freestyle", "on": self.on, "phase": self.phase, "by": self.by,
                 "started": round(self.started, 3), "marks": len(self.marks), "lines": self.lines,
                 "detail": self.detail, "captions": self.phrases[-CAPTIONS_SHOWN:],
-                "mode": self.mode, "recent": self.recent(), "insertAt": self.insert_line()}
+                "mode": self.mode, "recent": self.recent(), "insertAt": self.insert_line(),
+                "next": self.next_name, "name": self.name, "last": self.stamp if self.made else ""}
+
+    async def call(self, name: object, which: str = "") -> bool:
+        """
+        A name for the next freestyle ("next"), or for the one being made or just made. Pressing Record never waits
+        for one: it can be given before, while it records, or after.
+        """
+        name = self.server.clean_name(name)
+        if which == "next" or not (self.on or self.stamp):
+            self.next_name = name
+        elif self.made is None:
+            if self.mode != "new":
+                return False            # it goes into a script that has its name
+            self.name = name
+            if self.on:
+                self.server.line_check.script_name = name or "Freestyle"
+        elif not name or not await self.server.rename_recording(self.stamp, name):
+            return False
+        await self._tell()
+        return True
+
+    def moved(self, old: dict[str, str], new: dict[str, str], name: str) -> None:
+        """A script was renamed, here or in the library."""
+        if self.made == old:
+            self.made, self.name = new, name
 
     def recent(self) -> list[dict[str, str]]:
         """The latest freestyles, newest first: what can be added to."""
@@ -133,17 +163,25 @@ class FreestyleRun:
                 self._insert = {"text": at["text"], "spoken": before,
                                 "near": (sentence.index / max(1, len(check.sentences))) if sentence is not None else 1.0}
         self.mode, self.target = mode, (target if mode == "add" else "")
+        before = check.now()
+        kept = self._take_so_far(check.events) if by == "multicam" and mode == "new" else []
         if mode == "new":
             check.close()
-            check.script_ref, check.script_name = None, "Freestyle"
+            self.name, self.next_name = self.next_name, ""
+            check.script_ref, check.script_name = None, self.name or "Freestyle"
         check.keep_master = True
         check.start_session(fresh=(mode == "new"))
+        self.made, self.stamp = None, check.stamp
+        by_new = check.now() - before               # the recording has a clock of its own: they are put on it
+        check.events.extend({**e, "t": round(e["t"] + by_new, 3)} if abs(by_new) > 0.5 else e for e in kept)
         self.on, self.phase, self.by, self.detail = True, "recording", by, ""
-        self.started, self.mono = self.wall(), self.clock()
+        self.mono = self.clock()
+        self.started = check.now() if self.wall is time.time else self.wall()
         self.marks, self.lines, self.phrases, self._words = [], 0, [], []
         s.is_paused = False
         s.is_prompting = True
         s.start_prompting_requested = True
+        s.loop_wake.set()
         if by != "multicam":
             s._roll_soon(True)
         await s.broadcast({"type": "prompting_state", "prompting": True, "paused": False,
@@ -161,6 +199,7 @@ class FreestyleRun:
         s = self.server
         self.wants_heard = True
         s.stop_prompting_requested = True
+        s.loop_wake.set()
         s.is_prompting = False
         s.is_listening = False
         s.is_paused = False
@@ -170,6 +209,24 @@ class FreestyleRun:
         self.phase = "transcribing"
         await self._tell()
         print("[FREE] Freestyle shoot stopped")
+
+    def _take_so_far(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """
+        What was logged of the multicam take this shoot follows. multicam says the take has begun a moment
+        before it says the cameras are recording, which is what starts the shoot: so its start (with the
+        camera that was live) and any cut since are already in the recording being put away.
+        """
+        for n in range(len(events) - 1, -1, -1):
+            if events[n].get("event") == "take_ended":
+                break
+            if events[n].get("event") == "take_started":
+                return events[n:] if self._now() - events[n]["t"] < 60 else []      # an old one never ended: not this take
+        return []
+
+    def _now(self) -> float:
+        """The time of day the recording's events are stamped with."""
+        now = getattr(getattr(self.server, "line_check", None), "now", None)
+        return float(now()) if self.wall is time.time and now is not None else float(self.wall())
 
     async def cameras_recording(self, on: bool) -> None:
         """The cameras were started or stopped in multicam itself: the shoot follows."""
@@ -188,9 +245,14 @@ class FreestyleRun:
         await self._tell()
 
     async def mark_wall(self, when: float) -> None:
-        """That went wrong, at a time of day (seconds since 1970): a mark made in multicam."""
+        """
+        That went wrong, at a time of day (seconds since 1970): a mark made in multicam. It is told at once, so it
+        goes by how long ago that was, which a clock put right in the middle of the shoot does not change.
+        """
         if self.on:
-            await self.mark(max(0.0, float(when) - self.started))
+            ago = self.wall() - float(when)
+            at = self.clock() - (ago if 0 <= ago <= 60 else 0.0)
+            await self.mark(max(0.0, at - self.mono))
 
     # ---------------------------------------------------- while it records
 
@@ -232,6 +294,10 @@ class FreestyleRun:
             print(f"[FREE] {self.detail}")
         finally:
             self.server.line_check.keep_master = False
+            if self.phase == "failed" and self.server.line_check.keep_unlined():
+                self.detail += ". The session is kept, and listed, as one whole piece"
+                await self.server._scripts_changed()
+            self.server._shoot_folder_soon(self.server.line_check.stamp)       # with its lines in it now
             await self._tell()
 
     async def _master(self) -> dict[str, Any] | None:
@@ -291,13 +357,15 @@ class FreestyleRun:
             self.phase, self.detail = "failed", "Nothing was heard to make lines from"
             return
         if self.mode == "new":
-            title = "Freestyle " + datetime.fromtimestamp(self.started).strftime("%d %b %Y %H.%M")
-            text = freestyle.script_of(lines, title)
+            title = self.name or "Freestyle " + datetime.fromtimestamp(self.started).strftime("%d %b %Y %H.%M")
             folder = s.saved_dir / "Freestyle"
             folder.mkdir(parents=True, exist_ok=True)
             target = s._new_saved_file(title, folder)
+            text = freestyle.script_of(lines, target.stem)
             target.write_text(text, encoding="utf-8", newline="\n")
             ref = s._saved_ref(target)
+            self.made, self.name = ref, target.stem
+            s.projects.put_script(ref, check.project)
             s.script_text = text
             s._set_loaded(ref["filename"], "saved")
             s.take_log.position = 0
@@ -368,6 +436,6 @@ class FreestyleRun:
                 takes[n]["rating"], takes[n]["ratedAt"], takes[n]["tidied"] = "bad", takes[n]["at"], True
         for n, cut in (answer.get("cut") or {}).items():
             if 0 <= n < len(takes) and cut:
-                takes[n]["cut"], takes[n]["cutByHand"], takes[n]["tidied"] = sorted(cut), True, True
+                takes[n]["cut"], takes[n]["cutByHand"], takes[n]["tidied"] = sorted(cut), sorted(cut), True
         check._save()
         await self.server.broadcast({"type": "line_check_state", **check.state()})

@@ -41,7 +41,7 @@ class TestRemotePage:
         """/remote returns the phone page."""
         response = await server._handle_remote(None)
         assert response.content_type == "text/html"
-        assert "Autocue Remote" in response.text
+        assert "PiPrompter Remote" in response.text
 
     async def test_the_script_is_edited_where_it_is_read(self, server):
         """No Edit tab: the script view is the editor, with plain text as a choice."""
@@ -67,7 +67,7 @@ class TestRemotePage:
         """Saved scripts can be copied, renamed, downloaded and deleted; recordings opened and deleted."""
         page = (await server._handle_remote(None)).text
         for part in ("My scripts", "type: 'save_script_as'", "type: 'rename_script'",
-                     "type: 'delete_script'", "/scripts/download?", 'id="rec-list"', "/recordings",
+                     "type: 'delete_script'", "/scripts/download?", 'id="lib-list"', "/recordings",
                      "type: 'open_recording'", "type: 'delete_recording'", "type: 'new_recording'",
                      'id="lc-pause"'):
             assert part in page
@@ -271,8 +271,8 @@ class TestScriptFolders:
         """The takes are worked on in the script: the page offers folders, a take picker and auto-tidy instead."""
         page = (await server._handle_remote(None)).text
         assert 'id="tab-takes"' not in page and 'data-tab="takes"' not in page
-        for piece in ('id="lines-list"', 'id="rec-list"', 'id="lc-auto"', "use_take", "new_script",
-                      "new_folder", "move_script", "rename_folder", "delete_folder"):
+        for piece in ('id="lines-list"', 'id="lib-list"', 'id="lc-auto"', "use_take", "new_script",
+                      "type: 'project'", "rename_folder", "delete_folder"):
             assert piece in page, piece
 
 
@@ -371,12 +371,12 @@ class TestRedos:
         assert server._review()["lines"][0]["state"] == "retake"
 
     def test_the_ready_screen_goes_through_the_read(self):
-        """After a read the prompter's screen lists the lines: blue as said, red to read again."""
+        """After a read the prompter's screen lists the lines: coloured as said, red to read again."""
         from pathlib import Path
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "index.html").read_text(encoding="utf-8")
-        for needle in ('id="sb-review"', ".sb-line.said { color: #6EC1FF;", ".sb-line.retake { color: #FF5A5A;",
+        for needle in ('id="sb-review"', ".sb-line.said { color: var(--gg-accent-text);", ".sb-line.retake { color: var(--gg-error-text);",
                        "if (data.type === 'review') applyReview(data);", "if (reviewHas()) standbyReview(true);",
-                       "Blue: as said"):
+                       "As said</span>"):
             assert needle in page, needle
 
     async def test_the_screens_are_told_when_the_retakes_change_and_only_then(self, tmp_path):
@@ -629,8 +629,8 @@ class TestTheReadyScreen:
         page = self.page()
         assert '<div id="editor-container" class="standby">' in page
         assert "#editor-container.standby > #editor-panel, #editor-container.standby > #settings-panel { display: none; }" in page
-        for needle in ('onclick="standbyStart()"', 'onclick="standbyRetakes()"', 'onclick="standbyScripts(true)"',
-                       'onclick="standbyShow(false)"', 'onclick="standbyShow(true)"', 'id="sb-mic"', 'id="sb-cam"', 'id="sb-redo"'):
+        for needle in ('onclick="standbyStart()"', 'onclick="standbyRetakes()"', 'onclick="standbyPick()"',
+                       'onclick="standbyShow(false)"', 'onclick="standbyShow(true)"', 'id="sb-mic"', 'id="sb-cam"', 'id="sb-last"'):
             assert needle in page, needle
 
     def test_its_text_is_sized_by_the_screen(self):
@@ -638,6 +638,7 @@ class TestTheReadyScreen:
         import re
         page = self.page()
         css = page[page.index("#standby { display: none; }"):page.index(".sb-btn.pad-focus")]
+        css = re.sub(r"#sb-main [^{};]*\.gg-lockup[^{};]*\{[^}]*\}", "", css)      # the signature is sized by the room beside the code (test_look)
         sizes = re.findall(r"font-size: ([^;]+);", css)
         assert sizes and all(s.endswith("vw") and float(s[:-2]) >= 1.6 for s in sizes), sizes
 
@@ -650,19 +651,32 @@ class TestTheReadyScreen:
         url = json.loads((await server._handle_remote_address(request)).text)["url"]
         assert url == "" or (url.startswith("http://") and url.endswith(":8000/remote") and "127.0.0.1" not in url)
 
-    async def test_no_code_to_scan_without_the_tool(self, server, monkeypatch):
-        """Without qrencode the screen simply shows the address."""
+    async def test_a_code_to_scan_without_the_tool(self, server, monkeypatch):
+        """Without qrencode (Windows, a Mac) the code is drawn by our own qr.py, with the setting to open at in it."""
         from unittest.mock import MagicMock
+
         import autocue.server as module
+        from autocue.qr import qr_svg
         monkeypatch.setattr(module.shutil, "which", lambda name: None)
+        monkeypatch.setattr(server, "_remote_url", lambda request: "http://10.0.0.5:8000/remote")
         request = MagicMock()
-        request.url.port = 8000
-        assert (await server._handle_remote_qr(request)).status == 404
+        request.query = {"to": "dl-folder"}
+        answer = await server._handle_remote_qr(request)
+        assert answer.status == 200 and answer.content_type == "image/svg+xml"
+        assert answer.text == qr_svg("http://10.0.0.5:8000/remote#set=dl-folder", border=2)
+        request.query = {"to": "x'; rm"}
+        assert (await server._handle_remote_qr(request)).status == 400
+
+    async def test_no_code_without_a_network(self, server, monkeypatch):
+        """With no address to give there is no code either."""
+        from unittest.mock import MagicMock
+        monkeypatch.setattr(server, "_remote_url", lambda request: "")
+        assert (await server._handle_remote_qr(MagicMock())).status == 404
 
     def test_it_says_where_the_footage_and_the_edit_have_got_to(self):
         """The ready screen has the footage and the edit of the open recording, and a pane of things to do about them."""
         page = self.page()
-        for needle in ('id="sb-foot-val"', 'id="sb-edit-val"', 'id="sb-footage"', "onclick=\"footageDo('copy')\"",
+        for needle in ('id="sb-last-more"', 'id="sb-footage"', "onclick=\"footageDo('copy')\"",
                        "onclick=\"footageDo('make')\"", "onclick=\"footageDo('send')\"", "onclick=\"footageDo('eject')\"",
                        "onclick=\"footageDo('auto')\"", "onclick=\"footageDo('autoedit')\"", "setInterval(footageLoad, 3000);",
                        'mxPost("recordings", "/jobs", { stamp: n.open.stamp, stage: stages[what] })'):
@@ -681,7 +695,7 @@ class TestTheReadyScreen:
         assert "window.innerWidth / 960" in page
         rule = page[page.index("#exit-btn, #transcript-btn, #fullscreen-btn, #timer-display, #take-display"):]
         rule = rule[:rule.index("}")]
-        for part in ("#settings-panel", "#takes-panel", "#status", "#pad-hints", "#notice", "zoom: var(--ui, 1)"):
+        for part in ("#settings-panel", "#takes-panel", "#status", "#pad-hints", "zoom: var(--ui, 1)"):
             assert part in rule, part
 
 
@@ -701,8 +715,8 @@ class TestThePromptersMenu:
         groups = set(re.findall(r'class="settings-section" data-group="([a-z]+)"', panel))
         tabs = set(re.findall(r'data-menu="([a-z]+)"', panel))
         drawn = set(re.findall(r'class="mx-group" id="mx-([a-z]+)"', panel))
-        assert groups == {"reading", "text", "glass", "sound", "system"}
-        assert drawn == {"cameras", "devices", "cleaning", "footage", "help", "delivery", "storage", "network", "words", "system"}
+        assert groups == {"reading", "text", "theme", "glass", "sound", "system"} and drawn >= {"sound"}         # its headphones are drawn
+        assert drawn == {"cameras", "devices", "sound", "cleaning", "footage", "help", "delivery", "storage", "network", "words", "system"}
         assert tabs == groups | drawn
 
     def test_it_covers_the_whole_screen(self):
@@ -726,7 +740,7 @@ class TestThePromptersMenu:
     def test_the_toolbar_is_one_row(self):
         """Stop, the timer, the count and Menu sit in one row sized by their contents, not at fixed places."""
         page = self.page()
-        bar = page[page.index('<div id="topbar">'):page.index('<div id="take-flash">')]
+        bar = page[page.index('<div id="topbar"'):page.index('<div id="takes-panel"')]
         for name in ("exit-btn", "transcript-btn", "fullscreen-btn", "timer-display", "take-display", "prompter-settings-btn"):
             assert f'id="{name}"' in bar, name
         assert "position: static !important" in page
@@ -734,7 +748,7 @@ class TestThePromptersMenu:
     def test_one_clear_typeface(self):
         """Menus and controls use the heavy sans, not the thin typewriter face."""
         page = self.page()
-        assert '--ui-font: "Inter", "Segoe UI", "DejaVu Sans"' in page
+        assert "--ui-font: var(--gg-font);" in page
         assert "font-family: var(--ui-font) !important;" in page
 
     def test_no_bar_of_controller_hints(self):
@@ -759,8 +773,8 @@ class TestThePromptersMenu:
     def test_everything_the_remote_sets_can_be_set_here(self):
         """Each setting of the phone remote's settings page has its control in the prompter's own menu."""
         page = self.page()
-        for control in ("cam-backend", "ft-card", "ft-auto", "ft-proxies", "ft-ftp", "ft-edit", "dl-dest", "dl-byscript",
-                        "dl-auto", "dl-clips", "dl-proxies", "dl-role", "dl-limit", "dl-folder", "dl-emails", "ho-on",
+        for control in ("cam-backend", "ft-card", "ft-after", "ft-proxies", "ft-ftp", "dl-dest", "dl-byscript",
+                        "dl-clips", "dl-proxies", "dl-role", "dl-limit", "dl-folder", "dl-emails", "ho-on",
                         "ho-to", "ho-clips", "ho-proxies", "media-drive", "lc-enabled", "lc-audio",
                         "lc-auto", "lc-pause", "on-enabled", "on-region", "cl-auto", "cl-preset", "cl-noise", "cl-learn",
                         "cl-rumble", "cl-clicks", "cl-deess", "cl-level", "cl-loudness", "cl-ceiling", "cl-bits"):

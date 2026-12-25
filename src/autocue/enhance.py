@@ -25,6 +25,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import os
 import shutil
 import time
@@ -34,6 +35,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from . import __version__
 from . import online as keys
 from .pipeline import Pipeline, Skip, idle_priority
 from .shaping import raw_to_wav
@@ -49,6 +51,7 @@ LEAST = 180.0           # seconds: Auphonic charges at least this much a product
 POLL = 5.0              # seconds between asking how a production is getting on
 LONGEST = 3600.0        # seconds to wait for one before giving up
 MARGIN = 1.0            # seconds either side of a run looked through to line it up
+LOOK_FURTHER = 30.0     # and this far when it is not there, only to say why
 MATCH = 0.3             # the least correlation believed when lining a run up
 
 # Settings (they live with the cleaning's, so one profile drives both)
@@ -102,6 +105,11 @@ def note_path(master: Path) -> Path:
     return enhanced_path(master).with_suffix(".json")
 
 
+def returned_path(master: Path) -> Path:
+    """What came back and could not be lined up: kept, so that a newer version can try again without paying again."""
+    return master.with_name("returned_" + master.name)
+
+
 def is_enhanced(master: Path, how: dict[str, Any]) -> bool:
     """Whether a run has its enhanced file, made from it as it is now and the way asked."""
     try:
@@ -138,6 +146,11 @@ def batches(runs: list[tuple[int, float]]) -> list[list[int]]:
         else:
             out.append(group)
     return out
+
+
+def credit_needed(runs: list[tuple[int, float]]) -> float:
+    """The minutes of credit these runs (rate, seconds) would take: each upload by its length, 3 at the least."""
+    return round(sum(max(LEAST, sum(runs[i][1] for i in lot) + GAP * (len(lot) - 1)) for lot in batches(runs)) / 60, 1)
 
 
 def lag(master: np.ndarray, other: np.ndarray, most: int, rate: int = 48000) -> tuple[int, float]:
@@ -326,7 +339,10 @@ class Enhancing:
         if settings.get("processing") == "off":
             raise Skip("Sound processing is off: raw only")
         if settings.get("enhance", "off") == "off":
-            raise Skip("The enhanced clean is off")
+            # It is only ever done for a recording it was asked for: with a key saved, that is enough
+            if not getattr(self.service, "key", lambda: None)():
+                raise Skip("The enhanced clean is off: add your Auphonic key under Sound cleaning")
+            settings["enhance"] = "auphonic"
         runs = self.masters(stamp)
         if not runs:
             raise Skip("No sound kept to enhance")
@@ -341,8 +357,11 @@ class Enhancing:
         if problem:
             raise RuntimeError(problem)
         info = [wav_info(m) for m in todo]
+        left = getattr(self.service, "credits", None)
+        if left is not None and left * 60 < credit_needed(info):
+            raise RuntimeError(f"Not enough credit: it needs {credit_needed(info):g} min and there are {left * 60:.0f} left. Nothing was sent")
         lots = batches(info)            # (rate, seconds) each
-        made, refused, minutes = 0, [], 0.0
+        made, refused, minutes, front = 0, [], 0.0, None
         for n, lot in enumerate(lots):
             await queue.clear()
             masters = [todo[i] for i in lot]
@@ -353,6 +372,7 @@ class Enhancing:
             made += report["made"]
             refused += report["refused"]
             minutes += report.get("minutes") or 0.0
+            front = report["front"] if report["front"] is not None else front
         job.setdefault("facts", {})["enhance"] = len(self.enhanced(stamp))
         if made and self.on_enhanced is not None:
             with contextlib.suppress(Exception):
@@ -362,6 +382,12 @@ class Enhancing:
             words += f", {minutes:g} min of Auphonic credit"
         if refused:
             words += f"; {len(refused)} could not be lined up"
+            if not made:
+                # Not "Done": there is nothing to use, and it may have cost something
+                why = (f"{self.service.name} put {front:.0f} s in front of it, maybe the jingle of its free plan" if front is not None
+                       else "What came back doesn't match the recording")
+                cost = f"It used {minutes:g} min of credit. " if minutes else ""
+                raise RuntimeError(f"Not used. {why}. {cost}Your cleaned sound is still there")
         return words
 
     async def _lot(self, masters: list[Path], settings: dict[str, Any], how: dict[str, Any],
@@ -371,37 +397,52 @@ class Enhancing:
         frames = [len(_read_master(m)) for m in masters]
         gap = round(GAP * rate)
         starts = [sum(frames[:i]) + i * gap for i in range(len(masters))]
+        kept, sent = returned_path(masters[0]), {"how": how, "runs": [[m.name, m.stat().st_size] for m in masters]}
         work = masters[0].with_name(f".enhance_{masters[0].stem}")
         work.mkdir(exist_ok=True)
         try:
             joined, back, flat = work / "joined.wav", work / "back.wav", work / "back.f32"
+            again = _kept(kept, sent)
             ins = [a for m in masters for a in ("-i", str(m))]
             pads = "".join(f"[{i}:a]aformat=channel_layouts=mono,apad=pad_len={gap if i < len(masters) - 1 else 0}[a{i}];"
                            for i in range(len(masters)))
             graph = pads + "".join(f"[a{i}]" for i in range(len(masters))) + f"concat=n={len(masters)}:v=0:a=1[out]"
-            tell(0.0, "Getting the sound ready")
-            await _ffmpeg([tool, "-v", "error", "-y", *ins, "-filter_complex", graph, "-map", "[out]",
-                           "-c:a", "pcm_s24le", "-ar", str(rate), str(joined)])
-            report = await self.enhancer(joined, back, settings, tell)
+            if again is not None:                       # paid for already, and this version may know better how to line it up
+                report, back = {**again, "minutes": None}, kept
+            else:
+                tell(0.0, "Getting the sound ready")
+                await _ffmpeg([tool, "-v", "error", "-y", *ins, "-filter_complex", graph, "-map", "[out]",
+                               "-c:a", "pcm_s24le", "-ar", str(rate), str(joined)])
+                report = await self.enhancer(joined, back, settings, tell)
             tell(0.9, "Lining it up")
             await _ffmpeg([tool, "-v", "error", "-y", "-i", str(back), "-ac", "1", "-af", f"aresample={rate}",
                            "-f", "f32le", "-c:a", "pcm_f32le", str(flat)])
             result = _raw(flat)
-            made, refused, lines = 0, [], []
+            made, refused, lines, front = 0, [], [], None
             margin = round(MARGIN * rate)
+
+            def stretch(start: int, n: int) -> np.ndarray:
+                """Where a run should be in what came back, and the margin either side of it (silence past its ends)."""
+                a = start - margin
+                piece = np.concatenate((np.zeros(max(0, -a), dtype=np.float32), result[max(0, a):start + n + margin]))
+                return np.concatenate((piece, np.zeros(max(0, n + 2 * margin - len(piece)), dtype=np.float32)))
+            found = []
             for master, start, n in zip(masters, starts, frames, strict=True):
-                own = _read_master(master)
-                a = max(0, start - margin)
-                piece = result[a:start + n + margin]
-                if a == 0 and start < margin:           # the first run has no margin before it: give it silence
-                    piece = np.concatenate((np.zeros(margin - start, dtype=np.float32), piece))
-                piece = np.concatenate((piece, np.zeros(max(0, n + 2 * margin - len(piece)), dtype=np.float32)))
+                own, piece = _read_master(master), stretch(start, n)
                 shift, match = lag(own, piece, margin, rate)
                 lines.append({"run": master.name, "shift_ms": round(shift * 1000 / rate, 2), "match": round(match, 3)})
+                found.append((shift, match))
                 if match < MATCH:
+                    if front is None:
+                        front = _in_front(own, result, start, rate)
+                    logger.warning("%s: the enhanced sound does not match the run (%.2f): sent %.1f s at %.0f dB, back %.1f s at %.0f dB",
+                                   master.name, match, sum(frames) / rate, _loud(own), len(result) / rate, _loud(piece))
+            for master, start, n, (shift, match), line in zip(masters, starts, frames, found, lines, strict=True):
+                # With something in front of one, none is where it should be: another that seems to match does so by chance
+                if match < MATCH or front is not None:
                     refused.append(master.name)
-                    logger.warning("%s: the enhanced sound does not match the run (%.2f)", master.name, match)
                     continue
+                piece = stretch(start, n)
                 aligned = piece[margin + shift:margin + shift + n]
                 part = work / "aligned.f32"
                 aligned.astype("<f4").tofile(part)
@@ -411,11 +452,47 @@ class Enhancing:
                 dst.with_name(dst.name + ".part").replace(dst)
                 note_path(master).write_text(json.dumps(
                     {"how": how, "size": master.stat().st_size,
-                     "report": {**report, "joined": len(masters), "line_up": lines[-1]}}, indent=1), encoding="utf-8")
+                     "report": {**report, "joined": len(masters), "line_up": line}}, indent=1), encoding="utf-8")
                 made += 1
-            return {"made": made, "refused": refused, "minutes": report.get("minutes"), "lines": lines}
+            if refused:
+                if back != kept:
+                    back.replace(kept)
+                kept.with_suffix(".json").write_text(json.dumps({**sent, "tried": __version__, "report": report, "lines": lines,
+                                                                 "front": front}, indent=1), encoding="utf-8")
+            else:
+                for old in (kept, kept.with_suffix(".json")):
+                    old.unlink(missing_ok=True)
+            return {"made": made, "refused": refused, "minutes": report.get("minutes"), "lines": lines, "front": front}
         finally:
             shutil.rmtree(work, ignore_errors=True)
+
+
+def _kept(kept: Path, sent: dict[str, Any]) -> dict[str, Any] | None:
+    """The report of a file kept from the same runs and settings, if this version has not tried to line it up yet."""
+    try:
+        note = json.loads(kept.with_suffix(".json").read_text(encoding="utf-8"))
+        same = kept.is_file() and {k: note[k] for k in sent} == sent and note["tried"] != __version__
+        return dict(note["report"]) if same else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _in_front(own: np.ndarray, result: np.ndarray, start: int, rate: int) -> float | None:
+    """
+    How many seconds were put in front of a run that was not where it should be, or None if it is nowhere near. A free
+    account's files come with Auphonic's jingle (https://auphonic.com/pricing, 22 December 2026). It is said and not cut
+    off: files without it are what their paid plans are for.
+    """
+    most = min(round(LOOK_FURTHER * rate), len(own) - 1)
+    piece = np.concatenate((np.zeros(max(0, most - start), dtype=np.float32), result[max(0, start - most):start + len(own) + most]))
+    piece = np.concatenate((piece, np.zeros(max(0, len(own) + 2 * most - len(piece)), dtype=np.float32)))
+    shift, match = lag(own, piece, most, rate)
+    return shift / rate if match >= MATCH and shift > MARGIN * rate else None
+
+
+def _loud(x: np.ndarray) -> float:
+    """How loud a stretch is on the whole, in dBFS."""
+    return 20 * math.log10(max(1e-6, float(np.sqrt(np.mean(np.square(x, dtype=np.float64)))))) if len(x) else -120.0
 
 
 def _read_master(path: Path) -> np.ndarray:

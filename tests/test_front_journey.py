@@ -1,0 +1,99 @@
+"""
+From the ready screen to reading, in a real browser with the controller's highlight (25 Dec 2026: choosing a
+project left you where you were, and nothing said that the script came next).
+"""
+
+import pytest
+
+from .test_remote_tabs import browser
+from .test_text_fits import seen
+
+START = """(async () => { const out = [], wait = ms => new Promise(r => setTimeout(r, ms)), at = () => padNav.el && (padNav.el.id || padNav.el.className);
+  const showing = () => ['main', 'scripts', 'check', 'cams'].filter(p => !document.getElementById('sb-' + p).hidden).join();
+  await wait(1200); standbyShow(true); padNav.scope = menuScope(); padFocus(document.getElementById('sb-start'));
+  const sent = [], real = ws.send.bind(ws); ws.send = t => { sent.push(JSON.parse(t)); real(t); };
+  """
+END = " return JSON.stringify(out); })()"
+SCRIPTS = """standby.samples = { samples: [], saved: [{ name: 'One', filename: 'One.md', source: 'saved', project: 'a' },
+    { name: 'Two', filename: 'Two.md', source: 'saved', project: 'b' }, { name: 'Three', filename: 'Three.md', source: 'saved', project: 'b' }] };
+  pjArrived({ projects: [{ id: 'a', name: 'Alone' }, { id: 'b', name: 'Both' }, { id: 'c', name: 'Bare' }], current: 'b' });
+  """
+
+
+@pytest.mark.skipif(not browser(), reason="no browser to look with")
+class TestFromTheTileToStart:
+    async def look(self, tmp_path, monkeypatch, does):
+        return await seen(tmp_path, monkeypatch, "/", 1920, 1080, START + does + END)
+
+    async def test_one_press_chooses_a_script_and_start_is_next(self, tmp_path, monkeypatch):
+        got = await self.look(tmp_path, monkeypatch, SCRIPTS + """scriptViewMode = 'recordings'; document.getElementById('sb-script').click(); out.push(showing(), scriptViewMode);
+          [...document.querySelectorAll('#sb-list .sb-script')].find(b => b.textContent.includes('Three')).click(); out.push(showing(), at(), sent.find(m => m.type === 'load_sample').filename);""")
+        assert got == ["scripts", "folders", "main", "sb-start", "Three.md"]
+
+    async def test_more_opens_it_out_and_does_not_choose_it(self, tmp_path, monkeypatch):
+        got = await self.look(tmp_path, monkeypatch, SCRIPTS + """standbyPick(); document.querySelector('#sb-list .sb-more').click();
+          out.push(showing(), document.querySelectorAll('.sb-script-more').length, sent.some(m => m.type === 'load_sample'));""")
+        assert got == ["scripts", 1, False]
+
+    async def test_a_project_opens_its_scripts_or_its_only_one(self, tmp_path, monkeypatch):
+        choose = """const choose = id => { pjOpen(); pjWait = { do: 'choose', was: pj.current, id }; pjDone({ do: 'choose', ok: true }); };
+          standbyPick(); choose('c'); out.push(showing(), document.getElementById('sb-list').textContent.startsWith('No scripts in Bare yet'), at());
+          choose('b'); out.push(showing(), document.querySelectorAll('#sb-list .sb-script').length, at().includes('sb-script'));
+          choose('a'); out.push(showing(), at(), sent.find(m => m.type === 'load_sample').filename);
+          standbyRecs(true); choose('b'); choose('a'); out.push(showing());"""
+        got = await self.look(tmp_path, monkeypatch, SCRIPTS + choose)
+        assert got == ["scripts", True, "sb-import", "scripts", 2, True, "main", "sb-start", "One.md", "scripts"]
+
+    async def test_the_sound_page_is_inside_microphone_and_cameras(self, tmp_path, monkeypatch):
+        got = await self.look(tmp_path, monkeypatch, """document.getElementById('sb-mode').click(); await wait(600); out.push(showing(), at());
+          document.getElementById('sb-cp-sound').click(); out.push(showing()); padBack(); out.push(showing(), at()); padBack(); out.push(showing(), at());""")
+        assert got == ["cams", "sb-cp-sound", "check", "cams", "sb-cp-sound", "main", "sb-mode"]
+
+    async def test_with_the_keyboard_enter_goes_on_too(self, tmp_path, monkeypatch):
+        """No controller: the same things are ready for Enter."""
+        got = await self.look(tmp_path, monkeypatch, SCRIPTS + """padNav.el.classList.remove('pad-focus'); padNav.el = null;
+          const on = () => document.activeElement.id || document.activeElement.className.replace('sb-btn ', ''); standbyPick(); out.push(on());
+          pjOpen(); out.push(on()); pjClose(); document.querySelector('#sb-list .sb-script').click(); out.push(on());""")
+        assert got == ["sb-script", "pj-to-b", "sb-start"]
+
+    async def test_with_the_cameras_off_the_sound_page_is_there_at_once(self, tmp_path, monkeypatch):
+        """The page was all but empty, with the sound a press further on (25 Dec 2026)."""
+        got = await self.look(tmp_path, monkeypatch, """Object.defineProperty(window, 'MODE', { get: () => standby.mode }); const sound = () => soundShown() && document.getElementById('sb-sound').parentElement.id;
+          const press = async id => { document.getElementById(id).click(); await wait(900); };
+          await press('sb-mode'); out.push(sound(), padShown(document.getElementById('sb-cp-sound')));
+          await press('sb-cp-audio'); out.push(standby.mode, showing(), sound(), padShown(document.getElementById('sb-cp-sound')));
+          padBack(); out.push(showing(), sound(), at()); await press('sb-mode'); out.push(sound());
+          document.getElementById('sb-sc-out-change').click(); padBack(); out.push(showing()); padBack(); out.push(showing());
+          standbyCheck(true); out.push(showing()); await wait(600);
+          await press('sb-cp-video'); out.push(standby.mode, showing(), sound()); await press('sb-cp-sound'); out.push(showing(), sound());
+          padBack(); out.push(showing(), sound());""")
+        assert got == [False, True, "audio", "cams", "sb-cp-sound-here", False, "main", False, "sb-mode", "sb-cp-sound-here", "cams", "main",
+                       "cams", "video", "cams", False, "check", "sb-check", "cams", False]
+
+    @pytest.mark.parametrize("width, height", [(1920, 1080), (1280, 800), (1024, 600), (1920, 940), (1400, 600)])
+    async def test_the_bottom_row_fits_with_everything_on_it(self, tmp_path, monkeypatch, width, height):
+        """How the script moves is beside Start and Settings, and the tiles are in the middle (25 Dec 2026)."""
+        got = await seen(tmp_path, monkeypatch, "/", width, height, START + """const box = id => document.getElementById(id).getBoundingClientRect();
+          const hit = (a, b) => { const A = box(a), B = box(b); return A.width && B.width && A.left < B.right - 1 && B.left < A.right - 1 && A.top < B.bottom - 1 && B.top < A.bottom - 1; };
+          for (const redo of [0, 2]) for (const review of [false, true]) for (const steady of [false, true]) {
+            retakes.of = redo; renderStandby(); document.getElementById('sb-review-btn').hidden = !review; document.getElementById('sb-speed').hidden = !steady;
+            for (const id of ['sb-qr', 'sb-pin']) document.getElementById(id).hidden = false;
+            const say = [redo, review, steady, ''].join(' '), all = ['sb-start', 'sb-redos', 'sb-review-btn', 'sb-settings-btn', 'sb-mover', 'sb-qr', 'sb-pin', 'sb-mode', 'sb-sub', 'sb-show-me'];
+            all.forEach((a, i) => { const r = box(a); if (r.right > innerWidth * 0.945 || r.bottom > innerHeight) out.push(say + a + ' out'); all.slice(i + 1).forEach(b => { if (hit(a, b)) out.push(say + a + ' over ' + b); }); });
+            const at = (box('sb-mode').top + box('sb-mode').bottom) / 2 / innerHeight; if (!redo && Math.abs(at - 0.5) > 0.04) out.push(say + 'tiles at ' + at);
+            const words = document.querySelector('#sb-join span'); if (words.scrollWidth > words.parentElement.clientWidth) out.push(say + 'words by the code cut');
+            if (!redo && box('sb-mover').top < box('sb-start').top - innerHeight * 0.05) out.push(say + 'not beside Start');
+          }""" + END)
+        assert got == []
+
+    async def test_the_controller_gets_to_the_pin_and_shows_it(self, tmp_path, monkeypatch):
+        """The PIN couldn't be found without going into Multicam's settings (25 Dec 2026): right from Start, and one press."""
+        got = await self.look(tmp_path, monkeypatch, """const own = window.fetch; let access = { turn: 'x', on: true, pin: '481207' };
+          window.fetch = (u, o) => u === '/camera-access' ? Promise.resolve(new Response(JSON.stringify(access))) : own(u, o);
+          const pin = document.getElementById('sb-pin'), size = () => [pin.offsetWidth, pin.offsetHeight].join('x'); document.getElementById('sb-qr').hidden = false;
+          await pinButton(); out.push(pin.textContent); const was = size(); for (let i = 0; i < 6 && at() !== 'sb-pin'; i++) padMove(menuScope(), 'right');
+          out.push(at()); padActivate(); await wait(300); out.push(pin.textContent, pin.scrollWidth <= pin.clientWidth, size() === was);
+          access.pin = '48120736'; await pinButton(); out.push(pin.textContent, pin.scrollWidth <= pin.clientWidth);
+          padActivate(); await wait(300); out.push(pin.textContent);
+          access = { turn: 'x', on: false }; await pinButton(); out.push(pin.textContent, size() === was);""")
+        assert got == ["Show PIN", "sb-pin", "481207", True, True, "48120736", True, "Show PIN", "No PIN needed", True]

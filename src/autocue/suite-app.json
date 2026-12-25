@@ -1,0 +1,16 @@
+{
+  "suite": 1,
+  "id": "piprompter",
+  "name": "PiPrompter",
+  "kind": "app",
+  "by": "GORILLAGEAR",
+  "version": "0.19.1",
+  "api": 1,
+  "repo": "https://github.com/sleeypyshoes/PiPrompter",
+  "runs_on": ["pi"],
+  "window": {"desktop": true, "fullscreen": true, "min": [480, 360]},
+  "serves": {"port": 8000, "page": "/", "ws": "/ws"},
+  "provides": {"captions": 1, "shoot.fetch": 1, "export.timeline": 1},
+  "uses": {"record.all": 1, "switch.live": 1, "take.log": 1, "view.frame": 1},
+  "updates": "self"
+}
