@@ -30,14 +30,16 @@ def start(tmp_path, monkeypatch):
 
 class TestInstalledCopy:
     def test_the_first_start_makes_settings_and_later_ones_leave_them(self, start, tmp_path, monkeypatch):
-        """British English and open to the network at first; whatever the person has set stays."""
+        """British English, and this computer alone until somebody at it lets phones in; whatever the person has set stays."""
         monkeypatch.chdir(tmp_path)
         start.first_settings()
         made = load_config()
         assert made["transcription"]["model_id"] == "vosk-en-gb-small" and made["host"] == "0.0.0.0"
+        assert made["network"] == {"others": False}
         (tmp_path / ".autocue.yaml").write_text("host: 127.0.0.1\n", encoding="utf-8")
         start.first_settings()
         assert load_config()["host"] == "127.0.0.1"
+        assert load_config()["network"] == {"others": True}       # a copy from before the switch, and the Pi: as they were
 
     def test_a_new_computer_asks_for_no_pin_and_one_with_multicam_goes_on_asking(self, start, tmp_path, monkeypatch):
         """The settings file it writes itself isn't taken for an older PiPrompter's."""

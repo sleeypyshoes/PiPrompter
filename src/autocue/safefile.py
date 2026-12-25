@@ -77,8 +77,8 @@ def locked(path: Path | str, wait: float = 5.0) -> Iterator[None]:
         os.close(fd)
 
 
-def write_safely(path: Path | str, text: str, encoding: str = "utf-8", newline: str | None = None) -> None:
-    """Replace a file's contents in one step (raises OSError as open would)."""
+def write_safely(path: Path | str, text: str, encoding: str = "utf-8", newline: str | None = None, private: bool = False) -> None:
+    """Replace a file's contents in one step (raises OSError as open would). ``private``: for its owner's eyes only."""
     path = Path(path)
     # A name of its own: two saves of one file at once took each other's (22 Dec 2026), and one was lost
     part = path.with_name(f"{path.name}.{threading.get_ident()}{PART}")
@@ -86,6 +86,9 @@ def write_safely(path: Path | str, text: str, encoding: str = "utf-8", newline: 
         f.write(text)
         f.flush()
         os.fsync(f.fileno())
+    if private:
+        with contextlib.suppress(OSError):
+            os.chmod(part, 0o600)
     os.replace(part, path)
 
 

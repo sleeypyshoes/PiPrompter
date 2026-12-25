@@ -252,3 +252,17 @@ class TestLocked:
             raise ValueError
         with safefile.locked(tmp_path / "a.json", 0):
             pass
+
+
+class TestForItsOwnerOnly:
+    @pytest.mark.skipif(os.name == "nt", reason="Windows keeps who may read a file another way")
+    def test_the_settings_file_is_private(self, tmp_path):
+        """The internet entrance's PIN is in the settings: nobody else on the computer reads them."""
+        from autocue.config import load_config, save_config
+        path = tmp_path / ".autocue.yaml"
+        assert save_config(load_config(path), path) and path.stat().st_mode & 0o777 == 0o600
+        os.chmod(path, 0o644)                      # one from before this, or edited by hand
+        assert save_config(load_config(path), path) and path.stat().st_mode & 0o777 == 0o600
+        other = tmp_path / "other.txt"
+        write_safely(other, "x")
+        assert other.stat().st_mode & 0o077            # and nothing else is changed by it

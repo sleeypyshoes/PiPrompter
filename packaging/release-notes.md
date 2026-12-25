@@ -1,10 +1,21 @@
-## What's new in 0.19.1
+## What's new in 0.19.2
 
-The first PiPrompter you can download and open as a normal app, on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
+**Private until you say otherwise, on Windows and Mac**
+- A new install answers only the computer it is on. To use a phone or tablet as the remote, as a camera or as the prompter's screen, press **Let phones connect** beside the code on the front page. You can turn it off again under Settings, Devices.
+- If you already have 0.19.1, nothing changes: phones on your Wi-Fi still connect. To make it private, turn off "Phones and tablets on this Wi-Fi" under Settings, Devices. Nothing changes on the Raspberry Pi.
 
-**Windows:** download **PiPrompter-Setup-0.19.1.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
+**Safer deleting**
+- Delete session in Storage now says "Not uploaded. Delete?" when that session was never sent to Google Drive.
+- Over the internet entrance, sessions can no longer be deleted and the Wi-Fi can no longer be changed. Do those on the same network as the prompter.
+- A short PIN for the internet entrance gets far fewer tries a day. Six or more digits is still best.
 
-**Mac** (macOS 11 or newer): open **PiPrompter-0.19.1-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.19.1-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
+**Installing**
+
+PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
+
+**Windows:** download **PiPrompter-Setup-0.19.2.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
+
+**Mac** (macOS 11 or newer): open **PiPrompter-0.19.2-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.19.2-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
 
 It opens in a Google Chrome or Microsoft Edge window, so it needs one of them. Your settings, scripts and recordings are in a folder called PiPrompter in your own folder, and removing the app leaves them there. It doesn't update itself yet: install the new version over the old one.
 

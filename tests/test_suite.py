@@ -27,7 +27,7 @@ class TestTheManifest:
         repo, app = (json.loads(p.read_text(encoding="utf-8")) for p in (ROOT / "suite-app.json", suite.MANIFEST))
         assert repo == app == suite.manifest()
         assert (app["suite"], app["id"], app["kind"], app["version"], app["api"]) == (1, "piprompter", "app", __version__, suite.API)
-        assert app["runs_on"] == ["pi"]                 # what it has been released for, and no more
+        assert app["runs_on"] == ["pi", "windows", "mac"]   # what it has been released for, and no more
 
     def test_it_goes_with_the_installed_app(self):
         assert "suite-app.json" in (ROOT / "pyproject.toml").read_text(encoding="utf-8")

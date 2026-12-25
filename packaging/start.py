@@ -128,8 +128,9 @@ def which_port(wait: float = 30.0) -> int:
 
 def first_settings() -> None:
     """
-    The settings file, the first time: the speech model that comes with it, and open to this network, for the remote and the
-    tablets. Who on the network gets in is the PIN switch's to say (signin.py), and that is settled first.
+    The settings file, the first time: the speech model that comes with it, and ready for the remote and the tablets on this
+    network, but answering this computer alone until somebody at it lets them in ("network": the button beside the code).
+    Who gets in after that is the PIN switch's to say (signin.py), and that is settled first.
     """
     from autocue import camera_access
     from autocue.config import get_config_path, load_config, save_config
@@ -139,6 +140,7 @@ def first_settings() -> None:
     config = load_config()
     config["transcription"]["model_id"] = "vosk-en-gb-small"
     config["host"] = "0.0.0.0"
+    config["network"] = {"others": False}
     save_config(config)
 
 

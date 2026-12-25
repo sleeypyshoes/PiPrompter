@@ -8,7 +8,11 @@ for the right PIN. The normal port (home network, Tailscale, the kiosk)
 is unchanged and needs no PIN.
 
 Wrong PINs are limited per visitor and overall, so a 6-digit PIN would
-take years to guess.
+take years to guess. A shorter one is allowed far fewer tries a day, so
+that it holds for about as long.
+
+Even with the PIN, this entrance never takes the prompter off its
+network and never deletes what was filmed: those are done at home.
 """
 
 from __future__ import annotations
@@ -30,6 +34,12 @@ COOKIE = "autocue_pin"
 COOKIE_DAYS = 30
 PER_VISITOR = (5, 10 * 60)    # wrong PINs allowed per visitor per 10 minutes
 OVERALL = (30, 60 * 60)       # and from everyone together per hour
+OVERALL_SHORT = (30, 24 * 60 * 60)    # ... per day, for a PIN of fewer than 6: 10,000 PINs then take most of a year
+LONG_PIN = 6
+# What is done at home only: joining or leaving a network (the prompter would be gone from here), and deleting what was filmed
+AT_HOME_ONLY = re.compile(r"/wifi/(connect|forget|hotspot)|/storage/(clear|delete)")
+AT_HOME_MESSAGES = ("delete_recording",)      # the same, of what a screen asks for over its socket
+AT_HOME = "That can only be done on the same network as the prompter, not over the internet"
 
 
 class RemoteAccessConfig(TypedDict):
@@ -64,6 +74,7 @@ class PinGate:
         # Changing the PIN signs everyone out
         self.token = hmac.new(key, b"pin:" + self.pin.encode(), hashlib.sha256).hexdigest()
         self.clock = clock
+        self.overall = OVERALL if len(self.pin) >= LONG_PIN else OVERALL_SHORT
         self.failures: dict[str, deque[float]] = {}
         self.all_failures: deque[float] = deque()
 
@@ -93,14 +104,16 @@ class PinGate:
             return web.json_response({"error": "PIN needed"}, status=401)
         if request.path == "/":
             raise web.HTTPFound("/remote")
+        if request.method not in ("GET", "HEAD") and AT_HOME_ONLY.fullmatch(request.path):
+            return web.json_response({"error": AT_HOME}, status=403)
         return await handler(request)
 
     # ------------------------------------------------------------ the PIN
 
     def _visitor(self, request: web.Request) -> str:
-        # Funnel passes on the visitor's address
+        # Funnel passes on the visitor's address. The last one: whatever stands before it, the visitor may have written
         fwd = request.headers.get("X-Forwarded-For", "")
-        return fwd.split(",")[0].strip() or "unknown"
+        return fwd.split(",")[-1].strip() or "unknown"
 
     def _prune(self, q: deque[float], window: float) -> None:
         now = self.clock()
@@ -110,8 +123,8 @@ class PinGate:
     def locked(self, visitor: str) -> bool:
         q = self.failures.setdefault(visitor, deque())
         self._prune(q, PER_VISITOR[1])
-        self._prune(self.all_failures, OVERALL[1])
-        return len(q) >= PER_VISITOR[0] or len(self.all_failures) >= OVERALL[0]
+        self._prune(self.all_failures, self.overall[1])
+        return len(q) >= PER_VISITOR[0] or len(self.all_failures) >= self.overall[0]
 
     def _fail(self, visitor: str) -> None:
         now = self.clock()
@@ -144,6 +157,8 @@ def make_gate(config: dict[str, Any] | None, key_path: Path) -> PinGate | None:
     pin = str(config.get("pin") or "").strip()
     if len(pin) < 4:
         raise ValueError("remote_access.pin must be set (6 or more digits recommended)")
+    if len(pin) < LONG_PIN:
+        print(f"[REMOTE] The internet entrance's PIN has fewer than {LONG_PIN} characters: a longer one is much harder to guess")
     return PinGate(int(config["port"]), pin, load_key(key_path))
 
 

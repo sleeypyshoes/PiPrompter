@@ -93,6 +93,13 @@ PHONE_HEARS = {
 LOCAL_ENDINGS = ("", ".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain")
 
 
+HERE_ALONE = "This PiPrompter answers its own computer only"
+HERE_ALONE_PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PiPrompter</title><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#111;color:#eee;font:1.1rem/1.5 system-ui,sans-serif">
+<main style="max-width:30rem;padding:1.5rem"><h1 style="font-size:1.4rem">This PiPrompter answers its own computer only</h1>
+<p>To use a phone or tablet with it, go to that computer, open PiPrompter and press <b>Let phones connect</b> beside the code on its front page. Then open this page again.</p></main></body></html>"""
+
+
 def own_name(host: str | None) -> bool:
     """Is this Host an address or a name of this computer? A website can point a name of its own at the prompter and would
     then count as its page (DNS rebinding), but the browser still says that name here."""
@@ -153,6 +160,8 @@ class CameraAccess:
         self.server, self.clock = server, clock
         self.path = path or Path.home() / ".autocue-camera-devices.json"
         self.on = (load_config().get("device_access") or {}).get("on") is not False
+        # False: nothing but this computer itself is answered, whatever the PIN switch says (a new Windows or Mac copy)
+        self.others = (load_config().get("network") or {}).get("others") is not False
         self.code: tuple[str, float] | None = None      # read over SSH: the code, and until when
         self.open: dict[int, tuple[web.Request, str]] = {}      # what is being answered now, and for whom
         self.following: set[int] = set()            # the requests a phone camera's key let through
@@ -313,6 +322,8 @@ class CameraAccess:
         self._notice()
         if self.own_screen(request):
             return await handler(request)
+        if not self.others and not self._public(request):
+            return self._here_alone(request)
         phone = self.phone(request)
         if phone is not None and request.path != "/phone/join":
             if request.path != "/ws" or request.method != "GET":
@@ -347,6 +358,28 @@ class CameraAccess:
                 response.headers["Content-Security-Policy"] = only_framed_by_us(request.host)
         return response
 
+    def _here_alone(self, request: web.Request) -> web.Response:
+        """What another device is told while this computer answers itself alone: how to be let in, and nothing else."""
+        if request.method in ("GET", "HEAD") and request.path in PAGES:
+            return web.Response(text=HERE_ALONE_PAGE, content_type="text/html", status=403, headers={"Cache-Control": "no-store"})
+        return self._say({"error": HERE_ALONE, "here_alone": True}, 403)
+
+    async def _let_others(self, request: web.Request, on: Any) -> web.Response:
+        """Other devices on the network may reach the prompter, or may not: pressed at this computer itself."""
+        if not isinstance(on, bool):
+            return self._say({"error": "Bad request"}, 400)
+        config = load_config()
+        config["network"] = {**(config.get("network") or {}), "others": on}
+        if not save_config(config):
+            return self._say({"error": "Couldn't save the settings"}, 500)
+        self.others = on
+        if not on:                                  # whatever another device still has open ends now
+            for other, _whose in list(self.open.values()):
+                if not self._public(other) and other.transport is not None:
+                    other.transport.close()
+        print(f"[DEVICES] {'Other devices on the network may connect' if on else 'This computer alone is answered'}")
+        return self._say(self.state(request))
+
     def _opened(self, request: web.Request, whose: str) -> None:
         self.open[id(request)] = request, whose
         if self._looker is None or self._looker.done():
@@ -362,7 +395,7 @@ class CameraAccess:
 
     def visitor(self, request: web.Request) -> str:
         if self._public(request):
-            return "internet " + (request.headers.get("X-Forwarded-For", "").split(",")[0].strip()[:60] or "unknown")
+            return "internet " + (request.headers.get("X-Forwarded-For", "").split(",")[-1].strip()[:60] or "unknown")
         return request.remote or "unknown"
 
     # ------------------------------------------------------------ the screens
@@ -497,6 +530,8 @@ class CameraAccess:
         mine, wait = self.device(mark), next((a for a in self.asking if a["mark"] == mark), None) if mark else None
         out: dict[str, Any] = {"me": "allowed" if mine else "waiting" if wait else "no" if mark in self.told_no else "new",
                                "shut": self.shut(request), "open": self.open_to(request)}
+        if self.own_screen(request):
+            out["others"] = self.others             # this computer's own screen has the switch
         if wait:
             wait["looked"] = self.clock()
             out.update(number=wait["number"], reading=self._busy())
@@ -673,7 +708,7 @@ class CameraAccess:
         return self._say(self.state(request))
 
     async def handle_post(self, request: web.Request) -> web.Response:
-        """{do: ask | cancel | pin | allow | decline | remove | grant, door from a device that may turn it, and code | let from here}. Other sites are refused before this (same_site_only)."""
+        """{do: ask | cancel | pin | allow | decline | remove | grant, door from a device that may turn it, and code | let | others from here}. Other sites are refused before this (same_site_only)."""
         if request.content_type != "application/json":
             return self._say({"error": "Bad request"}, 400)
         data = await self.server._recorder_body(request)
@@ -683,6 +718,8 @@ class CameraAccess:
                 return await self._grant(request)
             if do == "door":
                 return await self._turn(request, data.get("on")) if self.may_turn(request) else self._say({"error": "This device can't do that"}, 403)
+            if do == "others":
+                return await self._let_others(request, data.get("on")) if self.own_screen(request) else self._say({"error": "This device can't do that"}, 403)
             if do in ("code", "let"):
                 return await self._here_only(do, data) if self.own_screen(request) else self._say({"error": "This device can't do that"}, 403)
             if do in ("ask", "cancel", "pin"):
