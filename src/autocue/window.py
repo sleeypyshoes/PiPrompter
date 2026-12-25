@@ -134,13 +134,18 @@ def _close_open_one() -> None:
         time.sleep(0.1)
 
 
+def _shown(pid: Any) -> bool:
+    """Whether this process, noted as our window by another start, has one open."""
+    return bool(_windows(pid)) if sys.platform == "win32" and isinstance(pid, int) else _ours(pid)
+
+
 def is_open(process: subprocess.Popen[bytes]) -> bool:
     """Whether the prompter's window is open still: this one, or the one that has taken its place."""
     if process.poll() is None:
         return True
     note = suite.read(folder() / NOTE)
     if note.get("pid") != process.pid:
-        return _ours(note.get("pid"))
+        return _shown(note.get("pid"))
     again = note.get("again")
     return isinstance(again, (int, float)) and 0 <= time.time() - again < 20
 
@@ -241,12 +246,22 @@ def _place(process: subprocess.Popen[bytes], screen: Screen, full: bool) -> None
         time.sleep(0.2)
 
 
-def forward(full: bool | None = None) -> bool:
-    """Bring the window that is open to the front, full screen or not if that is said. False if there is none, or it can't be told on this system."""
-    pid = suite.read(folder() / NOTE).get("pid")
-    if sys.platform != "win32" or not isinstance(pid, int):
+def forward(full: bool | None = None, wait: float = 15.0) -> bool:
+    """
+    Bring the window that is open to the front, full screen or not if that is said. False if there is none, or it can't be
+    told on this system. A prompter answers before its window is there: that is waited for, because a second browser started
+    beside the first takes its place, and the prompter would think its window was closed.
+    """
+    if sys.platform != "win32" or browser() is None:
         return False
-    user, found = _user32(), _windows(pid)
+    until = time.monotonic() + wait
+    while True:
+        pid = suite.read(folder() / NOTE).get("pid")
+        found = _windows(pid) if isinstance(pid, int) else []
+        if found or time.monotonic() >= until:
+            break
+        time.sleep(0.2)
+    user = _user32()
     for window in found[:1]:
         if user.IsIconic(window):
             user.ShowWindow(window, 9)          # SW_RESTORE

@@ -81,6 +81,42 @@ class TestASecondStart:
             start(monkeypatch, "--window", "--fullscreen")
 
 
+class TestTwoStartsAtOnceOnWindows:
+    """Its icon pressed twice: the second start comes while the first one's window is still on its way."""
+
+    @pytest.fixture
+    def windows(self, shared, monkeypatch):
+        """Which windows each process has, on a computer that says it is Windows."""
+        there = {}
+        monkeypatch.setattr(window.sys, "platform", "win32")
+        monkeypatch.setattr(window, "browser", lambda: "chrome")
+        monkeypatch.setattr(window, "_windows", lambda pid: there.get(pid, []))
+        monkeypatch.setattr(window, "_user32", lambda: SimpleNamespace(IsIconic=lambda w: False, SetForegroundWindow=lambda w: None))
+        window.folder().mkdir(parents=True)
+        return there
+
+    def test_the_second_waits_for_the_first_ones_window(self, windows, monkeypatch):
+        """No second browser is started beside one that is still opening."""
+        def later(_seconds):
+            (window.folder() / window.NOTE).write_text(json.dumps({"pid": 5}), encoding="utf-8")
+            windows[5] = ["window"]
+        monkeypatch.setattr(window.time, "sleep", later)
+        assert window.forward()
+
+    def test_it_gives_up_when_there_is_none(self, windows):
+        """A window that never comes is opened by the caller."""
+        assert not window.forward(wait=0)
+
+    def test_a_window_another_start_opened_keeps_the_prompter_open(self, windows):
+        """The first browser gave way to the second's: that window is the prompter's now."""
+        first = Process()
+        first.ended = 0
+        (window.folder() / window.NOTE).write_text(json.dumps({"pid": 5}), encoding="utf-8")
+        assert not window.is_open(first)
+        windows[5] = ["window"]
+        assert window.is_open(first)
+
+
 class TestClosingTheWindow:
     async def test_it_closes_the_prompter_but_never_in_the_middle_of_a_read(self, monkeypatch):
         process, app = Process(), main_mod.AutocueApp.__new__(main_mod.AutocueApp)

@@ -105,7 +105,14 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         run("ditto", app, Path(tmp) / app.name)
         os.symlink("/Applications", Path(tmp) / "Applications")
-        run("hdiutil", "create", "-volname", "PiPrompter", "-srcfolder", tmp, "-format", "UDZO", "-ov", image)
+        for go in range(5):             # macOS may still be looking through the new files, and says "Resource busy"
+            try:
+                run("hdiutil", "create", "-volname", "PiPrompter", "-srcfolder", tmp, "-format", "UDZO", "-ov", image)
+                break
+            except subprocess.CalledProcessError:
+                if go == 4:
+                    raise
+                time.sleep(10)
     with tempfile.TemporaryDirectory() as tmp:
         run("hdiutil", "attach", image, "-nobrowse", "-readonly", "-mountpoint", Path(tmp) / "image")
         try:

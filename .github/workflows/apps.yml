@@ -1,8 +1,14 @@
 name: Windows and Mac apps
-# Builds and tests the installed apps on Windows, and on an Apple and an Intel Mac. It publishes nothing: the files are kept
-# with the run.
+# Builds and tests the installed apps on Windows, and on an Apple and an Intel Mac. The files are kept with the run. Run by hand
+# on main with "publish" ticked, it also releases the version in src/autocue/__init__.py, once all three have passed, and makes
+# its tag. A version that is out already is refused. What's new comes from packaging/release-notes.md.
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a release (only from main)"
+        type: boolean
+        default: false
   pull_request:
     paths: ["packaging/**", ".github/workflows/apps.yml"]
 
@@ -14,6 +20,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check the version isn't out yet
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "Releases are made from main only"; exit 1; }
+          v=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/autocue/__init__.py)
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')
+          if grep -qx "v$v" <<< "$tags"; then echo "v$v is out already"; exit 1; fi
+          grep -q "new in $v\$" packaging/release-notes.md || { echo "packaging/release-notes.md isn't about $v"; exit 1; }
       - run: sudo apt-get update -q && sudo apt-get install -yq gcc-mingw-w64-x86-64 nasm make
       - name: FFmpeg for Windows without GPL code
         run: python3 packaging/parts.py
@@ -86,3 +103,28 @@ jobs:
           name: piprompter-${{ matrix.os }}
           path: dist/*.dmg*
           if-no-files-found: error
+
+  release:
+    needs: [windows, mac]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: piprompter-*
+          merge-multiple: true
+          path: files
+      - name: Publish, with the source of the FFmpeg inside
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          v=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/autocue/__init__.py)
+          (cd files && for f in *.sha256; do tr -d '\r' < "$f" | sha256sum -c; done)
+          test "$(ls files/*.exe files/*.dmg | wc -l)" = 3
+          commit=$(sed -n 's/^FFMPEG, FFMPEG_COMMIT = .*"\([0-9a-f]\{40\}\)"$/\1/p' packaging/parts.py)
+          curl -sSfL "https://github.com/FFmpeg/FFmpeg/archive/$commit.tar.gz" -o files/ffmpeg-source.tar.gz
+          gh release create "v$v" files/* --target "$GITHUB_SHA" --title "PiPrompter $v" --notes-file packaging/release-notes.md
