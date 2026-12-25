@@ -3,7 +3,7 @@
 
     python packaging/build_windows.py --tools <folder> --model <folder> [--iscc <ISCC.exe>]
 
-tools: ffmpeg.exe and ffprobe.exe (an LGPL build, with their DLL files) and rclone.exe.
+tools: ffmpeg.exe and ffprobe.exe (an LGPL build, with their DLL files) and rclone.exe. packaging/parts.py makes both folders.
 model: vosk-model-small-en-gb-0.15, unpacked (https://alphacephei.com/vosk/models).
 
 Needs this repo's requirements, bleak, anthropic, pyftpdlib and pyinstaller. The app is refused if it holds anything that may

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build PiPrompter for the Mac it runs on: dist/PiPrompter-X-mac-apple.dmg or PiPrompter-X-mac-intel.dmg.
 
-    python packaging/mac_parts.py
+    python packaging/parts.py
     python packaging/build_mac.py
 
 Needs the packages build_windows.py does, and Pillow for the icon. The app is refused if it holds anything that may not be
@@ -24,7 +24,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-import mac_parts
+import parts
 import third_party
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,8 +80,8 @@ def main() -> None:
     from PIL import Image
 
     version = re.search(r'__version__ = "(.+)"', (ROOT / "src/autocue/__init__.py").read_text(encoding="utf-8"))[1]
-    tools, models = mac_parts.PARTS / "tools", mac_parts.PARTS / "model"
-    for need in (*(tools / n for n in ("ffmpeg", "ffprobe", "rclone")), models / mac_parts.MODEL / "am"):
+    tools, models = parts.PARTS / "tools", parts.PARTS / "model"
+    for need in (*(tools / n for n in ("ffmpeg", "ffprobe", "rclone")), models / parts.MODEL / "am"):
         if not need.exists():
             sys.exit(f"Not there: {need}")
     folder, app = DIST / "PiPrompter", DIST / "PiPrompter.app"

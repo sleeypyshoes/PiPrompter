@@ -1,0 +1,88 @@
+name: Windows and Mac apps
+# Builds and tests the installed apps on Windows, and on an Apple and an Intel Mac. It publishes nothing: the files are kept
+# with the run.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["packaging/**", ".github/workflows/apps.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-ffmpeg:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq gcc-mingw-w64-x86-64 nasm make
+      - name: FFmpeg for Windows without GPL code
+        run: python3 packaging/parts.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parts-windows-ffmpeg
+          path: dist/parts/tools
+          if-no-files-found: error
+
+  windows:
+    needs: windows-ffmpeg
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[director,recorder,ftp,dev]" pyinstaller
+      - uses: actions/download-artifact@v4
+        with:
+          name: parts-windows-ffmpeg
+          path: dist/parts/tools
+      - name: rclone and the speech model
+        run: python packaging/parts.py
+      - name: Tests of the installed app
+        run: python -m pytest -q tests/test_installed.py tests/test_suite.py
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - name: Build and test the app and its Setup file
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true; $ErrorActionPreference = "Stop"
+          python packaging/build_windows.py --tools dist/parts/tools --model dist/parts/model/vosk-model-small-en-gb-0.15 --iscc "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          python packaging/try_setup.py (Get-ChildItem dist/PiPrompter-Setup-*.exe).FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: piprompter-windows
+          path: dist/PiPrompter-Setup-*
+          if-no-files-found: error
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]     # an Apple chip, and Intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: |
+          brew install nasm
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[director,recorder,ftp,dev]" pyinstaller Pillow
+      - name: FFmpeg without GPL code, rclone and the speech model
+        run: python packaging/parts.py
+      - name: Tests of the installed app
+        run: python -m pytest -q tests/test_installed.py tests/test_suite.py
+      - name: Build and test the app and its disk image
+        run: python packaging/build_mac.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: piprompter-${{ matrix.os }}
+          path: dist/*.dmg*
+          if-no-files-found: error
