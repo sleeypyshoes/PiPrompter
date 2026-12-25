@@ -60,6 +60,14 @@ class TestScriptsApi:
         assert (await prompter.post("/scripts", json=sent)).status == status
         assert not list(prompter.web.saved_dir.glob("*.md"))
 
+    async def test_into_a_folder_it_has(self, prompter):
+        """A folder of the saved scripts can be named, and one that isn't there is refused."""
+        (prompter.web.saved_dir / "Bikes").mkdir(parents=True)
+        done = await prompter.post("/scripts", json={"name": "Intro", "text": "Hi", "folder": "Bikes"})
+        assert (await done.json())["filename"] == "Bikes/Intro.md" and (prompter.web.saved_dir / "Bikes" / "Intro.md").is_file()
+        for folder in ("Boats", "../takes", 7):
+            assert (await prompter.post("/scripts", json={"name": "Lost", "text": "Hi", "folder": folder})).status == 404
+
     async def test_opens_a_script(self, prompter):
         """The script named goes on screen."""
         assert (await prompter.post("/scripts/open", json={"filename": "welcome.md", "source": "samples"})).status == 200

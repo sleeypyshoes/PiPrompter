@@ -42,7 +42,7 @@ class TestFromTheTileToStart:
           choose('a'); out.push(showing(), at(), sent.find(m => m.type === 'load_sample').filename);
           standbyRecs(true); choose('b'); choose('a'); out.push(showing());"""
         got = await self.look(tmp_path, monkeypatch, SCRIPTS + choose)
-        assert got == ["scripts", True, "sb-import", "scripts", 2, True, "main", "sb-start", "One.md", "scripts"]
+        assert got == ["scripts", True, "sb-new", "scripts", 2, True, "main", "sb-start", "One.md", "scripts"]
 
     async def test_the_sound_page_is_inside_microphone_and_cameras(self, tmp_path, monkeypatch):
         got = await self.look(tmp_path, monkeypatch, """document.getElementById('sb-mode').click(); await wait(600); out.push(showing(), at());

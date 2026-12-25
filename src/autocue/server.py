@@ -2433,7 +2433,7 @@ class WebServer:
         }, headers={"Cache-Control": "no-store"})
 
     async def _handle_script_add(self, request: web.Request) -> web.Response:
-        """Save a new script: {name, text, project?}. Never over one that is there, and what is on screen stays there."""
+        """Save a new script: {name, text, project?, folder?}. Never over one that is there, and what is on screen stays there."""
         data = await self._recorder_body(request)
         name, text, project = (str((data or {}).get(k) or "") for k in ("name", "text", "project"))
         if not name.strip() or not text.strip():
@@ -2442,9 +2442,12 @@ class WebServer:
             return web.json_response({"error": "That script is too long"}, status=413)
         if project and self.projects.get(project) is None:
             return web.json_response({"error": "No such project"}, status=404)
+        folder = self._saved_folder((data or {}).get("folder") or "")
+        if folder is None:
+            return web.json_response({"error": "No such folder"}, status=404)
         try:
-            self.saved_dir.mkdir(parents=True, exist_ok=True)
-            target = self._new_saved_file(name)
+            folder.mkdir(parents=True, exist_ok=True)
+            target = self._new_saved_file(name, folder)
             with target.open("x", encoding="utf-8", newline="\n") as f:
                 f.write(text)
         except OSError as e:

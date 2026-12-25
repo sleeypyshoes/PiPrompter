@@ -1836,7 +1836,7 @@
                 </div>
                 <div class="sb-why sb-whyrow"><span>Press a script to read it. More has its sessions and the rest.</span><span class="sb-pair"><button class="sb-btn sb-proj" id="sb-clear" onclick="clearOpen()">Clear space…</button><button class="sb-btn sb-proj" id="sb-lib-proj" onclick="pjOpen()"></button></span></div>
                 <div id="sb-list"></div>
-                <div class="sb-lib-foot"><button class="sb-btn" id="sb-scripts-back" onclick="standbyScripts(false)">&#9664; Back</button><button class="sb-btn" id="sb-import" onclick="impOpen()">Import from Google Drive…</button></div>
+                <div class="sb-lib-foot"><button class="sb-btn" id="sb-scripts-back" onclick="standbyScripts(false)">&#9664; Back</button><span class="sb-pair"><button class="sb-btn" id="sb-import" onclick="impOpen()">Import from Google Drive…</button><button class="sb-btn" id="sb-new" onclick="scriptNew()">+ New script</button></span></div>
             </div>
         </div>
         <div id="editor-panel">
@@ -3665,12 +3665,12 @@ Ready when you are."></textarea>
         // Real keys work while it is up too.
         const OSK_LETTERS = ['1234567890', 'qwertyuiop', "asdfghjkl'", 'zxcvbnm,.-'];
         const OSK_SYMBOLS = ['1234567890', '!"£$%^&*()', "@#~;:'/?_+", '=[]{}<>|`' + String.fromCharCode(92)];
-        const osk = { open: false, text: '', at: 0, shift: 0, symbols: false, secret: false, show: false, justTyped: false, many: false, save: null, back: null };
+        const osk = { open: false, text: '', at: 0, shift: 0, symbols: false, secret: false, show: false, justTyped: false, many: false, save: null, drop: null, back: null };
 
-        // what: {label, value, at, secret, many (more than one line), save(text), back() (what to highlight afterwards)}
+        // what: {label, value, at, secret, many (more than one line), save(text), drop(text) (cancelled), back() (what to highlight afterwards)}
         function oskOpen(what) {
             Object.assign(osk, { open: true, text: String(what.value || ''), shift: 0, symbols: false, show: false, justTyped: false,
-                secret: !!what.secret, many: !!what.many, save: what.save, back: what.back || null });
+                secret: !!what.secret, many: !!what.many, save: what.save, drop: what.drop || null, back: what.back || null });
             osk.at = what.at === undefined ? osk.text.length : what.at;
             document.getElementById('osk-label').textContent = what.label;
             const key = (act, text, kind) => `<button type="button" data-osk="${act}" class="${kind || ''}">${text}</button>`;
@@ -3680,7 +3680,7 @@ Ready when you are."></textarea>
                 key('right', '▶') + key('delete', 'Delete', 'word') + (osk.many ? key('enter', 'Enter', 'word') : '') +
                 (osk.secret ? key('show', 'Show', 'word') : '') + key('cancel', 'Cancel', 'word') + key('done', 'Done', 'word go') + '</div>';
             document.getElementById('osk-hint').textContent = navigator.getGamepads && Array.from(navigator.getGamepads()).some(Boolean)
-                ? 'A picks   X deletes   Y space   LB RB move along   Menu is Done   B cancels' : 'Pick the letters, or type on a keyboard. Esc cancels.';
+                ? 'A picks   X deletes   Y space   LB RB move along   Menu is Done   B cancels' : osk.many ? 'Pick the letters, or type or paste with a keyboard. Ctrl and Enter is Done, Esc cancels.' : 'Pick the letters, or type on a keyboard. Esc cancels.';
             document.getElementById('osk').hidden = false;
             if (document.activeElement) document.activeElement.blur();
             oskDraw();
@@ -3694,6 +3694,12 @@ Ready when you are."></textarea>
             document.getElementById('osk-text').textContent = '';
             document.getElementById('osk-keys').innerHTML = '';
             if (keep && osk.save) osk.save(text);
+            else if (!keep && osk.drop) osk.drop(text);
+            if (osk.open) {             // one question led to the next: the highlight starts on its keys
+                padNav.scope = menuScope();
+                if (byPad) padFocus(padDefault(padNav.scope, padItems(padNav.scope)));
+                return;
+            }
             // The highlight goes back to where it was, not to the top of the menu
             const el = osk.back && osk.back();
             padNav.scope = menuScope();
@@ -3753,6 +3759,14 @@ Ready when you are."></textarea>
             e.preventDefault();
             if (act) oskDo(act);
             else if (e.key.length === 1) oskPut(e.key);
+        }, true);
+        // Words copied from elsewhere, with Ctrl and V
+        window.addEventListener('paste', e => {
+            if (!osk.open) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const text = (e.clipboardData ? e.clipboardData.getData('text/plain') : '').split(String.fromCharCode(13)).join('');
+            if (text) oskPut(osk.many ? text : text.trim().split(String.fromCharCode(10)).join(' '));
         }, true);
         // The controller on the keys: a row at a time, round the ends, to the key nearest above or below
         function oskMove(cur, dir) {
@@ -7133,11 +7147,33 @@ Ready when you are."></textarea>
             standbyScripts(false);
             menuNext(document.getElementById('sb-start'));
         }
+        // A new script: its name, then its words, then the ready screen with it chosen. Cancelled, what was typed is there next time
+        let scriptDraft = { name: '', words: '' }, scriptMaking = false;
+        function scriptNew() {
+            if (scriptMaking) return;
+            const back = () => document.getElementById('sb-new');
+            oskOpen({ label: 'What is the new script called?', value: scriptDraft.name, back, drop: name => { scriptDraft.name = name; }, save: name => {
+                scriptDraft.name = name = name.trim();
+                if (name) oskOpen({ label: `The words of “${name}”`, value: scriptDraft.words, many: true, back,
+                    drop: words => { scriptDraft.words = words; }, save: words => { scriptDraft.words = words; scriptMake(name, words.trim()); } });
+            } });
+        }
+        async function scriptMake(name, words) {
+            // Into the folder being looked at, if it is one of the prompter's own
+            const folder = scriptViewMode === 'folders' && scriptPath && scriptPath.length === 1 && standbyAll().some(s => s.source === 'saved' && s.folder === scriptPath[0]) ? scriptPath[0] : '';
+            scriptMaking = true;
+            const made = await mxPost('recordings', '/scripts', { name, folder, project: pj.current, text: words.startsWith('#') ? words : `# ${name}\n\n${words}` });
+            scriptMaking = false;
+            if (!made) return;          // it has said why, and what was typed is kept
+            scriptDraft = { name: '', words: '' };
+            toast(words ? `“${made.title}” is saved` : `“${made.title}” is made. Its words can be added from the remote`, 'ok');
+            if (!prompterActive() && !free.on && !document.getElementById('sb-scripts').hidden) scriptRead({ filename: made.filename, source: made.source, name: made.title });
+        }
         // A project chosen from the library: its scripts, or straight to the ready screen with the only one it has
         function pjChosen(was) {
             const own = standbyAll().filter(s => (s.source || 'samples') !== 'samples' && pjOf(s) === pj.current);
             if (scriptViewMode !== 'recordings' && pj.current && pj.current !== was && own.length === 1) { scriptRead(own[0]); return; }
-            menuNext(document.querySelector('#sb-list .sb-btn') ? null : document.getElementById('sb-import'));
+            menuNext(document.querySelector('#sb-list .sb-btn') ? null : document.getElementById('sb-new'));
         }
         // The library (once two panes: Scripts and Recordings)
         function standbyScripts(open) {
@@ -7362,7 +7398,7 @@ Ready when you are."></textarea>
                     }).join('');
                 }
                 // A project with none of its own: said before the samples, with what to do about it
-                if (pj.current && !pjAll && !scripts.some(s => (s.source || 'samples') !== 'samples')) html = `<div class="sb-row-more">No scripts in ${escapeHtml(pjName(pj.current))} yet. Import one below, or send one from the remote.</div>` + html;
+                if (pj.current && !pjAll && !scripts.some(s => (s.source || 'samples') !== 'samples')) html = `<div class="sb-row-more">No scripts in ${escapeHtml(pjName(pj.current))} yet. Make or import one below, or send one from the remote.</div>` + html;
                 else if (!html) html = '<div class="sb-row-more">No scripts on the prompter yet.</div>';
             }
             if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; }
