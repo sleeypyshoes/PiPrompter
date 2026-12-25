@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel]     # an Apple chip, and Intel
+        os: [macos-15, macos-15-intel]         # an Apple chip, and Intel. Named, because "latest" is often refused a machine
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
