@@ -1,5 +1,5 @@
 """
-The installed PiPrompter (Windows): what its .exe runs. PyInstaller makes the .exe from this (piprompter.spec).
+The installed PiPrompter (Windows and Mac): what its program runs. PyInstaller makes the program from this (piprompter.spec).
 
 Started by a person, or by the GORILLAGEAR Studio hub, not from a command line, so it sees to what the command line did:
 a folder of its own for settings, scripts and recordings (PiPrompter, in the person's own folder), its speech model and
@@ -49,6 +49,12 @@ def no_consoles() -> None:
     subprocess.Popen.__init__ = quietly
 
 
+def certificates() -> None:
+    """The Python inside a Mac app looks for them where the building machine had them: the Mac's own are used."""
+    if sys.platform == "darwin" and Path("/etc/ssl/cert.pem").is_file():
+        os.environ.setdefault("SSL_CERT_FILE", "/etc/ssl/cert.pem")
+
+
 def log_to(folder: Path) -> None:
     """What it prints goes to a file: there is nowhere else."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -61,9 +67,19 @@ def log_to(folder: Path) -> None:
 
 
 def hold_mutex() -> bool:
-    """False if a copy is open already. Windows lets go of it however this one ends."""
+    """False if a copy is open already. The system lets go of it however this one ends."""
     global _mutex
-    if sys.platform != "win32" or _mutex is not None:
+    if _mutex is not None:
+        return True
+    if sys.platform != "win32":
+        import fcntl
+        lock = open(home() / ".running", "w", encoding="utf-8")     # noqa: SIM115 - held for as long as it runs
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock.close()
+            return False
+        _mutex = lock
         return True
     import ctypes
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -169,7 +185,8 @@ def selftest(out: Path) -> int:
         return "ok"
     check("sound", lambda: __import__("sounddevice").get_portaudio_version()[1])
     check("speech", hears)
-    check("bluetooth", lambda: __import__("bleak.backends.winrt.scanner", fromlist=["x"]).__name__ if sys.platform == "win32" else "not here")
+    check("bluetooth", lambda: __import__("bleak.backends.winrt.scanner", fromlist=["x"]).__name__ if sys.platform == "win32" else
+          __import__("bleak.backends.corebluetooth.scanner", fromlist=["x"]).__name__ if sys.platform == "darwin" else "not here")
     check("claude", lambda: __import__("anthropic").__version__)
     check("clips over wi-fi", lambda: __import__("pyftpdlib").__name__)
     check("pages", pages)
@@ -185,12 +202,13 @@ def selftest(out: Path) -> int:
 def main() -> int:
     asked = sys.argv[1:]
     no_consoles()
+    certificates()
     here = bundled()
     # After the person's own, which may be able to do more
     os.environ["PATH"] = os.pathsep.join([os.environ.get("PATH", ""), str(here / "tools")])
     os.environ.setdefault("AUTOCUE_MODELS", str(here / "models"))
     if asked[:2] == ["-m", "autocue.conform.apart"]:
-        # The edit runs in a process of its own (conform/apart.py), as "python -m" from the source: here python is this .exe
+        # The edit runs in a process of its own (conform/apart.py), as "python -m" from the source: here python is this program
         for number, name, mode in ((0, "stdin", "r"), (1, "stdout", "w"), (2, "stderr", "w")):
             if getattr(sys, name) is None:
                 setattr(sys, name, open(number, mode, encoding="utf-8", closefd=False))      # noqa: SIM115

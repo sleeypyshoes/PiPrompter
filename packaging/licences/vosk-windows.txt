@@ -1,0 +1,3 @@
+libgcc_s_seh-1.dll and libstdc++-6.dll beside libvosk.dll are GCC's, under the GPL version 3 with the GCC Runtime Library
+Exception, which allows them in any program. libwinpthread-1.dll is MinGW-w64's, Copyright (c) 2011 mingw-w64 project,
+under the MIT License.
