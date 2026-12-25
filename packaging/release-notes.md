@@ -10,6 +10,19 @@
 - The front page and the remote have a Home button back to Studio.
 - Without Studio, the address and code open the remote, as before. PiPrompter's own address keeps working either way.
 
+**The same look as GORILLAGEAR Studio**
+- The front page, remote, settings and script editor use Studio's titles, buttons and panels.
+- The front page has more room: the script's title no longer sits close to Prompter / Multicam and the line above it.
+
+**Prompter or remote, from the same window**
+- The front page has a Remote button, and the remote has a Prompter button, so on a computer you can go back and forth. Starting a read from the remote brings the prompter back in the prompter's own window.
+- Going to the prompter from another computer opens it as an extra screen. It doesn't change what the first screen shows.
+
+**Fixed**
+- On Windows and Mac, a read can be played back on The Read. It said "Couldn't play: The system cannot find the file specified".
+- Hearing the microphone live and the test sound work on Windows and Mac too, through whatever the computer is playing sound on. A sound output was opened on GitHub's Macs. It hasn't been heard on a real Windows PC yet.
+- When a phone or computer asks to come in, a game controller can now choose Allow or Not now on the prompter's own screen. B is Not now.
+
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
