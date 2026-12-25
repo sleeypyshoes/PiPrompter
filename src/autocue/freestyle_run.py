@@ -58,6 +58,8 @@ class FreestyleRun:
         self._task: asyncio.Future[None] | None = None
         self._caption_at = 0.0
         self.wants_heard = False        # the main loop is to hand over what was heard (heard())
+        self.cut: float | None = None   # monotonic: stopped by voice, and the command began here (spoken.py)
+        self._cut_at: float | None = None               # the same, in the mic track
         self.mode = "new"
         self.target = ""                # add: the freestyle's file (Freestyle/<name>.md)
         self._insert: dict[str, Any] | None = None     # insert: the line it goes before, as it read
@@ -175,6 +177,7 @@ class FreestyleRun:
         by_new = check.now() - before               # the recording has a clock of its own: they are put on it
         check.events.extend({**e, "t": round(e["t"] + by_new, 3)} if abs(by_new) > 0.5 else e for e in kept)
         self.on, self.phase, self.by, self.detail = True, "recording", by, ""
+        self.cut = self._cut_at = None
         self.mono = self.clock()
         self.started = check.now() if self.wall is time.time else self.wall()
         self.marks, self.lines, self.phrases, self._words = [], 0, [], []
@@ -283,6 +286,7 @@ class FreestyleRun:
                 a, b = tape.position(h.start), tape.position(h.end)
                 if a is not None and b is not None:
                     self._words.append((h.word, max(0.0, a), max(0.0, b)))
+            self._cut_at = tape.position(self.cut) if self.cut is not None else None
             self._marks_at = [p for p in (tape.position(m) for m in self.marks) if p is not None]
         self._task = asyncio.ensure_future(self._finish())
 
@@ -352,6 +356,8 @@ class FreestyleRun:
         accurate = words is not None
         if words is None:
             words = self._words
+        if self._cut_at is not None:
+            words = [w for w in words if (w[1] + w[2]) / 2 < self._cut_at]
         lines = freestyle.shape(words, self._marks_at)
         if not lines:
             self.phase, self.detail = "failed", "Nothing was heard to make lines from"

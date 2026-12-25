@@ -33,10 +33,12 @@ class Listener:
             Result, PartialResult and FinalResult (a Vosk KaldiRecognizer
             with word times switched on for results)
         sample_rate: of the audio fed in (16-bit mono)
+        unknown: whether finished words outside a limited vocabulary are told of
     """
 
-    def __init__(self, make_recognizer: Callable[[], Any], sample_rate: int = 16000) -> None:
+    def __init__(self, make_recognizer: Callable[[], Any], sample_rate: int = 16000, unknown: bool = False) -> None:
         self._make = make_recognizer
+        self._unknown = unknown         # words outside its vocabulary are told of too, as [unk]
         self.sample_rate = sample_rate
         self._queue: queue.Queue[tuple[bytes, float] | None] = queue.Queue(MAX_QUEUE)
         self._lock = threading.Lock()
@@ -105,7 +107,7 @@ class Listener:
         origin = self._origin or 0.0
         return [Heard(str(w.get("word", "")), origin + float(w.get("start", 0.0)),
                       origin + float(w.get("end", 0.0)), float(w.get("conf", 1.0)))
-                for w in items if w.get("word") and w.get("word") != "[unk]"]
+                for w in items if w.get("word") and (self._unknown or w.get("word") != "[unk]")]
 
     def _run(self) -> None:
         recognizer = self._make()

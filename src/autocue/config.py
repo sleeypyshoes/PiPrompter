@@ -111,6 +111,8 @@ class Config(TypedDict):
     ups: dict[str, Any]
     # The V-lock battery the box runs from (see battery.py)
     battery: dict[str, Any]
+    # "Hey Studio" (see spoken.py)
+    voice_control: dict[str, Any]
     # UI settings
     display: DisplaySettings
     tracking: TrackingSettings
@@ -225,6 +227,9 @@ DEFAULT_CONFIG: Config = {
         # to send a picture, taken off each clip's stamp (see recorder.py)
         "usb": {"megabits": 12, "sound": False, "delay": 0.0},
     },
+
+    # "Hey Studio, fresh take" (see spoken.py). On, the microphone stays open between reads
+    "voice_control": {"on": False},
 
     # PiSugar UPS under the Pi (see ups.py). On battery: warn the screens at
     # these levels, and shut down cleanly at shutdown_at (0 = never).

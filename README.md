@@ -260,6 +260,24 @@ any button once with the prompter page focused so the browser picks it up.
 | Menu | Pause / resume |
 | View | Takes list |
 
+### Voice control
+
+With your hands full, or standing in front of the camera, say "Hey Studio" and then a command. It is off until you turn
+it on in the remote: Settings, Voice, Voice control.
+
+| Say "Hey Studio" and | What happens |
+|---|---|
+| "start" or "stop" | Starts or stops the read, and the cameras with it |
+| "fresh take" | Back to the top of the script, recording |
+| "take that again" | Back to the start of the line, or of the one just read |
+| "pause", "carry on" | Holds the script where it is, and goes on |
+| "freestyle" | Records without a script |
+| "new project", "open a project", "open a script" | Asks for the name on the screen: say it |
+
+What it heard shows on the prompter. It works on the machine itself, with no internet and no AI, and needs the Vosk
+speech model. Nothing said can delete or upload anything. Other programs on the machine can send the same commands to
+`POST /control`, such as `{"do": "top"}`.
+
 ### Changing settings while prompting
 
 Press `S` (or the ⚙ button) in the prompter to open settings over it.

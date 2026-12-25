@@ -259,6 +259,8 @@ class TestLevelMeter:
         app.server.listeners = []
         app.server.note_level = noted.append
         app.server.practice = SimpleNamespace(feed=lambda _chunk, _at: None)
+        app.server.spoken = app.server.practice
+        app.server.meter_until = float("inf")
         wanted = [True]
         app.server.meter_wanted = lambda: wanted[0]
         FakeCapture.get_chunk = lambda self, timeout=0.05: b"\x01\x00" * 800

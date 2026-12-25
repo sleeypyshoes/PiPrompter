@@ -53,6 +53,9 @@
     /* What the reader has to know, at the foot and turned like the text */
     #said { position: absolute; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: 90%; padding: 8px 18px; border-radius: var(--gg-radius-sm);
             background: var(--gg-panel); color: var(--gg-text); border: 1px solid var(--gg-line); font-size: clamp(16px, 2.6vmin, 24px); font-weight: 700; text-align: center; pointer-events: none; }
+    #heard { position: absolute; left: 50%; bottom: 12%; transform: translateX(-50%); width: max-content; max-width: 90%; padding: 10px 24px; border-radius: var(--gg-radius-sm); background: var(--gg-panel); color: var(--gg-text);
+             border: 2px solid var(--gg-accent); font-size: clamp(22px, 5vmin, 48px); font-weight: 700; text-align: center; overflow-wrap: anywhere; pointer-events: none; }
+    #heard[hidden] { display: none; }
     #said.warn { background: var(--gg-warn); color: var(--gg-on-warn); border-color: var(--gg-warn); }
     #retake { position: absolute; left: 50%; top: calc(10px + env(safe-area-inset-top)); transform: translateX(-50%); padding: 4px 16px; border-radius: var(--gg-radius-sm); background: var(--gg-picture);
               color: var(--gg-error-text); border: 2px solid; font-size: clamp(16px, 3vmin, 30px); font-weight: 700; white-space: nowrap; pointer-events: none; }
@@ -84,6 +87,7 @@
     <div id="eye"></div>
     <div id="retake" role="status" hidden></div>
     <div id="said" role="status" hidden></div>
+    <div id="heard" role="status" hidden></div>
 </div>
 <div id="bar" role="dialog" aria-label="This screen" hidden>
     <div class="set">
