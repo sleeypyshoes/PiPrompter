@@ -167,7 +167,7 @@ class AutocueApp:
         self._master_until: float | None = None    # when the run's master recording is to end
         self.transcript_file: Path | None = None
 
-        self.running: bool = False
+        self.running: bool = True       # until it is told to stop, which can be while it is still starting
 
         # Track last sent position to avoid duplicate updates
         self._last_sent_word_index: int | None = None
@@ -770,7 +770,6 @@ class AutocueApp:
         self._start_drive_sync()
 
         # Don't start audio or load transcriber yet - wait for user to click Start
-        self.running = True
 
         print("\n✓ Autocue ready!")
         print(f"  Open http://{self.host}:{self.port} in your browser")
