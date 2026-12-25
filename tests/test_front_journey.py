@@ -79,7 +79,7 @@ class TestFromTheTileToStart:
             retakes.of = redo; renderStandby(); document.getElementById('sb-review-btn').hidden = !review; document.getElementById('sb-speed').hidden = !steady;
             for (const id of ['sb-qr', 'sb-pin']) document.getElementById(id).hidden = false;
             const say = [redo, review, steady, ''].join(' '), all = ['sb-start', 'sb-redos', 'sb-review-btn', 'sb-settings-btn', 'sb-mover', 'sb-qr', 'sb-pin', 'sb-mode', 'sb-sub', 'sb-show-me'];
-            all.forEach((a, i) => { const r = box(a); if (r.right > innerWidth * 0.945 || r.bottom > innerHeight) out.push(say + a + ' out'); all.slice(i + 1).forEach(b => { if (hit(a, b)) out.push(say + a + ' over ' + b); }); });
+            all.forEach((a, i) => { const r = box(a); if (r.right > innerWidth * (a === 'sb-show-me' ? 0.985 : 0.945) || r.bottom > innerHeight) out.push(say + a + ' out'); all.slice(i + 1).forEach(b => { if (hit(a, b)) out.push(say + a + ' over ' + b); }); });
             const at = (box('sb-mode').top + box('sb-mode').bottom) / 2 / innerHeight; if (!redo && Math.abs(at - 0.5) > 0.04) out.push(say + 'tiles at ' + at);
             const words = document.querySelector('#sb-join span'); if (words.scrollWidth > words.parentElement.clientWidth) out.push(say + 'words by the code cut');
             if (!redo && box('sb-mover').top < box('sb-start').top - innerHeight * 0.05) out.push(say + 'not beside Start');

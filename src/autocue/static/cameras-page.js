@@ -93,7 +93,7 @@ function CamerasPage(root, use) {
         put('h', use.mic ? 'Microphone and cameras' : 'Cameras');
         put('say', esc(now.say));
         $('say').className = now.trouble;
-        put('btns', btn('video', 'Cameras and sound', audio ? '' : ' on') + btn('audio', 'Sound only', audio ? ' on' : '') +
+        put('btns', '<span class="sb-seg">' + btn('video', 'Cameras and sound', audio ? '' : ' on') + btn('audio', 'Sound only', audio ? ' on' : '') + '</span>' +
             (use.view ? btn('view', 'Open Multicam') : '') + (use.leave ? btn('leave', '&#9664; Back') : ''));
         root.querySelectorAll('[data-do=video],[data-do=audio]').forEach(b => { b.disabled = now.busy || t.busy; });
         if (audio) {

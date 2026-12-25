@@ -35,7 +35,6 @@
         border-radius: var(--mo-r); background: var(--gg-accent); pointer-events: none; }
     [data-mo-slide="on"]::before { transition: translate ${SLIDE}ms ${CURVE}, width ${SLIDE}ms ${CURVE}; }
     #mover-how[data-mo-slide] { background: var(--gg-raised); }
-    .sb-seg[data-mo-slide] { background: var(--gg-panel); border-radius: 0.8vw; }
     #deck #mover-how[data-mo-slide] > button, #mover-bar[data-mo-slide] > button, #standby .sb-seg[data-mo-slide] > .sb-btn { background: none; }
     #standby .sb-seg[data-mo-slide] > .sb-btn.on { border-color: transparent; }
     #lib-tabs[data-mo-slide] > button.on { border-color: var(--gg-line); }
