@@ -36,7 +36,8 @@ a = Analysis(
     # PyInstaller's own code is GPL (only the starter in the .exe may go in any app)
     excludes=["tkinter", "setuptools", "pkg_resources", "pytest", "_pytest", "PyInstaller", "_pyinstaller_hooks_contrib", "sherpa_onnx", "IPython", "matplotlib", *(["readline"] if MAC else [])],
 )
-a.binaries = [x for x in a.binaries if "portaudio" not in x[0] or x[0].endswith(PORTAUDIO)]
+# PyInstaller's own recipe for sounddevice brings them all; on a Mac the Windows ones count as data
+a.binaries, a.datas = ([x for x in found if "portaudio" not in Path(x[0]).name or x[0].endswith(PORTAUDIO)] for found in (a.binaries, a.datas))
 exe = EXE(PYZ(a.pure), a.scripts, [], exclude_binaries=True, name="PiPrompter", console=False, upx=False,
           icon=None if MAC else str(ROOT / "packaging/piprompter.ico"))
 coll = COLLECT(exe, a.binaries, a.datas, name="PiPrompter", upx=False)
