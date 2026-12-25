@@ -22,7 +22,7 @@ PAGE = (STATIC / "remote.html").read_text(encoding="utf-8")
 
 SETTINGS = {
     "Capture": ["Audio", "Sound check", "Mode", "Camera Control", "USB Webcam"],
-    "Voice": ["Voice tracking", "Speech model", "What was said", "Tidy with Claude"],
+    "Voice": ["Voice tracking", "Voice control", "Speech model", "What was said", "Tidy with Claude"],
     "Post": ["Footage", "After filming", "Sound cleaning", "Card reader", "Camera Wi-Fi", "Delivery", "Send to computer", "Storage"],
     "Display": ["Phone or tablet as prompter", "Theme", "Text", "Layout", "Glass", "Colours"],
     "System": ["Battery", "Devices", "Wi-Fi", "System"],

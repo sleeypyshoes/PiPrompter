@@ -11,7 +11,9 @@ This module provides a Vosk-based implementation of the TranscriptionProvider in
 import json
 import os
 import tempfile
+import threading
 import urllib.request
+import weakref
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -35,6 +37,19 @@ def model_folder(name: str) -> Path:
     kept = models_folder() / name
     came = os.environ.get("AUTOCUE_MODELS")
     return Path(came) / name if came and not kept.exists() and (Path(came) / name).is_dir() else kept
+
+
+_models: weakref.WeakValueDictionary[str, Model] = weakref.WeakValueDictionary()
+_loading = threading.Lock()
+
+
+def shared_model(path: str) -> Model:
+    """The model at `path`: the one in memory while anything still uses it (voice control does between reads), else loaded."""
+    with _loading:
+        model = _models.get(path)
+        if model is None:
+            model = _models[path] = Model(path)
+        return model
 
 
 class VoskProvider(TranscriptionProvider):
@@ -95,7 +110,7 @@ class VoskProvider(TranscriptionProvider):
                 f"Please download it with: autocue --download-model {model_id}"
             )
 
-        self.model = Model(self.model_path)
+        self.model = shared_model(self.model_path)
         # Optional grammar: the words of the current script. Limiting the
         # recogniser to these makes its guesses faster to settle and far
         # more accurate for prompting. Anything else is heard as [unk].

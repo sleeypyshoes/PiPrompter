@@ -1695,6 +1695,13 @@
             <div class="row"><span class="lbl">Skip headings</span>
                 <label class="switch"><input type="checkbox" id="skip-headers"><span></span></label></div>
 
+            <div class="section-title">Voice control</div>
+            <div class="row"><span class="lbl">Listen for “Hey Studio”</span>
+                <label class="switch"><input type="checkbox" id="vc-on"><span></span></label></div>
+            <div class="status-line" id="vc-status"></div>
+            <div id="vc-say"></div>
+            <div class="note">Say “Hey Studio” and the command in one go, after a short pause in your reading, then stay quiet for a moment. Or say “Hey Studio” by itself and wait for the prompter to show that it is listening. It works without the internet or an AI. While it is on, the microphone stays open between reads: what it hears isn’t kept, and goes nowhere.</div>
+
             <div class="section-title"><span>What was said</span></div>
             <div class="row"><span class="lbl">Note what was said on each read</span>
                 <label class="switch"><input type="checkbox" id="lc-enabled"><span></span></label></div>
@@ -4843,7 +4850,7 @@
     // and what follows it) is filed by its title.
     const SET_GROUPS = [
         ['Capture', ['Audio', 'Sound check', 'Mode', 'Camera Control', 'USB Webcam']],
-        ['Voice', ['Voice tracking', 'Speech model', 'What was said', 'Tidy with Claude']],
+        ['Voice', ['Voice tracking', 'Voice control', 'Speech model', 'What was said', 'Tidy with Claude']],
         ['Post', ['Footage', 'After filming', 'Sound cleaning', 'Card reader', 'Camera Wi-Fi', 'Delivery', 'Send to computer', 'Storage']],
         ['Display', ['Phone or tablet as prompter', 'Theme', 'Text', 'Layout', 'Glass', 'Colours']],
         ['System', ['Battery', 'Devices', 'Wi-Fi', 'System']],
@@ -4853,6 +4860,7 @@
     const SEC_LINE = {
         'Phone or tablet as prompter': { sum: 'ps-now' }, 'Theme': { opt: 'set-theme' }, 'Audio': { opt: 'audio-device' }, 'Mode': { opt: 'set-mode' }, 'Camera Control': { sum: 'cam-status' }, 'Speech model': { opt: 'model-select' },
         'What was said': { sw: 'lc-enabled', sum: 'lc-status' },
+        'Voice control': { sw: 'vc-on', sum: 'vc-status' },
         'Footage': { sum: 'fl-line' },
         'Card reader': { sw: 'ft-card', sum: 'ft-status' }, 'Camera Wi-Fi': { sw: 'ft-ftp', sum: 'ft-wifi-status' },
         'After filming': { opt: 'ft-after' },
@@ -4947,6 +4955,22 @@
         try { first = parseInt(localStorage.getItem('autocue-settings-group') || '0', 10) || 0; } catch (e) {}
         show(Math.min(Math.max(first, 0), groups.length - 1));
     })();
+
+    // ------------------------------------------------------ voice control
+    function renderSpoken(v) {
+        $('vc-on').checked = v.on;
+        $('vc-status').textContent = !v.on ? 'Off' : v.problem || (v.ready ? 'Listening for “Hey Studio”' : 'Getting ready to listen');
+        $('vc-say').innerHTML = v.commands.map(c => `<div class="row"><span class="lbl">“Hey Studio, ${escapeHtml(c.say)}”` +
+            `<small style="display: block; opacity: .75;">${escapeHtml(c.does)}</small></span></div>`).join('');
+    }
+    async function askSpoken(on) {
+        try {
+            const r = await fetch('/voice-control', on === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) });
+            const d = await r.json();
+            if (r.ok) renderSpoken(d); else { flash(d.error || 'That did not work', 'ng'); $('vc-on').checked = !on; }
+        } catch (e) { if (on !== undefined) { flash('The prompter did not answer', 'ng'); $('vc-on').checked = !on; } }
+    }
+    $('vc-on').addEventListener('change', e => askSpoken(e.target.checked));
 
     // ------------------------------------------------- send to a computer
     // A computer on the network (Autocue Edit) fetches each finished
@@ -6971,6 +6995,8 @@
                 renderBattery(data);
                 break;
             case 'practice': showMe.arrived(data); break;
+            case 'voice_control': renderSpoken(data); break;
+            case 'heard': if (data.say) flash(data.say, 'info', 'heard'); break;
             case 'net':
                 renderNet(data);
                 break;
@@ -7109,7 +7135,7 @@
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const sock = new WebSocket(`${proto}://${location.host}/ws`);
         ws = sock;
-        sock.onopen = () => { $('conn-dot').classList.add('ok'); document.body.classList.remove('offline'); renderState(); here(); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchBattery(); fetchRecordings(); fetchMedia(); fetchStorage(); fetchFootage(); fetchDelivery(); fetchDevices(); fetchCleaning(); fetchAccess(); };
+        sock.onopen = () => { $('conn-dot').classList.add('ok'); document.body.classList.remove('offline'); renderState(); here(); fetchLineCheck(); fetchOnline(); fetchRec(); fetchUps(); fetchBattery(); fetchRecordings(); fetchMedia(); fetchStorage(); fetchFootage(); fetchDelivery(); fetchDevices(); fetchCleaning(); fetchAccess(); askSpoken(); };
         sock.onclose = () => {
             if (ws !== sock) return;  // an older socket
             $('conn-dot').classList.remove('ok');

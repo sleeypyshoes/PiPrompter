@@ -39,6 +39,7 @@ HEARS: dict[str, tuple[str, ...]] = {
     "steady_at": ("word",),
     "retakes": ("running", "spans", "at", "of"),
     "audio_status": ("ok",),
+    "heard": ("say", "seconds"),
     "still": (), "lead": ("on",), "look": ("look",),
 }
 

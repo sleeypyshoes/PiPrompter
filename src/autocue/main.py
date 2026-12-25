@@ -532,7 +532,8 @@ class AutocueApp:
         if server.meter_wanted():
             now = time.monotonic()
             if self.audio is None and now >= self._next_meter_try:
-                self._next_meter_try = now + 2.0
+                # Voice control may want it all day, and there may be no microphone: that is looked for less often
+                self._next_meter_try = now + (2.0 if now < server.meter_until else 10.0)
                 missing = self._mic_missing
                 if await self._start_audio(quiet=True, silent=True):
                     self._meter_audio = True
@@ -545,6 +546,7 @@ class AutocueApp:
                     if server.listeners:
                         server.hear(chunk, self.audio.sample_rate)
                     server.practice.feed(chunk, self.audio.last_chunk_time)
+                    server.spoken.feed(chunk, self.audio.last_chunk_time)
         elif self._meter_audio:
             if self.audio is not None:
                 self.audio.stop()
@@ -759,8 +761,9 @@ class AutocueApp:
             remote_access=self.remote_access,
         )
         self.server.audio_idle = lambda: self.audio is None
-        self.server.practice.load = self._practice_model
+        self.server.practice.load = self.server.spoken.load = self._practice_model
         await self.server.start()
+        self.server.spoken.begin()
         self.presence.opened(self.port)     # the suite's other apps on this computer can find it now
         await self.server.restore_last()
         await self.server.practice.greet()
@@ -889,6 +892,7 @@ class AutocueApp:
                             self.transcription_config = new_config
                             current_transcription_config = dict(new_config)  # type: ignore[assignment]
                             await self._reload_transcriber()
+                            await self.server.spoken.again()
                     if "tracking" in requested:
                         self.tracking_settings = get_tracking_settings(config)
                         if self.tracker and current_script:
@@ -1079,6 +1083,7 @@ class AutocueApp:
                     if audio_chunk:
                         if self.listener:
                             self.listener.feed(audio_chunk, self.audio.last_chunk_time)
+                        self.server.spoken.feed(audio_chunk, self.audio.last_chunk_time)
                         if self.server.listeners:
                             self.server.hear(audio_chunk, self.audio.sample_rate)
                         if self.server.meter_wanted():

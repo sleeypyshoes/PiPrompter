@@ -84,6 +84,7 @@ from .script_parser import ParsedScript, RawToken, parse_script, render_markdown
 from .shootfolder import Shoots, called, footage_in, tidy
 from .soundcheck import SoundCheck
 from .soundpage import Ear, Refused, SoundPage
+from .spoken import Spoken
 from .syncing import Syncing
 from .takes import TakeLog
 from .ups import Board, Ups, clock_sure
@@ -729,6 +730,7 @@ class WebServer:
         self._setup_routes()
         self.clearing_page = ClearingPage(self)     # uploaded sessions cleared off the prompter, and projects backed up
         self.practice = Practice(self)              # "Show me how"
+        self.spoken = Spoken(self)                  # "Hey Studio, fresh take"
 
     def _script_roots(self) -> dict[str, Path | None]:
         return {"saved": self.saved_dir, "extras": self.scripts_folder}
@@ -3035,7 +3037,7 @@ class WebServer:
             queue.put_nowait(chunk)
 
     def meter_wanted(self) -> bool:
-        return time.monotonic() < self.meter_until
+        return time.monotonic() < self.meter_until or self.spoken.wants_mic()
 
     def note_level(self, chunk: bytes) -> None:
         """A chunk of the mic's sound (16-bit mono), measured for the meter."""
@@ -5091,6 +5093,7 @@ class WebServer:
             # On the event loop's thread, like every other PortAudio call,
             # so a rescan can never overlap a mic being opened
             paired = await self._paired_sound()
+            await self.spoken.let_go()
             if self.audio_idle():
                 # Each paired Bluetooth headset or mic is an input (see monitor.py): written before looking
                 await self._write_sound(paired)
@@ -5615,6 +5618,7 @@ class WebServer:
         self.websockets.clear()
         await self.camera_access.stop()
         await self.practice.close()
+        await self.spoken.close()
         self.monitor.stop()
         self.review_player.stop()
         self.line_check.settle()            # the last take's log is on the drive before it goes

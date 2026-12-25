@@ -117,7 +117,7 @@
     }
 
     // ------------------------------------------------------- what the reader is told
-    let gone = false;
+    let gone = false, heardTimer = 0;
     function say() {
         const [text, warn] = gone ? ['No connection to the prompter, reconnecting', true]
             : freestyle ? ['Filming without a script', false]
@@ -187,6 +187,12 @@
                 break;
             case 'retakes': retakes = d; paintRetakes(); break;
             case 'look': setLook(d.look || {}); break;
+            case 'heard':               // voice control: what it heard, or asks
+                $('heard').textContent = d.say || '';
+                $('heard').hidden = !d.say;
+                clearTimeout(heardTimer);
+                heardTimer = setTimeout(() => { $('heard').hidden = true; }, (d.seconds || 4) * 1000);
+                break;
         }
         if (d.type !== 'still' && d.type !== 'position' && d.type !== 'steady_at') say();
     }
