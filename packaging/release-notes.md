@@ -8,6 +8,9 @@
 - The front page has a Remote button, and the remote has a Prompter button, so on a computer you can go back and forth. Starting a read from the remote brings the prompter back in the prompter's own window.
 - Going to the prompter from another computer opens it as an extra screen. It doesn't change what the first screen shows.
 
+**Fixed**
+- When a phone or computer asks to come in, a game controller can now choose Allow or Not now on the prompter's own screen. B is Not now.
+
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
