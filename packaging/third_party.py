@@ -23,6 +23,7 @@ PARTS = [("Vosk {VOSK} and its speech model", "Apache License 2.0", ("vosk.txt",
          ("OpenSSL", "Apache License 2.0 (above, under Vosk)", ()), ("Expat", "MIT", ("expat.txt",)),
          ("libffi", "MIT", ("libffi.txt",)), ("zlib", "zlib", ("zlib.txt",)), ("libmpdec", "BSD 2-Clause", ("libmpdec.txt",))]
 TOLD = {"vosk"}
+NO_TEXT = {"pyobjc-core": "pyobjc.txt", "pyobjc-framework-libdispatch": "pyobjc.txt"}
 
 
 class Refused(Exception):
@@ -53,6 +54,8 @@ def package(d: metadata.Distribution) -> tuple[str, str, str]:
             text = f.locate().read_text(encoding="utf-8", errors="replace").strip()
             if text not in texts:
                 texts.append(text)
+    if not texts and name in NO_TEXT:
+        texts.append((TEXTS / NO_TEXT[name]).read_text(encoding="utf-8").strip())
     if not texts:
         raise Refused(f"no licence text for {name}")
     kinds = [c.split("::")[-1].strip() for c in d.metadata.get_all("Classifier") or [] if c.startswith("License ::")]
