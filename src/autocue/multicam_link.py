@@ -10,6 +10,8 @@ the engine to be running: when it isn't, the answer says so and the prompter car
 from __future__ import annotations
 
 import asyncio
+import re
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -17,7 +19,27 @@ import aiohttp
 
 DEFAULT_URL = "http://127.0.0.1:8080"
 SOURCE = "piprompter"           # who started a recording, as multicam reports it back (api 1 and on)
+TEST_SOURCE = "piprompter-test"     # the same for "Test my cameras": not a read, and no freestyle shoot
 TIMEOUT = 1.5
+KEY_HEADER = "X-Multicam-Host-Key"
+
+
+def host_key() -> str:
+    """The key that says a request is the prompter's: multicam makes it, beside its own settings. "" if there is none."""
+    try:
+        key = (Path.home() / ".config" / "multicam" / "host.key").read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        return ""
+    return key if re.fullmatch(r"[0-9a-f]{64}", key) else ""
+
+
+def key_headers(url: str) -> dict[str, str]:
+    """
+    What the prompter's own requests to multicam carry, for when its trust_localhost is off (an older one ignores it).
+    Only to this same computer, never for a request passed on for a browser, and never followed elsewhere (allow_redirects).
+    """
+    key = host_key() if urlparse(url).hostname in ("127.0.0.1", "localhost", "::1") else ""
+    return {KEY_HEADER: key} if key else {}
 
 
 def url_of(config: dict[str, Any] | None) -> str:
@@ -40,6 +62,12 @@ def _minutes(value: Any) -> int | None:
         return None
 
 
+def turned(cam: dict[str, Any]) -> int:
+    """How far to turn a camera's picture on screen, in degrees clockwise (multicam 0.14 on). Only for looking at: never the footage."""
+    turn = cam.get("rotation")
+    return turn if isinstance(turn, int) and not isinstance(turn, bool) and turn in (90, 180, 270) else 0
+
+
 def camera_of(cam: dict[str, Any]) -> dict[str, Any]:
     """One camera, as much as a screen needs to say how it stands."""
     state = cam.get("state") or {}
@@ -50,6 +78,7 @@ def camera_of(cam: dict[str, Any]) -> dict[str, Any]:
         "connected": bool(state.get("connected")), "recording": bool(state.get("recording")),
         "battery": state.get("battery"), "batteryMinutes": _minutes(battery_time.get("minutes")),
         "cardMinutes": _minutes(storage.get("minutes")), "error": state.get("error") or "",
+        "rotation": turned(cam), "enabled": cam.get("enabled") is not False,
     }
 
 
@@ -57,7 +86,7 @@ async def status(url: str, timeout: float = TIMEOUT) -> dict[str, Any]:
     """Whether the engine answers, its version and its cameras. Never raises."""
     out: dict[str, Any] = {"url": url, "port": port_of(url), "up": False, "version": "", "api": 0, "cameras": [], "problem": ""}
     try:
-        limit = aiohttp.ClientTimeout(total=timeout)
+        limit, keyed = aiohttp.ClientTimeout(total=timeout), key_headers(url)
         async with aiohttp.ClientSession(timeout=limit) as session:
             async with session.get(f"{url}/api/ping") as r:
                 ping = await r.json(content_type=None)
@@ -68,13 +97,47 @@ async def status(url: str, timeout: float = TIMEOUT) -> dict[str, Any]:
             # The link's contract version (multicam's docs/prompter.md); none before multicam 0.12
             api = ping.get("api")
             out["api"] = api if isinstance(api, int) and not isinstance(api, bool) else 0
-            async with session.get(f"{url}/api/state") as r:
+            async with session.get(f"{url}/api/state", headers=keyed, allow_redirects=False) as r:
                 state = await r.json(content_type=None)
             out["cameras"] = [camera_of(c) for c in (state or {}).get("cameras") or [] if isinstance(c, dict)]
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, OSError):
         if not out["up"]:
             out["problem"] = "The multicam engine isn't running"
     return out
+
+
+async def recording(url: str, before: bool = False, timeout: float = 2.0) -> bool:
+    """
+    Whether a camera of the multicam on this same computer is recording, whoever started it: asked of its cameras, as up to
+    0.16 it doesn't say so in its ping. `before`: what was last known, which stands while it is too slow to answer.
+    One that doesn't even take the call is gone, not slow: on Windows a closed port is only refused after 2 seconds.
+    One on another computer is not asked: work here doesn't slow it. Never raises.
+    """
+    if urlparse(url).hostname not in ("127.0.0.1", "localhost", "::1"):
+        return False
+    try:
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout, sock_connect=timeout / 2)) as session,
+                    session.get(f"{url}/api/state", headers=key_headers(url), allow_redirects=False) as r):
+            state = await r.json(content_type=None) if r.status == 200 else {}
+        cameras = state.get("cameras") if isinstance(state, dict) else None
+        return any(camera_of(c)["recording"] for c in cameras or [] if isinstance(c, dict))
+    except aiohttp.ServerTimeoutError:
+        return False
+    except (asyncio.TimeoutError, TimeoutError):
+        return before
+    except (aiohttp.ClientError, ValueError, OSError, TypeError, AttributeError):
+        return False
+
+
+async def phones_on(url: str, timeout: float = TIMEOUT) -> bool | None:
+    """Whether multicam lets other devices in at all (its Phones and tablets switch). None if it doesn't say. Its answer holds the PIN: not kept."""
+    try:
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session,
+                    session.get(f"{url}/api/lan", headers=key_headers(url), allow_redirects=False) as r):
+            on = (await r.json(content_type=None)).get("enabled") if r.status == 200 else None
+        return on if isinstance(on, bool) else None
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, OSError, AttributeError):
+        return None
 
 
 PICTURES_API = 2       # the first multicam (0.12.0) to keep a camera's pictures during a take
@@ -89,7 +152,7 @@ async def take_pictures(url: str, since_ms: float, until_ms: float, timeout: flo
     import time
     out: dict[str, Any] = {"url": url, "port": port_of(url), "up": False, "api": 0, "takes": [], "problem": ""}
     try:
-        limit = aiohttp.ClientTimeout(total=timeout)
+        limit, keyed = aiohttp.ClientTimeout(total=timeout), key_headers(url)
         async with aiohttp.ClientSession(timeout=limit) as session:
             async with session.get(f"{url}/api/ping") as r:
                 ping = await r.json(content_type=None)
@@ -101,9 +164,12 @@ async def take_pictures(url: str, since_ms: float, until_ms: float, timeout: flo
             if out["api"] < PICTURES_API:
                 out["problem"] = "This multicam keeps no camera pictures of a take (it needs version 0.12 or later)"
                 return out
-            async with session.get(f"{url}/api/takes") as r:
+            async with session.get(f"{url}/api/takes", headers=keyed, allow_redirects=False) as r:
                 listed = await r.json(content_type=None)
             now = time.time() * 1000
+            async with session.get(f"{url}/api/state", headers=keyed, allow_redirects=False) as r:
+                state = await r.json(content_type=None) if r.status == 200 else {}
+            turns = {c.get("id"): turned(c) for c in (state or {}).get("cameras") or [] if isinstance(c, dict)}
             for t in (listed or {}).get("takes") or []:
                 if not isinstance(t, dict) or not t.get("id"):
                     continue
@@ -111,21 +177,27 @@ async def take_pictures(url: str, since_ms: float, until_ms: float, timeout: flo
                 ended = (t.get("ended") or {}).get("ts") or (now if t.get("recording") else began)
                 if not isinstance(began, (int, float)) or ended < since_ms or began > until_ms:
                     continue
-                async with session.get(f"{url}/api/takes/{t['id']}/cameras") as r:
+                async with session.get(f"{url}/api/takes/{t['id']}/cameras", headers=keyed, allow_redirects=False) as r:
                     got = await r.json(content_type=None) if r.status == 200 else {}
                 cams = [{"id": c.get("id"), "name": c.get("name") or c.get("id"), "first": c.get("first_ts"),
-                         "last": c.get("last_ts"), "frames": c.get("frames") or 0}
+                         "last": c.get("last_ts"), "frames": c.get("frames") or 0, "rotation": turns.get(c.get("id"), 0)}
                         for c in (got or {}).get("cameras") or [] if isinstance(c, dict) and c.get("id") and c.get("frames")]
                 out["takes"].append({"id": t["id"], "from": began, "to": ended, "cameras": cams})
                 if len(out["takes"]) >= MOST_TAKES:
                     break
+            if not any(t["cameras"] for t in out["takes"]):
+                # None kept: say so if it is because they are switched off there (0.13 on; off by default)
+                async with session.get(f"{url}/api/take_pictures", headers=keyed, allow_redirects=False) as r:
+                    kept = await r.json(content_type=None) if r.status == 200 else {}
+                if isinstance(kept, dict) and kept.get("on") is False:
+                    out["problem"] = "Review copies are off (multicam: Tools)"
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, OSError, TypeError):
         if not out["up"]:
             out["problem"] = "The multicam engine isn't running"
     return out
 
 
-async def record_all(url: str, on: bool, timeout: float = 15.0) -> dict[str, str | None]:
+async def record_all(url: str, on: bool, timeout: float = 15.0, source: str = SOURCE) -> dict[str, str | None]:
     """Ask the engine to start (or stop) every connected camera at once.
 
     The engine answers once each camera has been sent the command, with an error per camera id
@@ -134,7 +206,31 @@ async def record_all(url: str, on: bool, timeout: float = 15.0) -> dict[str, str
     """
     limit = aiohttp.ClientTimeout(total=timeout)
     async with (aiohttp.ClientSession(timeout=limit) as session,
-                session.post(f"{url}/api/record_all", json={"on": bool(on), "source": SOURCE}) as r):
+                session.post(f"{url}/api/record_all", json={"on": bool(on), "source": source},
+                             headers=key_headers(url), allow_redirects=False) as r):
         data = await r.json(content_type=None)
     errors = (data or {}).get("errors") if isinstance(data, dict) else None
     return {str(k): (str(v) if v else None) for k, v in (errors or {}).items()}
+
+
+async def picture(url: str, camera_id: str, timeout: float = 3.0) -> tuple[bytes, float | None, bool] | None:
+    """
+    A camera's newest picture (JPEG), how old it is in seconds where multicam
+    says (after 0.15.2; else None), and whether the camera still sends any.
+    None if there is no picture. Never raises.
+    """
+    from urllib.parse import quote
+    try:
+        limit, keyed = aiohttp.ClientTimeout(total=timeout), key_headers(url)
+        async with aiohttp.ClientSession(timeout=limit) as session, session.get(f"{url}/snapshot/{quote(camera_id, safe='')}.jpg", headers=keyed, allow_redirects=False) as r:
+            if r.status != 200:
+                return None
+            age, live = r.headers.get("X-Frame-Age-Ms"), r.headers.get("X-Frame-Live")
+            data = await r.read()
+        try:
+            old = max(0.0, float(age) / 1000) if age is not None else None
+        except ValueError:
+            old = None
+        return (data, old, live != "0") if data else None
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+        return None

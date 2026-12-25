@@ -3,6 +3,8 @@ Tests for hot-plugging mics: finding a mic by name when its number changes,
 noticing it go silent when unplugged, and picking it up again.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 import autocue.main as main_mod
@@ -79,6 +81,7 @@ class FakeCapture:
         self.description = f"device {device}"
         self.alive = True
         self.stopped = False
+        self.last_chunk_time = 0.0
 
     def start(self):
         FakeCapture.opened.append(self.device)
@@ -255,6 +258,7 @@ class TestLevelMeter:
         noted = []
         app.server.listeners = []
         app.server.note_level = noted.append
+        app.server.practice = SimpleNamespace(feed=lambda _chunk, _at: None)
         wanted = [True]
         app.server.meter_wanted = lambda: wanted[0]
         FakeCapture.get_chunk = lambda self, timeout=0.05: b"\x01\x00" * 800
@@ -280,10 +284,10 @@ class TestLevelMeter:
     def test_the_remote_has_the_meter_and_the_groups(self):
         from pathlib import Path
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
-        for needle in ('id="mic-check"', "fetch('/level')", "SET_GROUPS", "'Capture', ['Microphone', 'Sound check', 'Mode', 'Camera Control', 'USB Webcam']",
+        for needle in ('id="mic-check"', "fetch('/level')", "SET_GROUPS", "'Capture', ['Audio', 'Sound check', 'Mode', 'Camera Control', 'USB Webcam']",
                        # Each section is a line that opens, some with their own switch; Footage is three of them
                        "const SEC_LINE", "'Card reader': { sw: 'ft-card'", "'Camera Wi-Fi': { sw: 'ft-ftp'",
-                       '<div class="section-title">The edit</div>', "grid-template-columns: repeat(5, 1fr)"):
+                       '<div class="section-title">After filming</div>', "grid-template-columns: 1fr 1fr 1fr 1.2fr 1.5fr"):
             assert needle in page, needle
         # A switch on a section's line is a setting that exists
         import re as _re
@@ -374,7 +378,7 @@ class TestGainAndRate:
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
         for needle in ('id="mic-gain"', 'id="mic-rate"', "gain_db: db", "fetch('/storage')", "/storage/clear", "/storage/browse", 'id="st-places"'):
             assert needle in page
-        mic = page[page.index('<span>Microphone</span>'):page.index('<div class="section-title">Speech model')]
+        mic = page[page.index('<b>The microphone, in detail</b>'):page.index('<div class="section-title">Speech model')]
         assert 'id="lc-bits"' in mic         # the bit depth sits with the other sound settings
 
 

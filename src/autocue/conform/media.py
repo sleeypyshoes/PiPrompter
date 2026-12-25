@@ -27,7 +27,8 @@ class Clip:
     height: int = 1080
     channels: int = 2
     sample_rate: int = 48000
-    timecode: float = 0.0           # seconds since midnight at the first frame (from the camera's sidecar)
+    timecode: float = 0.0           # seconds since midnight at the first frame, as the camera's own timecode says
+    drop: bool = False              # that timecode leaves frame numbers out to keep to the clock (29.97 "drop frame")
     codec: bytes = b""
     _audio: dict = field(default_factory=dict, repr=False)
 
@@ -56,6 +57,26 @@ def _boxes(f, start: int, end: int, path: tuple[bytes, ...] = ()):
 DEVICE = re.compile(rb'<Device\b[^>]*\bmodelName="([^"]+)"')
 
 
+MODEL = re.compile(rb"DJI ?(?:Osmo|Action|Pocket|Nano)[\w -]{0,24}|Canon EOS [\w -]{1,20}|NIKON [\w -]{1,16}|HERO\d+(?: [A-Z][a-z]+)?"
+                   rb"|\bD(?:C|MC)-[A-Z0-9]{2,8}")
+
+
+def model_noted(path: Path) -> str:
+    """The camera a clip's own notes (the udta box of an MP4 or MOV) say it is from, for makers other than Sony. "" if none does."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            for where, start, end in _boxes(f, 0, f.tell()):
+                if where[-1] in (b"udta", b"meta"):
+                    f.seek(start)
+                    found = MODEL.search(f.read(min(end - start, 1 << 20)))
+                    if found:
+                        return found.group(0).decode("ascii").strip(" -_")
+    except (OSError, struct.error):
+        pass
+    return ""
+
+
 def device(path: Path, reach: int = 4 << 20) -> str:
     """
     The camera a clip came from, by its model (Sony writes it into the
@@ -76,7 +97,31 @@ def device(path: Path, reach: int = 4 << 20) -> str:
             found = DEVICE.search(head) or DEVICE.search(f.read(reach))
     except OSError:
         return ""
-    return found.group(1).decode("utf-8", "replace") if found else ""
+    return found.group(1).decode("utf-8", "replace") if found else model_noted(path)
+
+
+def _tmcd(f, track: dict) -> tuple[float, bool]:
+    """A clip's timecode track (DJI, Canon and most others have one): (its first frame's, in seconds since midnight, drop frame)."""
+    entry = track.get("stsd", b"")
+    offsets = track.get(b"stco") or track.get(b"co64")
+    if len(entry) < 41 or offsets is None:
+        return 0.0, False
+    flags, base = struct.unpack(">I", entry[28:32])[0], entry[40]
+    f.seek(offsets[0] + 8)
+    wide = b"co64" in track
+    raw = f.read(8 if wide else 4)
+    if len(raw) < (8 if wide else 4) or not base:
+        return 0.0, False
+    f.seek(struct.unpack(">Q" if wide else ">I", raw)[0])
+    data = f.read(4)
+    if len(data) < 4:
+        return 0.0, False
+    number, drop = struct.unpack(">I", data)[0], bool(flags & 1)
+    if drop:            # the numbers left out: two (at 30) a minute, but not every tenth minute
+        out = base // 15
+        tens, rest = divmod(number, base * 600 - 9 * out)
+        number += tens * 9 * out + (max(0, rest - out) // (base * 60 - out)) * out
+    return number / base, drop
 
 
 def probe(path: Path) -> Clip:
@@ -86,9 +131,13 @@ def probe(path: Path) -> Clip:
         f.seek(0, 2)
         size = f.tell()
         tracks: list[dict] = []
+        notes = b""
         for where, start, end in _boxes(f, 0, size):
             kind = where[-1]
             f.seek(start)
+            if where == (b"meta",):
+                notes = f.read(min(end - start, 1 << 20))       # where a Sony clip has what its sidecar says
+                continue
             if kind == b"trak":
                 tracks.append({})
             elif kind == b"mvhd":
@@ -132,9 +181,16 @@ def probe(path: Path) -> Clip:
                     clip._audio = {"order": order, "bits": bits, **{k: track[k] for k in track if isinstance(k, bytes)}}
         if tracks and not any(t.get("kind") == b"soun" for t in tracks):
             clip.channels = 0           # a picture with no sound (what the Pi records from a camera on USB)
+        for track in tracks:
+            if track.get("kind") == b"tmcd":
+                clip.timecode, clip.drop = _tmcd(f, track)
+                break
+    # A camera's card has the notes beside the clip too; sent over Wi-Fi, the clip comes alone
     sidecar = path.with_name(path.stem + "M01.XML")
-    if sidecar.is_file():
-        text = sidecar.read_text(encoding="utf-8", errors="replace")
+    text = sidecar.read_text(encoding="utf-8", errors="replace") if sidecar.is_file() else ""
+    if "<LtcChange" not in text and b"<LtcChange" in notes:
+        text = notes.decode("utf-8", "replace")
+    if text:
         fps = re.search(r'formatFps="([\d.]+)', text)
         if fps:
             clip.fps = float(fps.group(1))
@@ -142,12 +198,22 @@ def probe(path: Path) -> Clip:
             re.search(r'<LtcChange[^>]*value="(\d{8})"[^>]*frameCount="0"', text)
         if ltc:
             v = ltc.group(1)        # frames, seconds, minutes, hours
-            clip.timecode = int(v[6:8]) * 3600 + int(v[4:6]) * 60 + int(v[2:4]) + int(v[0:2]) / round(clip.fps)
+            # At 50 frames a second a Sony still counts 25 of them: the table says how many
+            count = re.search(r'<LtcChangeTable[^>]*tcFps="(\d+)"', text)
+            base = int(count.group(1)) if count and int(count.group(1)) else round(clip.fps)
+            clip.timecode = int(v[6:8]) * 3600 + int(v[4:6]) * 60 + int(v[2:4]) + int(v[0:2]) / base
     return clip
 
 
 def _mono(samples: np.ndarray, rate: int) -> np.ndarray:
     """Mono at RATE, by averaging (enough of a low-pass for finding one sound in another)."""
+    if rate > RATE and rate % RATE:
+        # 44.1 kHz and its like do not go into RATE a whole number of times. Taken as if they did, the sound came out
+        # 8% fast and no take was ever found in a clip (22 Dec 2026): each sample is the average of its own stretch
+        every = rate / RATE
+        so_far = np.concatenate(([0.0], np.cumsum(samples, dtype=np.float64)))
+        edges = np.arange(int(len(samples) / every) + 1) * every
+        return (np.diff(np.interp(edges, np.arange(len(so_far)), so_far)) / every).astype(np.float32)
     step = max(1, round(rate / RATE))
     usable = len(samples) - len(samples) % step
     return samples[:usable].reshape(-1, step).mean(axis=1).astype(np.float32)
@@ -195,9 +261,11 @@ def clip_audio(clip: Clip) -> np.ndarray:
         raise RuntimeError(
             f"{clip.path.name}: its sound is {clip.codec.decode('latin1') or 'in a format'} conform can't read by itself. "
             "Install ffmpeg (https://ffmpeg.org) and put it on the PATH, or record with Linear PCM sound.")
-    out = subprocess.run([ffmpeg, "-v", "error", "-i", str(clip.path), "-vn", "-ac", "1", "-ar", str(RATE),
-                          "-f", "s16le", "-"], capture_output=True, check=True).stdout
-    return np.frombuffer(out, dtype="<i2").astype(np.float32)
+    ran = subprocess.run([ffmpeg, "-v", "error", "-i", str(clip.path), "-vn", "-ac", "1", "-ar", str(RATE),
+                          "-f", "s16le", "-"], capture_output=True, check=False)
+    if ran.returncode:
+        raise RuntimeError("the file is damaged, or is not a film")
+    return np.frombuffer(ran.stdout, dtype="<i2").astype(np.float32)
 
 
 def lay_takes(target: Path, seconds: float, rate: int, takes: list[tuple[float, Path]]) -> None:

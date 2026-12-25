@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -61,8 +62,10 @@ def mount_drives(run: Any = subprocess.run) -> list[str]:
     """
     Mount the USB drives that are plugged in and not mounted (the Pi has
     no desktop to do it): called at start-up when the folder chosen is
-    on a drive that is not there yet. Returns the devices mounted.
+    on a drive that is not there yet. A camera's card is never mounted to
+    write to: each is looked at first. Returns the devices mounted.
     """
+    from .conform.cards import card_at
     from .ingest import LSBLK, usb_filesystems
     try:
         listed = run(["lsblk", "-J", "-b", "-o", LSBLK], capture_output=True, text=True, timeout=10)
@@ -72,9 +75,15 @@ def mount_drives(run: Any = subprocess.run) -> list[str]:
     done = []
     for dev in todo:
         try:
-            if run(["udisksctl", "mount", "--no-user-interaction", "-b", dev],
-                   capture_output=True, text=True, timeout=20).returncode == 0:
-                done.append(dev)
+            mount = ["udisksctl", "mount", "--no-user-interaction", "-b", dev]
+            looked = run([*mount, "-o", "ro"], capture_output=True, text=True, timeout=20)
+            if looked.returncode:
+                continue
+            if card_at(str(looked.stdout or "").strip().split(" at ", 1)[-1].rstrip(".")) is None:
+                run(["udisksctl", "unmount", "--no-user-interaction", "-b", dev], capture_output=True, text=True, timeout=20)
+                if run(mount, capture_output=True, text=True, timeout=20).returncode:
+                    continue
+            done.append(dev)
         except (OSError, subprocess.SubprocessError):
             pass
     return done
@@ -126,19 +135,58 @@ def size(path: Path | str, until: float | None = None) -> int | None:
     return total
 
 
+def whose(folder: Path) -> set[str]:
+    """The recordings a session folder was made for, by the session files in it (none in a very old one)."""
+    return {p.stem[len("session_"):] for p in (*folder.glob("session_*.json"), *folder.glob("*/session_*.json"), *folder.glob("*/*/session_*.json"))}
+
+
+def own_folder(edits: Path, name: str, stamp: str) -> Path:
+    """
+    Where a recording's session folder goes: `name` ("2026-12-22 2214 Script"), unless that is another recording's,
+    made in the same minute. Then with the seconds, and a number if need be: an edit never takes another's place.
+    """
+    day, clock, *rest = name.split(" ", 2)
+    seconds = stamp[-2:] if re.fullmatch(r"[\d_-]{19}", stamp) else ""
+    tries = [name, " ".join([day, clock + seconds, *rest])] + [f"{name} ({n})" for n in range(2, 100)]
+    for each in tries:
+        there = whose(edits / each) if (edits / each).is_dir() else set()
+        if not there or stamp in there:
+            break
+    return edits / each
+
+
 def edit_folder(folder: Path, stamp: str) -> Path | None:
     """The session folder made for a recording (named by its date, time and script), if there is one."""
     day, _, clock = stamp.partition("_")
-    start = f"{day} {clock[:2]}{clock[3:5]} "
+    start = f"{day} {clock[:2]}{clock[3:5]}"
     try:
-        return next((p for p in sorted((folder / "sessions").iterdir()) if p.is_dir() and p.name.startswith(start)), None)
+        near = [p for p in sorted((folder / "sessions").iterdir()) if p.is_dir() and p.name.startswith(start)]
+        said = {p: whose(p) for p in near}
+        # Two made in the same minute begin alike: the one with this recording's own file in it
+        return next((p for p in near if stamp in said[p]), None) or \
+            next((p for p in near if not said[p] and p.name.startswith(start + " ")), None)
     except OSError:
         return None
 
 
+def clips_in(folder: Path, stamp: str, root: Path | None = None) -> Path:
+    """
+    Where a recording's clips are: in the Footage folder of its shoot folder, so that the shoot is whole. One whose
+    clips were brought in before that (footage_<stamp> beside the recordings) keeps them there. `root`: its shoot
+    folder, if that is known.
+    """
+    from .conform.cli import places
+    before = folder / f"footage_{stamp}"
+    if before.is_dir():
+        return before
+    root = root if root is not None and root.is_dir() else edit_folder(folder, stamp)
+    return places(root)["footage"] if root is not None else before
+
+
 def parts(folder: Path, stamp: str) -> dict[str, Path | None]:
-    """Where each part of a recording is kept in a prompter's folder."""
-    return {"sound": folder / f"audio_{stamp}", "footage": folder / f"footage_{stamp}", "edit": edit_folder(folder, stamp)}
+    """Where each part of a recording is kept in a prompter's folder. The footage may lie inside the edit's folder: the shoot folder."""
+    root = edit_folder(folder, stamp)
+    return {"sound": folder / f"audio_{stamp}", "footage": clips_in(folder, stamp, root), "edit": root}
 
 
 def kept(folder: Path | str) -> list[dict[str, Any]]:
@@ -157,27 +205,87 @@ def kept(folder: Path | str) -> list[dict[str, Any]]:
             about = {}
         if not isinstance(about, dict):
             about = {}
-        sizes = {name: (size(where) or 0) if where is not None and where.exists() else 0
-                 for name, where in parts(folder, stamp).items()}
+        where = parts(folder, stamp)
+        sizes = {name: (size(at) or 0) if at is not None and at.exists() else 0 for name, at in where.items()}
+        if where["edit"] is not None and where["footage"] is not None and where["edit"] in where["footage"].parents:
+            sizes["edit"] = max(0, sizes["edit"] - sizes["footage"])        # the clips inside it are counted as the footage
         out.append({"stamp": stamp, "name": str(about.get("name") or "Untitled"), "takes": about.get("takes") or 0,
                     **sizes, "total": sum(sizes.values())})
     return out
 
 
+# What this app and AnySync make in a shoot folder, and can make again. A Premiere project is not among it: it may hold work
+MADE_FOLDERS = ("xml", "subtitles", "proxies", "resolve", "davinci", "davinci resolve", "final cut", "final cut pro", "fcp", "fcpx")
+MADE_FILES = re.compile(r"READ ME FIRST\.txt|Report\.txt|Open in (Premiere|Audition) \(Windows\)\.bat|.*\.(srt|xml|fcpxml|csv)", re.IGNORECASE)
+# The rest of the names of an edit's files, after the script's: those of one made before a rename
+MADE_AGAIN = re.compile(r" - (Synced|Cutdown|Premiere|Audition|Takes|cut list)\.(xml|srt|csv)| - (Sound|Voiceover) [123] \w+(, part \d+)?\.wav", re.IGNORECASE)
+OUR_SOUND = re.compile(r".* - Sound [123] \w+(, part \d+)?\.wav|(clean_|enhanced_)?run_.*\.wav|.* prompter mic\.wav|.* in step\.wav|.* - Voiceover [123] \w+\.wav|Room tone\.wav", re.IGNORECASE)
+
+FILMED = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".aif", ".aiff", ".mp4", ".mov", ".mxf", ".m4v", ".mts", ".avi", ".braw", ".insv", ".lrv"}      # sound or film: not ours, it is someone's
+
+
+def _clear_edit(folder: Path, stamp: str, root: Path) -> int:
+    """
+    Take the edit out of a shoot folder and leave the shoot: its clips, its index, its session files, any project an
+    editor has begun, and whatever this app doesn't know. Only what can be made again goes. Returns the bytes freed.
+    """
+    from .conform.cli import places
+    where, freed = places(root), 0
+    shoot = any((root / name).exists() for name in ("jobs.json", "Footage/cameras.json")) or bool(size(where["footage"])) or any(
+        p.suffix.lower() in FILMED and not OUR_SOUND.fullmatch(p.name) and p.parent != where["session"] for p in root.rglob("*"))
+    if not shoot:           # an edit's folder from before the clips were kept in it: nothing but the edit
+        freed = size(root) or 0
+        shutil.rmtree(root, ignore_errors=True)
+        return freed
+
+    def drop(path: Path) -> None:
+        nonlocal freed
+        was = size(path) or 0
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            with contextlib.suppress(OSError):
+                path.unlink()
+        freed += was - ((size(path) or 0) if path.exists() else 0)
+    masters = folder / f"audio_{stamp}"
+    originals = masters.is_dir() and any(masters.glob("*.wav"))
+    never = {where["footage"], where["session"], where["session"].parent, where["audio"], root}
+    # A folder of the template's own (Timelines, say) may hold more than was put there: only the files known to be made go
+    for path in {*(p for p in root.iterdir() if p.is_dir() and p.name.lower() in MADE_FOLDERS), where["subtitles"], where["session"].parent / "AnySync"} - never:
+        if path.is_dir() and not any(path.rglob("*.prproj")):
+            drop(path)
+    for near in {root, where["xml"], where["session"].parent}:
+        for path in list(near.iterdir()) if near.is_dir() else []:
+            if path.is_file() and MADE_FILES.fullmatch(path.name):
+                drop(path)
+    if originals:           # its sound is still beside the recordings: these are copies of it
+        for near in (root, where["audio"], where["audio"] / "Clean", where["audio"] / "Enhanced", where["session"]):
+            for path in list(near.iterdir()) if near.is_dir() else []:
+                if path.is_file() and OUR_SOUND.fullmatch(path.name):
+                    drop(path)
+    return freed
+
+
 def clear(folder: Path | str, stamp: str, part: str) -> int:
     """
     Remove a part of a recording (its kept sound, its copied footage or
-    its edit folder), or all of it. Returns the bytes freed.
+    its edit), or all of it. Returns the bytes freed. The clips lie in the
+    shoot folder with the edit: clearing the edit never takes them.
     """
-    import re
     folder = Path(folder)
     if part not in PARTS or not re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}", stamp):
-        raise ValueError("No such recording")
+        raise ValueError("No such session")
     freed = 0
-    for name, where in parts(folder, stamp).items():
-        if part in (name, "all") and where is not None and where.exists():
-            freed += size(where) or 0
-            shutil.rmtree(where, ignore_errors=True)
+    where = parts(folder, stamp)
+    root, footage = where["edit"], where["footage"]
+    if part == "edit" and root is not None and root.exists():
+        return _clear_edit(folder, stamp, root)
+    for name, at in where.items():
+        if part in (name, "all") and at is not None and at.exists():
+            freed += size(at) or 0
+            shutil.rmtree(at, ignore_errors=True)
+    if part == "footage" and root is not None and footage is not None and root in footage.parents:
+        footage.mkdir(exist_ok=True)            # the shoot folder keeps its place for them
     if part == "all":
         for name in (f"session_{stamp}.json", f"lines_{stamp}.jsonl", f"cutlist_{stamp}.csv", f"autocue_{stamp}.zip"):
             with contextlib.suppress(OSError):
@@ -239,7 +347,7 @@ def delete(path: Path | str, roots: list[str], kept_folders: list[str]) -> int:
     for own in kept_folders:
         own = os.path.realpath(own)
         if real == own or real.startswith(own + os.sep) or own.startswith(real + os.sep):
-            raise ValueError("That holds the prompter's recordings: clear them from the list instead")
+            raise ValueError("That holds the prompter's sessions: clear them from the list instead")
     freed = size(real) or 0
     if os.path.isdir(real) and not os.path.islink(real):
         shutil.rmtree(real)

@@ -90,6 +90,32 @@ class TestTheShoot:
         await server.free.cameras_recording(False)
         assert not server.free.on and rolled == []
 
+    async def test_the_take_it_follows_keeps_its_start_and_cuts(self, server):
+        """multicam says the take began, and with which camera live, before it says the cameras record."""
+        server._roll_soon = lambda on: None
+        server._recorder_log("Close", "switch", take="t0")
+        server._recorder_log("multicam", "take_ended", id="t0")
+        server._recorder_log("multicam", "take_started", id="t1", live="Wide")
+        server._recorder_log("Close", "switch", take="t1")
+        await server.free.cameras_recording(True)
+        assert [(e["event"], e.get("id") or e.get("take")) for e in server.line_check.events] == [("take_started", "t1"), ("switch", "t1")]
+
+    async def test_nothing_is_kept_from_another_take_or_for_a_shoot_begun_here(self, server):
+        server._roll_soon = lambda on: None
+        server._recorder_log("multicam", "take_started", id="t1", live="Wide")
+        assert await server.free.start()                                    # begun here: its cameras roll after this
+        assert server.line_check.events == []
+        await server.free.stop()
+        server.free.phase = ""
+        server._recorder_log("multicam", "take_started", t=server.free.wall() - 600, id="t1", live="Wide")   # never ended
+        assert await server.free.start("multicam")
+        assert server.line_check.events == []
+        server.free.on = server.is_prompting = False
+        server._recorder_log("multicam", "take_started", id="t2", live="Wide")
+        server._recorder_log("multicam", "take_ended", id="t2")
+        assert await server.free.start("multicam")
+        assert server.line_check.events == []
+
     async def test_marks_are_counted(self, server):
         await server.free.start()
         await server._on_freestyle_mark_message(None, {})

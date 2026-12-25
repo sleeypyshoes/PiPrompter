@@ -1,14 +1,17 @@
 """
 What happens to a recording after it is shot, on the prompter itself:
 its sound is cleaned (clean), its footage is brought in (ingest), the
-edit is made (conform), and the lot is sent somewhere (deliver). One job
+edit is made (conform), every camera and recorder is lined up for the
+editor to cut by hand (sync, by AnySync), and the lot is sent somewhere
+(deliver). One job
 per recording, a stage for each, each done by a worker that is plugged
 in here: this module only keeps the queue, saves it, and says when a
 worker may run.
 
 One stage runs at a time, and none while the prompter is running: the
 voice tracking comes first. Jobs are kept in jobs.json, so a restart
-picks up where it was.
+picks up where it was. Each shoot's own folder has a list of how far the
+work on it is, for the suite's other apps (jobslist.py).
 """
 
 from __future__ import annotations
@@ -24,20 +27,35 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from . import jobslist
+
 logger = logging.getLogger(__name__)
 
-STAGES = ("clean", "enhance", "ingest", "conform", "deliver")
+STAGES = ("clean", "enhance", "ingest", "conform", "sync", "deliver")
 # Stages the later ones neither wait for nor ask for: a recording is edited and sent whether or not
 # its sound was cleaned. Such a stage is done only when it is asked for itself, or when it is in
 # `Pipeline.wanted` and a later stage is asked for (it then goes first, as the stages go in order).
 OPTIONAL = frozenset({"clean", "enhance"})
+# The sync goes by itself after the edit, where AnySync is there to do it (`Pipeline.auto`). It is the other way
+# into the same shoot: neither one's failure stops the other, and with either one done the shoot can be sent
+BESIDE = "sync"
 STATES = ("waiting", "running", "done", "failed", "skipped")
+CLEARED = "That session was cleared off the prompter: it is on Google Drive"     # nothing can be made of it here, nor should be (clearing.py)
 OVER = ("done", "skipped")          # a stage that the next one need not wait for
 
 # A worker does one stage of one job. It is given the job and the queue
 # (for progress and for waiting while the prompter runs), and returns a
 # few words on what it did. Raising Skip says there was nothing to do.
 Worker = Callable[[dict[str, Any], "Pipeline"], Awaitable[str | None]]
+
+
+class NotYet(Exception):
+    """Raised by a worker that was asked for too soon: it goes by itself once what it waits for (`waits`) is in (Pipeline.come)."""
+
+    def __init__(self, said: str, waits: list[str], until: float | None = None) -> None:
+        super().__init__(said)
+        self.waits = waits
+        self.until = until          # and when it goes all the same, though they have not come (seconds since 1970)
 
 
 class Skip(Exception):
@@ -118,6 +136,13 @@ class Pipeline:
         self.wanted: set[str] = set()       # optional stages to do whenever a later one is asked for
         self.auto: set[str] = set()     # stages that begin by themselves once the one before is done
         self.jobs: dict[str, dict[str, Any]] = {}
+        self.held: Callable[[dict[str, Any]], bool] = lambda job: False     # a recording not to be begun on yet (the others go on)
+        self.absent: Callable[[str], bool] = lambda stage: False            # a stage whose worker lacks what it needs: not offered
+        self.old: Callable[[dict[str, Any]], bool] = lambda job: False      # one from before work was set to go by itself: all of it waits for the person
+        self.manual: set[str] = set()       # stages the person starts themselves: said to be waiting for them
+        self.unmade = False         # whether clips are sent by themselves where neither an edit nor a sync could be made of them
+        self.lists = jobslist.Lists(STAGES)
+        self.beat = 20.0                # seconds between looks at whether a shoot's list is to be saved again
         self.poll = 0.5                 # seconds between looks at whether the prompter has stopped
         self._task: asyncio.Future[None] | None = None
         self._work: asyncio.Future[str | None] | None = None    # the piece of work being done now
@@ -125,9 +150,22 @@ class Pipeline:
         self._dropped: set[str] = set()
         self._wake = asyncio.Event()
         self._told = 0.0
+        self.visiting = False           # a drive's own list, opened only to look at or clear: another prompter may write to it too
+        self._was = self._on_disk()     # its list as it was last read or written here
         self._load()
 
     # ------------------------------------------------------------ the jobs
+
+    def _on_disk(self) -> tuple[int, int] | None:
+        try:
+            info = self.file.stat()
+        except OSError:
+            return None
+        return info.st_size, info.st_mtime_ns
+
+    def stale(self) -> bool:
+        """Whether the list on the disk is another's since: the drive was in another prompter, or is gone."""
+        return self._on_disk() != self._was
 
     def _load(self) -> None:
         try:
@@ -142,31 +180,81 @@ class Pipeline:
                 stage = {**fresh(), **{k: v for k, v in (job.get("stages", {}).get(name) or {}).items() if k in fresh()}}
                 if stage["state"] not in STATES:
                     stage = fresh()
+                if (job.get("stages", {}).get(name) or {}).get("by_itself") is True:
+                    stage["by_itself"] = True               # nobody was there to ask: its worker takes the safe way
+                was = job.get("stages", {}).get(name) or {}
+                if stage["state"] == "waiting" and isinstance(was.get("waits"), list) and was["waits"]:
+                    stage["waits"] = [str(w) for w in was["waits"]]
+                    if isinstance(was.get("until"), (int, float)):
+                        stage["until"] = was["until"]
                 if stage["state"] == "running":
                     # It was cut off by a restart: it goes again, and carries on from what it had done
                     stage.update(state="waiting", asked=True, message="Carrying on after a restart")
                 stages[name] = stage
+            if BESIDE not in (job.get("stages") or {}) and stages["conform"]["state"] in OVER:
+                stages[BESIDE].update(state="skipped", message="Made before there was a sync")      # not all of them at once, after an update
             self.jobs[str(stamp)] = {"stamp": str(stamp), "name": str(job.get("name") or "Untitled"),
                                      "stages": stages, "link": str(job.get("link") or ""),
-                                     "facts": job.get("facts") if isinstance(job.get("facts"), dict) else {}}
+                                     "facts": job.get("facts") if isinstance(job.get("facts"), dict) else {},
+                                     "notes": {k: [str(n) for n in v] for k, v in (job.get("notes") if isinstance(job.get("notes"), dict) else {}).items()
+                                               if isinstance(v, list)}}
 
-    def save(self) -> None:
+    def save(self, sure: bool = False) -> bool:
+        """Keep the jobs on the disk. False if they couldn't be. `sure`: only once the drive itself has them, for what is about to be deleted."""
+        if self.visiting and self.stale():
+            logger.warning("%s was changed by another prompter: left as it is", self.file)
+            return False
+        kept = True
         try:
             self.file.parent.mkdir(parents=True, exist_ok=True)
             partial = self.file.with_suffix(".json.part")
-            partial.write_text(json.dumps({"jobs": self.jobs}, indent=1), encoding="utf-8")
+            with open(partial, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"jobs": self.jobs}, indent=1))
+                if sure:
+                    f.flush()
+                    os.fsync(f.fileno())
             partial.replace(self.file)
+            if sure:
+                with contextlib.suppress(OSError):          # the new name too; Windows has no way to ask
+                    at = os.open(self.file.parent, os.O_RDONLY)
+                    try:
+                        os.fsync(at)
+                    finally:
+                        os.close(at)
+            self._was = self._on_disk()
         except OSError as e:
             logger.error("Couldn't save the jobs: %s", e)
+            kept = False
+        for job in self.jobs.values():
+            self._list(job)
+        return kept
+
+    def _list(self, job: dict[str, Any]) -> None:
+        """Say in the shoot's own folder how far it is."""
+        auto, manual = {n for n in self.auto if n in self.workers and not self.absent(n)}, self.manual
+        if self.old(job):
+            manual = {"ingest", "conform"} | ({"deliver"} & (self.auto | self.manual))
+            auto -= manual
+        self.lists.put(job, auto, manual=manual)
 
     def sync(self, recordings: list[dict[str, Any]]) -> bool:
         """A job for every recording there is, and none for one that has gone. True if anything changed."""
         stamps = {str(r["stamp"]): str(r.get("name") or "Untitled") for r in recordings}
+        into = {str(r["stamp"]): str(r.get("into") or "") for r in recordings}
         before = json.dumps(self.jobs, sort_keys=True)
         for stamp, name in stamps.items():
-            job = self.jobs.setdefault(stamp, {"stamp": stamp, "name": name, "link": "", "facts": {},
+            job = self.jobs.setdefault(stamp, {"stamp": stamp, "name": name, "link": "", "facts": {}, "notes": {},
                                                "stages": {s: fresh() for s in STAGES}})
+            sent = job["stages"].get("deliver") or fresh()
+            if job["name"] != name and (job["link"] or sent["asked"] or sent["state"] != "waiting"):
+                job["facts"].setdefault("sent_as", job["name"])     # renamed since: more of it goes to the folder it has in the Drive
             job["name"] = name
+            # Its project's folder, until some of it is sent: then it stays with the folder it has ("under", deliver.py).
+            # One sent before there were projects has none, and keeps its place too
+            facts = job["facts"]
+            if "into" not in facts and (job["link"] or sent["asked"] or sent["state"] != "waiting"):
+                facts["under"] = ""
+            facts["into"] = into.get(stamp, "")
         for stamp in [s for s in self.jobs if s not in stamps]:
             if not any(st["state"] == "running" for st in self.jobs[stamp]["stages"].values()):
                 del self.jobs[stamp]
@@ -177,8 +265,9 @@ class Pipeline:
 
     def state(self) -> dict[str, Any]:
         """For the screens."""
-        return {"jobs": sorted(self.jobs.values(), key=lambda j: j["stamp"], reverse=True),
-                "stages": list(STAGES), "available": [s for s in STAGES if s in self.workers],
+        return {"jobs": [{**job, "start": bool(self.to_start(job)), "outcome": jobslist.outcome(job, STAGES), "told": jobslist.notes(job, STAGES)}
+                         for job in sorted(self.jobs.values(), key=lambda j: j["stamp"], reverse=True)],
+                "stages": list(STAGES), "available": [s for s in STAGES if s in self.workers and not self.absent(s)],
                 "paused": self.busy() and any(self._next(False))}
 
     def unfinished(self) -> set[str]:
@@ -187,17 +276,45 @@ class Pipeline:
                 if any(st["state"] == "running" or (st["asked"] and st["state"] in ("waiting", "failed"))
                        for st in job["stages"].values())}
 
+    def at_work(self, stamp: str) -> bool:
+        """Whether something is being done for a recording, or is about to be (a failure is neither)."""
+        job = self.jobs.get(stamp) or {"stages": {}}
+        return any(st["state"] == "running" or (st["asked"] and st["state"] == "waiting") for st in job["stages"].values())
+
     # ------------------------------------------------------- asking for work
+
+    def to_start(self, job: dict[str, Any]) -> str:
+        """
+        With everything waiting for the person, or in a shoot from before it all went by itself: the stage that Start asks for, which brings all the others with it
+        (the sync goes by itself after the edit). "" where there is nothing to start, or something is under way or failed.
+        """
+        if job["facts"].get("cleared"):
+            return ""
+        by_hand = {"ingest", "conform"} <= self.manual and "deliver" not in self.auto
+        by_itself = "conform" in self.auto and not {"ingest", "deliver"} & self.manual
+        if not by_hand and not (by_itself and self.old(job)):
+            return ""
+        found = job["stages"]
+        if any(st["state"] in ("running", "failed") or (st["state"] == "waiting" and (st["asked"] or st.get("waits"))) for st in found.values()):
+            return ""
+        last = "deliver" if "deliver" in self.manual | self.auto else "conform"
+        return last if (found.get(last) or fresh())["state"] == "waiting" else ""
 
     def ask(self, stamp: str, stage: str) -> str:
         """
-        Queue a stage (again, if it failed or was done before). The stages
-        before it that have not been done are queued too. Returns "" or
-        why not.
+        Queue a stage (again, if it failed or was done before), or "all" of
+        them (Start). The stages before it that have not been done are queued
+        too. Returns "" or why not.
         """
         job = self.jobs.get(stamp)
+        if job is not None and job["facts"].get("cleared"):
+            return CLEARED
+        if job is not None and stage == "all":
+            stage = self.to_start(job)
+            if not stage:
+                return "There is nothing to start"
         if job is None or stage not in STAGES:
-            return "No such recording"
+            return "No such session"
         for name in STAGES:                 # a job from before a stage was added gets it
             job["stages"].setdefault(name, fresh())
         if stage not in self.workers:
@@ -210,12 +327,17 @@ class Pipeline:
                 if name in self.wanted and name in self.workers and earlier["state"] != "running":   # cheap when there is nothing new
                     earlier.update(state="waiting", asked=True, progress=None, message="")
                 continue
-            if earlier["state"] not in OVER and earlier["state"] != "running":
+            if name == BESIDE:
+                if name in self.auto and name in self.workers and earlier["state"] not in (*OVER, "running"):
+                    earlier.update(state="waiting", asked=True, progress=None, message="")
+                continue
+            if earlier["state"] not in OVER and earlier["state"] != "running" and not earlier.get("waits"):
                 if name in self.workers:
                     earlier.update(state="waiting", asked=True, progress=None, message="")
                 else:
                     earlier.update(state="skipped", asked=False, progress=None, message="Not set up")
         job["stages"][stage].update(state="waiting", asked=True, progress=None, message="")
+        job["stages"][stage].pop("by_itself", None)
         self.save()
         self._wake.set()
         return ""
@@ -244,6 +366,14 @@ class Pipeline:
         self.workers[stage] = worker
         self._wake.set()
 
+    def come(self, stamp: str) -> None:
+        """Something a recording's work may have been waiting for is in: what had stopped for it (NotYet) goes again."""
+        for stage in self.jobs[stamp]["stages"].values():
+            stage.pop("until", None)
+            if stage.pop("waits", None) and stage["state"] == "waiting":
+                stage.update(asked=True, message="")
+                self._wake.set()
+
     # ---------------------------------------------------------- for workers
 
     def report(self, job: dict[str, Any], stage: str, progress: float | None = None, message: str | None = None) -> None:
@@ -261,6 +391,12 @@ class Pipeline:
         if now - self._told >= 0.3:
             self._told = now
             self._tell()
+
+    def note(self, job: dict[str, Any], stage: str, text: str) -> None:
+        """From a worker: something the person should know of, though nothing stopped for it. Kept until the stage goes again."""
+        told = job.setdefault("notes", {}).setdefault(stage, [])
+        if text not in told:
+            told.append(text)
 
     async def clear(self) -> None:
         """For a worker, between pieces of work: returns once the prompter is not running."""
@@ -283,13 +419,57 @@ class Pipeline:
         """The next stage to run: the oldest recording's first, and a stage only once those before it are over."""
         for stamp in sorted(self.jobs):
             job = self.jobs[stamp]
+            if self.held(job) or job["facts"].get("cleared"):
+                continue
             for name in STAGES:
                 stage = job["stages"].setdefault(name, fresh())
-                if stage["state"] == "waiting" and stage["asked"] and (name in self.workers or not runnable):
+                if stage["state"] == "waiting" and stage.get("until") and self.clock() >= stage["until"]:
+                    stage.pop("until")
+                    stage.pop("waits", None)
+                    stage["asked"] = True           # long enough: it goes with what there is
+                if stage["state"] == "waiting" and stage["asked"] and (name in self.workers or not runnable) and self._may(job, name):
                     return job, name
-                if stage["state"] not in OVER and name not in OPTIONAL:
-                    break
+                if name in OPTIONAL or stage["state"] in OVER or (name == BESIDE and stage["state"] != "running"):
+                    continue
+                if name == "conform" and stage["state"] == "failed":
+                    continue                # the sync can still be made of its clips, and that sent (see _may)
+                break
         return ()
+
+    def _may(self, job: dict[str, Any], name: str) -> bool:
+        """Whether a stage has what it needs: there is something to send once the edit or the sync is made, or can't be."""
+        return name != "deliver" or job["stages"]["conform"]["state"] in OVER or job["stages"][BESIDE]["state"] == "done" \
+            or (self.unmade and self.only_clips(job))
+
+    @staticmethod
+    def only_clips(job: dict[str, Any]) -> bool:
+        """Whether its clips are in, and with nobody there neither an edit nor a sync could be made of them."""
+        edit, beside = job["stages"]["conform"], job["stages"][BESIDE]
+        return job["stages"]["ingest"]["state"] == "done" and edit["state"] in ("failed", "skipped") and bool(edit.get("by_itself")) \
+            and beside["state"] != "done"
+
+    def _to_send(self, job: dict[str, Any]) -> bool:
+        """Whether a shoot is sent by itself: not when an edit someone asked for has failed, as they are there to say what then."""
+        edit, beside = job["stages"]["conform"], job["stages"][BESIDE]
+        if self.unmade and self.only_clips(job):
+            return True
+        return "done" in (edit["state"], beside["state"]) and (edit["state"] != "failed" or bool(edit.get("by_itself")))
+
+    def _follow(self, job: dict[str, Any], name: str) -> None:
+        """What goes by itself after a stage: the next one, if it is to (`auto`). The sync is passed over where there is none."""
+        ended = job["stages"][name]["state"]
+        if ended != "done" and name not in ("conform", BESIDE):
+            return
+        for after in STAGES[STAGES.index(name) + 1:]:
+            stage = job["stages"][after]
+            if after != BESIDE and self.old(job):
+                return
+            if after in self.auto and after in self.workers and not stage.get("waits") and self._may(job, after) \
+                    and (after != "deliver" or self._to_send(job)):
+                stage.update(state="waiting", asked=True, progress=None, message="", by_itself=True)
+                return
+            if after != BESIDE:
+                return
 
     def start(self) -> None:
         if self._task is None:
@@ -317,18 +497,23 @@ class Pipeline:
             if stage["state"] != "waiting" or name not in self.workers or job["stamp"] not in self.jobs:
                 continue                    # it changed while the prompter ran
             stage.update(state="running", progress=None, message="", started=time.time())
+            stage.pop("behind", None)       # made from the lines as they are now
+            stage.pop("waits", None)
+            stage.pop("until", None)
+            job.setdefault("notes", {}).pop(name, None)
             self.save()
             self._tell()
             try:
                 self._working = job["stamp"]
                 self._work = asyncio.ensure_future(self.workers[name](job, self))
+                while not (await asyncio.wait({self._work}, timeout=self.beat))[0]:
+                    self._list(job)         # still at it, whatever the worker says or doesn't
                 said = await self._work
                 stage.update(state="done", progress=1.0, message=said or "")
-                after = STAGES[STAGES.index(name) + 1:][:1]
-                if after and after[0] in self.auto and after[0] in self.workers:
-                    job["stages"][after[0]].update(state="waiting", asked=True, progress=None, message="")
             except Skip as e:
                 stage.update(state="skipped", progress=None, message=str(e))
+            except NotYet as e:                                 # nothing is wrong: it goes by itself when what it waits for is in
+                stage.update(state="waiting", progress=None, message=str(e), waits=e.waits, **({"until": e.until} if e.until else {}))
             except asyncio.CancelledError:
                 stage.pop("started", None)
                 stage.pop("eta", None)
@@ -341,6 +526,8 @@ class Pipeline:
                     continue
                 if self._work is not None:
                     self._work.cancel()                         # stopped with the prompter: so is the work
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await self._work
                 stage.update(state="waiting", asked=True)       # and it goes again
                 self.save()
                 raise
@@ -348,6 +535,8 @@ class Pipeline:
                 logger.exception("The %s stage failed for %s", name, job["stamp"])
                 stage.update(state="failed", message=str(e) or type(e).__name__)
             self._work = None
+            if stage["state"] != "waiting":
+                self._follow(job, name)
             stage["asked"] = stage["state"] == "failed"
             stage.pop("started", None)
             stage.pop("eta", None)

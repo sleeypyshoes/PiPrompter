@@ -79,9 +79,12 @@ class TestPostsFromOtherSites:
     async def test_behind_the_internet_entrance_the_public_name_counts(self, site):
         """Funnel passes the request on to this machine: the name the visitor asked for is the one compared."""
         server, base, session = site
-        async with session.post(base + "/script", data='{"text": "Through the entrance"}', headers={
-                "Origin": "https://prompter.example.ts.net", "X-Forwarded-Host": "prompter.example.ts.net",
-                "Content-Type": "text/plain"}) as r:
+        said = {"data": '{"text": "Through the entrance"}', "headers": {
+            "Origin": "https://prompter.example.ts.net", "X-Forwarded-Host": "prompter.example.ts.net", "Content-Type": "text/plain"}}
+        async with session.post(base + "/script", **said) as r:
+            assert r.status == 401      # the right site, but passed on from elsewhere: not this machine's own screen
+        server.camera_access.on = False
+        async with session.post(base + "/script", **said) as r:
             assert r.status == 200
 
 

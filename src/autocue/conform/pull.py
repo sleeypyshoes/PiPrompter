@@ -15,9 +15,15 @@ fetched again; a Premiere project already here is never replaced.
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
+import hashlib
+import hmac
 import json
+import os
 import platform
+import re
+import secrets
 import socket
 import time
 import urllib.error
@@ -28,6 +34,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
+from .. import shoot
+from ..safefile import locked
 from . import launcher
 
 CHUNK = 1 << 20
@@ -42,6 +50,67 @@ class NothingReady(Exception):
     """The prompter has no finished session to give."""
 
 
+# ---- let in to the prompter, as a phone is (camera_access.py): once for each address it has
+
+KEY_FILE = Path.home() / ".autocue-device-key"
+_have_asked: set[str] = set()       # the addresses asked by itself since this program was opened: once each
+
+
+def device_cookie(url: str, path: Path | None = None) -> str:
+    """
+    How this computer is known at that address. Another one for every address, as a browser has: a machine that only
+    pretends to be the prompter learns nothing it could use at the real one. The secret itself never leaves this computer.
+    """
+    path = path or KEY_FILE
+    try:
+        secret = path.read_bytes()
+    except OSError:
+        secret = b""
+    if len(secret) != 32:
+        secret = secrets.token_bytes(32)
+        try:
+            path.write_bytes(secret)
+            os.chmod(path, 0o600)
+        except OSError:
+            return ""           # it can't be kept, so it would have to be let in again each time
+    at = urllib.parse.urlsplit(url)
+    key = hmac.new(secret, f"{(at.hostname or '').lower()}:{at.port or 80}".encode(), hashlib.sha256).digest()
+    return "piprompter_device=" + base64.urlsafe_b64encode(key).decode().rstrip("=")
+
+
+def opened(url: str, timeout: float, headers: dict[str, str] | None = None, body: Any = None) -> Any:
+    """urlopen, saying which computer this is."""
+    known = {"Cookie": cookie} if (cookie := device_cookie(url)) else {}
+    data = None if body is None else json.dumps(body).encode()
+    more = {"Content-Type": "application/json"} if data else {}
+    return urllib.request.urlopen(urllib.request.Request(url, data, {**known, **more, **(headers or {})}), timeout=timeout)
+
+
+def shut_out(e: Exception) -> bool:
+    """Whether the prompter answered that this computer must be let in first."""
+    return isinstance(e, urllib.error.HTTPError) and e.code == 401
+
+
+def let_in(pi: str, ask: bool = False) -> str:
+    """Why nothing is given yet, for the person here. Asks to be let in: by itself once, after that only when they press for it."""
+    pi = pi.rstrip("/")
+    try:
+        with opened(pi + "/camera-access", 6) as r:
+            said = json.loads(r.read().decode("utf-8"))
+        if said.get("me") != "waiting" and (ask or pi not in _have_asked):
+            _have_asked.add(pi)
+            try:
+                with opened(pi + "/camera-access", 6, body={"do": "ask", "name": NAME}) as r:
+                    said = json.loads(r.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                return str(json.loads(e.read().decode("utf-8")).get("error") or "The prompter wouldn't take the request.").replace(", or type the PIN", "")
+        if said.get("me") == "waiting":
+            return f"Asked to be let in: press Allow on the prompter, or on a phone that's in. This computer's number is {said.get('number')}."
+    except (OSError, ValueError, AttributeError):
+        pass
+    return "This computer hasn't been let in to the prompter yet. Press Fetch to ask."
+
+
 def address(typed: str) -> str:
     """What was typed for the prompter (a name, a number, with or without http and the port) as a whole address."""
     typed = typed.strip().rstrip("/")
@@ -54,10 +123,19 @@ def address(typed: str) -> str:
 
 def answers(url: str, timeout: float = 2.0) -> bool:
     """Whether a prompter answers at this address."""
+    with contextlib.suppress(OSError, ValueError):          # one from before the suite has no ping: asked as before
+        with urllib.request.urlopen(url.rstrip("/") + "/api/ping", timeout=timeout) as r:
+            said = json.loads(r.read().decode("utf-8"))
+        if isinstance(said, dict) and said.get("app"):
+            return said["app"] == "piprompter"
     try:
         with urllib.request.urlopen(url.rstrip("/") + "/handover", timeout=timeout) as r:
             said = json.loads(r.read().decode("utf-8"))
             return isinstance(said, dict) and "sessions" in said
+    except urllib.error.HTTPError as e:         # it is one, and this computer must be let in first
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            return e.code == 401 and json.loads(e.read().decode("utf-8")).get("shut") is True
+        return False
     except (OSError, ValueError):
         return False
 
@@ -104,14 +182,16 @@ def find(known: Iterable[str] = (), look: bool = True) -> str | None:
         pool.shutdown(wait=False, cancel_futures=True)
 
 
-def asked(pi: str, timeout: float = 6.0) -> dict[str, Any]:
+def asked(pi: str, timeout: float = 6.0, ask: bool = False) -> dict[str, Any]:
     """What the prompter says to this computer: its finished sessions, or why it is giving none ("why")."""
     try:
         query = urllib.parse.urlencode({"name": NAME})
-        with urllib.request.urlopen(f"{pi.rstrip('/')}/handover?{query}", timeout=timeout) as r:
+        with opened(f"{pi.rstrip('/')}/handover?{query}", timeout) as r:
             said = json.loads(r.read().decode("utf-8"))
             return said if isinstance(said, dict) else {}
     except (OSError, ValueError) as e:
+        if shut_out(e):
+            return {"sessions": [], "why": let_in(pi, ask), "shut": True}
         raise SystemExit(f"Couldn't reach the prompter at {pi} ({e}). Is it on, and on this network?") from None
 
 
@@ -123,6 +203,24 @@ def sessions(pi: str, timeout: float = 6.0) -> list[dict[str, Any]]:
 MARK = ".autocue-fetched.json"
 
 
+def place(session: dict[str, Any], edits: Path) -> Path:
+    """
+    A session's folder on this computer: in its project's, if it has one. One that is here already stays where it is,
+    whatever project it is in now: it may have been edited in, and nothing here is moved or fetched twice.
+    """
+    name = session["folder"]
+    if (edits / name).is_dir():
+        return edits / name
+    with contextlib.suppress(OSError):
+        for folder in sorted(edits.iterdir()):
+            if (folder / name / MARK).is_file():
+                return folder / name
+    project = re.sub(r" {2,}", " ", re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", str(session.get("project") or ""))).strip(" .")
+    if re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", project):
+        project = "_" + project             # names Windows keeps for itself
+    return edits / project / name if project else edits / name
+
+
 def settled(session: dict[str, Any], edits: Path) -> bool:
     """
     Whether a session, as the prompter has it now, is already on this
@@ -130,7 +228,7 @@ def settled(session: dict[str, Any], edits: Path) -> bool:
     (the same files at the same sizes on the prompter). Sizes here are
     not compared: pointing a timeline at its media changes its size.
     """
-    root = edits / session["folder"]
+    root = place(session, edits)
     try:
         fetched = json.loads((root / MARK).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -148,8 +246,7 @@ def fetch_file(url: str, target: Path, size: int, moved: Callable[[int], None] =
         part.unlink()
         have = 0
     if have < size or size == 0:
-        request = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
-        with urllib.request.urlopen(request, timeout=30) as r:
+        with opened(url, 30, {"Range": f"bytes={have}-"} if have else {}) as r:
             if have and r.status != 206:        # it would not carry on: from the start
                 have = 0
             with open(part, "ab" if have else "wb") as f:
@@ -161,7 +258,11 @@ def fetch_file(url: str, target: Path, size: int, moved: Callable[[int], None] =
                     moved(len(block))
     if part.stat().st_size != size:
         raise OSError(f"{target.name} came through as {part.stat().st_size} bytes, not {size}")
-    part.replace(target)
+    if target.name == shoot.NAME:       # shared with the suite's other apps
+        with locked(target):
+            part.replace(target)
+    else:
+        part.replace(target)
 
 
 def pull(pi: str, edits: Path, stamp: str | None = None, say: Callable[[str], None] = print,
@@ -173,18 +274,21 @@ def pull(pi: str, edits: Path, stamp: str | None = None, say: Callable[[str], No
     """
     why = ""
     if found is None:
-        said = asked(pi)
+        said = asked(pi, ask=True)
         found, why = said.get("sessions") or [], str(said.get("why") or "")
     session = next((s for s in found if stamp in (None, s["stamp"])), None)
     if session is None:
         raise NothingReady(why or "No finished edit on the prompter yet. It is listed once Footage and Edit are done.")
-    root = edits / session["folder"]
+    root = place(session, edits)
     total = sum(f["size"] for f in session["files"])
     say(f"Fetching {session['name']} from the prompter: {len(session['files'])} files, {megabytes(total)}, into {root}")
     try:        # what was fetched last time, by its size on the prompter: a timeline changed here is not fetched again
         before = json.loads((root / MARK).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         before = {}
+    if not before:
+        root.mkdir(parents=True, exist_ok=True)
+        (root / MARK).write_text("{}", encoding="utf-8")        # known by it from the start, should the fetching break off
     began, done, got, told = time.monotonic(), 0, 0, 0.0
     for f in session["files"]:
         target = root / f["path"]
@@ -221,10 +325,12 @@ def pull(pi: str, edits: Path, stamp: str | None = None, say: Callable[[str], No
     else:
         say("Everything was here already.")
     (root / MARK).write_text(json.dumps({f["path"]: f["size"] for f in session["files"]}), encoding="utf-8")
-    changed, missing = launcher.point(root)
+    changed, missing, unsure = launcher.point(root)
     say(f"Timelines pointed at the media in this folder: {changed}.")
     if missing:
         say("Not in the folder (named by a timeline): " + ", ".join(sorted(missing)))
+    for name, where in sorted(unsure.items()):
+        say(f"There is more than one {name} and nothing says which a timeline means, so none was chosen: " + ", ".join(where))
     return root
 
 
@@ -254,7 +360,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
     parser.add_argument("--pi", default="http://autocue.local:8000", help="where the prompter is")
     parser.add_argument("--edits", type=Path, default=Path.home() / "Videos" / "Autocue", help="where session folders go")
-    parser.add_argument("--stamp", help="a recording by its stamp, in place of the newest")
+    parser.add_argument("--stamp", help="a session by its stamp, in place of the newest")
     parser.add_argument("--watch", action="store_true", help="keep fetching each session as it is finished")
     args = parser.parse_args(argv)
     try:

@@ -268,7 +268,8 @@ class PublicFolderClient:
 # ------------------------------------------------------------------ mirror
 
 
-async def mirror(client: DriveClient, dest: Path, only: set[str] | None = None) -> None:
+async def mirror(client: DriveClient, dest: Path, only: set[str] | None = None,
+                 keep: Callable[[], set[str]] | None = None) -> None:
     """
     Make dest match the Drive folder: download new and changed scripts,
     follow renames, remove deleted ones. Only files this module created
@@ -276,17 +277,23 @@ async def mirror(client: DriveClient, dest: Path, only: set[str] | None = None) 
 
     With `only` (a set of local paths), just re-download those scripts
     without listing the folder: the quick check for the script on screen.
+
+    `keep` names the scripts (by Drive's id) that are in use here: deleted
+    in Drive, their copy stays, marked "gone" in the manifest.
     """
     dest.mkdir(parents=True, exist_ok=True)
     manifest = load_manifest(dest)
 
     if only is not None:
         wanted = {fid: (e["path"], e.get("modified")) for fid, e in manifest.items()
-                  if e.get("path") in only}
+                  if e.get("path") in only and not e.get("gone")}
         force = True
     else:
         files = await client.list_files()
-        used: set[str] = set()
+        kept = keep() if keep is not None else set()
+        there = {str(f["id"]) for f in files}
+        # A copy that is kept has its name: another script of that name gets a number
+        used: set[str] = {str(e["path"]).lower() for fid, e in manifest.items() if fid not in there and fid in kept}
         wanted = {}
         for f in sorted(files, key=lambda f: (str(f.get("name", "")).lower(), str(f["id"]))):
             wanted[str(f["id"])] = (unique_path(safe_path(str(f.get("name", ""))), used),
@@ -294,7 +301,10 @@ async def mirror(client: DriveClient, dest: Path, only: set[str] | None = None) 
         force = False
 
         # Deleted in Drive
-        gone = [fid for fid in manifest if fid not in wanted]
+        for fid in kept:
+            if fid in manifest and fid not in wanted:
+                manifest[fid]["gone"] = True
+        gone = [fid for fid in manifest if fid not in wanted and fid not in kept]
         if len(gone) > MAX_DELETE and len(gone) > len(manifest) / 2:
             logger.warning("Drive sync: %d scripts missing from Drive; not deleting them "
                            "in case this is a Drive problem", len(gone))
@@ -302,6 +312,7 @@ async def mirror(client: DriveClient, dest: Path, only: set[str] | None = None) 
             for fid in gone:
                 _remove(dest, manifest.pop(fid)["path"])
 
+    names = {rel for rel, _ in wanted.values()}
     try:
         for fid, (rel, modified) in wanted.items():
             old = manifest.get(fid)
@@ -311,7 +322,7 @@ async def mirror(client: DriveClient, dest: Path, only: set[str] | None = None) 
                 continue
             data = await client.get_file(fid)
             text = str(data.get("text", "")).replace("\r\n", "\n")
-            if old and old.get("path") != rel:
+            if old and old.get("path") != rel and old["path"] not in names:      # else another script has that name now
                 _remove(dest, old["path"])  # renamed or moved in Drive
             write_if_changed(dest / rel, text)
             manifest[fid] = {"path": rel, "modified": modified}
@@ -340,6 +351,8 @@ class DriveSync:
         watch: Callable[[], set[str]] | None = None,
         busy: Callable[[], bool] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        on_state: Callable[[], Awaitable[None]] | None = None,
+        keep: Callable[[], set[str]] | None = None,
     ) -> None:
         self.client = client
         self.dest = dest
@@ -352,19 +365,43 @@ class DriveSync:
         self.clock = clock
         self.last_full: float | None = None
         self.last_error: str | None = None
+        self.last_ok: float | None = None       # when the whole folder was last read, by the clock on the wall
+        self.on_state = on_state
+        self.keep = keep
+        self._gone = {fid for fid, e in load_manifest(dest).items() if e.get("gone")}
+        self._one = asyncio.Lock()              # a check asked for waits for the one being made
         self._task: asyncio.Task[None] | None = None
 
+    @property
+    def problem(self) -> str:
+        """"" while all is well, else "offline" (Google can't be reached) or "folder" (it won't show the folder)."""
+        if self.last_error is None:
+            return ""
+        return "offline" if self.last_error.startswith("cannot reach") else "folder"
+
     async def sync_once(self, only: set[str] | None = None) -> bool:
-        """Run one pass and report changes. Returns True on success."""
+        """Run one pass and report changes. Returns True on success. One at a time."""
+        async with self._one:
+            was = self.problem
+            ok = await self._pass(only)
+            if ok and only is None:
+                self.last_ok = time.time()
+        if self.problem != was and self.on_state is not None:
+            await self.on_state()
+        return ok
+
+    async def _pass(self, only: set[str] | None) -> bool:
         before = snapshot(self.dest)
         error: str | None = None
         try:
-            await mirror(self.client, self.dest, only)
+            await mirror(self.client, self.dest, only, self.keep)
         except DriveError as e:
             error = str(e)
         after = snapshot(self.dest)
         # Report whatever did arrive, even if the pass then failed
         changed, listing_changed = diff(before, after)
+        gone = {fid for fid, e in load_manifest(self.dest).items() if e.get("gone")}
+        listing_changed, self._gone = listing_changed or gone != self._gone, gone
         if changed or listing_changed:
             await self.on_change(changed, listing_changed)
 

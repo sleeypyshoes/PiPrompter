@@ -23,7 +23,17 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from .wifi import HOTSPOT, IFACE, LINK, has_internet, run_nmcli, split_terse
+from .wifi import (
+    HOTSPOT,
+    LINK,
+    Radio,
+    has_internet,
+    main_radio,
+    radios,
+    run_nmcli,
+    split_terse,
+    standby_radio,
+)
 
 Runner = Callable[..., Awaitable[tuple[int, str, str]]]
 Broadcast = Callable[[dict[str, Any]], Awaitable[None]]
@@ -97,28 +107,22 @@ class NetWatch:
         self.online: bool | None = None
         self._pinged = -1e9
         self._checked = -1e9
-        self._gateway = ""
+        self._way = ("", "")
         self.last: dict[str, Any] = {"available": False}
 
     # ---------------------------------------------------------- reading
 
-    async def _device(self) -> tuple[str, str]:
-        """The connection on the Wi-Fi radio, and its router's address."""
-        code, out, _ = await self.nmcli("-t", "-f", "GENERAL.CONNECTION,IP4.GATEWAY", "device", "show", IFACE)
-        connection, gateway = "", ""
-        if code == 0:
-            for line in out.splitlines():
-                key, _, value = line.partition(":")
-                if key == "GENERAL.CONNECTION":
-                    connection = value.strip()
-                elif key == "IP4.GATEWAY":
-                    gateway = value.strip()
-        return connection, gateway
+    async def _standby(self, other: Radio | None) -> dict[str, Any] | None:
+        """The second adapter, while it is on a Wi-Fi too: shown apart, as the traffic doesn't use it."""
+        if other is None:
+            return None
+        radio, _ = await self._radio(other.device)
+        return {"band": band((radio or {}).get("freq")), "address": other.address}
 
-    async def _radio(self) -> tuple[dict[str, Any] | None, bool]:
+    async def _radio(self, device: str) -> tuple[dict[str, Any] | None, bool]:
         """The network joined (name, frequency, channel, signal, rate) and whether 5 GHz of it is in range."""
         code, out, _ = await self.nmcli("-t", "-f", "ACTIVE,SSID,FREQ,CHAN,SIGNAL,RATE", "device", "wifi", "list",
-                                      "ifname", IFACE, "--rescan", "no")
+                                      "ifname", device, "--rescan", "no")
         if code != 0:
             return None, False
         rows = [split_terse(line) for line in out.splitlines()]
@@ -139,6 +143,11 @@ class NetWatch:
             f = split_terse(line)
             if len(f) >= 2 and f[0] == LINK:
                 device = f[1]
+        return await self.clients(device)
+
+    @staticmethod
+    async def clients(device: str) -> int | None:
+        """How many are on a network of the Pi's own; None if that can't be told."""
         iw = shutil.which("iw") or ("/usr/sbin/iw" if shutil.which("/usr/sbin/iw") else "")
         if not device or not iw:
             return None
@@ -168,12 +177,14 @@ class NetWatch:
             self.last = {"available": False}
             return self.last
         now = self.clock()
-        connection, gateway = await self._device()
+        found = await radios(self.nmcli)
+        main, other = main_radio(found), standby_radio(found)
+        connection, gateway = main.connection if main.connection != LINK else "", main.gateway
         hotspot = connection == HOTSPOT
-        radio, five = (None, False) if hotspot or not connection else await self._radio()
-        if gateway != self._gateway:
+        radio, five = (None, False) if hotspot or not connection else await self._radio(main.device)
+        if (main.device, gateway) != self._way:           # another router, or the same one through the other adapter
             self.rounds.clear()
-            self._gateway = gateway
+            self._way = (main.device, gateway)
             self._checked = -1e9
         if gateway and not hotspot and now - self._pinged >= PING_EVERY:
             self._pinged = now
@@ -200,6 +211,8 @@ class NetWatch:
             "ms": self.ms() if loss is not None else None,
             "fiveInRange": bool(radio) and band(radio.get("freq")) == "2.4" and five,
             "linkClients": await self._link_clients(),
+            "address": main.address if connection and not hotspot else "",
+            "standby": await self._standby(other),
         }
         state["level"], state["note"] = self.judge(state)
         self.last = state

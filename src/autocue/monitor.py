@@ -34,6 +34,7 @@ from typing import Any
 ASOUND = Path("/proc/asound")
 ASOUNDRC = Path.home() / ".asoundrc"
 MARK = "# Written by autocue"
+STEADY = 48000          # a Bluetooth headset is always played to at this rate, in stereo: see Monitor._steady
 AHEAD = 0.35            # the most sound, in seconds, let wait in front of aplay before some is skipped
 
 
@@ -149,12 +150,20 @@ def label(name: str, paired: list[dict[str, Any]]) -> str:
     return name
 
 
+def is_music(pcm: str) -> bool:
+    """Whether an output is a Bluetooth one at music quality (A2DP)."""
+    return pcm.startswith("bluealsa:") and "PROFILE=a2dp" in pcm
+
+
 def asoundrc_text(pcm: str, mics: list[dict[str, str]] | None = None) -> str:
     text = f"{MARK} (Sound out and Bluetooth mics). Delete it to go back to the Pi's own choice.\n"
     if pcm:
+        # A headset at music quality in one form only, whatever is played: asked for another, bluez-alsa takes its
+        # link down and up again, and a few of those close together crash the Pi's Bluetooth (22 Dec 2026)
+        slave = f'slave {{ pcm "{pcm}" rate {STEADY} channels 2 }}' if is_music(pcm) else f'slave.pcm "{pcm}"'
         text += ("pcm.!default {\n"
                  "    type asym\n"
-                 f'    playback.pcm {{ type plug slave.pcm "{pcm}" }}\n'
+                 f'    playback.pcm {{ type plug {slave} }}\n'
                  '    capture.pcm "sysdefault"\n'
                  "}\n")
     for mic in mics or []:
@@ -200,6 +209,8 @@ class Monitor:
         self.problem = ""
         self._task: asyncio.Task[None] | None = None
         self._queue: asyncio.Queue[bytes] = asyncio.Queue(6)
+        self._last = 0.0                    # the newest sample passed on, and how far past it the next one is
+        self._past = 1.0
 
     def state(self) -> dict[str, Any]:
         return {"on": self.on, "volume": self.volume, "problem": self.problem}
@@ -228,10 +239,30 @@ class Monitor:
         samples = np.frombuffer(chunk[:len(chunk) - len(chunk) % 2], dtype="<i2").astype(np.float32)
         return np.clip(samples * (self.volume / 100), -32768, 32767).astype("<i2").tobytes()
 
+    def _steady(self, chunk: bytes, rate: int) -> bytes:
+        """
+        The mic's sound at 48 kHz in stereo, whatever rate it comes at. The
+        mic's rate changes as it is opened, and following it with a headset
+        made its link again each time, which can crash the Pi's Bluetooth.
+        """
+        import numpy as np
+        x = np.frombuffer(chunk[:len(chunk) - len(chunk) % 2], dtype="<i2").astype(np.float64)
+        if not len(x):
+            return b""
+        x = np.concatenate([[self._last], x])
+        step, end = rate / STEADY, len(x) - 1
+        at = self._past + step * np.arange(max(0, int(np.floor((end - self._past) / step + 1e-9)) + 1))
+        self._past = (at[-1] + step if len(at) else self._past) - end
+        self._last = float(x[-1])
+        return np.repeat(np.rint(np.interp(at, np.arange(len(x)), x)).astype("<i2"), 2).tobytes()
+
     async def _open(self, rate: int) -> asyncio.subprocess.Process | None:
+        channels = 1
+        if is_music(self.pcm):
+            rate, channels = STEADY, 2
         try:
             return await asyncio.create_subprocess_exec(
-                self.tool, "-q", "-D", self.pcm or "default", "-t", "raw", "-f", "S16_LE", "-c", "1",
+                self.tool, "-q", "-D", self.pcm or "default", "-t", "raw", "-f", "S16_LE", "-c", str(channels),
                 "-r", str(rate), "--buffer-time=150000", "--period-time=30000", "-",
                 # Not kept: bluez-alsa's plugin writes a line each time playing pauses, which, unread, would fill
                 # the pipe and stop aplay
@@ -253,7 +284,7 @@ class Monitor:
                 except asyncio.TimeoutError:
                     continue
                 now = time.monotonic()
-                if child is not None and (child.returncode is not None or rate != self.rate()):
+                if child is not None and (child.returncode is not None or (rate != self.rate() and not is_music(self.pcm))):
                     await self._close(child)
                     child = None
                 if child is None:
@@ -265,13 +296,15 @@ class Monitor:
                         retry = now + 3.0
                         continue
                     began, sent = now, 0.0
+                rate = self.rate()
                 seconds = len(chunk) / 2 / rate
                 # aplay plays at its own pace: sound it has not caught up with is skipped, so the delay stays short
                 if sent - (now - began) > AHEAD:
                     continue
                 try:
                     assert child.stdin is not None
-                    child.stdin.write(self.louder(chunk))
+                    chunk = self.louder(chunk)
+                    child.stdin.write(self._steady(chunk, rate) if is_music(self.pcm) else chunk)
                     await asyncio.wait_for(child.stdin.drain(), 1.0)
                     sent = max(sent, now - began) + seconds
                     self.problem = ""

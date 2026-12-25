@@ -45,8 +45,8 @@ class TestProcessing:
         enhance = (Path(__file__).parents[1] / "src" / "autocue" / "enhance.py").read_text(encoding="utf-8")
         assert 'if settings.get("processing") == "off":\n            raise Skip("Sound processing is off: raw only")' in enhance
         server = (Path(__file__).parents[1] / "src" / "autocue" / "server.py").read_text(encoding="utf-8")
-        assert 'if self.cleaning.settings.get("processing") == "off":\n            return "raw"' in server
-        assert 'and self.cleaning.settings.get("processing") != "off":' in server       # nothing waits on an enhance that will not come
+        assert 'if self.cleaning.settings.get("processing") == "off":\n            asked = "raw"' in server       # but for one kept by hand (test_clean_check.py)
+        assert 'self.pipeline.wanted.add("enhance")' not in server      # it is never done but when it is asked for
 
     def test_a_profile_does_not_carry_it(self):
         """Processing is how the prompter works, not how a place sounds."""
@@ -74,7 +74,8 @@ class TestTheNoiseControl:
         cleaner = Cleaner(Pipeline(tmp_path), lambda stamp: [])
         state = cleaner.state()
         assert state["settings"]["noise_level"] == "standard" and "noise_level" not in cleaner.settings
-        assert state["choices"]["noise_level"] == ["gentle", "standard", "strong", "custom"]
+        assert state["choices"]["noise_level"] == ["very_gentle", "gentle", "standard", "strong", "custom"]
+        assert set(state["noiseSays"]) == set(state["choices"]["noise_level"])
 
 
 class TestThisRecording:
@@ -106,4 +107,4 @@ class TestTheMenu:
     def test_the_phone_folds_more_settings_and_remembers(self):
         remote = (STATIC / "remote.html").read_text(encoding="utf-8")
         assert "localStorage.setItem('autocue.cleanMore'" in remote and 'id="cl-more" hidden' in remote
-        assert "processing: { auto: 'After each recording', manual: 'Only when I press Clean', off: 'Off: raw only' }," in remote
+        assert "processing: { auto: 'After each session', manual: 'Only when I press Clean', off: 'Off: raw only' }," in remote

@@ -140,7 +140,7 @@ class ReviewPlayer:
                 try:
                     got_rate, sound = self.read(piece["path"], piece["from"] + skip, piece["length"] - skip)
                 except (OSError, ValueError) as e:
-                    self.problem = f"Couldn't read a take: {e}"
+                    self.problem = f"Couldn't load a read: {e}"
                     continue
                 if proc is None or got_rate != rate:
                     if proc is not None:

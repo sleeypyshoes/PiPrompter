@@ -93,7 +93,7 @@ class TestInbox:
         with pytest.raises(ftplib.error_perm):
             ftp.delete("keep.txt")
         ftp.storbinary("STOR ../../escaped.txt", io.BytesIO(b"x"))      # held inside its own folder
-        assert (inbox.incoming / "escaped.txt").is_file()
+        assert (inbox.incoming / "from 127.0.0.1" / "escaped.txt").is_file()
         assert not (inbox.folder.parent / "escaped.txt").exists() and not (inbox.folder / "escaped.txt").exists()
         ftp.quit()
 

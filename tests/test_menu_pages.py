@@ -4,6 +4,7 @@ a Delivery page in sections that fold, and pairing a controller that
 cannot press Pair for itself.
 """
 
+import re
 from pathlib import Path
 
 from autocue.config import DEFAULT_CONFIG, update_config_display
@@ -25,13 +26,11 @@ def between(text: str, start: str, end: str) -> str:
 
 class TestButtonsAndKeys:
     def test_every_action_has_a_name_and_something_it_does(self):
-        import re
         actions = set(re.findall(r"^            (\w+): '", between(page(), "const ACTIONS = {", "};"), re.M))
         run = set(re.findall(r"^            (\w+): \(\) =>", between(page(), "const RUN = {", "};"), re.M))
         assert actions == run and {"record", "stop", "edit", "again", "lines", "back", "on", "menu", "none"} <= actions
 
     def test_what_they_come_as_names_only_real_actions(self):
-        import re
         html = page()
         actions = set(re.findall(r"^            (\w+): '", between(html, "const ACTIONS = {", "};"), re.M))
         pad = between(html, "const PAD_DEFAULT = {", "};")
@@ -40,7 +39,6 @@ class TestButtonsAndKeys:
         assert set(re.findall(r"(\w+): \[", keys)) <= actions
 
     def test_no_key_comes_with_two_jobs(self):
-        import re
         keys = between(page(), "const KEY_DEFAULT = {", "};")
         each = re.findall(r"'((?:[^'\\]|\\.)+)'", keys)
         assert len(each) == len(set(each))
@@ -126,22 +124,36 @@ class TestButtonsAndKeys:
 
 
 class TestThemes:
-    def test_dark_is_what_it_comes_as(self):
-        assert DEFAULT_CONFIG["display"]["theme"] == "dark"
+    def test_midnight_is_what_it_comes_as(self):
+        assert DEFAULT_CONFIG["display"]["theme"] == "midnight"
 
-    def test_there_are_four_to_choose_from(self):
+    def test_there_are_five_to_choose_from(self):
         html = page()
-        choose = between(html, '<select class="setting-select" id="setting-theme">', "</select>")
-        for value, name in (("dark", "Dark"), ("light", "Light"), ("purple", "Purple"), ("blue", "Midnight blue")):
+        choose = between(html, '<select class="setting-select" id="setting-theme" hidden>', "</select>")
+        for value, name in (("midnight", "Midnight"), ("dark", "Dark"), ("light", "Light"), ("purple", "Purple"), ("blue", "Blue")):
             assert f'<option value="{value}">{name}</option>' in choose
             assert f"            {value}: {{ highlightColor: '#" in html
-        for name in ("light", "purple", "blue"):
-            assert f"body.theme-{name} {{" in html
+
+    def test_theme_is_an_entry_of_its_own_with_a_press_for_each(self):
+        """It was under Text, below the bottom of the screen, and was not found (22 Dec 2026)."""
+        remote = page("remote.html")
+        html = page()
+        nav = between(html, '<div id="menu-nav">', '<div id="phone-pop"')
+        assert nav.index('data-menu="text"') < nav.index('data-menu="theme">Theme<') < nav.index('data-menu="glass"')
+        assert "Also sets the script's colours." in between(html, 'data-group="theme"', "</div>\n            </div>")
+        settings = remote[remote.index('id="tab-settings"'):]
+        # On the remote it is the first section under Display (test_remote_tabs.py)
+        assert settings.index('id="about"') < settings.index('class="section-title">Theme<') < settings.index('id="theme-box"')
+        for text in (html, remote):
+            pick = between(text, 'id="theme-pick">', "</div>")
+            assert re.findall(r'data-theme="(\w+)"><i data-gg-theme="(\w+)"></i>(\w+)<', pick) == [
+                (n.lower(), n.lower(), n) for n in ("Midnight", "Purple", "Dark", "Blue", "Light")]
+            assert "pick.dispatchEvent(new Event('change', { bubbles: true }));" in text
 
     def test_a_theme_is_the_colours_of_every_screen(self):
         apply = between(page(), "function applySettings(s)", "function getSettings()")
-        assert "const theme = THEMES[s.theme] ? s.theme : 'dark';" in apply
-        assert "Object.keys(THEMES).forEach(name => document.body.classList.toggle('theme-' + name, name === theme));" in apply
+        assert "const theme = THEMES[s.theme] ? s.theme : 'midnight';" in apply
+        assert "root.dataset.ggTheme = theme;" in apply
 
     def test_choosing_one_sets_the_texts_four_colours_which_can_then_be_changed(self):
         html = page()
@@ -151,17 +163,15 @@ class TestThemes:
         assert "theme: document.getElementById('setting-theme').value," in between(html, "function getSettings()", "const THEMES = {")
 
     def test_each_themes_colours_are_colours(self):
-        import re
         themes = between(page(), "const THEMES = {", "};")
         rows = re.findall(r"(\w+): \{ highlightColor: '(#[0-9a-f]{6})', textColor: '(#[0-9a-f]{6})', "
                           r"dimColor: '(#[0-9a-f]{6})', backgroundColor: '(#[0-9a-f]{6})' \}", themes)
-        assert [r[0] for r in rows] == ["dark", "light", "purple", "blue"]
-        # The dark one is the colours the prompter has always had
-        assert rows[0][1:] == tuple(DEFAULT_CONFIG["display"][k].lower() for k in ("highlightColor", "textColor", "dimColor", "backgroundColor"))
+        assert [r[0] for r in rows] == ["midnight", "dark", "light", "purple", "blue"]
+        # What it comes as is the midnight one, whole: the script's colours are those it had in purple
+        assert rows[0][1:] == rows[3][1:] == tuple(DEFAULT_CONFIG["display"][k].lower() for k in ("highlightColor", "textColor", "dimColor", "backgroundColor"))
 
     def test_text_can_be_read_on_its_background(self):
         """The words against what is behind them: well apart in brightness, in every theme."""
-        import re
 
         def light(colour: str) -> float:
             r, g, b = (int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
@@ -180,7 +190,7 @@ class TestTheDeliveryPage:
         return between(page(), "            delivery(d) {", "            cleaning(d) {")
 
     def test_it_says_what_it_is_for_first(self):
-        assert "mxCard('delivery', 'Where finished recordings go'," in self.draw()
+        assert "mxCard('delivery', 'Where finished sessions go'," in self.draw()
         assert "uploaded to Google Drive, fetched by a computer on this network, or both" in self.draw()
 
     def test_each_way_folds_and_says_how_it_stands(self):
@@ -197,18 +207,18 @@ class TestTheDeliveryPage:
 
     def test_the_settings_sit_under_plain_headings(self):
         draw = self.draw()
-        for heading in ("Account", "Where it goes", "What is sent, and when", "Who it is shared with", "Speed", "Which computer", "What is sent"):
+        for heading in ("Account", "Where it goes", "Who it is shared with", "Speed", "Which computer", "What is sent"):
             assert f"mxSub('{heading}')" in draw, heading
 
     def test_one_switch_turns_the_upload_on_and_the_rest_shows_only_then(self):
         draw = self.draw()
-        assert "mxSwitch('dl-on', 'Upload finished recordings to Google Drive', on)" in draw
+        assert "mxSwitch('dl-on', 'Upload finished sessions to Google Drive', on)" in draw
         assert "if (on) {" in draw
         assert "'dl-on': v => ['delivery', '/delivery', { destination: v ? 'drive' : 'none' }]," in page()
 
     def test_every_setting_it_had_is_still_there(self):
         draw = self.draw()
-        for control in ("dl-folder", "dl-byscript", "dl-auto", "dl-clips", "dl-proxies", "dl-emails", "dl-role", "dl-limit",
+        for control in ("dl-folder", "dl-byscript", "dl-clips", "dl-proxies", "dl-emails", "dl-role", "dl-limit",
                         "ho-on", "ho-to", "ho-clips", "ho-proxies", "dl-signin", "dl-signout"):
             assert f"'{control}'" in draw, control
 

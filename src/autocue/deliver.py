@@ -22,7 +22,6 @@ import logging
 import os
 import re
 import shutil
-import signal
 import socket
 import sys
 import time
@@ -30,10 +29,14 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
+from xml.sax.saxutils import unescape
 
 import aiohttp
 
+from . import still
 from .pipeline import Pipeline, Skip, low_priority
+from .safefile import LOCK
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +61,8 @@ DEFAULTS: dict[str, Any] = {
     "versions": "all",          # which sound goes in the edit, and so is sent: all, processed (clean and enhanced) or raw
 }
 VERSIONS = ("all", "processed", "raw")
+# The prompter's own copies of each run in Session: the edit has the same sounds in Audio, under names that say what they are
+OWN_COPIES = ("run_", "clean_run_", "enhanced_run_")
 
 
 def _private(path: Path, text: str) -> None:
@@ -91,6 +96,34 @@ def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def escaped(name: str) -> str:
+    """A file's name as rclone's filters take it: brackets, stars and the like meant as themselves."""
+    return re.sub(r"([\\*?\[\]{}])", r"\\\1", name)
+
+
+def in_words(size: float) -> str:
+    return f"{size / 1e9:.1f} GB" if size >= 1e8 else f"{max(1, round(size / 1e6))} MB"
+
+
+def media_named(session: Path) -> set[tuple[str, str]]:
+    """
+    Every media file an edit's timelines name, as (the folder it lay in,
+    its name). Not those in the prompter's own list of the takes
+    (autocue_....xml): it names the original sound, which stays beside the
+    recordings, and every shoot with sound was refused for it (25 Dec 2026).
+    """
+    found = set()
+    for path in session.rglob("*.xml"):
+        if path.name.startswith("autocue_"):
+            continue
+        with contextlib.suppress(OSError):
+            for url in set(re.findall(r"<pathurl>([^<]*)</pathurl>", path.read_text(encoding="utf-8", errors="replace"))):
+                parts = [unquote(p) for p in unescape(url).split("/") if p]
+                if parts:
+                    found.add((parts[-2] if len(parts) > 1 else "", parts[-1]))
+    return found
 
 
 class Delivery:
@@ -137,6 +170,8 @@ class Delivery:
         self.settings = merged
         on = merged["auto"] and merged["destination"] != "none"
         (self.pipeline.auto.add if on else self.pipeline.auto.discard)("deliver")
+        (self.pipeline.manual.add if merged["destination"] != "none" and not on else self.pipeline.manual.discard)("deliver")
+        self.pipeline.unmade = on and merged["clips"]
 
     def _command(self) -> list[str] | None:
         if self.rclone is not None:
@@ -251,9 +286,43 @@ class Delivery:
         return True
 
     def remote(self, job: dict[str, Any], session: Path) -> str:
-        """Where a recording goes in the Drive."""
-        parts = [self.settings["folder"]] + ([safe(job.get("name") or "Untitled")] if self.settings["by_script"] else [])
+        """Where a recording goes in the Drive: in its project's folder, if it has a project."""
+        facts = job.get("facts") or {}
+        project = str(facts.get("under", facts.get("into")) or "")
+        parts = [self.settings["folder"]] + ([safe(project)] if project else []) + ([safe((job.get("facts") or {}).get("sent_as") or job.get("name") or "Untitled")] if self.settings["by_script"] else [])
         return "/".join(parts + [safe(session.name)])
+
+    def _check_whole(self, job: dict[str, Any], session: Path, filed: list[Any]) -> bool:
+        """
+        Whether this recording's full clips go too, although sending clips
+        is off. The timelines name the full clips, never the proxies: an
+        edit sent without them opens with no picture (22 Dec 2026). So it
+        is not sent until they were asked for, which pressing Send again
+        does, nor when one is not on the prompter at all. Raises RuntimeError.
+        """
+        facts = job["facts"]
+        held = facts.pop("clips_held", None)        # told of last time, and asked again: they go too
+        if held:
+            facts["with_clips"] = True
+        clips = [f for f in filed if not f.proxy]
+        its = {f.path for f in filed}
+        here = {p.name for p in session.rglob("*") if p.is_file() and p not in its}     # the clips may lie in the same folder
+        placed = {(f.path.parent.name, f.path.name) for f in clips}
+        names = {f.path.name for f in clips}
+        needs = {(folder, name) for folder, name in media_named(session) if name not in here}
+        # Of a camera's own folder where the timeline says one, so that two cameras' C0001.MP4 are not taken for each other
+        gone = sorted({name for folder, name in needs if (folder, name) not in placed and
+                       (name not in names or folder in {f.path.parent.name for f in clips})})
+        if gone:
+            raise RuntimeError(f"Not sent: the edit uses {', '.join(gone[:3])}{f' and {len(gone) - 3} more' if len(gone) > 3 else ''}, "
+                               "not on the prompter any more. Bring the footage in, then make the edit again")
+        if not needs or self.settings["clips"] or facts.get("with_clips"):
+            return bool(needs and not self.settings["clips"])
+        size = sum(f.path.stat().st_size for f in clips)
+        facts["clips_held"] = size
+        cameras = sorted({f.label for f in clips if f.label and (f.path.name in {n for _f, n in needs})})
+        raise RuntimeError(f"Not sent yet: Premiere needs the full clips{' from the ' + ' and '.join(cameras) if cameras else ''} "
+                           f"({in_words(size)}), and sending clips is off. Ask again to send them too")
 
     async def work(self, job: dict[str, Any], queue: Pipeline) -> str:
         if self.settings["destination"] == "none":
@@ -263,44 +332,49 @@ class Delivery:
             raise RuntimeError("rclone is not installed on the prompter (see pi/README.txt)")
         if not self.signed_in():
             raise RuntimeError("Sign in to Google Drive first (Settings, Post, Delivery)")
-        session = Path(str(job.get("facts", {}).get("session") or ""))
-        if not job.get("facts", {}).get("session") or not session.is_dir():
+        # With no edit and no sync of a shoot nobody is waiting beside, its clips go by themselves. It is shared once there is a timeline
+        bare = queue.unmade and queue.only_clips(job) and bool(job["stages"]["deliver"].get("by_itself"))
+        # The folder of the edit; or the shoot's, where only the cameras were synced
+        its = job.get("facts", {}).get("session") or ((bare or job["stages"].get("sync", {}).get("state") == "done") and job["facts"].get("shoot")) or ""
+        session = Path(str(its))
+        if not its or not session.is_dir():
             raise RuntimeError("Make the edit first")
+        # From here on it is this folder's, whatever becomes of the project: what is sent later joins what was sent first
+        job["facts"].setdefault("under", job["facts"].get("into", ""))
+        queue.save()
+        began = time.time()
         remote = self.remote(job, session)
-        from .conform.cli import camera_folders, places
+        from .conform.cameras import Filed, layout
+        from .conform.cli import places
         clips_in = places(session)["footage"].name          # Footage, or what the project template calls it
         footage = self.footage(job["stamp"])
-        cameras = await asyncio.get_event_loop().run_in_executor(None, camera_folders, footage) if footage.is_dir() else {}
+        filed: list[Filed] = await asyncio.get_event_loop().run_in_executor(None, layout, footage) if footage.is_dir() else []
+        if bare and all(f.proxy for f in filed):
+            raise Skip("No edit was made, and there are no clips to send")
+        clips_too = False if bare else await asyncio.get_event_loop().run_in_executor(None, self._check_whole, job, session, filed)
+        queue.save()
         # The edit first, then the small files, then the big ones: the editor can begin while the rest is on its way
         parts: list[tuple[Path, str, list[str], str]] = [
-            (session, remote, ["--exclude", "Session/run_*.wav"], "the edit")]
-        # With several cameras, each has its own folder: only its files are named to rclone for it
+            (session, remote, ["--exclude", f"*{LOCK}", "--exclude", "/jobs.json",
+                               *(["--exclude", f"/{escaped(footage.relative_to(session).as_posix())}/**"] if session in footage.parents else []), *(arg for kind in OWN_COPIES for arg in ("--exclude", f"Session/{kind}*.wav"))], "the edit" if not bare else "the shoot")]
+        # Footage goes a folder at a time, its files named to rclone: each camera's to its own folder (conform/cameras.py)
         only: dict[int, list[Path]] = {}
+        groups: dict[tuple[bool, str, Path], list[Path]] = {}
+        for item in filed:
+            if self.settings["proxies"] if item.proxy else self.settings["clips"] or clips_too:
+                # Where it lies in the shoot folder, if that is where it is: the suite's other apps go by those folders
+                into = item.path.parent.relative_to(footage).as_posix().removeprefix(".") if session in footage.parents else item.into
+                groups.setdefault((not item.proxy, into, item.path.parent), []).append(item.path)
+        for (clips, into, folder), files in sorted(groups.items(), key=lambda g: (re.match(r"(Camera [A-Z] [^/]*)?", g[0][1])[0], *g[0])):
+            only[len(parts)] = files
+            parts.append((folder, "/".join(filter(None, [remote, clips_in, into])),
+                          [arg for p in files for arg in ("--include", "/" + escaped(p.name))], "footage" if clips else "proxies"))
 
-        def named(folder: Path, camera: str) -> list[Path]:
-            return sorted(p for p in folder.iterdir() if p.is_file() and cameras.get(p.name, "") == camera
-                          and not p.name.endswith(".part")) if folder.is_dir() else []
-        for camera in sorted(set(cameras.values()) | {""}) if cameras else [None]:
-            sub = f"/{camera}" if camera else ""
-            for kind, folder, to, extra in (("proxies", footage / "Proxy", f"{remote}/{clips_in}{sub}/Proxy", []),
-                                            ("clips", footage, f"{remote}/{clips_in}{sub}", ["--exclude", "Proxy/**"])):
-                if not self.settings[kind] or not folder.is_dir():
-                    continue
-                if camera is not None:
-                    files = named(folder, camera)
-                    if not files:
-                        continue
-                    extra = [arg for p in files for arg in ("--include", "/" + p.name)]
-                    only[len(parts)] = files
-                parts.append((folder, to, extra, "proxies" if kind == "proxies" else "footage"))
-
-        def size(folder: Path, skip: str) -> int:
-            return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file() and not p.name.endswith(".part")
-                       and not (skip == "Session" and p.parent.name == "Session" and p.name.startswith("run_"))
-                       and not (skip == "Proxy" and "Proxy" in p.relative_to(folder).parts))
-        sizes = [sum(p.stat().st_size for p in only[n]) if n in only
-                 else size(folder, "Session" if what == "the edit" else "Proxy" if what == "footage" else "")
-                 for n, (folder, _to, _extra, what) in enumerate(parts)]
+        def size(folder: Path) -> int:
+            return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file() and not p.name.endswith((".part", LOCK)) and footage not in p.parents
+                       and not (p.parent.name == "Session" and p.name.startswith(OWN_COPIES)))
+        sizes = [sum(p.stat().st_size for p in only[n]) if n in only else size(folder)
+                 for n, (folder, _to, _extra, _what) in enumerate(parts)]
         total, before = sum(sizes) or 1, 0
         unshared: list[str] = []
         for (folder, to, extra, what), part in zip(parts, sizes, strict=True):
@@ -311,13 +385,19 @@ class Delivery:
                 job, "deliver", (b + done) / total, f"Sending {w}, {total / 1e9:.1f} GB in all"), queue)
             before += part
             queue.report(job, "deliver", before / total)
-            if what == "the edit":
+            if folder == session:
                 found = await self._link(command, remote)
                 job["link"] = f"https://drive.google.com/drive/folders/{found}" if found else ""
                 queue.save()
-                if found:
+                if found and not bare:
                     unshared = await self._share(job, found)
                     queue.save()
+        job["facts"]["sent_at"] = round(began)          # what is recorded after this moment is not in it
+        if bare:
+            held = bool(self.settings["emails"]) and not job["facts"].get("shared")
+            queue.note(job, "deliver", "No edit and no synced timelines could be made, so only the footage was sent to Google Drive"
+                       + (". It will be shared once there is a timeline" if held else ""))
+            return f"{total / 1e9:.1f} GB in {remote}, the footage only{', not shared yet' if held else ''}"
         told = f", shared with {len(job['facts'].get('shared') or [])}" if job["facts"].get("shared") else ""
         if unshared:
             told += f", but couldn't share it with {', '.join(unshared)}"
@@ -380,15 +460,17 @@ class Delivery:
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             **({} if sys.platform.startswith("win") else {"preexec_fn": low_priority}))
         last, held = "", False
+        let_go: Callable[[], None] | None = None
 
         async def hold() -> None:
-            nonlocal held, rate
+            nonlocal held, rate, let_go
             while process.returncode is None:
                 want = queue.busy()
-                if want != held and hasattr(signal, "SIGSTOP"):
-                    with contextlib.suppress(ProcessLookupError):
-                        process.send_signal(signal.SIGSTOP if want else signal.SIGCONT)
-                    held = want
+                if want and not held:
+                    let_go, held = still.hold(process.pid, group=False), True
+                elif let_go is not None and not want:
+                    let_go()
+                    let_go, held = None, False
                 wanted = gentle_rate(self.settings["limit"], best, self.eased())
                 if wanted != rate and not held:
                     with contextlib.suppress(aiohttp.ClientError, asyncio.TimeoutError, OSError):
@@ -419,8 +501,74 @@ class Delivery:
             raise
         finally:
             holder.cancel()
+            if let_go is not None and (process.returncode is None or sys.platform == "win32"):
+                let_go()
         if code:
             raise RuntimeError(last or f"rclone stopped with code {code}")
+
+    def _asked(self) -> list[str]:
+        """The command that asks the Drive something. Raises RuntimeError with why it can't be asked."""
+        command = self._command()
+        if command is None:
+            raise RuntimeError("rclone is not installed on the prompter (see pi/README.txt)")
+        if not self.signed_in():
+            raise RuntimeError("Sign in to Google Drive first (Settings, Post, Delivery)")
+        return command
+
+    @staticmethod
+    def _by_id(job: dict[str, Any]) -> str:
+        """The Drive's own name for a recording's folder: it holds wherever the folder is moved, and whatever it is renamed."""
+        found = re.fullmatch(r"https://drive\.google\.com/drive/folders/([\w.-]+)", str(job.get("link") or ""))
+        return found.group(1) if found else ""
+
+    async def listed(self, job: dict[str, Any], session: Path | None) -> list[dict[str, Any]]:
+        """Every file in a recording's folder in the Drive now, each with its size and the Drive's own sum of it. Raises RuntimeError."""
+        command, ident = self._asked(), self._by_id(job)
+        if not ident and session is None:
+            raise RuntimeError("It is not known where it is on Google Drive")
+        if not await self.online():
+            raise RuntimeError("No internet, so Google Drive can't be asked")
+        where = ["--drive-root-folder-id", ident, "drive:"] if ident else [f"drive:{self.remote(job, session)}"]    # type: ignore[arg-type]
+        process = await asyncio.create_subprocess_exec(
+            *command, "--config", str(self.config), "lsjson", "-R", "--files-only", "--hash", *where,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        try:
+            out, said = await asyncio.wait_for(process.communicate(), 300)
+        except (asyncio.TimeoutError, asyncio.CancelledError) as e:
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            if isinstance(e, asyncio.CancelledError):
+                raise
+            raise RuntimeError("Google Drive didn't answer") from e
+        if process.returncode:
+            logger.warning("Couldn't list %s: %s", where[-1], said.decode("utf-8", "replace").strip()[-500:])
+            raise RuntimeError("Google Drive couldn't say what it has")
+        try:
+            found = json.loads(out.decode("utf-8", "replace"))
+        except ValueError as e:
+            raise RuntimeError("Google Drive couldn't say what it has") from e
+        return [e for e in found if isinstance(e, dict)] if isinstance(found, list) else []
+
+    async def put(self, job: dict[str, Any], session: Path, folder: Path, to: str, names: list[str],
+                  progress: Callable[[int], None], queue: Pipeline) -> None:
+        """Send some files of one folder to a folder in a recording's own in the Drive. Raises RuntimeError."""
+        command, ident = self._asked(), self._by_id(job)
+        if not await self.online():
+            raise RuntimeError("No internet: try again when there is")
+        await self._copy(command, folder, to if ident else "/".join(filter(None, [self.remote(job, session), to])),
+                         [*(["--drive-root-folder-id", ident] if ident else []), *(arg for n in names for arg in ("--include", "/" + escaped(n)))],
+                         progress, queue)
+        if not ident:
+            found = await self._link(command, self.remote(job, session))
+            job["link"] = f"https://drive.google.com/drive/folders/{found}" if found else ""
+            queue.save()
+
+    async def put_files(self, folder: Path, to: str, names: list[str], queue: Pipeline) -> None:
+        """Send some files of one folder to a folder in the Drive that is no recording's. Raises RuntimeError."""
+        command = self._asked()
+        if not await self.online():
+            raise RuntimeError("No internet: try again when there is")
+        await self._copy(command, folder, to, [arg for n in names for arg in ("--include", "/" + escaped(n))], lambda n: None, queue)
 
     async def _link(self, command: list[str], remote: str) -> str:
         """What the Drive calls a folder: its id, which its address ends in ("" if it cannot be told)."""

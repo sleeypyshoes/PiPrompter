@@ -142,4 +142,4 @@ class TestWired:
     def test_on_the_prompter(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
         assert "mxPick('pf-pick'" in page and "'pf-new':" in page and "'pf-delete':" in page
-        assert 'id="sb-sc-keep"' in page and "function checkKeep()" in page and "case 'profiles':" in page
+        assert "extra: checkKeep" in page and "function checkKeep()" in page and "case 'profiles':" in page

@@ -11,15 +11,19 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import queue
 import re
 import signal
+import subprocess
+import sys
 import time
 import traceback
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import debug_log
+from . import camera_access, debug_log, suite, window
 from .audio import (
     AudioCapture,
     device_name,
@@ -42,6 +46,8 @@ from .config import (
     save_config,
 )
 from .drive_sync import DriveSync, PublicFolderClient
+from .follow import Follower
+from .judge import Heard
 from .listener import Listener
 from .providers import get_all_available_models
 from .server import WebServer
@@ -82,6 +88,7 @@ def script_vocabulary(parsed: Any) -> list[str]:
 
 
 
+BUSY_REST, IDLE_REST = 0.01, 0.05     # seconds between turns of the main loop: in use, and with nothing running
 MASTER_TAIL = 2.0       # seconds the master recording runs on after Stop
 
 class AutocueApp:
@@ -151,7 +158,12 @@ class AutocueApp:
         # Second, open-vocabulary recogniser: notes what was said on each take
         self.listener: Listener | None = None
         self.tracker: ThreadedTracker | None = None
+        # Following the smooth way: fed by the second recogniser, and the first then rests
+        self.follower: Follower | None = None
+        self._finished_words: queue.Queue[tuple[list[Heard], bool]] = queue.Queue()
         self.server: WebServer | None = None
+        self.presence = suite.this_copy()
+        self.show: Callable[[], subprocess.Popen[bytes] | None] | None = None      # opens the window, where one was asked for
         self._master_until: float | None = None    # when the run's master recording is to end
         self.transcript_file: Path | None = None
 
@@ -255,6 +267,8 @@ class AutocueApp:
                 await self.server.broadcast({
                     "type": "error",
                     "message": f"The speech model could not be loaded: {e}"})
+                if self.server.mover.steady:
+                    return True         # it needs no voice: the script goes on, and the mic is still recorded
                 await self.server.stop_prompting()
                 return False
 
@@ -276,7 +290,7 @@ class AutocueApp:
             return
         free = getattr(self.server, "free", None)
         # A freestyle shoot always wants it: its live captions and its rough words are this recogniser's
-        wanted = (check.enabled or bool(free is not None and free.on)) and self.transcriber is not None
+        wanted = (check.enabled or bool(free is not None and free.on) or self._smooth) and self.transcriber is not None
         if self.listener and (restart or not wanted):
             self.listener.stop()
             self.listener = None
@@ -285,11 +299,87 @@ class AutocueApp:
             model = getattr(getattr(self.transcriber, "_provider", None), "model", None)
             if self.transcription_config.get("provider") == "vosk" and model is not None:
                 self.listener = Listener.for_vosk(model, self.transcriber.sample_rate)
-                print("[TAKE] Noting what was said")
+                self.listener.on_words = self._heard
+                if check.enabled:
+                    print("[TAKE] Noting what was said")
             else:
                 check.unavailable = "Noting what was said needs a Vosk speech model"
                 print(f"[LINE] {check.unavailable}")
-        check.listening = self.listener is not None
+        check.listening = self.listener is not None and check.enabled
+        self._sync_follower()
+
+    # ------------------------------------------------- following the smooth way
+
+    @property
+    def _smooth(self) -> bool:
+        """Wanted, and there is a recogniser that hears everything to follow with (Vosk's)."""
+        mover = getattr(self.server, "mover", None)
+        return ((self.tracking_settings.get("follow", "smooth") == "smooth" or (mover is not None and mover.steady))
+                and self.transcription_config.get("provider") == "vosk")
+
+    def _sync_follower(self, rebuild: bool = False, at: int | None = None) -> None:
+        """A follower on the script in hand while the listener runs and the smooth way is chosen; none otherwise."""
+        server = self.server
+        parsed = getattr(server, "parsed_script", None)
+        free = getattr(server, "free", None)
+        if (server is None or parsed is None or not self._smooth or self.listener is None
+                or (free is not None and free.on)):
+            self.follower = None
+        elif self.follower is None or rebuild:
+            self.follower = Follower(parsed, not self.tracking_settings.get("skip_headers", False),
+                                     self._current_raw_position() if at is None else at, before=self.follower)
+            if server.is_paused:
+                self.follower.pause()
+        if server is not None:
+            server.follower = self.follower
+            server.line_check.placed = self.follower.words if self.follower is not None else None
+
+    def _heard(self, words: list[Heard], final: bool) -> None:
+        """From the listener's thread: what it has heard of the stretch in progress."""
+        follower = self.follower
+        if follower is None:
+            return
+        paused = follower.paused
+        follower.hear(words, final)
+        if final and words:
+            self._finished_words.put((words, paused))
+
+    async def _follow_tick(self) -> None:
+        """Tell the screens where the reader is, as often as anything new is heard."""
+        server, follower = self.server, self.follower
+        while True:
+            try:
+                words, paused = self._finished_words.get_nowait()
+            except queue.Empty:
+                break
+            text = " ".join(h.word for h in words)
+            self.write_transcript(text, False)
+            if server is not None:
+                server.take_log.on_heard(text)
+                server.line_check.note_heard(words, paused)
+        if server is None or follower is None:
+            return
+        if server.mover.steady:
+            # The voice moves nothing. In a run of retakes it does say when a line has been read
+            place = follower.news()
+            if place is not None and place.on and server.jump_requested is None:
+                server.redo_heard(place.raw)
+            return
+        if server.is_paused:
+            return
+        place = follower.news()
+        if place is not None:
+            await server.mover.heard(place.on)
+        if place is None or server.jump_requested is not None or server.reset_requested:
+            return
+        lag = (time.monotonic() - self.audio.last_chunk_time) if self.audio else 0.0
+        back = place.moved and self._last_sent_word_index is not None and place.raw < self._last_sent_word_index
+        self._last_sent_word_index = place.raw
+        await server.send_position(
+            word_index=place.raw, line_index=0, word_offset=0, confidence=100.0 if place.on else 50.0,
+            is_backtrack=back, latency_ms=round(1000 * lag) if 0 <= lag < 2 else None,
+            smooth={"on": place.on, "away": place.away, "moved": place.moved,
+                    "age": round(max(0.0, time.monotonic() - place.at), 2)})
 
     def _master_tick(self) -> None:
         """
@@ -305,7 +395,10 @@ class AutocueApp:
         want = bool(self.server.is_prompting and check.in_session and check.settings.get("keep_audio"))
         if check.master is not None and (audio is None or getattr(audio, "master", None) is not check.master):
             check.end_master()              # the mic went (and closed the file) in the middle of the run
-        sound_check = getattr(self.server, "sound_check", None)
+        checked = sound_check = getattr(self.server, "sound_check", None)
+        page = getattr(self.server, "cameras_page", None)
+        if page is not None and (page.test._tape is not None or page.test.want_path() is not None):
+            sound_check = page.test             # "Test my cameras" records it the same way (cameratest.py)
         if sound_check is not None and not want:
             # The sound check's room tone and line are recorded the same way, while no read is
             wanted = sound_check.want_path()
@@ -331,13 +424,17 @@ class AutocueApp:
                 audio.end_record()
                 sound_check.ended(audio.master)
                 sound_check.abandon()
+            tape = check.master
+            if tape is not None and check.audio_dir is not None and tape.path.parent != check.audio_dir:
+                audio.end_record()              # another recording begun before the last one's sound had ended
+                check.end_master()
             if audio.master is None:
                 path = check.master_path()
                 tape = audio.record(path, int(check.settings.get("audio_bits") or 32)) if path is not None else None
                 if tape is not None:
                     check.begin_master(tape)
-                    if sound_check is not None:
-                        copy_room(sound_check.room_file, path.parent)      # the latest room tone goes with the recording
+                    if checked is not None:
+                        copy_room(checked.room_file, path.parent)      # the latest room tone goes with the recording
         elif audio.master is not None:
             if self._master_until is None:
                 self._master_until = now + MASTER_TAIL
@@ -407,6 +504,14 @@ class AutocueApp:
         value = check.settings.get(name) if check is not None else None
         return (float(value or 0.0) if name == "gain_db" else int(value or 0))
 
+    def _practice_model(self) -> Any:
+        """The speech model for a practice ("Show me how"), on a thread. None where nothing can follow with it."""
+        config = self.transcription_config
+        if config.get("provider") != "vosk":
+            return None
+        transcriber = Transcriber(provider="vosk", model_id=config["model_id"], model_path=config.get("model_path"))
+        return getattr(getattr(transcriber, "_provider", None), "model", None)
+
     async def _meter_tick(self) -> None:
         """
         The level meter in the remote: while one is being watched and the
@@ -439,6 +544,7 @@ class AutocueApp:
                     server.note_level(chunk)
                     if server.listeners:
                         server.hear(chunk, self.audio.sample_rate)
+                    server.practice.feed(chunk, self.audio.last_chunk_time)
         elif self._meter_audio:
             if self.audio is not None:
                 self.audio.stop()
@@ -475,6 +581,10 @@ class AutocueApp:
             self.audio = None
             self._mic_missing = True
             self._next_mic_retry = now + 2.0
+            if getattr(self.server, "sound_check", None) is not None:
+                await self.server.sound_check.lost()
+            if getattr(self.server, "cameras_page", None) is not None:
+                await self.server.cameras_page.test.lost()
             await self.server.broadcast({
                 "type": "audio_status", "ok": False, "flash": "Mic lost",
                 "message": f"Lost the mic ({lost}). Waiting for it to come back, "
@@ -614,6 +724,7 @@ class AutocueApp:
             speakable = self._speakable_index_for_raw(raw_position)
             if speakable:
                 self.tracker.jump_to(speakable)
+        self._sync_follower(rebuild=True, at=raw_position or 0)
         self._last_sent_word_index = None
         self._last_sent_line_index = None
         self._last_sent_word_offset = None
@@ -648,8 +759,11 @@ class AutocueApp:
             remote_access=self.remote_access,
         )
         self.server.audio_idle = lambda: self.audio is None
+        self.server.practice.load = self._practice_model
         await self.server.start()
+        self.presence.opened(self.port)     # the suite's other apps on this computer can find it now
         await self.server.restore_last()
+        await self.server.practice.greet()
         self._start_drive_sync()
 
         # Don't start audio or load transcriber yet - wait for user to click Start
@@ -663,12 +777,36 @@ class AutocueApp:
         # Main processing loop - run as background task to keep event loop responsive
         print(f"[DEBUG] Creating process loop task at {time.time()}")
         process_task = asyncio.create_task(self._process_loop())
+        window_task = asyncio.create_task(self._window()) if self.show is not None else None
 
         # Wait for the process task to complete (only happens on shutdown)
         try:
             await process_task
         except asyncio.CancelledError:
             print("[DEBUG] Process task cancelled")
+        if window_task is not None:
+            window_task.cancel()
+
+    async def _window(self) -> None:
+        """The window that was asked for, and closing it closes the prompter: but never in the middle of a read or a shoot."""
+        assert self.show is not None and self.server is not None
+        process = await asyncio.to_thread(self.show)
+        if process is None:
+            return
+        try:
+            gone = window.PageGone()
+            while process.poll() is None or await asyncio.to_thread(window.is_open, process):
+                if sys.platform == "darwin" and gone(self.server.screens_here(), time.monotonic()):
+                    window.close(process)
+                    break
+                await asyncio.sleep(0.5)
+        except asyncio.CancelledError:          # the prompter was stopped another way: its window goes with it
+            window.close(process)
+            raise
+        while self.server.is_prompting or self.server.free.on:
+            await asyncio.sleep(0.5)
+        print("The window was closed")
+        self.running = False
 
     async def _loop_failed(self, exc: Exception) -> None:
         """
@@ -692,6 +830,20 @@ class AutocueApp:
                         "type": "error",
                         "message": f"Something went wrong ({what}). The prompter is still running."})
         await asyncio.sleep(min(2.0, 0.05 * 2 ** min(self._loop_fault_count, 6)))
+
+    async def _rest(self) -> None:
+        """
+        The pause between turns of the main loop: short while the mic is open or a read is on. With
+        nothing running (a hundred turns a second was most of what the prompter cost an idle Pi) it
+        is longer, and ends at once when something is asked: Start, Stop, a freestyle, the meter.
+        """
+        server = self.server
+        if server is None or self.audio is not None or self.transcriber is not None or server.is_prompting:
+            await asyncio.sleep(BUSY_REST)
+            return
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(server.loop_wake.wait(), IDLE_REST)
+        server.loop_wake.clear()
 
     async def _process_loop(self) -> None:
         """Main loop that processes audio and updates position."""
@@ -741,9 +893,16 @@ class AutocueApp:
                         self.tracking_settings = get_tracking_settings(config)
                         if self.tracker and current_script:
                             self._build_tracker(current_script, self._current_raw_position())
+                        self._sync_listener()       # the smooth way needs it
                         self._apply_vocabulary()
                     if "line_check" in requested:
                         self._sync_listener()
+                    if "mover" in requested:
+                        # Steady speed or the voice, in mid-read: the voice is heard either way, so going back
+                        # to it carries on from what it has heard
+                        self._sync_listener()
+                        if self.follower is None and self.tracker and not self.server.mover.steady:
+                            self._build_tracker(current_script, self.server.take_log.position)
 
                 await self._check_audio_hotplug()
 
@@ -800,6 +959,9 @@ class AutocueApp:
                         if speakable:
                             self.tracker.jump_to(speakable)
                         self._last_sent_word_index = None
+                        if self.follower:
+                            self.follower.paused = False
+                            self.follower.jump(resume)
                         print(f"Tracker starts at word {resume}")
 
                     if self.transcriber:
@@ -818,12 +980,15 @@ class AutocueApp:
                         free.wants_heard = False
                         free.heard(self.listener.words(free.mono) if self.listener else [],
                                    getattr(self.audio, "master", None) if self.audio else None)
+                    if self.follower is not None:
+                        self.server.mover.learn(self.follower.pace())
                     await self.server.line_check.end_session(
                         self.listener.words if self.listener else None)
                     await self._cleanup_audio_and_transcriber()
                     # Stop transcript if running
                     if self.save_transcript:
                         await self.stop_transcript()
+                    await self.server.drive_after_read()
                     print("Prompting stopped")
 
                 # Check if script has changed
@@ -856,6 +1021,8 @@ class AutocueApp:
                 # Check for reset request
                 if self.server.reset_requested:
                     self.server.reset_requested = False
+                    if self.follower and not self.server.mover.steady:
+                        self.follower.jump(0)
                     if self.tracker:
                         self.tracker.reset()
                         print("Position reset to beginning")
@@ -868,6 +1035,9 @@ class AutocueApp:
                 if self.server.jump_requested is not None:
                     raw_token_index: int = self.server.jump_requested
                     self.server.jump_requested = None
+                    if self.follower and (not self.server.mover.steady or self.server.redos is not None):
+                        self.follower.jump(raw_token_index)
+                        self._last_sent_word_index = raw_token_index
                     if self.tracker and self.server.parsed_script:
                         # Convert raw token index to speakable index
                         # When a raw token maps to multiple speakable words (e.g., "2^3" → [2, ^, 3]),
@@ -924,6 +1094,8 @@ class AutocueApp:
                             if self.listener:
                                 await self.server.free.caption(self.listener.words(self.server.free.mono))
                             result = None
+                        elif self.follower is not None:
+                            result = None       # followed by the second one: the first rests
                         else:
                             result = await loop.run_in_executor(
                                 None, self.transcriber.process_audio, audio_chunk
@@ -948,7 +1120,8 @@ class AutocueApp:
                             self._last_submitted_audio_time = self.audio.last_chunk_time
 
                 # Poll for tracking results (independent of audio processing)
-                if self.tracker:
+                await self._follow_tick()
+                if self.tracker and self.follower is None and not self.server.mover.steady:
                     tracking_result = self.tracker.get_latest_result(timeout=0)
                     if tracking_result:
                         position = tracking_result.position
@@ -992,8 +1165,7 @@ class AutocueApp:
                 if not self.server.free.on:
                     await self.server.line_check.tick(self.listener.words if self.listener else None)
 
-                # Small sleep to prevent CPU spinning
-                await asyncio.sleep(0.01)
+                await self._rest()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - nothing in here may end the read
@@ -1023,7 +1195,10 @@ class AutocueApp:
             idle_interval=full,
             watch=self.server.drive_watch,
             busy=self.server.drive_busy,
+            on_state=self.server.on_drive_state,
+            keep=self.server.drive_in_use,
         )
+        self.server.drive = self.drive_sync
         self.drive_sync.start()
         print(f"Drive sync: Google Drive -> {self.scripts_folder}")
 
@@ -1044,6 +1219,7 @@ class AutocueApp:
         if self.audio:
             self.audio.stop()
 
+        self.presence.closed()
         if self.server:
             await self.server.stop()
 
@@ -1184,7 +1360,27 @@ def main() -> None:
         help="Enable debug logging to ./logs/"
     )
 
+    shown = parser.add_mutually_exclusive_group()
+    shown.add_argument(
+        "--fullscreen",
+        action="store_true",
+        help="Open the prompter full screen on this computer (F11 goes back to a window)"
+    )
+    shown.add_argument(
+        "--window",
+        action="store_true",
+        help="Open the prompter in a window on this computer"
+    )
+    parser.add_argument(
+        "--display",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Which screen it opens on: 1 is the main one (with --window or --fullscreen)"
+    )
+
     args: argparse.Namespace = parser.parse_args()
+    wants_window = args.window or args.fullscreen or args.display is not None
 
     # Handle special commands
     if args.list_devices:
@@ -1252,6 +1448,13 @@ def main() -> None:
             print(f"Configuration saved to {get_config_path()}")
         return
 
+    # Started again while it is open: that one comes to the front, and there is no second
+    if wants_window and window.running(args.port):
+        print(f"PiPrompter is already open, on port {args.port}")
+        if not window.forward(True if args.fullscreen else False if args.window else None):
+            window.show(window.address(args.host, args.port), args.fullscreen, args.display)
+        return
+
     # Enable debug logging if requested
     if args.debug_log:
         debug_log.enable()
@@ -1277,6 +1480,7 @@ def main() -> None:
         print(f"[MEDIA] Recordings are kept in {media_dir}")
 
     # Create and run the app
+    camera_access.begin()
     app: AutocueApp = AutocueApp(
         transcription_config=final_transcription_config,
         host=args.host,
@@ -1297,6 +1501,8 @@ def main() -> None:
         drive_sync=config.get("drive_sync"),
         remote_access=config.get("remote_access"),
     )
+    if wants_window:
+        app.show = lambda: window.show(window.address(args.host, args.port), args.fullscreen, args.display)
 
     # Handle shutdown gracefully
     loop: asyncio.AbstractEventLoop = asyncio.new_event_loop()

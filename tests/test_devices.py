@@ -243,7 +243,7 @@ class TestTheMenu:
         html = page()
         assert '<button type="button" data-menu="devices">Devices</button>' in html
         assert '<div class="mx-group" id="mx-devices"></div>' in html
-        assert "devices: '/devices'" in html and "devices: ['devices', 'sound']" in html
+        assert "devices: '/devices'" in html and "devices: ['devices', 'access']" in html
 
     def test_it_says_what_is_connected_and_whether_this_screen_has_the_controller(self):
         """Plugged in but not working, or not there at all: told apart at a glance."""
@@ -286,8 +286,8 @@ class TestRecordingsFromTheStartScreen:
     def test_there_is_a_button_for_them(self):
         """In the library, with the scripts (a view of its own): not a group of the menu."""
         html = page()
-        assert '<button class="sb-btn" id="sb-library-btn" onclick="standbyScripts(true)">Library</button>' in html
-        assert '<button class="sb-btn" data-view="recordings" onclick="scriptView(\'recordings\')">Recordings</button>' in html
+        assert 'id="sb-ft-all" onclick="standbyRecs(true)">All sessions</button>' in html
+        assert '<button class="sb-btn" data-view="recordings" onclick="scriptView(\'recordings\')">Sessions</button>' in html
         at = html.index("function standbyRecs(open)")
         assert "if (open) scriptViewMode = 'recordings';" in html[at:at + 200]
         assert 'data-menu="recordings"' not in html and "            recordings(d) {" not in html

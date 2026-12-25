@@ -1,10 +1,21 @@
-# Autocue
+# PiPrompter
+
+A teleprompter that listens to you and follows your script, by GORILLAGEAR. It runs on a Raspberry Pi, Windows or a Mac.
+The program and its commands are still called `autocue`.
+
+**Built on [autocue](https://github.com/EdNutting/autocue) by Ed Nutting**, a free, open-source teleprompter under the MIT
+licence (see [LICENSE](LICENSE)). Recognising speech on your own computer and matching it to the script word by word is Ed's
+work, and it is still at the heart of PiPrompter. Thank you, Ed.
+
+Most of what follows is the original autocue's own guide.
+
+## What autocue is
 
 A low-latency teleprompter/autocue with local speech recognition. Paste your
 script (with Markdown support), and the display scrolls automatically as you
 speak—including detecting when you backtrack to restart a sentence.
 
-## Note on AI-written code
+## Note on AI-written code (Ed Nutting's, from autocue)
 
 The code was written with help from Claude, with me prompting it for
 improvements. While the implementation uses only local AI (speech recognition)
@@ -138,6 +149,28 @@ autocue
 ```
 
 Then open <http://127.0.0.1:8000> in your browser.
+
+### The first time
+
+The first time it starts, Autocue offers **Show me how**: a practice of about two minutes, with a script of its own, that
+records and changes nothing. The button stays on the front page (and in the remote, under More) for anyone new to it.
+*Set up this prompter* asks its owner five questions, one of which is whether to greet people this way at every start, as
+for a hire kit. The words and steps are in `src/autocue/practice.json`.
+
+### In a window, or full screen
+
+```bash
+autocue --window        # a window of its own, which remembers its size
+autocue --fullscreen    # the same window, filling the screen
+```
+
+It uses Chrome, Edge or Chromium, whichever is there. F11 or the full screen button switches between the two while it runs,
+and the remote has the same button. On a Mac, F11 belongs to the Mac itself: use the button, or Ctrl+Cmd+F. `Escape` stops
+the prompter, so it is not the way out of full screen. Started a second time, the open window comes back, as asked.
+
+On a Raspberry Pi without a desktop, where the prompter is all there is on the screen, `sudo bash tools/pi-screen/screen.sh
+windows` adds windows: the prompter still opens full screen, "Exit full screen" makes it a window, and tapping or clicking
+beside it offers the Remote and Multicam. `sudo bash tools/pi-screen/screen.sh plain` puts it back.
 
 ### Workflow
 
@@ -409,3 +442,13 @@ autocue --list-devices
 | sherpa-lstm-en-2023-02-17             | ~50MB  | LSTM      | Alternative approach  |
 
 **Note**: All models run entirely locally. No internet connection required after download.
+
+## The look
+
+The colours, fonts and wordmark come from the shared GorillaGear theme: the `gg-` files in `src/autocue/static/gg`. They are copies, so
+don't edit them here (a test checks). The pages use the theme's names, never a typed-in colour. Two things are not the theme's: the script on
+the glass, whose font, size and colours are the presenter's own, and the plain black round camera pictures.
+
+The Inter and Jost fonts are under the SIL Open Font Licence (`gg-LICENSE-Inter.txt` and `gg-LICENSE-Jost.txt` beside them), and so are the
+reading fonts (`src/autocue/static/fonts/LICENCE.txt`). The GorillaGear name and wordmark are **not** covered by this project's MIT licence or
+by the font licences: if you fork this, replace them with your own.

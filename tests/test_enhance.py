@@ -20,7 +20,7 @@ from aiohttp.test_utils import TestServer
 
 from autocue import enhance
 from autocue.cleaning import DEFAULTS, settings_of
-from autocue.enhance import Auphonic, Enhancing, algorithms, batches, enhanced_path, is_enhanced, lag, note_path
+from autocue.enhance import Auphonic, Enhancing, algorithms, batches, enhanced_path, is_enhanced, lag, note_path, returned_path
 from autocue.pipeline import Pipeline
 from autocue.wavs import read_wav
 from tests.test_cleaning import FFMPEG, a_read, needs_ffmpeg, settle, write
@@ -109,7 +109,7 @@ class FakeAuphonic:
     """Auphonic's production API as far as we use it. The 'enhanced' sound is the upload at 44.1 kHz, halved and 5 ms late."""
 
     def __init__(self, credits=2.0, fail=False, garbage=False):
-        self.credits, self.fail, self.garbage = credits, fail, garbage
+        self.credits, self.fail, self.garbage, self.jingle = credits, fail, garbage, 0.0
         self.calls, self.made, self.deleted, self.uploads, self.bodies = [], {}, [], [], []
         app = web.Application(client_max_size=1 << 30)
         app.router.add_route("*", "/api/{tail:.*}", self.handle)
@@ -170,7 +170,7 @@ class FakeAuphonic:
         # 44.1 kHz, by plain interpolation, 5 ms late, half as loud
         n = int(len(x) * 44100 / rate)
         y = 0.5 * np.interp(np.arange(n) * rate / 44100, np.arange(len(x)), x)
-        y = np.concatenate((np.zeros(int(0.005 * 44100)), y))
+        y = np.concatenate((0.2 * np.sin(np.arange(int(self.jingle * 44100)) * 0.05), np.zeros(int(0.005 * 44100)), y))
         out = io.BytesIO()
         with wave.open(out, "wb") as w:
             w.setnchannels(1)
@@ -301,9 +301,22 @@ class TestTheStage:
         await settle(lambda: len(fake.uploads) == 2 and done(queue), 30)
         assert fake.bodies[-1]["algorithms"]["denoisemethod"] == "speech_isolation"
 
-    async def test_off_it_is_skipped(self, rig, fake):
+    async def test_with_the_setting_off_a_recording_it_is_asked_for_is_still_done(self, rig, fake):
+        """It only ever goes when it is asked for, so with a key saved the asking is enough."""
         queue, stage, runs, settings = rig
         settings["enhance"] = "off"
+        queue.ask(A, "enhance")
+        await settle(lambda: done(queue), 30)
+        assert queue.jobs[A]["stages"]["enhance"]["state"] == "done" and len(fake.uploads) == 1
+
+    @pytest.mark.parametrize("why", ["no key", "raw only"])
+    async def test_off_it_is_skipped(self, rig, fake, why):
+        queue, stage, runs, settings = rig
+        settings["enhance"] = "off"
+        if why == "no key":
+            stage.service.key_file.unlink(missing_ok=True)
+        else:
+            settings["processing"] = "off"
         queue.ask(A, "enhance")
         await settle(lambda: done(queue), 10)
         assert queue.jobs[A]["stages"]["enhance"]["state"] == "skipped" and fake.uploads == []
@@ -321,8 +334,35 @@ class TestTheStage:
         fake.garbage = True
         queue.ask(A, "enhance")
         await settle(lambda: done(queue), 30)
-        assert "could not be lined up" in queue.jobs[A]["stages"]["enhance"]["message"]
+        entry = queue.jobs[A]["stages"]["enhance"]
+        assert entry["state"] == "failed" and entry["message"].startswith("Not used. What came back doesn't match the recording. It used 3 min of credit.")
         assert not any(enhanced_path(r).exists() for r in runs)
+        assert returned_path(runs[0]).is_file()         # paid for: kept, so it can be looked into
+
+    async def test_with_a_jingle_in_front_it_says_so_and_does_not_say_done(self, rig, fake):
+        """Auphonic's free accounts: their price page says files come with a jingle; two of the four sent by 22 Dec 2026 had something in front."""
+        queue, stage, runs, settings = rig
+        fake.jingle = 6.3
+        queue.ask(A, "enhance")
+        await settle(lambda: done(queue), 30)
+        entry = queue.jobs[A]["stages"]["enhance"]
+        assert entry["state"] == "failed" and "put 6 s in front of it, maybe the jingle of its free plan" in entry["message"], entry
+        assert "It used 3 min of credit. Your cleaned sound is still there" in entry["message"] and not any(enhanced_path(r).exists() for r in runs)
+
+    async def test_a_newer_version_lines_up_what_was_paid_for_without_sending_it_again(self, rig, fake, monkeypatch):
+        queue, stage, runs, settings = rig
+        monkeypatch.setattr(enhance, "MATCH", 2.0)          # a version that cannot
+        queue.ask(A, "enhance")
+        await settle(lambda: done(queue), 30)
+        assert queue.jobs[A]["stages"]["enhance"]["state"] == "failed" and len(fake.uploads) == 1
+        monkeypatch.undo()
+        monkeypatch.setenv("FAKE_AUPHONIC_TMP", str(runs[0].parent.parent))
+        monkeypatch.setattr(enhance, "__version__", "99.0")
+        queue.ask(A, "enhance")
+        await settle(lambda: done(queue), 30)
+        assert queue.jobs[A]["stages"]["enhance"]["state"] == "done", queue.jobs[A]["stages"]["enhance"]
+        assert len(fake.uploads) == 1 and all(enhanced_path(r).is_file() for r in runs)
+        assert not list(runs[0].parent.glob("returned_*"))
 
     async def test_the_edit_does_not_wait_for_it_when_it_fails(self, rig, fake):
         queue, stage, runs, settings = rig

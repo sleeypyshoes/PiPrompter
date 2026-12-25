@@ -61,34 +61,34 @@ class TestTheSessionFolder:
     def test_it_has_the_raw_and_clean_runs_the_xml_the_voiceovers_and_the_texts(self, made):
         root, out, *_ = made
         names = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
-        assert {"Audio/Raw/run_01.wav", "Audio/Raw/run_02.wav", "Audio/Clean/clean_run_01.wav",
-                "Audio/Clean/clean_run_02.wav", "My VO - Audition.xml", "My VO - Takes.xml",
-                "My VO - Voiceover.wav", "My VO - Voiceover raw.wav", "My VO.srt", "My VO - cut list.csv",
+        assert {"Audio/My VO - Sound 1 Original, part 1.wav", "Audio/My VO - Sound 1 Original, part 2.wav",
+                "Audio/My VO - Sound 2 Cleaned, part 1.wav", "Audio/My VO - Sound 2 Cleaned, part 2.wav", "XML/My VO - Audition.xml", "XML/My VO - Takes.xml",
+                "My VO - Voiceover 1 Original.wav", "My VO - Voiceover 2 Cleaned.wav", "My VO.srt", "My VO - cut list.csv",
                 "READ ME FIRST.txt"} <= names
-        assert out == {"seconds": 1.8, "pieces": 2, "runs": 2, "unclean": 0, "enhanced": 0, "versions": ["clean", "raw"]}
+        assert out == {"seconds": 1.8, "pieces": 2, "runs": 2, "unclean": 0, "enhanced": 0, "versions": ["raw", "clean"]}
         assert not any(n.endswith(".part") for n in names)
 
     def test_the_raw_is_copied_untouched(self, made):
         root, _out, runs, _cuts = made
-        assert (root / "Audio" / "Raw" / "run_01.wav").read_bytes() == runs["run_01.wav"]["path"].read_bytes()
+        assert (root / "Audio" / "My VO - Sound 1 Original, part 1.wav").read_bytes() == runs["run_01.wav"]["path"].read_bytes()
 
     def test_the_read_me_says_how_to_open_it_in_audition(self, made):
         text = (made[0] / "READ ME FIRST.txt").read_text(encoding="utf-8")
-        assert '"My VO - Audition.xml"' in text and "Audio/Clean" in text and "—" not in text
+        assert '"My VO - Audition.xml"' in text and "Sound 2 Cleaned: " in text and "—" not in text
         assert "Not cleaned" not in text
 
 
 class TestTheVoiceover:
     def test_it_is_the_cuts_end_to_end_at_24_bits(self, made):
         root, *_ = made
-        rate, seconds = wav_info(root / "My VO - Voiceover.wav")
+        rate, seconds = wav_info(root / "My VO - Voiceover 2 Cleaned.wav")
         assert rate == RATE and seconds == pytest.approx(1.8, abs=1e-6)
-        head = (root / "My VO - Voiceover.wav").read_bytes()[:44]
+        head = (root / "My VO - Voiceover 2 Cleaned.wav").read_bytes()[:44]
         assert head[34:36] == (24).to_bytes(2, "little")
 
     def test_each_piece_is_its_own_stretch_of_the_clean_run(self, made):
         root, *_ = made
-        _rate, sound = read_wav(root / "My VO - Voiceover.wav")
+        _rate, sound = read_wav(root / "My VO - Voiceover 2 Cleaned.wav")
         # The middle of the first piece: 2.5 s into the 4 s clean run (a ramp to 0.25)
         assert sound[RATE // 2] == pytest.approx(2.5 / 4 * 0.25, abs=1e-4)
         # The middle of the second: 0.8 s into the 3 s clean run
@@ -96,12 +96,12 @@ class TestTheVoiceover:
 
     def test_the_raw_one_is_from_the_raw_runs(self, made):
         root, *_ = made
-        _rate, sound = read_wav(root / "My VO - Voiceover raw.wav")
+        _rate, sound = read_wav(root / "My VO - Voiceover 1 Original.wav")
         assert sound[RATE // 2] == pytest.approx(2.5 / 4 * 0.5, abs=1e-4)
 
     def test_each_cut_fades_so_it_does_not_click(self, made):
         root, *_ = made
-        _rate, sound = read_wav(root / "My VO - Voiceover.wav")
+        _rate, sound = read_wav(root / "My VO - Voiceover 2 Cleaned.wav")
         assert sound[0] == 0.0 and abs(sound[RATE - 1]) < 1e-3 and abs(sound[RATE]) < 1e-3
         assert abs(sound[480]) > 0.1        # 10 ms in, at full level
 
@@ -117,29 +117,29 @@ class TestTheVoiceover:
 
 
 class TestAudition:
-    def test_the_cutdown_is_clean_on_track_1_and_raw_on_track_2_switched_off(self, made):
-        xml = (made[0] / "My VO - Audition.xml").read_text(encoding="utf-8")
+    def test_the_cutdown_has_the_original_over_the_cleaned_and_the_cleaned_is_on(self, made):
+        xml = (made[0] / "XML" / "My VO - Audition.xml").read_text(encoding="utf-8")
         tracks = re.findall(r"<track><enabled>(TRUE|FALSE)</enabled>.*?</track>", xml)
-        assert tracks == ["TRUE", "FALSE"]
-        clean, raw = re.findall(r"<track><enabled>.*?</track>", xml)[:2]
-        assert "clean_run_01.wav" in clean and "clean_run" not in raw and "run_01.wav" in raw
+        assert tracks == ["FALSE", "TRUE"]
+        raw, clean = re.findall(r"<track><enabled>.*?</track>", xml)[:2]
+        assert "Sound 2 Cleaned, part 1.wav" in clean and "Cleaned" not in raw and "Sound 1 Original, part 1.wav" in raw and "Original" not in clean
 
     def test_both_tracks_cut_at_the_same_frames_into_the_whole_runs(self, made):
-        xml = (made[0] / "My VO - Audition.xml").read_text(encoding="utf-8")
+        xml = (made[0] / "XML" / "My VO - Audition.xml").read_text(encoding="utf-8")
         cuts = re.findall(r"<start>(\d+)</start><end>(\d+)</end><in>(\d+)</in><out>(\d+)</out>", xml)
-        # Clean then raw, each: line 1 is 2 s to 3 s into run 1, line 2 0.4 s to 1.2 s into run 2
+        # Raw then clean, each: line 1 is 2 s to 3 s into run 1, line 2 0.4 s to 1.2 s into run 2
         assert cuts == [("0", "25", "50", "75"), ("25", "45", "10", "30")] * 2
         assert "<duration>100</duration>" in xml        # the whole run is there to pull an end out
 
     def test_the_takes_timeline_has_every_run_whole_with_a_marker_on_each_take(self, made):
-        xml = (made[0] / "My VO - Takes.xml").read_text(encoding="utf-8")
+        xml = (made[0] / "XML" / "My VO - Takes.xml").read_text(encoding="utf-8")
         marks = re.findall(r"<marker><name>([^<]+)</name><comment></comment><in>(\d+)</in>", xml)
         # Run 2 starts after run 1 (100 frames) and a second's gap (25)
         assert marks == [("L1 T1", "12"), ("L1 T2 good", "50"), ("L1 T1", "137"), ("L1 T2 good", "175")]
 
     def test_files_are_named_bare_with_their_time_of_day(self, made):
-        xml = (made[0] / "My VO - Audition.xml").read_text(encoding="utf-8")
-        assert "<pathurl>clean_run_01.wav</pathurl>" in xml and "<string>20:00:00:00</string>" in xml
+        xml = (made[0] / "XML" / "My VO - Audition.xml").read_text(encoding="utf-8")
+        assert "<pathurl>My VO - Sound 2 Cleaned, part 1.wav</pathurl>" in xml and "<string>20:00:00:00</string>" in xml
 
 
 class TestARunNotCleaned:
@@ -149,10 +149,10 @@ class TestARunNotCleaned:
         root = tmp_path / "s"
         out = voiceover.make(root, "VO", 25, cuts, runs, {}, [], say=lambda line: None)
         assert out["unclean"] == 1
-        assert not any((root / "Audio" / "Clean").iterdir())
-        xml = (root / "VO - Audition.xml").read_text(encoding="utf-8")
-        assert "clean_" not in xml
-        _rate, sound = read_wav(root / "VO - Voiceover.wav")
+        assert [p.name for p in (root / "Audio").rglob("*")] == ["VO - Sound 1 Original.wav"]
+        xml = (root / "XML" / "VO - Audition.xml").read_text(encoding="utf-8")
+        assert "Cleaned" not in xml and xml.count("<name>Sound 1 Original - Line 1 take 1</name>") == 2
+        _rate, sound = read_wav(root / "VO - Voiceover 2 Cleaned.wav")
         assert sound[RATE // 2] == pytest.approx(0.5 / 2 * 0.5, abs=1e-4)      # the raw level
         assert "Not cleaned" in (root / "READ ME FIRST.txt").read_text(encoding="utf-8")
 
@@ -212,7 +212,7 @@ class TestTheEditStageInAudioMode:
         root = Path(job["facts"]["session"])
         assert said == "1 lines, 0.0 min"
         assert root == tmp_path / "ssd" / "sessions" / "2026-12-13 2016 My VO"
-        assert (root / "My VO - Voiceover.wav").is_file() and (root / "My VO - Audition.xml").is_file()
+        assert (root / "My VO - Voiceover 2 Cleaned.wav").is_file() and (root / "XML" / "My VO - Audition.xml").is_file()
 
     async def test_the_upload_then_finds_the_edit(self, server, tmp_path, monkeypatch):
         """It stopped at "Make the edit first" before: with the folder made, it gets past that."""
@@ -275,12 +275,12 @@ class TestTheAuditionLauncher:
         assert done.returncode == 0, done.stderr
         assert "Timelines pointed at them: 2." in done.stdout and "NOT FOUND" not in done.stdout
         assert f"START {programs / 'Adobe' / 'Adobe Audition 2027' / 'Adobe Audition.exe'}" in done.stdout
-        assert '"' + str(moved / "My VO - Audition.xml") + '"' in done.stdout
+        assert '"' + str(moved / "XML" / "My VO - Audition.xml") + '"' in done.stdout
         for name in ("My VO - Audition.xml", "My VO - Takes.xml"):
-            urls = re.findall(r"<pathurl>([^<]+)</pathurl>", (moved / name).read_text(encoding="utf-8"))
+            urls = re.findall(r"<pathurl>([^<]+)</pathurl>", (moved / "XML" / name).read_text(encoding="utf-8"))
             there = [Path(unquote(u.replace("&amp;", "&")[len("file://localhost/"):])) for u in urls]
             assert there and all(p.is_file() and moved in p.parents for p in there)
-            assert {p.parent.name for p in there} == {"Clean", "Raw"}
+            assert {p.name for p in there} == {f"My VO - Sound {n}, part {i}.wav" for n in ("1 Original", "2 Cleaned") for i in (1, 2)}
 
 
 class TestNewTakesAfterTheEdit:
@@ -320,7 +320,7 @@ class TestNewTakesAfterTheEdit:
         server.cleaning.settings["auto"] = True
         server._master_kept()
         assert self.stages(server) == {"clean": ("waiting", True), "enhance": ("waiting", False), "ingest": ("skipped", False),
-                                       "conform": ("waiting", True), "deliver": ("waiting", True)}
+                                       "conform": ("waiting", True), "sync": ("waiting", True), "deliver": ("waiting", True)}
         # The queue takes them in that order: the new run is cleaned before the edit is made
         assert server.pipeline._next()[1] == "clean"
 
@@ -330,7 +330,7 @@ class TestNewTakesAfterTheEdit:
         server._master_kept()
         got = self.stages(server)
         assert got["conform"] == ("waiting", True) and got["deliver"] == ("waiting", False)
-        assert server.pipeline.jobs[self.A]["stages"]["deliver"]["message"] == "New takes since the upload"
+        assert server.pipeline.jobs[self.A]["stages"]["deliver"]["message"] == "New reads since the upload"
 
     async def test_with_neither_it_says_so_and_continue_does_both(self, server):
         server.pipeline.auto.discard("conform")
@@ -338,7 +338,7 @@ class TestNewTakesAfterTheEdit:
         server.cleaning.settings["auto"] = False
         server._master_kept()
         job = server.pipeline.jobs[self.A]["stages"]
-        assert job["conform"]["message"] == "New takes since the edit" and not job["conform"]["asked"]
+        assert job["conform"]["message"] == "New reads since the edit" and not job["conform"]["asked"]
         # Continue asks for the upload: the edit is no longer "done", so it is made again first
         assert server.pipeline.ask(self.A, "deliver") == ""
         assert self.stages(server)["conform"] == ("waiting", True)
@@ -391,50 +391,50 @@ class TestThreeVersions:
     def test_raw_clean_and_enhanced_all_go_in_out_of_the_box(self, tmp_path):
         root, out = three(tmp_path)
         names = names_in(root)
-        assert {"Audio/Raw/run_01.wav", "Audio/Clean/clean_run_01.wav", "Audio/Enhanced/enhanced_run_01.wav",
-                "VO - Voiceover.wav", "VO - Voiceover clean.wav", "VO - Voiceover raw.wav"} <= names
-        assert out["versions"] == ["enhanced", "clean", "raw"] and out["enhanced"] == 2
+        assert {n for n in names if n.endswith(".wav")} == {
+            *(f"Audio/VO - Sound {n}, part {i}.wav" for n in ("1 Original", "2 Cleaned", "3 Enhanced") for i in (1, 2)),
+            *(f"VO - Voiceover {n}.wav" for n in ("1 Original", "2 Cleaned", "3 Enhanced"))}
+        assert out["versions"] == ["raw", "clean", "enhanced"] and out["enhanced"] == 2
 
-    def test_the_enhanced_is_on_top_and_the_others_under_it_switched_off(self, tmp_path):
+    def test_the_three_are_in_their_numbers_order_with_the_cleaned_on(self, tmp_path):
         root, _ = three(tmp_path)
-        xml = (root / "VO - Audition.xml").read_text()
+        xml = (root / "XML" / "VO - Audition.xml").read_text()
         on = re.findall(r"<track><enabled>(TRUE|FALSE)</enabled>", xml)
-        assert on == ["TRUE", "FALSE", "FALSE"]
-        first = xml.index("enhanced_run_01.wav"), xml.index("clean_run_01.wav"), xml.index(">run_01.wav<")
+        assert on == ["FALSE", "TRUE", "FALSE"]
+        first = tuple(xml.index(f"Sound {n}, part 1.wav") for n in ("1 Original", "2 Cleaned", "3 Enhanced"))
         assert first == tuple(sorted(first))
         # All cut at the same frames
         ins = re.findall(r"<start>(\d+)</start><end>(\d+)</end><in>(\d+)</in><out>(\d+)</out>", xml)
         assert ins[:2] == ins[2:4] == ins[4:6]
 
-    def test_the_voiceover_is_made_from_the_best_version(self, tmp_path):
+    def test_there_is_a_voiceover_from_each(self, tmp_path):
         root, _ = three(tmp_path)
-        _, best = read_wav(root / "VO - Voiceover.wav")
-        _, clean = read_wav(root / "VO - Voiceover clean.wav")
-        _, raw = read_wav(root / "VO - Voiceover raw.wav")
+        _, best = read_wav(root / "VO - Voiceover 3 Enhanced.wav")
+        _, clean = read_wav(root / "VO - Voiceover 2 Cleaned.wav")
+        _, raw = read_wav(root / "VO - Voiceover 1 Original.wav")
         mid = len(best) // 4         # inside the first piece, away from its fades
         assert best[mid] == pytest.approx(clean[mid] / 2, abs=1e-4) == pytest.approx(raw[mid] / 4, abs=1e-4)
 
     def test_a_run_not_enhanced_has_its_clean_sound_standing_in(self, tmp_path):
         root, out = three(tmp_path, second_enhanced=False)
         assert out["enhanced"] == 1
-        assert not (root / "Audio" / "Enhanced" / "clean_run_02.wav").exists()       # pointed at, not copied again
-        assert "clean_run_02.wav" in (root / "VO - Audition.xml").read_text()
+        assert len([p for p in (root / "Audio").rglob("*.wav")]) == 5 and not (root / "Audio" / "VO - Sound 3 Enhanced, part 2.wav").exists()       # pointed at, not copied again
+        assert (root / "XML" / "VO - Audition.xml").read_text().count("<name>Sound 2 Cleaned - Line 2 take 1</name>") == 2      # and the clip says so
         assert "Not enhanced" in (root / "READ ME FIRST.txt").read_text()
 
     def test_clean_and_enhanced_only(self, tmp_path):
         root, out = three(tmp_path, versions="processed")
         names = names_in(root)
-        assert not any(n.startswith("Audio/Raw/") for n in names) and "VO - Voiceover raw.wav" not in names
-        assert out["versions"] == ["enhanced", "clean"]
-        assert ">run_01.wav<" not in (root / "VO - Audition.xml").read_text()
+        assert not any("Original" in n for n in names)
+        assert out["versions"] == ["clean", "enhanced"]
+        assert "Original" not in (root / "XML" / "VO - Audition.xml").read_text()
 
     def test_raw_only(self, tmp_path):
         root, out = three(tmp_path, versions="raw")
         names = names_in(root)
         assert out["versions"] == ["raw"]
-        assert not any(n.startswith(("Audio/Clean/", "Audio/Enhanced/")) for n in names)
-        assert {"VO - Voiceover.wav"} <= names and "VO - Voiceover raw.wav" not in names
-        _, best = read_wav(root / "VO - Voiceover.wav")
+        assert not any("Cleaned" in n or "Enhanced" in n for n in names)
+        _, best = read_wav(root / "VO - Voiceover 1 Original.wav")
         assert best[len(best) // 4] > 0.2          # the raw ramp (0.5 at the end), not the clean one
 
     def test_without_any_enhanced_it_is_as_before(self, tmp_path):
@@ -442,20 +442,33 @@ class TestThreeVersions:
         root = tmp_path / "s"
         out = voiceover.make(root, "VO", 25, [{"run": "run_01.wav", "name": "1", "start": 0, "seconds": 1}], runs, {}, [],
                              say=lambda line: None)
-        assert out["versions"] == ["clean", "raw"] and not (root / "Audio" / "Enhanced").exists()
-        assert not (root / "VO - Voiceover clean.wav").exists()
+        assert out["versions"] == ["raw", "clean"] and not any("Enhanced" in n for n in names_in(root))
+
+    def test_made_again_the_old_names_and_the_versions_left_out_now_are_gone(self, tmp_path):
+        root = tmp_path / "s"
+        old = ["Audio/Raw/run_01.wav", "Audio/Clean/clean_run_01.wav", "Audio/Enhanced/enhanced_run_02.wav", "Audio/Enhanced/clean_run_02.wav",
+               "VO - Voiceover.wav", "VO - Voiceover clean.wav", "VO - Voiceover raw.wav", "VO - Sound 9 mine.wav", "Audio/my music.wav"]
+        for name in old:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(b"x")
+        three(tmp_path)
+        sounds = {n for n in names_in(root) if n.endswith(".wav")}
+        assert sounds & set(old) == {"VO - Sound 9 mine.wav", "Audio/my music.wav"} and len(sounds) == 2 + 6 + 3      # the user's own stay
+        assert not any((root / "Audio" / folder).exists() for folder in ("Raw", "Clean", "Enhanced"))
+        three(tmp_path, versions="raw")
+        assert not any("Cleaned" in n or "Enhanced" in n for n in names_in(root))
 
     def test_the_read_me_names_the_tracks(self, tmp_path):
         root, _ = three(tmp_path)
         text = (root / "READ ME FIRST.txt").read_text()
-        assert "Track 1  the enhanced sound" in text and "Track 3  the raw sound, as recorded (switched off)" in text
-        assert "Audio/Enhanced/" in text and "—" not in text
+        assert "Track 1  Sound 1 Original (switched off)" in text and "Track 2  Sound 2 Cleaned\n" in text
+        assert "Track 3  Sound 3 Enhanced (switched off)" in text and "Sound 3 Enhanced: the same, cleaned online" in text and "—" not in text
 
 
 class TestBreathMarkers:
     def test_each_breath_is_marked_on_the_takes_timeline(self, tmp_path):
         root, _ = three(tmp_path)
-        xml = (root / "VO - Takes.xml").read_text()
+        xml = (root / "XML" / "VO - Takes.xml").read_text()
         marks = re.findall(r"<marker><name>([^<]+)</name><comment></comment><in>(\d+)</in>", xml)
         breaths = [(n, int(at)) for n, at in marks if n.startswith("breath")]
         assert breaths[0] == ("breath, reduced 10 dB", 25)        # 1.0 s into the first run

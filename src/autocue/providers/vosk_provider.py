@@ -25,6 +25,18 @@ from ..transcription_provider import ModelInfo, TranscriptionProvider, Transcrip
 SetLogLevel(-1)
 
 
+def models_folder() -> Path:
+    """Where downloaded models are kept."""
+    return Path.home() / ".cache" / "autocue" / "models"
+
+
+def model_folder(name: str) -> Path:
+    """Where a model is: downloaded, or come with an installed copy (packaging/start.py). Where it would be, if it isn't there."""
+    kept = models_folder() / name
+    came = os.environ.get("AUTOCUE_MODELS")
+    return Path(came) / name if came and not kept.exists() and (Path(came) / name).is_dir() else kept
+
+
 class VoskProvider(TranscriptionProvider):
     """Vosk speech recognition provider."""
 
@@ -202,12 +214,12 @@ class VoskProvider(TranscriptionProvider):
             )
 
         if target_dir is None:
-            target_path: Path = Path.home() / ".cache" / "autocue" / "models"
+            target_path: Path = models_folder()
         else:
             target_path: Path = Path(target_dir)
 
         target_path.mkdir(parents=True, exist_ok=True)
-        model_path: Path = target_path / model_info["dir"]
+        model_path: Path = target_path / model_info["dir"] if target_dir is not None else model_folder(model_info["dir"])
 
         if model_path.exists():
             print(f"Model already exists at {model_path}")
@@ -263,12 +275,11 @@ class VoskProvider(TranscriptionProvider):
 
     def _get_model_path(self, model_id: str) -> str:
         """Get the path to the model directory."""
-        cache_dir: Path = Path.home() / ".cache" / "autocue" / "models"
         model_info = self.MODELS.get(model_id)
         if not model_info:
             # Assume custom model path
             return model_id
-        return str(cache_dir / model_info["dir"])
+        return str(model_folder(model_info["dir"]))
 
     def _is_vosk_artifact(self, text: str) -> bool:
         """

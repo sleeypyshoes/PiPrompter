@@ -62,6 +62,8 @@ class Bluetooth:
     def __init__(self) -> None:
         self.tool = "bluetoothctl"
         self.busy = ""              # what is being done now, for the screens
+        self._looking: asyncio.subprocess.Process | None = None     # the search under way
+        self._stopped = False       # the search was stopped: a read began
 
     def available(self) -> bool:
         return shutil.which(self.tool) is not None
@@ -72,12 +74,24 @@ class Bluetooth:
         child = await asyncio.create_subprocess_exec(
             self.tool, *args, stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        if "scan" in args:
+            self._looking = child
         try:
             out, _ = await asyncio.wait_for(child.communicate(), wait)
         except asyncio.TimeoutError:
             child.kill()
             return 1, "It took too long"
+        finally:
+            if self._looking is child:
+                self._looking = None
         return child.returncode or 0, re.sub(r"\x1b\[[0-9;]*m|\x01|\x02", "", out.decode("utf-8", "replace"))
+
+    def stop_looking(self) -> None:
+        """A search under way ends now: it shares the radio with what a read needs. The search ends with its program."""
+        self._stopped = True
+        if self._looking is not None:
+            with contextlib.suppress(ProcessLookupError):
+                self._looking.kill()
 
     async def _pair_session(self, address: str, wait: float) -> tuple[int, str]:
         """
@@ -155,6 +169,7 @@ class Bluetooth:
     async def scan(self, seconds: float = 8.0) -> list[dict[str, Any]]:
         """Look for devices that are showing themselves (in pairing mode): those that say what they are, not yet paired."""
         self.busy = "Looking for devices"
+        self._stopped = False
         try:
             await self._ask("--timeout", str(int(seconds)), "scan", "on", wait=seconds + 10)
             everything, known = await self._list(), await self._list("Paired")
@@ -202,6 +217,8 @@ class Bluetooth:
             look = min(6.0, seconds - waited)
             found = [f for f in await self.scan(look) if f["kind"] == kind]
             waited += look
+            if self._stopped:
+                return "", "Stopped looking: a read has begun"
             if found:
                 problem = await self.pair(found[0]["address"])
                 return ("", problem) if problem else (found[0]["name"], "")
@@ -210,7 +227,11 @@ class Bluetooth:
     async def connect(self, address: str) -> str:
         if not ADDRESS.fullmatch(address):
             return "Not a device"
-        code, _ = await self._ask("connect", address, wait=30)
+        self.busy = "Connecting"
+        try:
+            code, _ = await self._ask("connect", address, wait=30)
+        finally:
+            self.busy = ""
         return "" if not code else "It did not connect. Is it switched on?"
 
     async def forget(self, address: str) -> str:

@@ -14,7 +14,8 @@ from autocue.netwatch import NetWatch, band, bars, parse_ping
 STATIC = Path(__file__).parents[1] / "src" / "autocue" / "static"
 SRC = Path(__file__).parents[1] / "src" / "autocue"
 
-DEVICE = "GENERAL.CONNECTION:Home\nIP4.GATEWAY:192.168.1.1\n"
+DEVICE = ("GENERAL.DEVICE:wlan0\nGENERAL.TYPE:wifi\nGENERAL.CONNECTION:Home\nIP4.ADDRESS[1]:192.168.1.50/24\nIP4.GATEWAY:192.168.1.1\n"
+          "IP4.ROUTE[1]:dst = 0.0.0.0/0, nh = 192.168.1.1, mt = 600\n")
 LIST_5 = "yes:Home:5220 MHz:44:78:270 Mbit/s\nno:Home:2427 MHz:4:80:130 Mbit/s\nno:Other:2412 MHz:1:30:54 Mbit/s\n"
 LIST_24 = "no:Home:5220 MHz:44:60:270 Mbit/s\nyes:Home:2427 MHz:4:80:130 Mbit/s\n"
 PING_OK = "4 packets transmitted, 4 received, 0% packet loss, time 760ms\nrtt min/avg/max/mdev = 1.2/2.5/4.0/0.9 ms\n"
@@ -23,7 +24,7 @@ PING_BAD = "4 packets transmitted, 2 received, 50% packet loss, time 760ms\nrtt 
 
 def fake(device=DEVICE, listing=LIST_5, ping=PING_OK, internet=True, clock=None):
     async def run(*args):
-        if args[-2:] == ("show", "wlan0"):
+        if args[-2:] == ("device", "show"):
             return 0, device, ""
         if "list" in args:
             return 0, listing, ""
@@ -86,18 +87,33 @@ class TestTheState:
         assert s["internet"] is False and s["level"] == "low" and s["note"] == "No internet"
 
     def test_no_wifi_is_red(self):
-        s = read(fake(device="GENERAL.CONNECTION:\nIP4.GATEWAY:\n"))
+        s = read(fake(device="GENERAL.DEVICE:wlan0\nGENERAL.TYPE:wifi\nGENERAL.CONNECTION:\n"))
         assert not s["connected"] and s["bars"] == 0 and s["loss"] is None
         assert (s["level"], s["note"]) == ("critical", "No Wi-Fi")
 
     def test_the_hotspot_is_its_own_state(self):
-        s = read(fake(device="GENERAL.CONNECTION:autocue-hotspot\nIP4.GATEWAY:\n"))
+        s = read(fake(device=DEVICE.replace("Home", "autocue-hotspot")))
         assert s["hotspot"] and not s["connected"] and s["internet"] is False
         assert (s["level"], s["note"]) == ("", "On its own hotspot")
 
     def test_where_nothing_reads_it_it_is_not_shown(self):
         """The PC, or anywhere without nmcli: the pages hide the row."""
         assert asyncio.run(NetWatch(available=False).read()) == {"available": False}
+
+
+class TestTwoAdapters:
+    def test_the_sign_is_the_main_one_with_the_standby_apart(self):
+        """It said 2.4 GHz while the traffic went over 5 (22 Dec 2026): it read the built-in one by name."""
+        main = DEVICE.replace("wlan0", "wlan1").replace("Home", "home-5ghz").replace(".50", ".77").replace("600", "100")
+        w = fake(device=main + DEVICE.replace("Home", "home-standby"))
+        plain = w.nmcli
+
+        async def run(*args):
+            return (0, LIST_24, "") if "list" in args and "wlan0" in args else await plain(*args)
+        w.nmcli = run
+        s = read(w)
+        assert s["band"] == "5" and s["address"] == "192.168.1.77" and s["ssid"] == "Home"
+        assert s["standby"] == {"band": "2.4", "address": "192.168.1.50"}
 
 
 class TestKeepingItLight:

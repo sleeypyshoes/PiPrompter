@@ -1,0 +1,10 @@
+PiPrompter works on sound and pictures with FFmpeg (https://ffmpeg.org). FFmpeg is free software under the GNU Lesser
+General Public License, version 2.1 or later. PiPrompter runs it unchanged, as a program of its own: ffmpeg.exe,
+ffprobe.exe and the DLL files beside them in _internal\tools, which you may replace with your own build.
+
+This build:
+{BUILD}
+
+Its source is FFmpeg's own release of that version, unchanged: https://github.com/FFmpeg/FFmpeg/releases/tag/n7.1.1 or
+https://ffmpeg.org/releases/. Built for Windows with MinGW-w64 GCC, with the options above. The people who gave you this
+copy of PiPrompter will send you that source if you ask them, for three years from when you got it.

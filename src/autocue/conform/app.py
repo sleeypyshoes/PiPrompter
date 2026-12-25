@@ -16,11 +16,10 @@ import queue
 import threading
 import time
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any
 
-from . import cli, pull
+from . import cli, launcher, pull
 
 SETTINGS = Path(os.environ.get("APPDATA") or Path.home()) / "Autocue" / "edit.json"
 DEFAULTS: dict[str, Any] = {
@@ -62,13 +61,15 @@ def save_settings(settings: dict[str, Any], path: Path = SETTINGS) -> None:
 def on_prompter(pi: str) -> str:
     """One line on the recording open on the prompter."""
     try:
-        with urllib.request.urlopen(pi.rstrip("/") + "/recordings", timeout=4) as r:
+        with pull.opened(pi.rstrip("/") + "/recordings", 4) as r:
             found = json.loads(r.read().decode("utf-8")).get("recordings") or []
-    except (OSError, ValueError):
+    except (OSError, ValueError) as e:
+        if pull.shut_out(e):
+            return "This computer has to be let in to the prompter first."
         return "Can't reach the prompter. Is it on, and on this network?"
     current = next((r for r in found if r.get("current")), None)
     if current is None:
-        return "The prompter is on, but no recording is open on it."
+        return "The prompter is on, but no session is open on it."
     when = time.strftime("%d %b %H:%M", time.localtime(current.get("updated", 0)))
     takes = current.get("takes") or 0
     return f"{current.get('name')}  ·  {takes} take{'' if takes == 1 else 's'}  ·  {when}"
@@ -81,6 +82,8 @@ def newest(pi: str, edits: Path) -> tuple[str, str, bool]:
     except SystemExit:
         return "The prompter stopped answering", "Is it still on, and on this network?", False
     found = said.get("sessions") or []
+    if said.get("shut"):
+        return "Not let in yet", str(said.get("why") or ""), True       # Fetch asks again
     if not found:
         return "Nothing to fetch yet", str(said.get("why") or "An edit is listed here once the prompter has brought in "
                                            "the footage and made it."), False
@@ -94,7 +97,7 @@ def on_cards() -> str:
     found = cli.cards()
     if not found:
         return "No camera card in this PC."
-    return "  ".join(f"Card in {str(folder)[:2]} ({sum(1 for p in folder.iterdir() if p.suffix.lower() in cli.media.VIDEO)} clips)"
+    return "  ".join(f"Card in {str(folder)[:2]} ({len(cli.camera_cards.sorted_out(folder)[0])} clips)"
                      for folder in found)
 
 
@@ -245,10 +248,10 @@ class App:
         ttk.Button(box, text="Connect", command=self.connect).grid(row=0, column=2)
 
         box = section("Make the edit on this PC instead",
-                      "For when the prompter has not made it: the takes come from the prompter and the clips from the camera card.")
+                      "For when the prompter has not made it: the reads come from the prompter and the clips from the camera card.")
         self.source = tk.StringVar(value="pi")
         self.zip = tk.StringVar()
-        ttk.Radiobutton(box, text="The recording open on the prompter", variable=self.source, value="pi").grid(
+        ttk.Radiobutton(box, text="The session open on the prompter", variable=self.source, value="pi").grid(
             row=0, column=0, columnspan=3, sticky="w")
         self.pi_line = ttk.Label(box, text="", style="Muted.TLabel")
         self.pi_line.grid(row=1, column=0, columnspan=3, sticky="w", padx=(24, 0))
@@ -523,7 +526,8 @@ class App:
             self.say(str(what), "bad")
             return
         if kind == "fetched":
-            named = next((p.name for p in self.made.rglob("* - Premiere.xml")), "the Premiere.xml")
+            timeline = launcher.to_import(self.made)
+            named = timeline.name if timeline else "the Premiere.xml"
             self.status.configure(text=f"On this PC: {self.made.name}. Press Open in Premiere, then import {named}.")
             self.say(f"Done. In Premiere, import {named}: it brings in the footage, the sound and both timelines.", "good")
             self.refresh()

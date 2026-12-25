@@ -1,0 +1,37 @@
+{
+  "app": "PiPrompter",
+  "minutes": 2,
+  "hello": "Read a short practice script and learn as you go. Nothing is recorded or changed.",
+  "again": "You can come back to this any time: Show me how is on the front page.",
+  "practice": "Practice. Nothing is recorded",
+  "project": "Practice project",
+  "script": "My first read",
+  "about": "6 lines, about 20 seconds",
+  "lines": [
+    "Hello, and welcome to the practice script.",
+    "Read it aloud, at whatever speed feels natural.",
+    "If you slow down, the words slow down with you.",
+    "If you stop for a breath, they wait.",
+    "Get a line wrong, and you just read it again.",
+    "That really is all there is to it."
+  ],
+  "steps": [
+    {"screen": "front", "do": "script", "title": "Choose a script", "say": "Everything you can read is in here. Open it.", "touch": "Project and script"},
+    {"screen": "scripts", "do": "pick", "title": "Choose a script", "say": "This is the one to practise with. Pick it.", "touch": "My first read"},
+    {"screen": "front", "do": "start", "title": "Open it", "say": "Start opens the script so you can look it over. Nothing records yet.", "touch": "Start"},
+    {"screen": "read", "do": "record", "title": "Read aloud", "say": "Press Record, then just talk. The words follow your voice.", "touch": "Record"},
+    {"screen": "read", "wait": 3, "title": "Read aloud", "say": "Look at the bright line. It moves when you do, and waits when you stop."},
+    {"screen": "read", "do": "again", "title": "Read a line again", "say": "Got that one wrong? Don't stop. Go back over the line and read it again.", "touch": "Read again"},
+    {"screen": "read", "wait": "line", "title": "Read a line again", "say": "That's it. Both goes are kept and the last one is used."},
+    {"screen": "read", "do": "bigger", "title": "Change the text size", "say": "Hard to read from where you are? Make the words bigger.", "touch": "A+"},
+    {"screen": "read", "do": "stop", "title": "Finish", "say": "Done? Press Stop. You can stop anywhere, not only at the end.", "touch": "Stop"}
+  ],
+  "card": [["Record, pause", "record"], ["Read the line again", "again"], ["Back a line", "back"], ["On a line", "on"], ["Text size", "size"], ["Menu", "menu"], ["Stop", "stop"]],
+  "setup": [
+    {"id": "glass", "title": "Which one can you read?", "say": "Look in the glass, not at the screen, and choose the one that reads properly."},
+    {"id": "mic", "title": "Say something", "say": "The bar should move when you talk. If it doesn't, choose another microphone."},
+    {"id": "phone", "title": "Use your phone as the remote", "say": "On the same Wi-Fi, open this address in the phone's browser. Or skip it for now."},
+    {"id": "after", "title": "When you finish filming", "say": "PiPrompter can sort out the sound, the edit and the upload for you."},
+    {"id": "kit", "title": "Will other people use this prompter?", "say": "For a hire kit or a studio, Show me how can greet each new person."}
+  ]
+}

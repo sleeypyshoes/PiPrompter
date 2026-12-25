@@ -67,4 +67,4 @@ class TestWhereItOpens:
         assert "if (!wasPrompting && data.prompting) oskClose(false);" in page()
 
     def test_it_is_mirrored_with_the_menus(self):
-        assert "body.menus-mirror-h #osk { transform: scaleX(-1); }" in page()
+        assert "body.menus-mirror-h #osk, body.menus-mirror-h #pj-pop, body.menus-mirror-h #snd-pop, body.menus-mirror-h #clr-pop { transform: scaleX(-1); }" in page()

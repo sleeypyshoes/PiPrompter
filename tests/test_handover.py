@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,8 @@ def on_the_prompter(media: Path) -> tuple[Path, Path]:
     session = media / "sessions" / "2026-12-04 1949 Show"
     for inside, body in (("XML/Show - Premiere.xml", XML.encode()), ("Premiere/Show.prproj", b"blank project"),
                          ("Audio/run_01 a & b.wav", bytes(40_000)), ("MIsc/Report.txt", b"report"),
-                         ("MIsc/Session/run_01.wav", bytes(90_000)), ("MIsc/Session/lines.jsonl", b"{}"),
+                         ("shoot.json.lock", b""), ("MIsc/Session/run_01.wav", bytes(90_000)), ("MIsc/Session/clean_run_01.wav", b"x"),
+                         ("MIsc/Session/enhanced_run_01.wav", b"x"), ("MIsc/Session/lines.jsonl", b"{}"),
                          ("Open in Premiere (Windows).bat", b"@echo off")):
         (session / inside).parent.mkdir(parents=True, exist_ok=True)
         (session / inside).write_bytes(body)
@@ -43,7 +45,7 @@ class TestWhatASessionIsMadeOf:
         assert listed.index("XML/Show - Premiere.xml") < listed.index("VIdeo/Proxy/C0003S03.MP4") < listed.index("VIdeo/C0003.MP4")
         assert "VIdeo/C0003M01.XML" in listed and "Premiere/Show.prproj" in listed
         # The prompter's working sound stays behind, and nothing half-arrived is offered
-        assert "MIsc/Session/run_01.wav" not in listed and "MIsc/Session/lines.jsonl" in listed
+        assert not any("Session/" in inside and inside.endswith(".wav") for inside in listed) and "MIsc/Session/lines.jsonl" in listed
         assert not any(inside.endswith(".part") for inside in listed)
 
     def test_with_two_cameras_each_has_its_own_folder_and_its_proxies_with_it(self, tmp_path):
@@ -76,14 +78,14 @@ class TestPointingTheTimelines:
                              ("MIsc/Session/C0003.MP4", b"a working copy")):
             (root / inside).parent.mkdir(parents=True, exist_ok=True)
             (root / inside).write_bytes(body)
-        assert launcher.point(root) == (1, {"gone.wav"})
+        assert launcher.point(root) == (1, {"gone.wav"}, {})
         urls = re.findall(r"<pathurl>([^<]*)</pathurl>", (root / "XML" / "Show.xml").read_text(encoding="utf-8"))
         # After the host comes a drive letter on Windows and the root on anything else
         tails = [unquote(unescape(u)[len("file://localhost/"):]) for u in urls[:2]]
         there = [Path(t if re.match(r"[A-Za-z]:", t) else "/" + t) for t in tails]
         assert there == [(root / "VIdeo" / "C0003.MP4").resolve(), (root / "Audio" / "run_01 a & b.wav").resolve()]
         assert urls[2].endswith("gone.wav")
-        assert launcher.point(root) == (0, {"gone.wav"})       # done again, nothing to change
+        assert launcher.point(root) == (0, {"gone.wav"}, {})       # done again, nothing to change
 
 
 @pytest.fixture
@@ -308,3 +310,37 @@ class TestFindingThePrompter:
         await off_thread(lambda: pull.pull(pi, tmp_path / "Videos", say=lambda line: None))
         assert "already on this PC" in (await off_thread(app.newest, pi, tmp_path / "Videos"))[1]
         assert (await off_thread(app.newest, "http://127.0.0.1:9", tmp_path))[2] is False
+
+
+class TestWhichTimelineToImport:
+    """AnySync names its timeline "<shoot> synced.xml" in a shoot folder the two share: taken when there is none of ours."""
+
+    def test_ours_first_then_anysyncs_and_never_our_synced_part(self, tmp_path):
+        from autocue.conform.launcher import to_import
+        xml = tmp_path / "XML"
+        xml.mkdir()
+        (xml / "Intro - Synced.xml").write_text("<xmeml/>", encoding="utf-8")
+        assert to_import(tmp_path) is None
+        (xml / "Intro synced.xml").write_text("<xmeml/>", encoding="utf-8")
+        assert to_import(tmp_path).name == "Intro synced.xml"
+        (xml / "Intro - Premiere.xml").write_text("<xmeml/>", encoding="utf-8")
+        assert to_import(tmp_path).name == "Intro - Premiere.xml"
+
+    @pytest.mark.skipif(not sys.platform.startswith("win"), reason="the launcher is for Windows")
+    @pytest.mark.parametrize("there, told", [(["Intro synced.xml", "Intro - Synced.xml"], "  Intro synced.xml"),
+                                             (["Intro synced.xml", "Intro - Premiere.xml"], "  Intro - Premiere.xml"),
+                                             (["Intro - Synced.xml"], None)])
+    def test_the_launcher_run_for_real_says_the_same(self, tmp_path, monkeypatch, there, told):
+        import subprocess
+
+        from autocue.conform.launcher import PREMIERE_BAT
+        (tmp_path / "XML").mkdir()
+        for name in there:
+            (tmp_path / "XML" / name).write_text("<xmeml/>", encoding="utf-8")
+        # With nothing opened on the desktop of whoever runs the tests
+        (tmp_path / "run.ps1").write_text("function Start-Process { }\n" + PREMIERE_BAT.split("#POWERSHELL#")[-1], encoding="utf-8")
+        monkeypatch.setenv("AUTOCUE_SELF", str(tmp_path / "Open in Premiere (Windows).bat"))
+        done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(tmp_path / "run.ps1")],
+                              capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, done.stderr
+        assert (told in done.stdout.splitlines()) if told else "File, Import" not in done.stdout

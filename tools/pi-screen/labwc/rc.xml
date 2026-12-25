@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<!-- The Pi's screen with windows. No minimise button: there is no bar to bring a window back from -->
+<labwc_config>
+  <theme>
+    <titlebar><layout>:max,close</layout></titlebar>
+    <font place="ActiveWindow"><size>12</size></font>
+    <font place="MenuItem"><size>16</size></font>
+  </theme>
+  <keyboard>
+    <keybind key="A-Tab"><action name="NextWindow"/></keybind>
+    <keybind key="A-F4"><action name="Close"/></keybind>
+  </keyboard>
+  <mouse>
+    <default/>
+    <!-- A tap or a click beside the windows opens the menu -->
+    <context name="Root">
+      <mousebind button="Left" action="Press"><action name="ShowMenu"><menu>root-menu</menu></action></mousebind>
+      <mousebind button="Right" action="Press"><action name="ShowMenu"><menu>root-menu</menu></action></mousebind>
+    </context>
+    <!-- Older labwc shows a minimise button all the same: it does nothing -->
+    <context name="Iconify">
+      <mousebind button="Left" action="Click"><action name="None"/></mousebind>
+    </context>
+  </mouse>
+</labwc_config>

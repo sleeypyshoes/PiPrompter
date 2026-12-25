@@ -48,7 +48,7 @@ from typing import Any
 
 import numpy as np
 
-from . import edl, subtitles
+from . import edl, follow, subtitles, takelogs, unlined
 from .director import Director
 from .judge import (
     Heard,
@@ -61,7 +61,7 @@ from .judge import (
     split_sentences,
 )
 from .online import Online, Tape, wav_bytes
-from .safefile import clear_parts, write_safely
+from .safefile import clear_parts, free_stamp, write_safely
 from .script_diff import _key as word_key
 from .script_parser import ParsedScript
 from .takes import timecode
@@ -88,7 +88,7 @@ DEFAULTS: dict[str, Any] = {
     "enabled": False,   # note what was said (the second recogniser)
     "keep_audio": True,     # keep the sound of each take, to play back in the remote
     "auto_tidy": False,     # have Claude tidy each line as its accurate words arrive (needs a key)
-    "trim_pauses": 1.5,     # seconds: a silence longer than this inside a take is cut short (0: never)
+    "shorten_pauses": 0,    # seconds: a silence longer than this inside a line is cut short (0: never, as the edit keeps the read's own pauses)
     "audio_bits": 32,       # each run's whole recording: 32 (float), 24 or 16 bits
     "gain_db": 0.0,         # the mic turned up or down by so many decibels, before it is recognised and recorded
     "audio_rate": 0,        # the sample rate asked of the mic (0: its own); it gives the nearest it can
@@ -100,11 +100,14 @@ STAMP = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$")    # a recording's name 
 PAUSE_KEEP = 0.7    # seconds left of a silence that was cut short
 QUIET = 0.12        # of a take's speech level: at or under this is silence
 TRIM_PAD = 0.08     # seconds kept either side of the words left after a trim
+ASIDE = 0.4         # seconds of speech between two scripted lines that is in no take: something said off the script
 PEAK_RATE = 25      # loudness readings a second, for the waveform in the remote
 
 
 def usable(take: dict[str, Any]) -> bool:
-    """Can this take go in the edit? The reader's rating decides; a false start can't."""
+    """Can this take go in the edit? Not once its line was deleted; else the reader's rating decides, and a false start can't."""
+    if take.get("out"):
+        return False
     if take.get("rating"):
         return take["rating"] == "good"
     return not take.get("falseStart")
@@ -153,6 +156,14 @@ def best_take(takes: list[dict[str, Any]]) -> dict[str, Any] | None:
     chosen = rated[-1]
     since = [t for t in good if t.get("at", 0.0) > chosen.get("ratedAt", float("inf"))]
     return since[-1] if since else chosen
+
+
+def left_out(takes: list[dict[str, Any]], best: dict[str, Any] | None) -> bool:
+    """
+    A line with nothing in the edit that nobody is asked to read again: deleted by hand, or a freestyle's line whose
+    only go was given up on (marked, or dropped by the tidy). There was no script to read it from.
+    """
+    return best is None and (any(t.get("out") for t in takes) or all(t.get("freestyle") for t in takes))
 
 
 def earlier_goes(sentence: Sentence, before: list[Heard]) -> list[int]:
@@ -253,6 +264,12 @@ def kept_spans(take: dict[str, Any], pause: float = 0.0,
     return spans
 
 
+def by_hand(take: dict[str, Any]) -> list[int]:
+    """The words cut from a take by hand. Freestyle recordings made before 2026-12-22 say only True: all its cuts."""
+    hand = take.get("cutByHand")
+    return list(take.get("cut") or []) if hand is True else list(hand or [])
+
+
 def kept_words(take: dict[str, Any], cut: list[int] | None = None) -> list[str]:
     """The words of a take that have not been cut from it."""
     gone = set(take.get("cut") or [] if cut is None else cut)
@@ -341,16 +358,36 @@ def peaks(pcm: bytes, sample_rate: int) -> list[int]:
     return [int(v) for v in np.minimum(255, loudest * 255 // 32767)]
 
 
+def _made(folder: Path) -> float | None:
+    """When a recording's sound was made: the latest its name and its files say. None if its clock was not to be trusted."""
+    stamp = folder.name[len("audio_"):]
+    try:
+        about = json.loads((folder.parent / f"session_{stamp}.json").read_text(encoding="utf-8"))
+        if about.get("clockSure") is False:
+            return None
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        named = datetime.strptime(stamp, "%Y-%m-%d_%H-%M-%S").timestamp()
+        return max([named, *(f.stat().st_mtime for f in folder.glob("*.wav"))])
+    except (OSError, ValueError):
+        return None
+
+
 def prune_audio(out_dir: Path, limit_mb: float, keep: Path | None = None,
-                held: Iterable[str] = ()) -> list[Path]:
+                held: Iterable[str] = (), sent: dict[str, float] | None = None,
+                now: float | None = None, sure: bool = True) -> list[Path]:
     """
     Keep the takes' sound within its share of the disk: whole sessions are
-    removed, oldest first, never the one in hand, and never one whose
-    stamp is held (work on it, such as its delivery, is not finished).
-    Returns what went.
+    removed, oldest first by when they were really made. Only one that has
+    been sent (`sent`: its stamp, and when) and not added to since, was made
+    more than a day ago, and has no work waiting (`held`). Never the one in
+    hand, and nothing at all while the clock is not `sure`: what looks old
+    may be from today. Returns what went.
     """
-    held = {f"audio_{stamp}" for stamp in held}
-    if limit_mb <= 0:
+    kept, sent = {f"audio_{stamp}" for stamp in held}, sent or {}
+    now = time.time() if now is None else now
+    if limit_mb <= 0 or not sure:
         return []
     try:
         folders = sorted(p for p in out_dir.glob("audio_*") if p.is_dir())
@@ -358,15 +395,25 @@ def prune_audio(out_dir: Path, limit_mb: float, keep: Path | None = None,
     except OSError:
         return []
     total, gone = sum(sizes.values()), []
-    for folder in folders:
+    if total <= limit_mb * 1_000_000:
+        return []
+    made = {p: at for p in folders if (at := _made(p)) is not None}
+    for folder in sorted(made, key=lambda p: made[p]):
         if total <= limit_mb * 1_000_000:
             break
-        if folder == keep or folder.name in held:
+        if folder == keep or folder.name in kept or now - made[folder] < DAY:
             continue
+        if made[folder] > sent.get(folder.name[len("audio_"):], 0.0):
+            continue                            # not sent, or added to since
         shutil.rmtree(folder, ignore_errors=True)
         total -= sizes[folder]
         gone.append(folder)
     return gone
+
+
+DAY = 24 * 3600.0
+NEARLY_FULL = 3e9       # bytes left on the drive
+MOVED = 2.0             # seconds: a clock put right by less is not worth a word
 
 
 class LineCheck:
@@ -390,10 +437,26 @@ class LineCheck:
         # time and in order; settle() waits for what is still to be written.
         self.write_in_thread = False
         self._writer: ThreadPoolExecutor | None = None
+        self._parts_cleared: set[Path] = set()      # folders looked through for what a cut-off save left
         self._written: Future[None] | None = None
+        # The projects (projects.py): which a recording is in, which a new one of a script goes into (settled as it
+        # begins), and being told once it is on the drive
+        self.project_of: Callable[[str], str] = lambda stamp: ""
+        self.project_for: Callable[[dict[str, str] | None], str] = lambda ref: ""
+        self.on_kept: Callable[[str, str], object] = lambda stamp, project: None
+        self.project = ""
+        self._unlabelled = ""                   # the stamp of a recording begun and not yet on the drive
         self.director = director or Director()
         self.clock = clock
         self.wall = wall
+        # The time of day is taken once, as a recording begins, and counted on from there by the steady clock: the Pi's
+        # own is put right in the middle of a read when internet comes (now()). (time of day, steady clock) at that moment
+        self._began: tuple[float, float] | None = None
+        self.clock_sure: Callable[[], bool] = lambda: True      # is the time of day known to be right?
+        self.clock_moved = 0.0                  # seconds it was moved by during this recording
+        self._sure = True                       # and whether it was, as this recording began
+        self.sent: Callable[[], dict[str, float]] = dict        # recordings sent whole, and when: only these may make room
+        self.nearly_full: Callable[[float], object] | None = None    # told the bytes left, when there is little
         self.fps = fps
         self.settings: dict[str, Any] = dict(DEFAULTS)
         self.sentences: list[Sentence] = []
@@ -408,6 +471,7 @@ class LineCheck:
         # What the recorder did, for syncing the cameras' clips with the takes
         self.events: list[dict[str, Any]] = []      # {"t": wall-clock seconds, "camera": name, "event": ...}
         self.held: Callable[[], Iterable[str]] = tuple       # recordings whose sound must not be cleared away yet
+        self.cleared: Callable[[str], bool] = lambda stamp: False      # one whose files are only on Google Drive now: never carried on with
         self.clips_dir = self.out_dir / "clips"     # what the Pi itself records from a camera on USB
         # The mic, whole, from Start to Stop (audio.MasterTape): the takes are places in these
         self.master: Any = None
@@ -419,6 +483,8 @@ class LineCheck:
         self.master_kept: Callable[[], None] | None = None         # told when a finished run's recording is kept
         self.script_ref: dict[str, str] | None = None   # the script file on screen (set by the server)
         self.script_name = ""                   # and what it is called
+        self.own_name = ""                      # the recording's own, when it was given one
+        self.passed: list[str] = []             # lines never read that were deleted from the edit, by their words
         self._text = ""                         # the script the takes in hand are of
         self._latest_text = ""                  # the script on screen
         self.online: Online | None = None       # set by the server
@@ -428,6 +494,9 @@ class LineCheck:
         self._next_id = 1
         self.keep_master = False      # freestyle: the mic track is the recording, kept with no takes in it yet
         self.listening = False        # main.py: the second recogniser is running
+        # main.py, following the smooth way: every word heard since a moment, with the line it was said on (follow.py)
+        self.steady = False           # the script moves at a set speed: where it is says nothing about what was read
+        self.placed: Callable[[float], list[follow.Word]] | None = None
         self.unavailable = ""         # why it can't run, if it can't
         self._clear_progress()
 
@@ -444,6 +513,10 @@ class LineCheck:
         self._cursor = 0.0                    # heard words before this are spoken for
         self._ratings: dict[int, str] = {}    # rated before the take was logged
         self._clip_from = 0.0                 # audio before this has gone with an earlier take
+        self._just: int | None = None         # smooth: the line just read, not logged yet
+        self._logged_to = 0.0                 # smooth: reads that began before this are logged
+        self._look_from = 0.0                 # and the last of them began here
+        self._next_look = 0.0
 
     # --------------------------------------------------------------- settings
 
@@ -485,10 +558,13 @@ class LineCheck:
             "keySaved": key_saved(self.director.key_file),
             "results": [public(r) for r in self.results[-KEPT:]],
             "inSession": self.in_session,
+            "quiet": self.quiet,
             "stale": self.stale,
             "recording": self.stamp if self.results else None,
             "unread": [{"sentence": s.index, "firstWord": s.first_raw, "lastWord": s.last_raw}
-                       for s in self.unread_lines()],
+                       for s in ([] if self.quiet else self.unread_lines())],
+            "passed": [{"sentence": s.index, "firstWord": s.first_raw, "lastWord": s.last_raw}
+                       for s in self.unread_lines(passed=True)],
             "file": str(self.file) if self.file else None,
             "cutlist": str(self.cutlist) if self.cutlist else None,
             "clips": self.clips(),
@@ -550,7 +626,7 @@ class LineCheck:
             take = line["best"]
             if take is None or line["retired"] or not take.get("words"):
                 continue
-            hand = list(take.get("cutByHand") or [])
+            hand = by_hand(take)
             keys = said_keys(line["text"])
             if keys in (said_keys(take["text"]), said_keys(" ".join(kept_words(take, hand)))):
                 cut: list[int] | None = hand
@@ -634,11 +710,15 @@ class LineCheck:
         when the first take is logged.
         """
         if not fresh and self.file is not None and not self.stale:
+            if self._began is None:             # opened again since: its own clock is gone
+                self._began, self._sure = (self.wall(), self.clock()), self._sure and bool(self.clock_sure())
             self._clear_progress()
             self._cursor = self.clock()
             self.in_session = True
             return
         self.results = []
+        self.own_name = ""
+        self.passed = []
         self.masters = []
         self._peaks = {}
         self.stale = False
@@ -646,13 +726,21 @@ class LineCheck:
         self._next_id = 1
         self._clear_progress()
         self._cursor = self.clock()
-        stamp = datetime.fromtimestamp(self.wall()).strftime("%Y-%m-%d_%H-%M-%S")
+        self._began = (self.wall(), self.clock())
+        self.clock_moved, self._sure = 0.0, bool(self.clock_sure())
+        stamp = free_stamp(self.out_dir, self._began[0])
         self.file = self.out_dir / f"lines_{stamp}.jsonl"
         self.cutlist = self.out_dir / f"cutlist_{stamp}.csv"
         self.audio_dir = self.out_dir / f"audio_{stamp}"
-        for folder in prune_audio(self.out_dir, float(self.settings["audio_mb"]), self.audio_dir, self.held()):
-            print(f"[TAKE] Made room: removed the sound of an old session ({folder.name})")
+        self.project, self._unlabelled = self.project_for(self.script_ref), stamp
+        for folder in prune_audio(self.out_dir, float(self.settings["audio_mb"]), self.audio_dir, self.held(),
+                                  self.sent(), self._began[0], self._sure):
+            print(f"[TAKE] Made room: removed the sound of an old session that was sent ({folder.name})")
         self.in_session = True
+        with contextlib.suppress(OSError):
+            left = shutil.disk_usage(self.out_dir if self.out_dir.is_dir() else self.out_dir.parent).free
+            if left < NEARLY_FULL and self.nearly_full is not None:
+                self.nearly_full(left)
 
     def finish_line(self) -> None:
         """
@@ -684,19 +772,48 @@ class LineCheck:
         await self.notify({"type": "line_updated", "line": public(record)})
         return record
 
-    def unread_lines(self) -> list[Sentence]:
+    async def leave_out(self, index: object, out: bool) -> bool:
+        """
+        Delete a line from the edit, or put it back: its takes, the recording and the script stay as they are, and it
+        is saved with the recording. Read again, the new take is used. Returns whether there was such a line.
+        """
+        if not isinstance(index, int) or isinstance(index, bool):
+            return False
+        takes = [r for r in self.results if r["sentence"] == index]
+        if takes:
+            for take in takes:
+                if out:
+                    take["out"] = True
+                else:
+                    take.pop("out", None)
+            if not out and best_take(takes) is None and all(t.get("freestyle") for t in takes):
+                # Dropped by the tidy or by a mark: wanted after all
+                takes[-1]["rating"], takes[-1]["ratedAt"] = "", 0.0
+        elif not self.stale and 0 <= index < len(self.sentences) and self.results:
+            key = " ".join(said_keys(self.sentences[index].text))
+            self.passed = [p for p in self.passed if p != key] + ([key] if out else [])
+        else:
+            return False
+        self._save()
+        await self.notify({"type": "line_check_state", **self.state()})
+        return True
+
+    def unread_lines(self, passed: bool = False) -> list[Sentence]:
         """
         Lines of the script with no take, above the last line that was
         read: added to the script since, or passed over. They want reading
         like any line to redo. (Lines below the last one read are simply
-        not reached yet.) Headings are not lines to read.
+        not reached yet.) Headings are not lines to read, and a freestyle asks
+        for nothing. `passed`: those of them that were deleted instead.
         """
-        if self.stale:
+        if self.stale or all(r.get("freestyle") for r in self.results):
             return []
         read = {r["sentence"] for r in self.results if r["sentence"] >= 0}
         if not read:
             return []
-        return [s for s in self.sentences[:max(read)] if not s.header and s.slots and s.index not in read]
+        gone = set(self.passed)
+        return [s for s in self.sentences[:max(read)] if not s.header and s.slots and s.index not in read
+                and (" ".join(said_keys(s.text)) in gone) == passed]
 
     def redo_lines(self) -> list[int]:
         """
@@ -705,8 +822,19 @@ class LineCheck:
         """
         lines = [line["sentence"] for line in self.lines()
                  if not line["retired"] and 0 <= line["sentence"] < len(self.sentences)
-                 and (line["best"] is None or line["retake"] or line["redo"])]
+                 and not line["out"] and (line["best"] is None or line["retake"] or line["redo"])]
         return sorted(set(lines) | {s.index for s in self.unread_lines()})
+
+    @property
+    def quiet(self) -> bool:
+        """A read is on, followed the smooth way: nothing is called unread, bad or to be read again until it has ended."""
+        return self.in_session and (self.placed is not None or self.steady)
+
+    def asked_again(self) -> list[int]:
+        """The lines a person wants read again: flagged, or marked no good. The only ones shown in a read."""
+        return [line["sentence"] for line in self.lines()
+                if not line["retired"] and 0 <= line["sentence"] < len(self.sentences) and not line["out"]
+                and (line["redo"] or (line["best"] is None and any(t.get("rating") == "ng" for t in line["takes"])))]
 
     async def end_session(self, words: Callable[[float, float | None], list[Heard]] | None) -> None:
         """Log anything still waiting, then close the log."""
@@ -715,6 +843,9 @@ class LineCheck:
         self._pending = []
         self._false = {}
         self.in_session = False
+        if self.placed is not None or self.steady:
+            # Held back while the read was on: which lines were not read, or want another go
+            await self.notify({"type": "line_check_state", **self.state()})
         await self.settled()        # what follows a stop (the copy, the edit) reads the log from the drive
 
     # --------------------------------------------------------------- position
@@ -733,6 +864,14 @@ class LineCheck:
         position passes its last word.
         """
         if not self.in_session or not self.sentences:
+            return
+        if self.placed is not None or self.steady:
+            # The place on the screen decides nothing: lines are logged by the words that were heard
+            found = sentence_at(self.sentences, raw_index)
+            here_now = found.index if found else None
+            if self._last_here is not None and here_now is not None and here_now > self._last_here:
+                self._just = self._last_here
+            self._last_here = here_now
             return
         now = self.clock()
         count = len(self.sentences)
@@ -819,6 +958,9 @@ class LineCheck:
         what the open recogniser heard; without it the take is logged with
         its times only.
         """
+        if self.placed is not None:
+            await self._log_heard(flush)
+            return
         if not self._pending:
             return
         now = self.clock()
@@ -827,7 +969,6 @@ class LineCheck:
             return
         self._pending = [p for p in self._pending if p not in due]
         listening = words is not None and self.enabled
-        online = self.online if self.online is not None and self.online.active else None
         tape = self.tape if self.wants_audio else None
         for index, ended in due:
             false_from = self._false.pop((index, ended), None)
@@ -884,26 +1025,114 @@ class LineCheck:
                 continue    # can't tell whether it was read
             self._cursor = max(self._cursor, finished)
             restarts = 0 if false_from is not None else self._restarts.get(index, 0)
-            record = self._record(sentence, said, started, finished,
-                                  false_from is not None, restarts)
-            if tape is not None and false_from is None:
-                # The take's end is only known to a few tenths of a second.
-                # Cut in the pause after it, and start the next take's clip
-                # there, so no word is split or sent twice.
-                clip_to = tape.quiet(finished - CUT_FROM, finished + CUT_TO)
-                if clip_to is None:
-                    clip_to = finished + CLIP_TAIL
-                pcm, clip_from = tape.cut(max(clip_since, self._clip_from), clip_to)
-                self._clip_from = clip_to
-                if self.settings["keep_audio"]:
-                    self._keep_audio(record, pcm, tape.sample_rate, started - clip_from, clip_from)
-                session = (self.results, self.file, self.cutlist)
-                if online is not None and online.submit(
-                        pcm, tape.sample_rate, self.terms,
-                        lambda result, r=record, o=clip_from - started, s=session:
-                        self._said_online(r, o, s, result)):
-                    record["online"] = "waiting"
-            await self._publish(record)
+            await self._log_take(sentence, said, started, finished, false_from is not None, restarts, clip_since)
+
+    async def _log_take(self, sentence: Sentence, said: list[Heard], started: float, finished: float,
+                        false_start: bool, restarts: int, clip_since: float) -> None:
+        """One read of a line: noted, its sound cut from the tape and sent for its accurate words."""
+        online = self.online if self.online is not None and self.online.active else None
+        tape = self.tape if self.wants_audio else None
+        record = self._record(sentence, said, started, finished, false_start, restarts)
+        if tape is not None and not false_start:
+            # The take's end is only known to a few tenths of a second.
+            # Cut in the pause after it, and start the next take's clip
+            # there, so no word is split or sent twice.
+            clip_to = tape.quiet(finished - CUT_FROM, finished + CUT_TO)
+            if clip_to is None:
+                clip_to = finished + CLIP_TAIL
+            pcm, clip_from = tape.cut(max(clip_since, self._clip_from), clip_to)
+            self._clip_from = clip_to
+            if self.settings["keep_audio"]:
+                self._keep_audio(record, pcm, tape.sample_rate, started - clip_from, clip_from)
+            session = (self.results, self.file, self.cutlist)
+            if online is not None and online.submit(
+                    pcm, tape.sample_rate, self.terms,
+                    lambda result, r=record, o=clip_from - started, s=session:
+                    self._said_online(r, o, s, result)):
+                record["online"] = "waiting"
+        await self._publish(record)
+
+    def _line_now(self, visit: follow.Visit) -> Sentence | None:
+        """The line that was read, where the script has it now (it can have been edited since)."""
+        near = sorted(self.sentences, key=lambda s: abs(s.index - visit.line))
+        for sentence in near:
+            if sentence.text == visit.text:
+                return sentence
+        close = [(SequenceMatcher(None, visit.text, s.text, autojunk=False).ratio(), -n, s) for n, s in enumerate(near[:7])]
+        best = max(close, key=lambda c: c[:2], default=None)
+        return best[2] if best is not None and best[0] >= 0.6 else None
+
+    async def _log_heard(self, flush: bool) -> None:
+        """
+        Following the smooth way: a line is logged when its words were heard,
+        whatever the screen was showing. One that only went by is not logged,
+        nor is what was said there put down to a line beside it.
+        """
+        now = self.clock()
+        if self.placed is None or (not flush and now < self._next_look):
+            return
+        self._next_look = now + 0.5
+        words = self.placed(max(self._cursor, self._look_from))
+        for visit in follow.visits(words, {s.index: s.text for s in self.sentences if not s.header and s.slots}):
+            if visit.start < self._logged_to:
+                continue
+            if not flush and (not visit.closed or now < visit.end + follow.SETTLED or not all(w.final for w in visit.said)):
+                break
+            if not flush and not visit.read and not visit.surely and not visit.words[-1].cut:
+                break               # half a line, left for words that may yet be taken back
+            self._logged_to = visit.end
+            self._look_from = visit.start
+            sentence = self._line_now(visit)
+            if sentence is None or sentence.header:
+                continue
+            read = visit.read
+            if visit.share < follow.WHOLE and (visit.again or (
+                    (visit.words[-1].cut or not visit.closed) and visit.words[-1].k < visit.words[-1].of - 3)):
+                read = False        # begun afresh, or left (a stop, a jump, a pause) before its end
+            if not read and visit.hits < follow.STRAY_HITS:
+                continue
+            started, finished = visit.start, max(visit.end, visit.said[-1].end)
+            begins = visit.said[0].start
+            tape = self.tape if self.wants_audio else None
+            gap = tape.quiet(begins - 0.6, begins + 0.05) if tape is not None else None
+            said: list[Heard] = list(visit.said) if self.enabled else []
+            if self._just == sentence.index:
+                self._just = None
+            await self._log_take(sentence, said, started, finished, not read, 0,
+                                 gap if gap is not None else begins - 0.3)
+
+    # What was pressed, and everything that was heard, whichever line it was for and pause or no pause:
+    # beside the run's sound, and removed with it
+
+    def note_press(self, what: str, **more: Any) -> None:
+        now = self.now()
+        print(f"[PRESS] {datetime.fromtimestamp(now).strftime('%H:%M:%S')} {what}"
+              + "".join(f" {k}={v}" for k, v in more.items()))
+        self._note_run({"at": round(now, 3), "press": what, **more})
+
+    def note_heard(self, words: list[Heard], paused: bool = False) -> None:
+        if words and self.enabled:
+            self._note_run({"at": round(self._wall(words[0].start), 3), "paused": paused,
+                            "heard": [[h.word, round(h.start - words[0].start, 2), round(h.end - words[0].start, 2)] for h in words]})
+
+    def _note_run(self, entry: dict[str, Any]) -> None:
+        if not self.in_session or self.audio_dir is None:
+            return
+        folder, text = self.audio_dir, json.dumps(entry, ensure_ascii=False) + "\n"
+
+        def work() -> None:
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                with (folder / "run_log.jsonl").open("a", encoding="utf-8", newline="\n") as f:
+                    f.write(text)
+            except OSError as e:
+                print(f"[TAKE] couldn't write the run's log: {e}")
+        if not self.write_in_thread:
+            work()
+            return
+        if self._writer is None:
+            self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="takes-log")
+        self._written = self._writer.submit(work)
 
     # ---------------------------------------------------------- the master
     # One long recording of the mic for each run (Start to Stop), at full
@@ -914,8 +1143,11 @@ class LineCheck:
         """Where the next run's master goes."""
         if self.audio_dir is None:
             return None
-        when = datetime.fromtimestamp(self.wall()).strftime("%H-%M-%S")
-        return self.audio_dir / f"run_{len(self.masters) + 1:02d}_{when}.wav"
+        when = datetime.fromtimestamp(self.now()).strftime("%H-%M-%S")
+        n, taken = len(self.masters) + 1, {p.name[:6] for p in self.audio_dir.glob("run_*.wav")}
+        while f"run_{n:02d}" in taken:
+            n += 1
+        return self.audio_dir / f"run_{n:02d}_{when}.wav"
 
     def begin_master(self, tape: Any) -> None:
         self.master = tape
@@ -923,25 +1155,74 @@ class LineCheck:
             self.master_changed()
 
     def end_master(self) -> None:
-        """The run's master is finished (closed by the audio side): note it, or drop it if no take is in it."""
+        """
+        The run's master is finished (closed by the audio side): note it. It is kept whatever was made out in it: a
+        run with no words, and no camera seen to roll, was thrown away here, and that can be a whole read (22 Dec 2026).
+        """
         tape, self.master = self.master, None
         if tape is not None and self.master_changed is not None:
             self.master_changed()
-        if tape is None or self.audio_dir is None:
+        if tape is None:
             return
-        name = f"{self.audio_dir.name}/{tape.path.name}"
-        if not self.keep_master and not any(r.get("master") == name for r in self.results):
+        if tape.seconds <= 0:
             with contextlib.suppress(OSError):
-                tape.path.unlink(missing_ok=True)
+                tape.path.unlink(missing_ok=True)       # the mic gave nothing at all: there is no sound in it
             return
+        name = f"{tape.path.parent.name}/{tape.path.name}"
         started = self._wall(tape.began) if tape.began is not None else None
+        note = {"file": name, "rate": tape.rate, "bits": getattr(tape, "bits", 32), "seconds": round(tape.seconds, 3),
+                "started": round(started, 3) if started is not None else None}
+        if self.audio_dir is None or self.audio_dir.name != tape.path.parent.name:
+            self._note_away(tape.path.parent.name[len("audio_"):], note)
+            return
+        self._note_moved()
+        lineless = not any(r.get("master") == name for r in self.results)
         self.masters = [m for m in self.masters if m.get("file") != name]
-        self.masters.append({"file": name, "rate": tape.rate, "bits": getattr(tape, "bits", 32),
-                             "seconds": round(tape.seconds, 3),
-                             "started": round(started, 3) if started is not None else None})
+        self.masters.append(note)
         self._save()
-        if self.master_kept is not None:
+        # With lines from its other runs, a run with none is kept and changes nothing: no cleaning, no edit made again
+        listed = lineless and not self.keep_master and self.keep_unlined()
+        if self.master_kept is not None and (listed or self.keep_master or not lineless):
             self.master_kept()
+
+    def _note_away(self, stamp: str, run: dict[str, Any]) -> None:
+        """The last run of a recording that was put away before its sound had ended: noted with it, or listed by itself."""
+        about = self.read_recording(stamp)
+        try:
+            if about is None:
+                if run["started"] is not None:
+                    unlined.write(self.out_dir, stamp, [run], self.fps, name=f"Recording, {unlined.HEARD}")
+                return
+            about["masters"] = [m for m in about.get("masters") or [] if m.get("file") != run["file"]] + [run]
+            write_safely(self.out_dir / f"session_{stamp}.json", json.dumps(about, ensure_ascii=False), "utf-8", None)
+        except (OSError, AttributeError) as e:
+            print(f"[TAKE] couldn't note a run with its session ({stamp}): {e}")
+
+    def keep_unlined(self) -> bool:
+        """
+        The recording in hand has runs and no line: written down as one all
+        the same (unlined.py), so that it is listed and its clips have
+        somewhere to go. Lines made of it later take its place.
+        """
+        if self.results or self.file is None:
+            return False
+        self.settle()
+        stamp = self.stamp
+        again = bool((self.read_recording(stamp) or {}).get("unlined"))         # a second run of it, with none either
+        runs = [m for m in self.masters if m.get("started") is not None]
+        when = datetime.fromtimestamp(runs[0]["started"]).strftime("%H.%M") if runs else ""
+        try:
+            made = unlined.write(self.out_dir, stamp, runs, self.fps, name=f"{self.own_name or self.script_name or 'Recording'}, {unlined.HEARD}, {when}",
+                                 again=again, **self._clock_note(), mode=self.mode, profile=self.profile, events=self.events, **self.recorder)
+        except OSError as e:
+            print(f"[TAKE] couldn't keep a run with no lines: {e}")
+            return False
+        if made:
+            self._unlabelled = ""
+            if self.project:
+                self.on_kept(stamp, self.project)
+            print(f"[TAKE] No lines were made out: kept as a session all the same ({stamp})")
+        return made
 
     def add_free_takes(self, lines: list[dict[str, Any]], sentence_of: list[int | None],
                        master: dict[str, Any], accurate: bool) -> list[dict[str, Any]]:
@@ -1032,7 +1313,7 @@ class LineCheck:
             path = self.audio_dir / f"take_{record['id']:04d}.wav"
             path.write_bytes(wav_bytes(pcm, sample_rate))
         except OSError as e:
-            print(f"[TAKE] couldn't keep the sound of a take: {e}")
+            print(f"[TAKE] couldn't keep the sound of a read: {e}")
             return
         record["audio"] = f"{self.audio_dir.name}/{path.name}"
         record["audioLead"] = round(lead, 3)    # seconds from the start of the sound to the in-point
@@ -1068,7 +1349,24 @@ class LineCheck:
 
     def _wall(self, at: float) -> float:
         """Time of day for a moment on the monotonic clock."""
-        return self.wall() - (self.clock() - at)
+        if self._began is None:
+            return self.wall() - (self.clock() - at)
+        return self._began[0] + (at - self._began[1])
+
+    def now(self) -> float:
+        """The time of day by this recording's one clock: what every take, mark, cut and camera event is stamped with."""
+        return self._wall(self.clock())
+
+    def _note_moved(self) -> None:
+        moved = self.wall() - self.now()
+        if self._began is not None and abs(moved) >= MOVED:
+            self.clock_moved = round(moved, 1)
+
+    def _clock_note(self) -> dict[str, Any]:
+        """For the session file: that the clock was not known to be right, or was moved while this was recorded."""
+        if self.in_session:
+            self._note_moved()
+        return {**({} if self._sure else {"clockSure": False}), **({"clockMoved": self.clock_moved} if self.clock_moved else {})}
 
     def _record(self, sentence: Sentence, said: list[Heard], started: float, ended: float,
                 false_start: bool = False, restarts: int = 0) -> dict[str, Any]:
@@ -1109,8 +1407,8 @@ class LineCheck:
 
     async def _publish(self, record: dict[str, Any]) -> None:
         kind = "false start" if record["falseStart"] else "take"
-        print(f"[TAKE] {kind} {record['take']} {record['text'][:60]!r}"
-              + (f" said: {record['heard'][:80]!r}" if record["heard"] else ""))
+        # By number only: what is read is the presenter's, and a log is sent to whoever helps with a fault
+        print(f"[TAKE] {kind} {record['take']} of line {record['sentence'] + 1 if isinstance(record.get('sentence'), int) else '?'}, {len((record['heard'] or '').split())} words heard")
         self._save()
         await self.notify({"type": "line_verdict", "line": public(record), "action": "log"})
 
@@ -1169,8 +1467,9 @@ class LineCheck:
         if rating not in RATINGS:
             return None
         if record_id is None:
-            if self._pending:
-                index = self._pending[-1][0]
+            waiting = self._pending[-1][0] if self._pending else self._just
+            if waiting is not None:
+                index = waiting
                 self._ratings[index] = "" if self._ratings.get(index) == rating else rating
                 return None
             record = self.results[-1] if self.results else None
@@ -1179,7 +1478,7 @@ class LineCheck:
         if record is None:
             return None
         record["rating"] = "" if record["rating"] == rating else rating
-        record["ratedAt"] = round(self.wall(), 3) if record["rating"] else 0.0
+        record["ratedAt"] = round(self.now(), 3) if record["rating"] else 0.0
         self._save()
         await self.notify({"type": "line_rated", "line": public(record)})
         return record
@@ -1205,8 +1504,9 @@ class LineCheck:
             best = best_take(takes)
             out.append({"sentence": index, "text": text, "takes": takes, "best": best,
                         "retired": index < 0,
+                        "out": left_out(takes, best),
                         # Reworded since it was read: it wants a pickup
-                        "retake": current and index >= 0 and needs_retake(text, best),
+                        "retake": current and index >= 0 and not (best or {}).get("freestyle") and needs_retake(text, best),
                         # Flagged in the review, to be read again
                         "redo": bool(best and best.get("redo"))})
         return out
@@ -1218,7 +1518,7 @@ class LineCheck:
             best = line["best"]
             if best is None:
                 rows.append([number, line["text"], len(line["takes"]), "", "", "",
-                             "REMOVED FROM SCRIPT" if line["retired"] else "NO GOOD TAKE",
+                             "REMOVED FROM SCRIPT" if line["retired"] else "LEFT OUT" if line["out"] else "NO GOOD TAKE",
                              "", self.fps])
                 continue
             rating = "GOOD" if best["rating"] == "good" else "not rated"
@@ -1270,7 +1570,7 @@ class LineCheck:
                 part = levels[max(0, int((lead + a) * PEAK_RATE)):int((lead + b) * PEAK_RATE) + 1]
                 return bool(part) and sum(1 for v in part if v <= floor) >= 0.85 * len(part)
         try:
-            pause = max(0.0, float(self.settings.get("trim_pauses") or 0))
+            pause = max(0.0, float(self.settings.get("shorten_pauses") or 0))
         except (TypeError, ValueError):
             pause = 0.0
         return kept_spans(take, pause, silent)
@@ -1282,6 +1582,7 @@ class LineCheck:
         many kept words come before it, how many are kept in all).
         """
         out = []
+        said = self._said_in_runs()
         for line in self.lines():
             take = line["best"]
             if take is None or line["retired"] or not take.get("audio"):
@@ -1291,7 +1592,8 @@ class LineCheck:
             if not take.get("cut") and len(spans) == 1:
                 # Whole: from just before the first word to the cut after the line
                 count = len(take["words"])
-                out.append((take, public(take)["audioFrom"], length, list(range(count)), 0, count))
+                a, b = self._clear_of_others(take, 0, count - 1, public(take)["audioFrom"], length, said)
+                out.append((take, a, b, list(range(count)), 0, count))
                 continue
             total, skip, count = sum(len(s[2]) for s in spans), 0, len(take["words"])
             for start, end, numbers in spans:
@@ -1301,18 +1603,164 @@ class LineCheck:
                     a = public(take)["audioFrom"]
                 if numbers[-1] == count - 1:
                     b = length
+                a, b = self._clear_of_others(take, numbers[0], numbers[-1], a, b, said)
                 if b > a:
                     out.append((take, round(a, 2), round(b, 2), numbers, skip, total))
                 skip += len(numbers)
         return out
 
+    def _said_in_runs(self) -> dict[str, list[tuple[float, float, int, int]]]:
+        """Every word of every take, by the run it is in: (from, until, its take, its number), in seconds into the run."""
+        said: dict[str, list[tuple[float, float, int, int]]] = {}
+        for record in self.results:
+            if not record.get("master") or record.get("masterAt") is None:
+                continue
+            here = record["masterAt"] + record.get("audioLead", 0.0)
+            words = said.setdefault(str(record["master"]), [])
+            words += [(here + w[1] / 1000, here + w[2] / 1000, record["id"], i) for i, w in enumerate(record.get("words") or [])]
+        for words in said.values():
+            words.sort()
+        return said
+
+    @staticmethod
+    def _clear_of_others(take: dict[str, Any], first: int, last: int, start: float, end: float,
+                         said: dict[str, list[tuple[float, float, int, int]]]) -> tuple[float, float]:
+        """
+        A piece's ends drawn in where they reach into words that are not
+        its own. A take's sound begins a moment before the line and ends a
+        moment after it; read straight on, that moment is the neighbour's
+        too, and put end to end it was heard twice.
+        """
+        words = take.get("words") or []
+        others = said.get(str(take.get("master"))) if take.get("masterAt") is not None else None
+        if not words or not others:
+            return start, end
+        zero = take["masterAt"]
+        here = zero + take.get("audioLead", 0.0)
+        begins, ends = here + words[first][1] / 1000, here + words[last][2] / 1000
+        own = {(take["id"], i) for i in range(first, last + 1)}
+        before = [b for _a, b, t, i in others if (t, i) not in own and (_a + b) / 2 < begins]
+        after = [a for a, _b, t, i in others if (t, i) not in own and (a + _b) / 2 > ends]
+        if before:
+            start = max(start, min(begins, (max(before) + begins) / 2) - zero)
+        if after:
+            end = min(end, max(ends, (ends + min(after)) / 2) - zero)
+        return round(start, 4), round(end, 4)
+
+    def _edit_cuts(self) -> list[dict[str, Any]]:
+        """
+        The edit, cut only where something is taken out: lines that follow
+        each other in the recording run on as they were said, pauses and
+        breaths and all. Each piece: `take` (the first in it), `start` and
+        `seconds` (into that take's sound, on frames of the run), `parts`
+        (each line in it: its take, where the piece begins in that take's
+        sound, its words), `why` (what was taken out before it, "" for the
+        first) and `fade` (the sound may cross over that cut, a frame each
+        way: words run together are loud where they are cut, and end on end
+        they would click. What it borrows is a frame of what was taken out,
+        dying away; never one the edit plays, which would be heard twice).
+        """
+        def frame(seconds: float) -> int:
+            return round(seconds * self.fps)
+        said = self._said_in_runs()
+        cuts: list[dict[str, Any]] = []
+        for take, start, end, numbers in self._edit_pieces():
+            master = self._master_of(take)
+            run = str(take.get("master") or master["path"].name) if master is not None else None
+            zero = take["masterAt"] if run else 0.0
+            here, words = zero + take.get("audioLead", 0.0), take.get("words") or []
+            piece = {"run": run, "from": zero + start, "to": zero + end, "zero": zero, "take": take, "why": "", "fade": False,
+                     "first": here + words[numbers[0]][1] / 1000 if words and numbers else zero + start,
+                     "last": here + words[numbers[-1]][2] / 1000 if words and numbers else zero + end,
+                     "own": {(take["id"], i) for i in numbers}, "parts": [(take, numbers)]}
+            before = cuts[-1] if cuts else None
+            if before is not None:
+                why = self._taken_out(before, piece, said)
+                if not why and piece["to"] >= before["from"]:
+                    before.update(to=max(before["to"], piece["to"]), last=piece["last"], own=before["own"] | piece["own"])
+                    before["parts"].append((take, numbers))
+                    continue
+                piece["why"] = why
+            cuts.append(piece)
+        out = []
+        kept = [(c["run"], frame(c["from"]), frame(c["to"])) for c in cuts if c["run"]]
+
+        def spare(run: str | None, at: int) -> bool:
+            return run is not None and at >= 0 and not any(r == run and a <= at < b for r, a, b in kept)
+        for before, piece in zip([None, *cuts], cuts, strict=False):
+            a, b = (frame(piece["from"]), frame(piece["to"])) if piece["run"] else (0, frame(piece["to"]) - frame(piece["from"]))
+            if b <= a:
+                continue
+            start = a / self.fps - piece["zero"] if piece["run"] else piece["from"]
+            clear = before is not None and spare(before["run"], frame(before["to"])) and spare(piece["run"], a - 1)
+            out.append({"take": piece["take"], "start": start, "seconds": (b - a) / self.fps, "why": piece["why"], "fade": clear,
+                        "parts": [(t, a / self.fps - t["masterAt"] if piece["run"] else start, n) for t, n in piece["parts"]]})
+        return out
+
+    def _taken_out(self, before: dict[str, Any], piece: dict[str, Any],
+                   said: dict[str, list[tuple[float, float, int, int]]]) -> str:
+        """Why the edit cuts between two pieces: "" if nothing is between them in the recording but the reader's own pause."""
+        if before["run"] is None or before["run"] != piece["run"]:
+            return "another session"
+        if piece["last"] <= before["last"] or piece["first"] < before["first"]:
+            return "read at another time"
+        own = before["own"] | piece["own"]
+        between = [(t, i) for a, b, t, i in said.get(piece["run"], ()) if (t, i) not in own and before["last"] < (a + b) / 2 < piece["first"]]
+        if between:
+            takes = {r["id"]: r for r in self.results}
+            kept = {take["id"] for take, *_ in (*before["parts"], *piece["parts"])}
+            if any(t in kept for t, _i in between):
+                return "words cut from the line"
+            gone = takes.get(between[0][0]) or {}
+            return "a deleted line" if gone.get("out") or gone.get("retired") else "another go at the line"
+        # A go with no words noted is still something said
+        for r in self.results:
+            if r.get("master") == piece["run"] and not r.get("words") and r.get("masterAt") is not None \
+                    and before["last"] < r["masterAt"] + r.get("audioLead", 0.0) + r.get("duration", 0.0) / 2 < piece["first"]:
+                return "another go at the line"
+        a, b = before["parts"][-1][0], piece["take"]
+        if a["id"] == b["id"]:
+            return "a long pause cut short"         # only when that is switched on: it is then why the take is in two
+        if not (a.get("freestyle") and b.get("freestyle")) and self._speech_between(piece["run"], before, piece) >= ASIDE:
+            return "something said between the lines"
+        return ""
+
+    def _speech_between(self, run: str, before: dict[str, Any], piece: dict[str, Any]) -> float:
+        """Seconds of the recording between two pieces that are as loud as the speech either side."""
+        from .wavs import read_wav
+        a, b = before["last"] + 0.35, piece["first"] - 0.25
+        if b - a < ASIDE:
+            return 0.0
+        try:
+            def loud(start: float, seconds: float) -> np.ndarray:
+                rate, sound = read_wav(self.out_dir / run, max(0.0, start), seconds)
+                step = max(1, rate // 25)
+                sound = sound[:len(sound) // step * step].reshape(-1, step)
+                return np.sqrt(np.mean(np.square(sound, dtype=np.float64), axis=1)) if len(sound) else np.zeros(0)
+            speech = np.concatenate((loud(before["last"] - 2.0, 2.0), loud(piece["first"], 2.0)))
+            gap = loud(a, b - a)
+        except (OSError, ValueError):
+            return 0.0
+        if not len(speech) or not len(gap):
+            return 0.0
+        return float(np.count_nonzero(gap > max(1e-4, float(np.percentile(speech, 90)) * 0.3))) / 25
+
+    @staticmethod
+    def _cut_name(cut: dict[str, Any]) -> str:
+        """What a piece of the edit is called: its line and take, or the lines it runs through."""
+        (first, *_), (last, *_) = cut["parts"][0], cut["parts"][-1]
+        if first["sentence"] == last["sentence"]:
+            return f"Line {first['sentence']} take {first['take']}"
+        return f"Lines {first['sentence']} to {last['sentence']}"
+
     def edit_xml(self) -> str:
         """The timeline as an edit (FCP7 XML) over the takes' sound files."""
         pieces = []
-        for take, start, end, _numbers in self._edit_pieces():
+        for cut in self._edit_cuts():
+            take, start, end = cut["take"], cut["start"], cut["start"] + cut["seconds"]
             master = self._master_of(take)
             began = take.get("at", 0.0) - take["duration"] - take.get("audioLead", 0.0)
-            piece = {"name": f"Line {take['sentence']} take {take['take']}",
+            piece = {"name": self._cut_name(cut),
                      "file": Path(take["audio"]).name, "file_seconds": take.get("audioLength", 0.0),
                      "sample_rate": take.get("audioRate", 48000), "start": start, "end": end}
             if master is not None:
@@ -1328,20 +1776,22 @@ class LineCheck:
         return edl.xmeml(name, self.fps, pieces)
 
     def _edit_pieces(self) -> list[tuple[dict[str, Any], float, float, list[int]]]:
-        """What plays, each piece cut on a frame, as an edit has it."""
-        def on_frame(seconds: float) -> float:
-            return round(seconds * self.fps) / self.fps
-        return [(take, on_frame(start), on_frame(end), numbers)
-                for take, start, end, numbers, _skip, _total in self._kept_audio()]
+        """What plays, each line by itself: `_edit_cuts` puts together those that run on, and on frames."""
+        return [(take, start, end, numbers) for take, start, end, numbers, _skip, _total in self._kept_audio()]
 
     def edit_subtitles(self) -> str:
-        """SRT timed to the edit: the pieces end to end, as the XML lays them out."""
+        """SRT timed to the edit: the pieces end to end, as the XML lays them out, a line's words never in one title with the next's."""
         pieces = []
-        for take, start, end, numbers in self._edit_pieces():
-            lead = take.get("audioLead", 0.0) - start
-            pieces.append({"duration": end - start, "words": [
-                [take["words"][i][0], round((lead + take["words"][i][1] / 1000) * 1000),
-                 round((lead + take["words"][i][2] / 1000) * 1000)] for i in numbers]})
+        for cut in self._edit_cuts():
+            lines = [[(take["words"][i][0], take.get("audioLead", 0.0) - start + take["words"][i][1] / 1000,
+                       take.get("audioLead", 0.0) - start + take["words"][i][2] / 1000) for i in numbers if i < len(take.get("words") or [])]
+                     for take, start, numbers in cut["parts"]]
+            at = 0.0
+            for n, words in enumerate(lines):
+                following = next((w[0][1] for w in lines[n + 1:] if w), None)
+                until = cut["seconds"] if following is None else min(cut["seconds"], max(at, following))
+                pieces.append({"duration": until - at, "words": [[w, round((a - at) * 1000), round((b - at) * 1000)] for w, a, b in words]})
+                at = until
         return subtitles.srt(pieces)
 
     def edit_files(self) -> list[Path]:
@@ -1387,16 +1837,14 @@ class LineCheck:
                              "takes": []}
             return runs[key]
         cuts, missing = [], 0
-        for take, start, end, _numbers in self._edit_pieces():
+        for cut in self._edit_cuts():
+            take = cut["take"]
             run = run_of(take)
             if run is None:
-                missing += 1
+                missing += len(cut["parts"])
                 continue
-            if round((end - start) * self.fps) <= 0:
-                continue
-            first = max(0.0, round((take["masterAt"] + start) * self.fps) / self.fps)
-            cuts.append({"run": run["path"].name, "name": f"Line {take['sentence']} take {take['take']}",
-                         "start": first, "seconds": end - start})
+            first = max(0.0, round((take["masterAt"] + cut["start"]) * self.fps) / self.fps)
+            cuts.append({"run": run["path"].name, "name": self._cut_name(cut), "start": first, "seconds": cut["seconds"]})
         # Every take of every run is marked on the Takes timeline, used or not
         for record in sorted(self.results, key=lambda r: r.get("id", 0)):
             run = run_of(record)
@@ -1411,12 +1859,12 @@ class LineCheck:
     def edit_pieces(self) -> list[dict[str, Any]]:
         """The edit as numbers, for a tool that puts pictures to it: each piece by its take, in seconds."""
         out, at = [], 0.0
-        for take, start, end, _numbers in self._edit_pieces():
-            if round((end - start) * self.fps) <= 0:
-                continue
-            out.append({"take": take["id"], "name": f"Line {take['sentence']} take {take['take']}",
-                        "at": round(at, 4), "start": round(start, 4), "seconds": round(end - start, 4)})
-            at += end - start
+        for cut in self._edit_cuts():
+            out.append({"take": cut["take"]["id"], "name": self._cut_name(cut),
+                        "at": round(at, 4), "start": round(cut["start"], 6), "seconds": round(cut["seconds"], 4),
+                        "parts": [{"take": t["id"], "line": t["sentence"], "start": round(s, 6)} for t, s, _n in cut["parts"]],
+                        "why": cut["why"], "fade": cut["fade"]})
+            at += cut["seconds"]
         return out
 
     async def trim(self, record_id: int, cut: list[Any]) -> dict[str, Any] | None:
@@ -1461,9 +1909,12 @@ class LineCheck:
         if record is None or record.get("falseStart"):
             return None
         for other in self.results:
-            if other["sentence"] == record["sentence"] and other.get("rating") == "good":
+            if other["sentence"] != record["sentence"]:
+                continue
+            other.pop("out", None)      # choosing a take puts a deleted line back
+            if other.get("rating") == "good":
                 other["rating"], other["ratedAt"] = "", 0.0
-        record["rating"], record["ratedAt"] = "good", round(self.wall(), 3)
+        record["rating"], record["ratedAt"] = "good", round(self.now(), 3)
         self._save()
         return record
 
@@ -1509,7 +1960,7 @@ class LineCheck:
             take["tidied"] = True
             if answer:
                 new = {kept[k][0] for k in answer}
-                take["cutByHand"] = sorted(set(take.get("cutByHand") or []) | new)
+                take["cutByHand"] = sorted(set(by_hand(take)) | new)
                 take["cut"] = sorted(set(take.get("cut") or []) | new)
                 done["lines"] += 1
                 done["words"] += len(new)
@@ -1549,15 +2000,20 @@ class LineCheck:
             (cutlist, table.getvalue(), "utf-8-sig", "")]
         if results is self.results and not self.stale:
             # What it is a recording of, so it can be opened again
-            about = {"version": 1, "name": self.script_name or "Untitled", "script": self.script_ref,
+            about = {"version": 1, "name": self.own_name or self.script_name or "Untitled", "named": bool(self.own_name), "script": self.script_ref,
                      "text": self._text, "updated": self.wall(), "takes": len(results),
                      "lines": len({r["sentence"] for r in results if r["sentence"] >= 0}),
                      "fps": 25, "mode": self.mode, "profile": self.profile, **self.recorder, "events": self.events, "masters": self.masters,
+                     **({"passed": self.passed} if self.passed else {}), **self._clock_note(),
                      "files": {"lines": self.file.name if self.file else None,
                                "cutlist": self.cutlist.name if self.cutlist else None,
                                "audio": self.audio_dir.name + "/" if self.audio_dir else None}}
             files.append((self.out_dir / f"session_{self.stamp}.json",
                           json.dumps(about, ensure_ascii=False), "utf-8", None))
+            if self._unlabelled == self.stamp:
+                self._unlabelled = ""
+                if self.project:
+                    self.on_kept(self.stamp, self.project)
         self._write(files)
 
     def _write(self, files: list[tuple[Path, str, str, str | None]]) -> None:
@@ -1711,8 +2167,16 @@ class LineCheck:
     def recordings(self) -> list[dict[str, Any]]:
         """Every recording that can be opened, the latest first."""
         self.settle()
-        # What a write cut off by the power left behind: the file it was replacing is whole
-        clear_parts(self.out_dir, ("session_*.json", "lines_*.jsonl", "cutlist_*.csv"))
+        # What a write cut off by the power left behind: the file it was replacing is whole. Looked for once in a
+        # folder: done at every look, it took a save away from under itself, and the save was lost (22 Dec 2026)
+        if self.out_dir not in self._parts_cleared:
+            self._parts_cleared.add(self.out_dir)
+            clear_parts(self.out_dir, ("session_*.json", "lines_*.jsonl", "cutlist_*.csv"))
+            try:
+                for stamp in unlined.look(self.out_dir, self.stamp if self.file is not None else ""):
+                    print(f"[TAKE] Listed a run that had no lines ({stamp})")
+            except OSError as e:
+                print(f"[TAKE] couldn't look for runs with no lines: {e}")
         out = []
         for path in self.out_dir.glob("session_*.json"):
             stamp = path.stem[len("session_"):]
@@ -1723,7 +2187,9 @@ class LineCheck:
                         "script": about.get("script"), "updated": about.get("updated") or 0,
                         "lines": about.get("lines") or 0, "takes": about.get("takes") or 0,
                         "mode": "audio" if about.get("mode") in ("audio", "voiceover") else "video",
-                        "sound": (self.out_dir / f"audio_{stamp}").is_dir(),
+                        "sound": (self.out_dir / f"audio_{stamp}").is_dir() and not self.cleared(stamp),
+                        "cleared": self.cleared(stamp),
+                        "project": self.project_of(stamp),
                         "current": bool(self.results) and stamp == self.stamp})
         return sorted(out, key=lambda r: r["updated"], reverse=True)
 
@@ -1731,16 +2197,19 @@ class LineCheck:
         """The latest recording of a script file."""
         if not ref:
             return None
-        return next((r["stamp"] for r in self.recordings() if r["script"] == ref), None)
+        return next((r["stamp"] for r in self.recordings() if r["script"] == ref and not r["cleared"]), None)
 
     def close(self) -> None:
         """Put the recording in hand away (it is on disk): nothing is open."""
         heard_to, sent_to = self._cursor, self._clip_from
         self.results = []
+        self.own_name = ""
+        self.passed = []
         self.events = []
         self.masters = []
         self._peaks = {}
         self.file = self.cutlist = self.audio_dir = None
+        self._began, self.clock_moved, self._sure = None, 0.0, True
         self.stale = False
         self.in_session = False
         self._next_id = 1
@@ -1771,6 +2240,10 @@ class LineCheck:
                     print(f"[TAKE] lines_{stamp}.jsonl: a damaged line was left out")
         self.close()
         self.events = [e for e in about.get("events") or [] if isinstance(e, dict)]
+        self.own_name = str(about.get("name") or "") if about.get("named") else ""
+        self.passed = [str(p) for p in about.get("passed") or []]
+        self._sure = about.get("clockSure") is not False
+        self.clock_moved = float(about.get("clockMoved") or 0.0)
         self.masters = [m for m in about.get("masters") or [] if isinstance(m, dict) and m.get("file")]
         self.results = [r for r in results if isinstance(r, dict) and "id" in r and "sentence" in r]
         self.file = self.out_dir / f"lines_{stamp}.jsonl"
@@ -1800,6 +2273,8 @@ class LineCheck:
             events = []
         if stamp == self.stamp:
             self.close()
+        takelogs.forget(self.out_dir / takelogs.FOLDER, takelogs.ids(events),
+                        [p for p in self.out_dir.glob("session_*.json") if p.stem != f"session_{stamp}"])
         for clip in self.clips(events):         # the video the Pi recorded goes with it
             name = Path(clip["file"]).name
             if re.fullmatch(r"usb_[0-9_-]+[.]mov", name):
@@ -1811,6 +2286,52 @@ class LineCheck:
         shutil.rmtree(self.out_dir / f"audio_{stamp}", ignore_errors=True)
         return True
 
+    def name_recording(self, stamp: str, name: str) -> bool:
+        """One recording's own name; its script and the script's other recordings keep theirs."""
+        about = self.read_recording(stamp)
+        if about is None:
+            return False
+        about["name"], about["named"] = name, True
+        try:
+            write_safely(self.out_dir / f"session_{stamp}.json", json.dumps(about, ensure_ascii=False))
+        except OSError:
+            return False
+        if stamp == self.stamp:
+            self.own_name = name            # it is written again at each take
+        return True
+
+    def rename_refs(self, moved: dict[str, tuple[str, str]], source: str = "extras") -> None:
+        """Scripts of one source renamed all at once ({old: (new, its name)}): two that swapped names keep their own recordings."""
+        self.settle()
+        for path in self.out_dir.glob("session_*.json"):
+            try:
+                about = json.loads(path.read_text(encoding="utf-8"))
+                ref = about.get("script") if isinstance(about, dict) else None
+                if isinstance(ref, dict) and ref.get("source") == source and ref.get("filename") in moved:
+                    new, name = moved[ref["filename"]]
+                    about["script"] = {"filename": new, "source": source}
+                    if not about.get("named"):
+                        about["name"] = name
+                    write_safely(path, json.dumps(about, ensure_ascii=False))
+            except (OSError, ValueError):
+                continue
+
+    def give_to(self, stamps: Iterable[str], old: dict[str, str], new: dict[str, str]) -> list[str]:
+        """These recordings of one script are another's from now on. Those that were."""
+        self.settle()
+        done = []
+        for stamp in stamps:
+            path = self.out_dir / f"session_{stamp}.json"
+            try:
+                about = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(about, dict) and about.get("script") == old:
+                    about["script"] = new
+                    write_safely(path, json.dumps(about, ensure_ascii=False))
+                    done.append(stamp)
+            except (OSError, ValueError):
+                continue
+        return done
+
     def rename_ref(self, old: dict[str, str], new: dict[str, str], name: str) -> None:
         """A script file was renamed: its recordings go with it."""
         self.settle()
@@ -1818,7 +2339,9 @@ class LineCheck:
             try:
                 about = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(about, dict) and about.get("script") == old:
-                    about["script"], about["name"] = new, name
+                    about["script"] = new
+                    if not about.get("named"):
+                        about["name"] = name
                     write_safely(path, json.dumps(about, ensure_ascii=False))
             except (OSError, ValueError):
                 continue

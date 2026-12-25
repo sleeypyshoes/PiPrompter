@@ -48,6 +48,9 @@ class Listener:
         self._seen: list[float] = []
         self._reset = threading.Event()
         self.dropped = 0
+        # Told of everything heard of the stretch in progress, each time that changes, and when it is
+        # finished (True): on this thread
+        self.on_words: Callable[[list[Heard], bool], None] | None = None
         self._thread = threading.Thread(target=self._run, name="listener", daemon=True)
         self._thread.start()
 
@@ -132,6 +135,8 @@ class Listener:
                     result = json.loads(recognizer.Result())
                     new = self._to_heard(result.get("result", []))
                     self._seen = []
+                    if self.on_words is not None:
+                        self.on_words(new, True)
                     with self._lock:
                         self._final.extend(new)
                         self._partial = []
@@ -147,6 +152,8 @@ class Listener:
                     # A word shows up roughly SEEN_LAG after it was said
                     new = [Heard(w, t - SEEN_LAG - 0.25, t - SEEN_LAG, -1.0)
                            for w, t in zip(text, self._seen, strict=True)]
+                    if self.on_words is not None and new != self._partial:
+                        self.on_words(new, False)
                     with self._lock:
                         self._partial = new
             except Exception as e:  # noqa: BLE001 - never take the app down

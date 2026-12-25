@@ -91,14 +91,19 @@ def pad_wav(source: Path, target: Path, seconds: float) -> None:
         frames = (f.tell() - data - 8) // width
         extra = max(0, round(seconds * rate))
         f.seek(data + 8)
-        with open(target, "wb") as out:
-            out.write(wav_header(rate, frames + extra, channels, bits))
-            out.write(bytes(extra * width))
-            while True:
-                block = f.read(1 << 20)
-                if not block:
-                    break
-                out.write(block)
+        part = Path(target).with_name(Path(target).name + ".part")      # in one step: a power cut leaves no half of it under its own name
+        try:
+            with open(part, "wb") as out:
+                out.write(wav_header(rate, frames + extra, channels, bits))
+                out.write(bytes(extra * width))
+                while True:
+                    block = f.read(1 << 20)
+                    if not block:
+                        break
+                    out.write(block)
+            part.replace(target)
+        finally:
+            part.unlink(missing_ok=True)
 
 
 def wav_info(path: Path) -> tuple[int, float]:

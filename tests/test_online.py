@@ -7,11 +7,13 @@ import asyncio
 import csv
 import io
 import json
+import os
 import re
 from pathlib import Path
 import stat
 import sys
 import wave
+from datetime import datetime
 
 import pytest
 from aiohttp import web
@@ -821,7 +823,12 @@ class TestTakeAudio:
         (tmp_path / "cutlist_2026-12-01_10-00-00.csv").write_text("kept")
         current = tmp_path / "audio_2026-12-01_10-00-00"
         assert prune_audio(tmp_path, 0) == [] and prune_audio(tmp_path, 5) == []
-        gone = prune_audio(tmp_path, 1.3, keep=current)
+        for folder in tmp_path.glob("audio_*"):
+            when = datetime.strptime(folder.name[6:], "%Y-%m-%d_%H-%M-%S").timestamp()
+            os.utime(folder / "take_0001.wav", (when, when))
+        sent = {f"2026-12-{day}_10-00-00": when + 60 for day in ("01", "02", "03")}
+        sent = {s: datetime.strptime(s, "%Y-%m-%d_%H-%M-%S").timestamp() + 60 for s in sent}
+        gone = prune_audio(tmp_path, 1.3, keep=current, sent=sent, now=when + 30 * 86400)
         assert [p.name for p in gone] == ["audio_2026-12-02_10-00-00"]
         assert sorted(p.name for p in tmp_path.glob("audio_*")) == [
             "audio_2026-12-01_10-00-00", "audio_2026-12-03_10-00-00"]
@@ -949,6 +956,8 @@ class TestTrimming:
         quiet = [0 if lead + 0.6 < k / 25 < lead + 2.9 else 200 for k in range(len(loud) + 80)]
         rig.check._peaks[take["id"]] = quiet
         take["audioLength"] = 6.0           # as if the recording ran on that long
+        assert len(rig.check.timeline()["segments"]) == 1                # off until it is asked for
+        rig.check.configure({"enabled": True, "shorten_pauses": 1.5})
         first, second = rig.check.timeline()["segments"]
         assert first["id"] == second["id"] and (first["skip"], second["skip"]) == (0, 2)
         assert second["from"] - (first["from"] + first["length"]) == pytest.approx(2.5 - 0.7, abs=0.05)
@@ -956,7 +965,7 @@ class TestTrimming:
         rig.check._peaks[take["id"]] = [200] * len(quiet)                # speech all through
         assert len(rig.check.timeline()["segments"]) == 1
         rig.check._peaks[take["id"]] = quiet
-        rig.check.configure({"enabled": True, "trim_pauses": 0})
+        rig.check.configure({"enabled": True, "shorten_pauses": 0})
         assert len(rig.check.timeline()["segments"]) == 1
 
     def test_the_cut_that_makes_a_take_say_a_line(self):
@@ -1160,7 +1169,7 @@ class TestMaster:
         check.close()
         assert check.adopt(stamp) and check.masters[0]["file"] == record["master"] and tape.path.name in check.edit_xml()
 
-    async def test_a_run_with_no_take_in_it_is_not_kept(self, server):
+    async def test_a_run_with_no_take_in_it_is_kept(self, server):
         check = server.line_check
         check.set_script(render_script_with_word_indices(SCRIPT)[2], SCRIPT)
         check.start_session()
@@ -1168,7 +1177,8 @@ class TestMaster:
         check.begin_master(tape)
         tape.close()
         check.end_master()
-        assert not tape.path.exists() and check.masters == [] and check.master is None
+        assert tape.path.is_file() and len(check.masters) == 1 and check.master is None
+        assert "nothing heard" in check.recordings()[0]["name"]
 
 
 class TestTidy:

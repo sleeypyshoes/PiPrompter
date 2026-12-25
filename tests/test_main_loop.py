@@ -174,7 +174,68 @@ class TestTheScreensSayIt:
     def test_both_pages_show_an_error_message(self):
         from pathlib import Path
         static = Path(server_mod.__file__).parent / "static"
-        assert "case 'error':\n                case 'recorder_warning':\n                    if (data.message) notice(data.message, 8000);" in (
+        assert "case 'error':\n                case 'recorder_warning':\n                    if (data.message) toast(data.message, data.type === 'error' ? 'error' : 'warning');" in (
             static / "index.html").read_text(encoding="utf-8")
         assert "case 'error':\n                if (data.message) flash(data.message, 'ng');" in (
             static / "remote.html").read_text(encoding="utf-8")
+
+
+class TestTheLoopRests:
+    """With nothing running it turns slowly (an idle Pi paid for a hundred turns a second); asked for anything, at once."""
+
+    @staticmethod
+    def turns(app, monkeypatch):
+        count = [0]
+        was = app._master_tick
+
+        def tick():
+            count[0] += 1
+            was()
+        monkeypatch.setattr(app, "_master_tick", tick)
+        return count
+
+    async def test_slowly_with_nothing_running_quickly_with_the_mic_open(self, running, monkeypatch):
+        monkeypatch.setattr(main_mod, "IDLE_REST", 0.1)
+        monkeypatch.setattr(main_mod, "BUSY_REST", 0.001)
+        await asyncio.sleep(0.1)
+        count = self.turns(running, monkeypatch)
+        await asyncio.sleep(0.5)
+        idle = count[0]
+        assert 1 <= idle <= 8
+        running.server.is_prompting = True
+        running.server.loop_wake.set()
+        count[0] = 0
+        await asyncio.sleep(0.5)
+        running.server.is_prompting = False
+        assert count[0] > 2 * idle
+
+    @pytest.mark.parametrize("ask", ["start", "stop", "freestyle", "meter", "reset", "jump"])
+    async def test_whatever_is_asked_is_seen_at_once(self, running, monkeypatch, ask):
+        """The longest rest is made five seconds here, so only being woken can explain a quick answer."""
+        monkeypatch.setattr(main_mod, "IDLE_REST", 5.0)
+        await asyncio.sleep(0.15)               # into a long rest
+        server = running.server
+        count = self.turns(running, monkeypatch)
+        seen = asyncio.Event()
+
+        async def begin(*a, **k):
+            seen.set()
+            server.is_prompting = False
+            return False
+        monkeypatch.setattr(running, "_initialize_audio_and_transcriber", begin)
+        if ask == "start":
+            await server._on_start_prompting_message(None, {})
+            await asyncio.wait_for(seen.wait(), 1.0)
+        elif ask == "freestyle":
+            assert await server.free.start("multicam")          # as REC ALL in multicam does
+            await asyncio.wait_for(seen.wait(), 1.0)
+        elif ask == "stop":
+            await server._on_stop_prompting_message(None, {})
+        elif ask == "meter":
+            server._keep_mic_open()
+        elif ask == "reset":
+            await server._on_reset_message(None, {})
+        else:
+            await server._on_jump_to_message(None, {"wordIndex": 0})
+        await asyncio.sleep(0.2)
+        assert count[0] >= 1 or seen.is_set()

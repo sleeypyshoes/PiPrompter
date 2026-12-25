@@ -49,7 +49,8 @@ class TestACamera:
             "battery_time": {"minutes": 95, "state": "native"}}}
         assert multicam_link.camera_of(cam) == {
             "id": "relay1", "name": "A7 III", "connected": True, "recording": False,
-            "battery": 62, "batteryMinutes": 95, "cardMinutes": 48, "error": ""}
+            "battery": 62, "batteryMinutes": 95, "cardMinutes": 48, "error": "", "rotation": 0, "enabled": True}
+        assert multicam_link.camera_of({**cam, "enabled": False})["enabled"] is False
 
     def test_a_camera_with_little_to_say(self):
         out = multicam_link.camera_of({"id": "sim0"})
@@ -107,14 +108,14 @@ class TestTheServer:
         code = (SRC / "server.py").read_text(encoding="utf-8")
         assert "self.app.router.add_get('/multicam', self._handle_multicam)" in code
         assert 'self.multicam_url = multicam_link.url_of(load_config().get("multicam"))' in code
-        assert "await multicam_link.status(self.multicam_url)" in code
+        assert "multicam_link.status(self.multicam_url)" in code
 
 
 class TestThePage:
     def test_the_view_holds_the_engines_page_full_screen(self):
         html = page()
         view = between(html, '<div id="cams-view" hidden>', '<div id="osk" hidden>')
-        # The two halves of the system, one switch (Suhail, 21 Dec): Prompter and Multicam
+        # The two halves of the system, one switch (21 Dec): Prompter and Multicam
         assert 'id="cams-back" onclick="camsShow(false)">Prompter</button>' in view
         assert 'id="cams-side-multicam" onclick="camsShow(true)">Multicam</button>' in view
         assert '<iframe id="cams-frame"' in view and 'id="cams-down"' in view
@@ -124,12 +125,12 @@ class TestThePage:
         html = page()
         assert 'id="sb-side-multicam" onclick="camsShow(true)">Multicam</button>' in html
         assert "mxBtn('cams-open', 'Show the cameras')" in html
-        assert "'cams-open': () => { if (prompterActive()) { notice('Stop the read first'); return; } menuBack(); camsShow(true); }," in html
+        assert "'cams-open': () => { if (prompterActive()) { toast('Stop the read first', 'warning'); return; } menuBack(); camsShow(true); }," in html
 
     def test_it_points_at_the_engine_where_the_setting_says(self):
         show = between(page(), "async function camsShow(open) {", "function standbyCheck(open) {")
         assert "fetch('/multicam', { cache: 'no-store' })" in show
-        assert "frame.src = `${engineBase(st)}/`;" in show
+        assert "frame.src = `${engineBase(st)}/?view=glass`;" in show
 
     def test_an_engine_on_this_machine_is_reached_where_the_page_came_from(self):
         base = between(page(), "function engineBase(st) {", "async function peekNext() {")
@@ -153,10 +154,10 @@ class TestThePage:
 
     def test_b_and_view_come_back_and_a_read_closes_it(self):
         html = page()
-        assert "if (i === 8) { camsShow(false); return; }" in html and "if (i === 1) { camsShow(false); return; }" in html
+        assert "if (i === 8) { camsShow(false); return; }" in html and "if (i === 1) { if (!offKeep() && !toastClose()) camsShow(false); return; }" in html
         assert "if (cams.open) return document.getElementById('cams-bar');" in html
         assert "if (data.prompting) camsShow(false);" in html
-        assert "if (prompterActive()) { notice('Stop the read first'); return; }" in html
+        assert "if (prompterActive()) { toast('Stop the read first', 'warning'); return; }" in html
 
     def test_mirrored_like_the_text_unless_chosen_otherwise(self):
         html = page()
@@ -172,7 +173,8 @@ class TestTheControllerInsideMulticam:
     def test_moves_go_in_as_messages_to_the_frame_only(self):
         html = page()
         assert "w.postMessage({ type: 'multicam-pad', action, amount }, '*');" in html
-        assert "if (!cams.open || e.source !== camsFrame().contentWindow || !d || d.type !== 'multicam-pad') return;" in html
+        assert "if (!cams.open || e.source !== camsFrame().contentWindow || !d) return;" in html
+        assert "if (d.type !== 'multicam-pad') return;" in html
 
     def test_buttons_inside_the_frame(self):
         html = page()
@@ -189,7 +191,7 @@ class TestTheControllerInsideMulticam:
         listener = between(html, "window.addEventListener('message', e => {", "async function camsShow(open) {")
         assert "camsEnter();" in listener
         assert "else if (d.edge === 'up') camsLeave();" in listener
-        assert "else if (d.back) camsShow(false);" in listener
+        assert "else if (d.back || d.action === 'toast-close') { if (!offKeep() && !toastClose()) camsShow(false); }" in listener
 
     def test_an_older_multicam_is_said_plainly(self):
         assert "this multicam can't take the controller yet" in page()
@@ -201,7 +203,7 @@ class TestFreestyleOnTheScreens:
     def test_the_camera_view_has_record_mark_and_captions(self):
         view = between(page(), '<div id="cams-view" hidden>', '<div id="osk" hidden>')
         for part in ('id="cams-rec" onclick="freeToggle()"', 'id="cams-mark" onclick="freeMark()"',
-                     'id="cams-cc" onclick="freeCaptions()"', '<div id="cams-captions"></div>'):
+                     'id="cams-cc" onclick="freeCaptions()"', '<div id="cams-captions"'):
             assert part in view
 
     def test_a_shoot_opens_the_camera_view_not_the_reading_view(self):

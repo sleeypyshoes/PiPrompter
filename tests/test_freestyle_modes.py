@@ -1,5 +1,5 @@
 """
-Freestyle's three ways (Suhail, 21 Dec, by way of the multicam agent): a new
+Freestyle's three ways (21 Dec, by way of the multicam agent): a new
 freestyle; added to an earlier one (the lines go on its end, in the same
 recording); or put into the script on screen before the line the reader had
 reached (under a heading of their own), the reader carrying on from that line.
@@ -97,17 +97,17 @@ class TestInsert:
 
 
 class TestTheScreens:
-    def test_the_prompter_offers_the_ways_with_the_last_first(self):
+    def test_one_press_records_and_the_other_ways_are_in_the_naming_panel(self):
         from tests.test_multicam_events import page
         html = page()
         assert '<span id="free-pick" hidden></span>' in html
-        assert "else freePickOpen();" in html
-        assert "if (i > 0) out.unshift(out.splice(i, 1)[0]);" in html
-        assert "sendWs({ type: 'start_freestyle', mode: c.mode, target: c.target });" in html
+        toggle = html[html.index("function freeToggle() {"):html.index("function freeIdeas() {")]
+        assert "else { sendWs({ type: 'start_freestyle', mode: 'new', target: '' }); camsStarting(); }" in toggle
+        assert "start(c.mode, c.target);" in html and "onclick=\"freePickOpen()\"" in html
         assert "if (i === 1 && !document.getElementById('free-pick').hidden) { freePickClose(); return; }" in html
 
     def test_the_remote_has_the_same_choice(self):
         from pathlib import Path
         remote = (Path(__file__).parents[1] / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
         assert '<select id="free-way"' in remote
-        assert "send({ type: 'start_freestyle', mode, target: target || '' });" in remote
+        assert "if (send({ type: 'start_freestyle', mode, target: target || '' })) {" in remote

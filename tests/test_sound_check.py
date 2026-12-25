@@ -309,7 +309,7 @@ class TestOnTheScreens:
 
     def test_the_main_loop_records_it_and_copies_the_room_tone(self):
         text = (Path(__file__).parents[1] / "src" / "autocue" / "main.py").read_text(encoding="utf-8")
-        assert "sound_check.want_path()" in text and "copy_room(sound_check.room_file, path.parent)" in text
+        assert "sound_check.want_path()" in text and "copy_room(checked.room_file, path.parent)" in text and "checked = sound_check = getattr(" in text
         assert "sound_check.abandon()" in text
 
     def test_the_phone_has_a_section(self):
@@ -317,12 +317,12 @@ class TestOnTheScreens:
         for el in ("sc-start", "sc-room", "sc-done", "sc-cancel", "sc-play-raw", "sc-play-clean", "sc-play-enhanced",
                    "sc-reclean", "sc-enhance"):
             assert f'id="{el}"' in page
-        assert "['Microphone', 'Sound check'," in page and "case 'soundcheck':" in page
+        assert "'Audio', 'Sound check'," in page and "case 'soundcheck':" in page
 
     def test_the_prompter_has_a_pane(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
-        assert 'id="sb-check-btn"' in page and 'id="sb-check"' in page and "case 'soundcheck':" in page
-        assert re.search(r"\['main', 'review', 'footage', 'scripts', 'check'\]", page)
+        assert "sound: () => standbyCheck(true)" in page and 'id="sb-check"' in page and "case 'soundcheck':" in page
+        assert re.search(r"\['main', 'review', 'footage', 'scripts', 'check', 'cams'\]", page)
         assert "standbyCheck(false)" in page        # B goes back from it
 
 

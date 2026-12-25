@@ -200,7 +200,7 @@ class TestTheScreensAreToldTheSoundIsBeingRecorded:
         async def nobody(message):
             return None
         check = LineCheck(tmp_path, nobody)
-        check.begin_master(SimpleNamespace(path=Path("run_01.wav")))
+        check.begin_master(SimpleNamespace(path=tmp_path / "run_01.wav", seconds=0.0))
         check.end_master()
 
     def test_the_prompter_shows_rec_for_sound_in_audio_mode(self):
@@ -222,14 +222,11 @@ class TestTheReadyScreen:
         assert "standby.mode = data.mode" in see
 
     def test_the_switch_is_a_toggle_of_the_two_modes(self):
-        # On the Camera row since 2026-12-21, so the main buttons keep to one row
-        ready = between(page(), '<div id="sb-status">', '<div id="sb-now">')
-        assert '<span class="sb-seg" id="sb-mode">' in ready
-        assert '<button class="sb-btn sb-row-btn" data-mode="video" onclick="standbyMode(\'video\')">Video</button>' in ready
-        assert '<button class="sb-btn sb-row-btn" data-mode="audio" onclick="standbyMode(\'audio\')">Audio</button>' in ready
+        # The tile opens Microphone and cameras, which has a button for each
+        ready = between(page(), '<div id="sb-tiles">', '<div id="sb-now">')
+        assert "id=\"sb-mode\" onclick=\"standbyCams(true)\"" in ready
         render = between(page(), "function renderStandby()", "async function standbyMode(mode)")
-        assert "b.classList.toggle('on', b.dataset.mode === standby.mode)" in render
-        assert ".sb-seg .sb-btn.on {" in page()
+        assert "camSay('Cameras off', 'off')" in render and "else await standbyMode(to); }" in page()
 
     def test_a_press_on_the_mode_it_is_in_does_nothing(self):
         act = between(page(), "async function standbyMode(mode)", "function standbyShow(on)")
@@ -240,19 +237,17 @@ class TestTheReadyScreen:
         """The row stays where it is, so nothing below it moves when the mode is changed."""
         render = between(page(), "function renderStandby()", "async function standbyMode(mode)")
         assert "const audio = standby.mode === 'audio';" in render
-        assert "if (audio) { set('sb-cam', 'Off: audio mode', false); dot('sb-cam-dot', 'off'); }" in render
+        assert "cam === 'off' ? 'Sound only'" in render
         assert "].forEach(id => { document.getElementById(id).hidden = audio; });" not in render
         assert "hasScript ? (audio ? 'Ready: sound only' : 'Ready') : 'No script'" in render
         assert "kicker === 'No script'" in render
-        assert "#sb-status [hidden] { display: none; }" in page()
 
-    def test_the_footage_row_is_the_sound_row(self):
+    def test_what_was_recorded_is_the_sound(self):
         """It says what has been recorded, so the reader knows the read was kept."""
         now = between(page(), "function footageNow()", "function renderNow()")
         assert 'const audio = standby.mode === "audio";' in now and "if (audio) {" in now
         assert '"Nothing recorded yet"' in now and '"Recorded: "' in now
-        render = between(page(), "function renderFootage()", "async function footageDo(")
-        assert 'document.getElementById("sb-foot-what").textContent = n.audio ? "Sound" : "Footage";' in render
+        assert "else if (n.audio) {" in between(page(), "function renderLast()", "async function standbyMode(mode)")
 
     def test_it_says_nothing_of_the_camera_in_audio_mode(self):
         """Not "skipped, nothing has arrived from the camera": there is no camera in it."""
@@ -267,14 +262,13 @@ class TestTheReadyScreen:
     def test_the_pane_of_the_recording_is_there_in_both_modes_under_the_name_that_fits(self):
         """The button keeps its place and its width, so the ones after it do not move."""
         render = between(page(), "function renderStandby()", "async function standbyMode(mode)")
-        # It is the Footage (or Sound) row's own button now: the row says which
-        assert "document.getElementById('sb-footage-btn').textContent = 'Open';" in render
-        assert "document.getElementById('sb-footage-btn').hidden" not in render
-        assert '<button class="sb-btn sb-row-btn" id="sb-footage-btn" onclick="standbyFootage(true)">Open</button>' in page()
+        # It is the Last recording tile, always there
+        assert "sb-footage-btn" not in render
+        assert '<button class="sb-btn sb-tile" id="sb-footage-btn" onclick="standbyFootage(true)">' in page()
 
-    def test_the_buttons_keep_the_bottom_whatever_the_rows_say(self):
+    def test_the_buttons_keep_the_bottom_whatever_the_tiles_say(self):
         text = page()
-        assert "#sb-main #sb-status { flex: 1 1 auto; min-height: 0; overflow: hidden;" in text
+        assert "#sb-tiles { flex: 1 1 auto; min-height: 0;" in text
         assert "#sb-main #sb-now, #sb-main #sb-foot { flex: none; }" in text
         # What is going on has its room whether or not anything is: it shows without pushing
         assert "#sb-now { margin-top: 1.6vh;" in text and "visibility: hidden; }" in text
@@ -284,13 +278,13 @@ class TestTheReadyScreen:
         """At most five, never wrapping: a second row ran into the status rows and the phone's code (2026-12-21)."""
         text = page()
         assert "#sb-main #sb-actions { flex-wrap: nowrap; min-width: 0; }" in text
-        actions = between(text, '<div id="sb-actions">', '<div id="sb-remote">')
-        assert actions.count("<button") == 5 and "two-rows" not in text
+        actions = between(text, '<div id="sb-actions">', 'id="sb-mover"')
+        assert actions.count("<button") == 4 and "two-rows" not in text
 
     def test_the_menu_has_it_with_the_cameras(self):
         draw = between(page(), "            cameras(d) {", "            footage(d) {")
         assert "mxPick('mode', 'Record', rec.mode || 'video'" in draw
-        assert "['audio', 'Audio: sound only, no cameras']" in draw
+        assert "['audio', 'Sound only']" in draw
         assert "'mode': v => ['cameras', '/mode', { mode: v }]" in page()
 
     def test_the_menu_is_shorter_in_audio_mode(self):
@@ -304,14 +298,14 @@ class TestTheRemote:
     def test_it_has_the_mode_with_the_cameras(self):
         remote = page("remote.html")
         assert 'id="set-mode"' in remote
-        assert '<option value="audio">Audio: sound only, no cameras</option>' in remote
+        assert '<option value="audio">Sound only</option>' in remote
         assert "$('set-mode').value = rec.mode || 'video';" in remote
         assert "await recRequest('/mode', { mode: e.target.value })" in remote
 
     def test_audio_mode_has_a_shorter_list_of_settings(self):
         """The sections that are only about cameras and their cards are put away."""
         remote = page("remote.html")
-        assert "const VIDEO_ONLY = ['Camera Control', 'USB Webcam', 'Card reader', 'Camera Wi-Fi'];" in remote
+        assert "const VIDEO_ONLY = ['Camera Control', 'USB Webcam', 'Footage', 'Card reader', 'Camera Wi-Fi'];" in remote
         assert "sec.dataset.sec = name;" in remote
         draw = between(remote, "function renderRec()", "$('cam-list').innerHTML")
         assert "document.querySelectorAll('.set-sec').forEach(s => { s.hidden = audio && VIDEO_ONLY.includes(s.dataset.sec); });" in draw

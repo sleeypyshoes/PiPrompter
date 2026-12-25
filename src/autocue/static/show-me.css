@@ -1,0 +1,86 @@
+/* "Show me how" (show-me.js). On the prompter everything is sized from the screen's own width (cqw), so it is the same on
+   any screen; .sm-phone is the remote. Colours only by the theme's names. */
+#show-me { position: fixed; inset: 0; z-index: 9450; box-sizing: border-box; background: var(--gg-bg); color: var(--gg-text); font-family: var(--gg-font); line-height: 1.3; user-select: none; outline: none; overflow: hidden; }
+#show-me[hidden] { display: none; }
+#show-me * { box-sizing: border-box; min-width: 0; }
+#show-me button { font: inherit; font-weight: 700; color: inherit; text-align: left; cursor: pointer; background: var(--gg-panel); border: 0.2cqw solid var(--gg-line); border-radius: 0.9cqw; padding: 0.9cqw 1.8cqw; letter-spacing: 0; text-transform: none; }
+#show-me button:disabled { opacity: 0.4; }
+#show-me button.go, #show-me .opt.on { background: var(--gg-accent); border-color: var(--gg-accent); color: var(--gg-on-accent); }
+#show-me button.quiet { background: none; color: var(--gg-accent-text); }
+#show-me button.pad-focus, #show-me button:focus-visible { outline: 0.45cqw solid var(--gg-focus) !important; outline-offset: 0.35cqw; box-shadow: none; }
+#show-me h2 { margin: 0; line-height: 1.1; font-weight: 700; }
+#show-me p { margin: 0; }
+#show-me .sp { flex: 1; }
+#show-me .soft, #show-me .note { color: var(--gg-muted); }
+#show-me header, #show-me footer, #show-me .sm-bar { display: flex; align-items: center; gap: 1.4cqw; }
+
+.sm-glass { container-type: size; }
+.sm-glass.mh { transform: scaleX(-1); } .sm-glass.mv { transform: scaleY(-1); } .sm-glass.mh.mv { transform: scale(-1, -1); }
+.sm-page { position: absolute; inset: 0; display: flex; flex-direction: column; font-size: 2cqw; }
+.sm-page section { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1.6cqw; padding: 2cqw 3cqw; position: relative; }
+.sm-page footer { margin-top: auto; }
+.sm-page h2 { font-size: 4.6cqw; }
+.sm-page .lead { font-size: 2.3cqw; max-width: 66cqw; }
+.sm-page .note { font-size: 1.75cqw; }
+.sm-mid { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 2cqw; }
+.sm-row { display: flex; gap: 1.6cqw; align-items: stretch; } .sm-row.wrap { flex-wrap: wrap; }
+#show-me .big { padding: 1.8cqw 2.4cqw; font-size: 2.4cqw; }
+.sm-page .big small { display: block; margin-top: 0.3cqw; font-size: 1.75cqw; font-weight: 400; }
+.sm-mark { text-align: right; } .sm-mark b { display: block; font: italic 800 2.8cqw/1 var(--gg-font-title); } .sm-mark small { font-size: 1.6cqw; color: var(--gg-muted); }
+.welcome .sm-mark { position: absolute; right: 3cqw; bottom: 2.4cqw; }
+.sm-pill { display: inline-flex; align-items: center; gap: 0.8cqw; padding: 0.4cqw 1.4cqw; border: 0.2cqw solid var(--gg-text); border-radius: 3cqw; font-size: 1.8cqw; font-weight: 700; white-space: nowrap; }
+.sm-pill i { width: 1.2cqw; height: 1.2cqw; border: 0.25cqw solid; border-radius: 50%; }
+.sm-top { display: flex; align-items: flex-end; gap: 1.4cqw; } #show-me .sm-top p { margin-top: 0.4cqw; color: var(--gg-muted); }
+.sm-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.6cqw; }
+#show-me .tile { display: flex; flex-direction: column; gap: 0.7cqw; min-height: 15cqw; padding: 2cqw 2cqw 0; overflow: hidden; }
+.tile b, .opt b { font-size: 2.6cqw; } .tile small, .tile span, .item span, .opt span span { font-size: 1.75cqw; font-weight: 400; color: var(--gg-muted); }
+.tile em { margin: auto -2cqw 0; padding: 0.8cqw 2cqw; background: var(--gg-raised); color: var(--gg-accent-text); font-size: 1.9cqw; font-style: normal; }
+#show-me .item { width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 1.8cqw 2cqw; }
+#show-me .opt { flex: 1; max-width: 38cqw; padding: 2cqw; } .opt b, .opt span { display: block; } #show-me .opt.on span span { color: inherit; }
+.opt .turn { transform: scaleX(-1); }
+.sm-row.wrap .opt { flex: 0 1 28cqw !important; } .sm-row.wrap .opt b { font-size: 2.1cqw; overflow-wrap: anywhere; }
+.sm-level { height: 2.4cqw; width: 60cqw; border-radius: 1.2cqw; background: var(--gg-raised); overflow: hidden; }
+.sm-level i { display: block; height: 100%; background: var(--gg-ok); transform: scaleX(0); transform-origin: left; transition: transform 0.1s linear; } .sm-level i.over { background: var(--gg-rec); }
+#show-me .sm-addr { font-size: 4cqw; font-weight: 700; align-self: center; overflow-wrap: anywhere; } .sm-row img { width: 14cqw; height: 14cqw; border-radius: 0.9cqw; margin-left: auto; }
+/* Anything but the button the step waits for stands back */
+.lesson:has(.want) section button:not(.want) { opacity: 0.38; }
+.sm-page.read section { padding-bottom: 0; }
+.sm-script { flex: 1; min-height: 0; overflow: hidden; padding-top: 2cqw; font-family: var(--font-family, var(--gg-font)); font-weight: 700; line-height: 1.3; }
+.sm-run { position: relative; transition: transform 0.45s ease; } #show-me .sm-run p { margin: 0 0 0.35em; }
+.sm-run span, .sm-ptext span { color: var(--gg-muted); } .sm-run .now, .sm-ptext .now { color: var(--gg-text); } .sm-run .gone { opacity: 0.42; }
+.sm-coach { flex: none; display: flex; align-items: center; gap: 2.4cqw; padding: 1.5cqw 3cqw; background: var(--gg-raised); border-top: 0.2cqw solid var(--gg-line); }
+.sm-say { flex: 1; } .sm-say small { margin-right: 1.2cqw; font-size: 1.75cqw; color: var(--gg-muted); } .sm-say b { font-size: 2.5cqw; } #show-me .sm-say p { margin-top: 0.3cqw; font-size: 2.15cqw; }
+.sm-how { font-size: 2.5cqw; font-weight: 700; white-space: nowrap; }
+#show-me kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 2.1em; height: 2.1em; padding: 0 0.55em; margin-inline: 0.2em; border-radius: 0.4em; background: var(--gg-text); color: var(--gg-bg); font: 700 0.95em/1 var(--gg-font); white-space: nowrap; }
+#show-me kbd.pad { border-radius: 1.05em; } .quiet kbd { font-size: 0.8em !important; }
+.sm-card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1cqw 5cqw; max-width: 80cqw; } .sm-card div { display: flex; justify-content: space-between; align-items: center; font-size: 2.1cqw; } .sm-card kbd { font-size: 1.7cqw !important; }
+.sm-menu { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; background: color-mix(in srgb, var(--gg-bg) 95%, transparent); }
+.sm-menu > div { display: flex; flex-direction: column; gap: 1.2cqw; width: 46cqw; }
+
+/* A message in the corner stands clear of what the step says */
+body:has(#show-me.sm-glass:not([hidden])) #toasts { --up: 9vw !important; }
+
+/* A prompter window or a phone held upright */
+@container (max-aspect-ratio: 1/1) {
+    .sm-page { font-size: 3.9cqw; } .sm-page h2 { font-size: 7cqw; } .sm-page .lead, .sm-say b, .sm-mark b { font-size: 4.6cqw; max-width: none; }
+    .sm-row, .sm-page header, .sm-bar, .sm-top, .sm-coach { flex-wrap: wrap; } .sm-row { flex-direction: column; }
+    #show-me .sm-say p, .sm-how, .tile b, .opt b, #show-me .big { font-size: 4.2cqw; } .sm-say { flex-basis: 100%; }
+    .sm-page .note, .sm-say small, .tile small, .tile span, .item span, .opt span span, .sm-pill, .sm-page .big small, .sm-mark small { font-size: 3.6cqw; }
+    .sm-tiles, .sm-card { grid-template-columns: minmax(0, 1fr); max-width: none; } #show-me .tile { min-height: 0; padding-bottom: 2cqw; } .tile em, .tile span:empty, .welcome .sm-mark { display: none; }
+    #show-me .opt { max-width: none; } .sm-card div, .sm-card kbd { font-size: 3.7cqw !important; } .sm-menu > div { width: 80cqw; } .sm-row img { width: 40cqw; height: 40cqw; margin: 0; }
+}
+
+.sm-phone { display: flex; flex-direction: column; font-size: 16px; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+#show-me.sm-phone button { min-height: 48px; padding: 8px 14px; border-width: 1px; border-radius: 10px; font-size: 16px; }
+#show-me.sm-phone button.want { outline: 2px solid var(--gg-text); outline-offset: 1px; }
+.sm-phone header { padding: 10px 14px; border-bottom: 1px solid var(--gg-line); }
+.sm-pmid { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px; } .sm-pmid h2 { font-size: 24px; }
+.sm-ptext { position: relative; overflow: hidden; font-size: 19px; } #show-me .sm-ptext p { margin: 0 0 10px; }
+.sm-phone .item b, .sm-phone .item span, .sm-phone .item small { display: block; font-size: 15px; } #show-me.sm-phone .item { display: block; }
+.sm-phone .opt b { font-size: 17px; } .sm-phone .opt span span { font-size: 14px; } #show-me.sm-phone .opt { max-width: none; flex: 1 1 auto !important; }
+.sm-phone .sm-row { flex-direction: column; gap: 10px; } #show-me.sm-phone .sm-addr { font-size: 20px; align-self: auto; } .sm-phone .sm-row img { display: none; }
+.sm-phone .sm-level { width: 100%; height: 16px; flex: none; }
+.sm-pcoach { padding: 12px 16px; background: var(--gg-raised); display: flow-root; } #show-me .sm-pcoach button { display: block; margin-top: 8px; width: 100%; }
+.sm-pact { display: grid; gap: 8px; padding: 12px; } .sm-pact .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } #show-me .sm-pact button { text-align: center; }
+.sm-phone .sm-menu > div { width: min(320px, 86vw); gap: 10px; } .sm-phone .note { font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .sm-run { transition: none; } }
