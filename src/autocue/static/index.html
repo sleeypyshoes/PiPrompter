@@ -4275,6 +4275,7 @@ Ready when you are."></textarea>
             editStart: null,
             dir: null, dirSince: 0, lastRepeat: 0,
             scope: null,
+            under: null,       // where it was when somebody asked to come in, to go back to
             lastUse: -Infinity,
             hintUntil: 0,      // the strip of hints shows while reading until then
             hints: '',
@@ -4308,11 +4309,21 @@ Ready when you are."></textarea>
             return el.getClientRects().length > 0 && !el.closest('[hidden]') && getComputedStyle(el).visibility !== 'hidden';
         }
 
+        // The card of a phone or computer that asks to come in (camera-access.js). It lies over every page, so while it is up
+        // the controller is in it, but for typing and a value being changed, which are finished first
+        function askUp() {
+            const box = document.getElementById('cam-ask');
+            return box.hidden || osk.open || padNav.editing || prompterActive() ? null : box;
+        }
+        // On Not now, for each that asks: a press meant for the page under it, or for the one before, lets nobody in
+        function askRest() { return document.querySelector('#cam-ask button:last-of-type'); }
+
         // Which part of the screen the controller is working in, if any
         function menuScope() {
             const loading = document.getElementById('loading-overlay');
             if (loading && padShown(loading)) return null;
             if (osk.open) return document.getElementById('osk');
+            if (askUp()) return askUp();
             if (showMe.isOpen()) return document.getElementById('show-me');
             if (pjPop) return document.getElementById('pj-pop');
             if (soundPick && soundPick.isOpen()) return document.getElementById('snd-pop');
@@ -4338,6 +4349,7 @@ Ready when you are."></textarea>
 
         function padDefault(scope, items) {
             if (scope.id === 'osk') return scope.querySelector('[data-osk-key="1,0"]');
+            if (scope.id === 'cam-ask') return askRest();
             if (scope.id === 'show-me') return showMe.wanted();
             if (scope.id === 'pj-pop') return items.find(el => el.matches('.now')) || items.find(el => el.closest('#pj-list')) || items[0];
             if (scope.id === 'editor-container') {
@@ -4384,12 +4396,20 @@ Ready when you are."></textarea>
                 return;
             }
             if (padNav.editing) padEndEdit(false);
+            const left = padNav.scope, isAsk = s => !!s && s.id === 'cam-ask';
+            if (isAsk(scope)) padNav.under = { scope: left, el: padNav.el, key: padNav.key };
             padNav.scope = scope;
             if (padNav.el) padNav.el.classList.remove('pad-focus');
             padNav.el = null;
             // The camera view goes on to multicam's page as soon as that is ready: a highlight on the bar
             // until then was a flash of colour round the Prompter button. A direction still brings it.
             if (scope && scope.id === 'cams-bar' && cams.waiting) return;
+            // The card of one who asks has gone: on where it was, in multicam's page too
+            if (isAsk(left) && scope && padNav.under.scope === scope) {
+                if (scope.id === 'cams-bar' && cams.inFrame) return;
+                const { el, key } = padNav.under, back = el && document.contains(el) ? el : key && scope.querySelector(key);
+                if (back && padShown(back)) { padFocus(back); return; }
+            }
             if (scope && ts - padNav.lastUse < PAD_HINT_MS) {
                 const items = padItems(scope);
                 if (items.length) padFocus(padDefault(scope, items));
@@ -4406,6 +4426,10 @@ Ready when you are."></textarea>
                 return { h: p.contains('mirror-h'), v: p.contains('mirror-v') };
             }
             if (scope && scope.id === 'show-me') return showMe.mirrored();
+            if (scope && scope.id === 'cam-ask') {              // it is turned as the messages are
+                const t = document.getElementById('toasts').classList;
+                return { h: t.contains('mh'), v: t.contains('mv') };
+            }
             const b = document.body.classList;
             return { h: b.contains('menus-mirror-h'), v: b.contains('menus-mirror-v') };
         }
@@ -4445,7 +4469,7 @@ Ready when you are."></textarea>
         function padStep(dir) {
             const scope = menuScope();
             if (!scope) return;
-            if (showMe.reading() && !osk.open) { showMe.dir(dir); return; }
+            if (showMe.reading() && !osk.open && !askUp()) { showMe.dir(dir); return; }
             if (padNav.editing) {
                 padAdjust(dir === 'right' || dir === (padNav.editing.tagName === 'SELECT' ? 'down' : 'up') ? 1 : -1);
                 return;
@@ -4502,7 +4526,7 @@ Ready when you are."></textarea>
         // Move the highlight to the nearest control in that direction
         function padMove(scope, dir) {
             const pick = document.getElementById('free-pick');
-            if (cams.open && !pick.hidden) {
+            if (cams.open && !pick.hidden && scope.id !== 'cam-ask') {
                 scope = pick;       // the naming panel: the highlight stays in it, A picks, B closes
             }
             if (scope && scope.id === 'cams-bar' && (cams.inFrame || (dir === 'down' && cams.ready))) {
@@ -4555,6 +4579,9 @@ Ready when you are."></textarea>
         }
         function padMenuButton(i) {
             if (osk.open && OSK_PAD[i]) { oskDo(OSK_PAD[i]); return; }
+            // One who asks to come in: A presses what is highlighted, B is Not now. The rest work as they did, a shoot's too
+            if (askUp() && i === 0) { padActivate(); return; }
+            if (askUp() && i === 1) { askRest().click(); return; }
             if (showMe.isOpen() && !osk.open) { showMe.pad(i, controls.pad[i], padActivate); return; }
             if (pjPop && !osk.open) {                   // over whatever is behind it: only its own buttons
                 if (i === 0) padActivate();
@@ -6963,8 +6990,9 @@ Ready when you are."></textarea>
             if (soundShown() && !document.hidden) soundPage.open(); else soundPage.close();
         }
         setInterval(soundSync, 500);
-        // A phone or computer that asks to use the cameras (camera-access.js). With a controller it is answered in Settings, Devices
-        const access = CameraAccess({ busy: () => prompterActive() || previewing, toast, place: toastPlace, changed: () => { if (mx.data.access) mxLoad('devices'); } });
+        // A phone or computer that asks to use the cameras (camera-access.js). A controller answers on the card (askUp), or in Settings, Devices
+        const access = CameraAccess({ busy: () => prompterActive() || previewing, toast, place: toastPlace, next: () => { if (padNav.scope && padNav.scope.id === 'cam-ask') padFocus(askRest()); },
+            changed: () => { if (mx.data.access) mxLoad('devices'); } });
 
         // The Microphone and cameras page (cameras-page.js): the same, only while it is what the glass shows
         function standbyCams(open) {

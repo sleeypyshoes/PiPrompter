@@ -8,6 +8,9 @@
 **For GORILLAGEAR Studio**
 - An AI you connect in Studio can list, add and open scripts, and with Studio's next version run the prompter and start a project.
 
+**Fixed**
+- When a phone or computer asks to come in, a game controller can now choose Allow or Not now on the prompter's own screen. B is Not now.
+
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.

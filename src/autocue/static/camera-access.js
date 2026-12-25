@@ -2,7 +2,7 @@
  * Letting a phone or computer in to the PiPrompter and its cameras. The card in the corner is the same on the prompter's own screen and on the
  * remote, and is only ever sent to those that may answer it (camera_access.py).
  *
- * CameraAccess({ busy(), toast(text, level), place(), changed() })
+ * CameraAccess({ busy(), toast(text, level), place(), changed(), next() })       next, if given: another device's request is on the card
  *   state(d)         a `camera_access` message
  *   post(body)       asks the prompter; the answer, or { error }
  *
@@ -21,11 +21,13 @@ function CameraAccess(use) {
     function draw() {
         const a = use.busy() ? null : asks[0], is = a ? a.id : '';
         if (is !== shown) since = Date.now();
+        const next = is && is !== shown;
         shown = is;
         box.hidden = !a;
         // The number first: it is what tells a person that this is the device they are holding
         if (a) say.textContent = `${a.number}: “${a.name}” asks to ${a.phone ? 'follow the script on its camera screen' : a.all ? 'come in' : 'use the cameras'}.` + (asks.length > 1 ? ` ${asks.length - 1} more after this.` : '');
         use.place();
+        if (next && use.next) use.next();
     }
     async function answer(what) {
         // A card that has just taken another's place isn't answered by the press meant for that one
