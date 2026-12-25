@@ -166,6 +166,9 @@ DEFAULT_CONFIG: Config = {
     "sound": {"out": "", "volume": 100},
     # Finished recordings fetched by a computer on the same network (Autocue Edit): on or off,
     # the one computer they go to ("" for any that asks), and what goes
+    # Whether other devices on the network may reach it at all. Off: this computer alone, whatever the PIN switch says.
+    # A new Windows or Mac copy starts with it off (packaging/start.py), until somebody at the computer lets them in.
+    "network": {"others": True},
     "device_access": {"on": True},      # off: the PiPrompter alone lets anyone in. The switch for the whole suite is security.json (camera_access.py)
     "handover": {"on": True, "to": "", "clips": True, "proxies": True},
 
@@ -435,7 +438,8 @@ def save_config(config: Config, config_path: Path | None = None) -> bool:
 
     try:
         # Never opened to write: a power cut then would leave it empty (see safefile)
-        write_safely(config_path, yaml.dump(config, default_flow_style=False, sort_keys=False))
+        # For its owner alone: the internet entrance's PIN is in it
+        write_safely(config_path, yaml.dump(config, default_flow_style=False, sort_keys=False), private=True)
         return True
     except (OSError, yaml.YAMLError) as e:
         print(f"Error saving config to {config_path}: {e}")

@@ -5127,9 +5127,9 @@
         } catch (e) { return; }
         renderStorage();
     }
-    function armBtn(key, label, attrs, title) {
+    function armBtn(key, label, attrs, title, sure) {
         const on = armedKey === key;
-        return `<button class="small-btn${on ? ' armed' : ''}" type="button" ${attrs} data-arm="${escapeHtml(key)}" title="${title || ''}">${on ? 'Sure?' : label}</button>`;
+        return `<button class="small-btn${on ? ' armed' : ''}" type="button" ${attrs} data-arm="${escapeHtml(key)}" title="${title || ''}">${on ? sure || 'Sure?' : label}</button>`;
     }
     function renderStorage() {
         if (!stored) return;
@@ -5143,7 +5143,9 @@
                     (r.footage ? armBtn(`st:${i}:${r.stamp}:footage`, 'Clear camera clips', at + ' data-part="footage"', 'Remove the clips copied from the camera card. The card itself is not touched') : '') +
                     (r.edit ? armBtn(`st:${i}:${r.stamp}:edit`, 'Clear edit', at + ' data-part="edit"', 'Remove the session folder made for the editor. It can be made again while the clips are here') : '') +
                     (r.sound ? armBtn(`st:${i}:${r.stamp}:sound`, 'Clear sound', at + ' data-part="sound"', "Remove the mic's recordings of this session. The reads and what was said are kept") : '') +
-                    armBtn(`st:${i}:${r.stamp}:all`, 'Delete session', at + ' data-part="all"', 'Remove everything of this session') + `</div></div>`;
+                    // One that was never sent is nowhere else: the second press says so
+                    armBtn(`st:${i}:${r.stamp}:all`, 'Delete session', at + ' data-part="all"', r.sent ? 'Remove everything of this session from the prompter. It was sent to Google Drive'
+                        : 'Remove everything of this session. It has not been sent to Google Drive, so this is the only copy', r.sent ? '' : 'Not uploaded. Delete?') + `</div></div>`;
             }).join('');
             return `<div class="st-place"><div class="st-head"><span>${escapeHtml(p.name)}${p.active ? ' <span class="st-sub">(recording here)</span>' : ''}</span>` +
                 `<button class="small-btn" type="button" data-browse="${escapeHtml(p.path)}">Browse files</button></div>` +

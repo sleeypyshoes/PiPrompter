@@ -888,3 +888,11 @@ class TestThePagesFollowTheServer:
         assert "document.body.classList.remove('offline'); renderState();" in page
         render = page[page.index("function renderState() {"):page.index("const start = $('start-btn');")]
         assert render.index("contains('offline')") < render.index("'On air'")
+
+
+class TestDeleteSessionWarns:
+    def test_a_session_that_was_never_sent_says_so_before_it_goes(self):
+        """Storage's Delete session: the second press reads "Not uploaded. Delete?" unless the session is on Google Drive."""
+        page = (Path(__file__).parents[1] / "src/autocue/static/remote.html").read_text(encoding="utf-8")
+        assert "${on ? sure || 'Sure?' : label}" in page
+        assert "r.sent ? '' : 'Not uploaded. Delete?'" in page and "so this is the only copy" in page

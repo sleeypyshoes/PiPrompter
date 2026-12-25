@@ -145,3 +145,74 @@ class TestSetup:
     def test_changing_pin_signs_out(self):
         """The cookie depends on the PIN."""
         assert PinGate(1, "123456", b"k" * 32).token != PinGate(1, "654321", b"k" * 32).token
+
+
+class TestWhatStaysAtHome:
+    """Even with the PIN, the internet entrance never takes the prompter off its network or deletes what was filmed."""
+
+    async def test_at_home_they_are_done_and_from_away_they_are_not(self, tmp_path):
+        clock, public, normal, asked = Clock(), free_port(), free_port(), []
+        gate = PinGate(public, "246810", b"k" * 32, clock=clock)
+        app = web.Application(middlewares=[gate.middleware])
+
+        async def done(request):
+            asked.append(request.path)
+            return web.json_response({"ok": True})
+
+        paths = ("/wifi/connect", "/wifi/forget", "/wifi/hotspot", "/storage/clear", "/storage/delete")
+        for path in (*paths, "/wifi/scan", "/system/restart"):
+            app.router.add_post(path, done)
+        app.router.add_get("/storage/clear", done)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", normal).start()
+        await web.TCPSite(runner, "127.0.0.1", public).start()
+        signed = {"Cookie": f"{COOKIE}={gate.token}"}
+        try:
+            async with aiohttp.ClientSession() as session:
+                for path in paths:
+                    async with session.post(f"http://127.0.0.1:{public}{path}", headers=signed, json={}) as r:
+                        assert r.status == 403 and "same network" in (await r.json())["error"], path
+                assert asked == []
+                for path in ("/wifi/scan", "/system/restart"):          # looking for networks and restarting are fine from away
+                    async with session.post(f"http://127.0.0.1:{public}{path}", headers=signed, json={}) as r:
+                        assert r.status == 200
+                async with session.get(f"http://127.0.0.1:{public}/storage/clear", headers=signed) as r:
+                    assert r.status == 200
+                asked.clear()
+                for path in paths:
+                    async with session.post(f"http://127.0.0.1:{normal}{path}", json={}) as r:
+                        assert r.status == 200
+                assert asked == list(paths)
+        finally:
+            await runner.cleanup()
+
+
+class TestAShortPin:
+    def test_a_short_pin_gets_far_fewer_tries_a_day(self):
+        """30 wrong PINs an hour would find a 4-digit one within two weeks: a short one gets 30 a day."""
+        clock = Clock()
+        short, long = PinGate(1, "4711", b"k" * 32, clock=clock), PinGate(1, "246810", b"k" * 32, clock=clock)
+        for gate in (short, long):
+            for n in range(30):
+                gate._fail(f"visitor {n}")
+        assert short.locked("someone new") and long.locked("someone new")
+        clock.now += 3601
+        assert short.locked("someone new") and not long.locked("someone new")
+        clock.now += 23 * 3600
+        assert not short.locked("someone new")
+
+    async def test_the_visitor_is_the_address_the_entrance_added(self):
+        """What a visitor writes in front of it doesn't give them a new count."""
+        from types import SimpleNamespace
+        gate = PinGate(1, "246810", b"k" * 32)
+        assert gate._visitor(SimpleNamespace(headers={"X-Forwarded-For": "1.1.1.1, 203.0.113.9"})) == "203.0.113.9"
+        assert gate._visitor(SimpleNamespace(headers={"X-Forwarded-For": "203.0.113.9"})) == "203.0.113.9"
+        assert gate._visitor(SimpleNamespace(headers={})) == "unknown"
+
+    def test_a_short_pin_still_starts_and_says_so(self, tmp_path, capsys):
+        """An entrance that is set up already goes on working after the update."""
+        assert make_gate({"port": 8001, "pin": "4711"}, tmp_path / "key") is not None
+        assert "fewer than 6" in capsys.readouterr().out
+        assert make_gate({"port": 8001, "pin": "246810"}, tmp_path / "key") is not None
+        assert capsys.readouterr().out == ""

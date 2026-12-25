@@ -75,7 +75,7 @@ from .projects import Projects
 from .prompter_screens import PrompterScreens, for_a_screen
 from .providers import download_model_with_progress, get_all_available_models, is_model_downloaded
 from .qr import qr_svg
-from .remote_access import PinGate, make_gate
+from .remote_access import AT_HOME, AT_HOME_MESSAGES, PinGate, make_gate
 from .review_player import ReviewPlayer, pieces_from
 from .samples import KINDS as SAMPLE_KINDS
 from .samples import SECONDS, STRENGTHS, Samples
@@ -381,6 +381,7 @@ class Screen(web.WebSocketResponse):
         self._line_transport: asyncio.BaseTransport | None = None
         self.dropped = ""       # why it was cut off, once it has been
         self.here = False       # asked for from this computer itself
+        self.away = False       # came in by the internet entrance
         self.follows = False    # a phone camera's: it hears the script and the place, and is never listened to
         self.prompter = False   # a phone or tablet that is a prompter (prompter_screens.py)
 
@@ -2061,6 +2062,8 @@ class WebServer:
         elif data.get("do") == "password":
             inbox.new_password()
         elif data.get("do") == "clear":
+            if self.gate is not None and self.gate.is_public(request):
+                return web.json_response({"error": AT_HOME}, status=403)
             if self.is_prompting or any(c["state"] == "copying" for c in self.footage.cards.values()):
                 return web.json_response({"error": "Not while clips are being filed or the prompter is running"}, status=409)
             await asyncio.get_event_loop().run_in_executor(None, inbox.clear_all)
@@ -4171,6 +4174,7 @@ class WebServer:
         ws = Screen()
         ws.follows = self.camera_access.follows(request)
         ws.here = request.remote in ("127.0.0.1", "::1")
+        ws.away = self.gate is not None and self.gate.is_public(request)
         ws.prompter = not ws.follows and self.prompters.wants(request)
         prepare_start = time.time()
         await ws.prepare(request)
@@ -4331,6 +4335,9 @@ class WebServer:
 
         handler: object | None = handlers.get(
             msg_type)  # type: ignore[arg-type]
+        if msg_type in AT_HOME_MESSAGES and getattr(ws, "away", False):
+            await ws.send_json({"type": "recorder_warning", "message": AT_HOME})
+            return
         if handler:
             await handler(ws, data)  # type: ignore[operator]
         else:

@@ -97,3 +97,16 @@ class TestFromTheTileToStart:
           padActivate(); await wait(300); out.push(pin.textContent);
           access = { turn: 'x', on: false }; await pinButton(); out.push(pin.textContent, size() === was);""")
         assert got == ["Show PIN", "sb-pin", "481207", True, True, "48120736", True, "Show PIN", "No PIN needed", True]
+
+    async def test_a_computer_on_its_own_offers_to_let_phones_connect(self, tmp_path, monkeypatch):
+        """A new Windows or Mac copy answers itself alone: no code to scan until the button beside it is pressed, then the code is back."""
+        got = await self.look(tmp_path, monkeypatch, """const own = window.fetch, asked = []; let access = { turn: 'x', on: false, others: false };
+          window.fetch = (u, o) => { if (u !== '/camera-access') return own(u, o);
+            if (o && o.method === 'POST') { asked.push(JSON.parse(o.body)); access = { turn: 'x', on: false, others: true }; }
+            return Promise.resolve(new Response(JSON.stringify(access))); };
+          const pin = document.getElementById('sb-pin'), code = document.querySelector('#sb-remote .sb-code'), address = document.getElementById('sb-address');
+          const there = el => el.style.display !== 'none'; document.getElementById('sb-qr').hidden = false;
+          await pinButton(); out.push(pin.textContent, pin.hidden, pin.disabled, there(code), there(address), pin.scrollWidth <= pin.clientWidth);
+          await pinButton(true); out.push(JSON.stringify(asked), pin.textContent, there(code), there(address));""")
+        assert got == ["Let phones connect", False, False, False, False, True,
+                       '[{"do":"others","on":true}]', "No PIN needed", True, True]

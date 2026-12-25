@@ -5292,6 +5292,9 @@ Ready when you are."></textarea>
                 // Phones and computers that may use the cameras without multicam's PIN, and those asking to
                 const a = d.access;
                 if (a && a.devices) {
+                    if (a.others !== undefined) out += mxCard('devices', 'Phones and tablets on this Wi-Fi', mxFact(a.others ? 'On' : 'Off',
+                        a.others ? 'They can open the remote, the cameras and the prompter screen' : 'Only this computer can use the prompter') +
+                        mxBtns(mxBtn('ca-others', a.others ? 'Turn off' : 'Turn on', a.others ? 'off' : 'on')));
                     if (a.turn) out += mxCard('devices', 'PIN for phones and computers', mxFact(a.on ? 'On' : 'Off', a.on ? (a.pin ? `The PIN is ${a.pin}. A new one needs it, or somebody to press Allow` : 'A new one needs somebody to press Allow')
                         : 'Anyone on this Wi-Fi can use the prompter and the cameras, and delete recordings') + mxBtns(mxBtn('ca-door', a.on ? 'Turn off' : 'Turn on', a.on ? 'off' : 'on')));
                     out += mxCard('devices', 'Phones and computers let in',
@@ -5513,6 +5516,13 @@ Ready when you are."></textarea>
             'ca-door': async arg => {
                 if (arg === 'off' && !mxArmed('ca-door:off', 'devices')) return;
                 if (await mxPost('devices', '/camera-access', { do: 'door', on: arg === 'on' })) toast(arg === 'on' ? 'On. Devices that were let in stay in' : 'Off, for Multicam too', 'ok');
+            },
+            'ca-others': async arg => {
+                if (arg === 'off' && !mxArmed('ca-others:off', 'devices')) return;
+                if (await mxPost('devices', '/camera-access', { do: 'others', on: arg === 'on' })) {
+                    toast(arg === 'on' ? 'On. Phones and tablets on this Wi-Fi can connect' : 'Off. Only this computer can use the prompter', 'ok');
+                    pinButton();
+                }
             },
             'ca-remove': async arg => {
                 if (!mxArmed('ca-remove:' + arg, 'devices')) return;
@@ -7419,7 +7429,16 @@ Ready when you are."></textarea>
         // The PIN for phones, beside the code. Not left on show: the screen may be on camera, or hired out
         const PIN_SHOWN_MS = 30000;
         let pinUntil = 0;
+        // While this computer answers itself alone (a new Windows or Mac copy), the same button lets phones and tablets in,
+        // and the code and the address wait for that: nothing could open them
+        let sbAlone = false;
         async function pinButton(press) {
+            if (press && sbAlone) {
+                try {
+                    await fetch('/camera-access', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ do: 'others', on: true }) });
+                } catch (e) { /* said below, by what it reads */ }
+                press = false;
+            }
             if (press) pinUntil = pinUntil > Date.now() ? 0 : Date.now() + PIN_SHOWN_MS;
             let d = null;
             try {
@@ -7427,6 +7446,18 @@ Ready when you are."></textarea>
                 if (r.ok) d = await r.json();
             } catch (e) { /* the prompter is restarting: no old PIN stays up */ }
             const b = document.getElementById('sb-pin');
+            sbAlone = !!(d && d.others === false);
+            document.querySelector('#sb-remote .sb-code').style.display = sbAlone ? 'none' : '';
+            document.getElementById('sb-address').style.display = sbAlone ? 'none' : '';
+            if (sbAlone) {
+                pinUntil = 0;
+                b.hidden = b.disabled = false;
+                b.classList.remove('shown', 'long');
+                b.textContent = 'Let phones connect';
+                b.title = 'Only this computer can use the prompter now. Press to let phones and tablets on this Wi-Fi open the remote, the cameras and the prompter screen';
+                return;
+            }
+            b.title = '';
             const pin = d && d.turn && d.on && d.pin || '';
             const show = !!pin && pinUntil > Date.now();
             if (!show) pinUntil = 0;

@@ -208,6 +208,61 @@ class TestAPersonSaysYes:
         assert "run out" in (await glass.do("allow", status=410, id=gone))["error"] and not rig.access.devices
 
 
+class TestThisComputerAlone:
+    """A new Windows or Mac copy answers its own computer only, until somebody at it lets the others in (network: others)."""
+
+    async def test_another_device_is_told_how_and_gets_nothing(self, rig):
+        rig.access.others = False
+        phone, glass = rig.Device(), rig.Device(own=True)
+        for page in ("/", "/remote", "/prompter"):
+            async with phone.http.get(phone.base + page, headers=phone.headers) as r:
+                assert r.status == 403 and "Let phones connect" in await r.text() and COOKIE not in r.cookies
+        for path in ("/api/ping", "/listen.wav", "/camera-access", "/storage", "/static/remote.html"):
+            async with phone.http.get(phone.base + path, headers=phone.headers) as r:
+                assert r.status == 403 and (await r.json())["here_alone"] is True, path
+        await phone.do("ask", status=403, name="iPhone")
+        await phone.do("pin", status=403, pin=PIN)
+        with pytest.raises(aiohttp.WSServerHandshakeError):
+            await phone.screen()
+        assert (await glass.look())["others"] is False and not rig.access.asking
+        async with glass.http.get(glass.base + "/", headers=glass.headers) as r:
+            assert r.status == 200
+
+    async def test_the_switch_is_this_computers_own_and_is_kept(self, rig):
+        phone, glass = await rig.Device().open(), rig.Device(own=True)
+        assert "others" not in await phone.look() and (await glass.look())["others"] is True
+        await phone.do("others", status=403, on=False)
+        await glass.do("others", status=400, on="no")
+        assert (await glass.do("others", on=False))["others"] is False
+        assert access_mod.load_config()["network"] == {"others": False}
+        assert CameraAccess(rig.server, rig.access.path).others is False       # and after a restart
+        await phone.do("others", status=403, on=True)
+        assert (await glass.do("others", on=True))["others"] is True
+        assert access_mod.load_config()["network"] == {"others": True} and (await phone.look())["me"] == "new"
+
+    async def test_turning_it_off_ends_what_another_device_has_open(self, rig):
+        phone, glass = await rig.Device().open(), rig.Device(own=True)
+        await phone.do("ask", name="iPad")
+        await glass.do("allow", id=(await glass.look())["asks"][0]["id"])
+        theirs, ours = await phone.screen(), await glass.screen()
+        await glass.do("others", on=False)
+        assert (await theirs.receive(timeout=5)).type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSING,
+                                                           aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR)
+        assert not ours.closed and (await phone.do("grant", status=403))["here_alone"] is True      # let in before, and waiting all the same
+        await ours.close()
+
+    async def test_the_internet_entrance_keeps_its_own_door(self, rig):
+        rig.access.others = False
+        away = rig.Device(port=rig.public)
+        async with away.http.get(away.base + "/remote", headers=away.headers, allow_redirects=False) as r:
+            assert "answers its own computer only" not in await r.text()
+
+    def test_the_front_page_has_the_button_and_settings_the_switch(self):
+        assert "do: 'others', on: true" in GLASS and "b.textContent = 'Let phones connect'" in GLASS
+        assert "mxBtn('ca-others', a.others ? 'Turn off' : 'Turn on'" in GLASS and "do: 'others', on: arg === 'on'" in GLASS
+        assert "'others'" not in REMOTE          # a phone's remote never has it
+
+
 class TestTheVeryFirst:
     async def test_the_pin_once(self, rig):
         phone = await rig.Device().open()
@@ -893,3 +948,31 @@ class TestThePages:
             f"\nObject.defineProperty(globalThis, 'navigator', {{ value: {{ userAgent: {json.dumps(ua)}, maxTouchPoints: {touch} }} }}); console.log(deviceName());"
         done = subprocess.run([NODE, "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=60)
         assert done.stdout.strip() == name, done.stderr
+
+
+class TestFromAway:
+    """Through the internet entrance, with its PIN: what was filmed is never deleted from there (remote_access.AT_HOME_ONLY)."""
+
+    async def test_a_session_is_not_deleted_over_the_internet(self, rig, monkeypatch):
+        deleted = []
+        monkeypatch.setattr(rig.server.line_check, "delete_recording", lambda stamp: deleted.append(stamp) or False)
+        away = rig.Device(port=rig.public, cookies={"autocue_pin": rig.server.gate.token})
+        ws = await away.screen()
+        await ws.send_json({"type": "delete_recording", "stamp": "2026-12-25_10-00-00"})
+        while (said := await ws.receive_json(timeout=5))["type"] != "recorder_warning":
+            pass
+        assert "same network" in said["message"] and deleted == []
+        await ws.close()
+        home = await rig.Device(own=True).screen()
+        await home.send_json({"type": "delete_recording", "stamp": "2026-12-25_10-00-00"})
+        for _ in range(50):
+            if deleted:
+                break
+            await asyncio.sleep(0.05)
+        assert deleted == ["2026-12-25_10-00-00"]
+        await home.close()
+
+    async def test_the_wifi_inbox_is_not_emptied_over_the_internet(self, rig):
+        away = rig.Device(port=rig.public, cookies={"autocue_pin": rig.server.gate.token})
+        async with away.http.post(away.base + "/footage/wifi", json={"do": "clear"}, headers=away.headers) as r:
+            assert r.status == 403 and "same network" in (await r.json())["error"]
