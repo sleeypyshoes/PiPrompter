@@ -70,6 +70,34 @@ class TestInstalledCopy:
         monkeypatch.setattr(start, "open_port", lambda: 0)
         assert start.which_port(wait=0) == 0
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows holds a mutex, not a file")
+    def test_only_one_copy_holds_the_place(self, start, tmp_path):
+        """A second program sees that the first is open, until it lets go."""
+        import fcntl
+        (tmp_path / "PiPrompter").mkdir()
+        assert start.hold_mutex() and start.hold_mutex()
+        with open(tmp_path / "PiPrompter/.running", "w", encoding="utf-8") as second:
+            with pytest.raises(OSError):
+                fcntl.flock(second, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            start._mutex.close()
+            fcntl.flock(second, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            start._mutex = None
+            assert not start.hold_mutex()
+
+    def test_a_mac_app_uses_the_macs_own_certificates(self, start, monkeypatch):
+        """Unless others were chosen; other systems are left alone."""
+        monkeypatch.setattr(start.Path, "is_file", lambda self: True)
+        monkeypatch.setenv("SSL_CERT_FILE", "mine")
+        monkeypatch.setattr(sys, "platform", "darwin")
+        start.certificates()
+        assert os.environ["SSL_CERT_FILE"] == "mine"
+        monkeypatch.delenv("SSL_CERT_FILE")
+        start.certificates()
+        assert os.environ.pop("SSL_CERT_FILE") == "/etc/ssl/cert.pem"
+        monkeypatch.setattr(sys, "platform", "linux")
+        start.certificates()
+        assert "SSL_CERT_FILE" not in os.environ
+
     def test_the_log_is_begun_again_when_it_is_big(self, start, tmp_path, monkeypatch):
         """One old log is kept beside the new one."""
         monkeypatch.setattr(sys, "stdout", sys.stdout)
