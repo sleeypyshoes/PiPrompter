@@ -26,7 +26,8 @@ def need(true: object, what: str) -> None:
     print("ok  " if true else "FAIL", what, flush=True)
     if not true:
         log = OWN / "logs/piprompter.log"
-        print(log.read_text(encoding="utf-8")[-5000:] if log.is_file() else "no log")
+        said = log.read_text(encoding="utf-8")[-5000:] if log.is_file() else "no log"
+        print(said.encode("ascii", "replace").decode())         # a build machine's console has few letters
         sys.exit(1)
 
 
@@ -56,6 +57,8 @@ def main() -> None:
     need(opened(version), "opens, and serves its page")
     second = subprocess.run([program], timeout=120)
     need(second.returncode == 0 and app.poll() is None, "opened again, it goes to the open one")
+    time.sleep(10)
+    need(app.poll() is None, "is still open a while after")
     need(subprocess.run([setup, *QUIET], timeout=600).returncode != 0 and app.poll() is None, "an open one is left alone by Setup")
     subprocess.run(["taskkill", "/F", "/T", "/PID", str(app.pid)], check=True)
     app.wait(30)
