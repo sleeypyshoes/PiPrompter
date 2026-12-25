@@ -67,6 +67,9 @@ Linux with appropriate audio dependencies installed.
 
 ## Installation
 
+**On Windows or a Mac**, download the app from the [latest release](https://github.com/sleeypyshoes/PiPrompter/releases/latest),
+which says how to open it the first time. The steps below are for running it from this source.
+
 ### 1. Install PortAudio (required for microphone access)
 
 **macOS:**
