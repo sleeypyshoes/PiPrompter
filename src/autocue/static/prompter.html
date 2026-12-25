@@ -60,7 +60,7 @@
     #retake { position: absolute; left: 50%; top: calc(10px + env(safe-area-inset-top)); transform: translateX(-50%); padding: 4px 16px; border-radius: var(--gg-radius-sm); background: var(--gg-picture);
               color: var(--gg-error-text); border: 2px solid; font-size: clamp(16px, 3vmin, 30px); font-weight: 700; white-space: nowrap; pointer-events: none; }
 
-    button, a.btn { font: 700 17px var(--gg-font); color: var(--gg-text); background: var(--gg-raised); border: 1px solid var(--gg-line); border-radius: var(--gg-radius-sm); min-height: 48px; min-width: 48px; padding: 0 16px;
+    button, a.btn { font: 600 17px var(--gg-font); color: var(--gg-text); background: var(--gg-raised); border: 0; border-radius: var(--gg-radius); min-height: 48px; min-width: 48px; padding: 0 16px;
              display: inline-flex; align-items: center; justify-content: center; text-decoration: none; cursor: pointer; }
     button:focus-visible, a:focus-visible { outline: 3px solid var(--gg-focus); outline-offset: 2px; }
     button.go { background: var(--gg-accent); border-color: var(--gg-accent); color: var(--gg-on-accent); }
@@ -68,7 +68,7 @@
 
     /* The settings of this screen. Never mirrored: they are touched with the device in the hand */
     #bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 12px calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
-           background: var(--gg-panel); border-top: 1px solid var(--gg-line); max-height: 100%; overflow-y: auto; }
+           background: var(--gg-panel); max-height: 100%; overflow-y: auto; }
     #bar .set { display: flex; flex-wrap: wrap; justify-content: center; margin: -5px; } #bar .set > * { margin: 5px; }
     .step { display: inline-flex; align-items: center; } .step span { min-width: 112px; padding: 0 8px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
     .hint { color: var(--gg-muted); font-size: 15px; text-align: center; margin-top: 10px; } .hint:empty { display: none; }
@@ -76,7 +76,7 @@
     #card { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 6; overflow-y: auto; background: var(--gg-bg); display: flex; padding: 24px; }
     #card main { width: 100%; max-width: 440px; margin: auto; text-align: center; }
     #card .gg-lockup { font-size: 44px; margin-bottom: 24px; }
-    #card h1 { font-size: 24px; line-height: 1.25; margin-bottom: 10px; } #card p { margin-bottom: 18px; }
+    #card h1 { font: italic 800 28px/1.2 var(--gg-font-title); margin-bottom: 10px; } #card p { margin-bottom: 18px; }
     #card button, #card a.btn { width: 100%; margin-bottom: 12px; } #card button.go { min-height: 60px; font-size: 20px; }
     #card .tip { color: var(--gg-muted); font-size: 15px; margin: 10px 0 0; }
 </style></head>

@@ -3,12 +3,12 @@
 #show-me { position: fixed; inset: 0; z-index: 9450; box-sizing: border-box; background: var(--gg-bg); color: var(--gg-text); font-family: var(--gg-font); line-height: 1.3; user-select: none; outline: none; overflow: hidden; }
 #show-me[hidden] { display: none; }
 #show-me * { box-sizing: border-box; min-width: 0; }
-#show-me button { font: inherit; font-weight: 700; color: inherit; text-align: left; cursor: pointer; background: var(--gg-panel); border: 0.2cqw solid var(--gg-line); border-radius: 0.9cqw; padding: 0.9cqw 1.8cqw; letter-spacing: 0; text-transform: none; }
+#show-me button { font: inherit; font-weight: 600; color: inherit; text-align: left; cursor: pointer; background: var(--gg-raised); border: 0.2cqw solid transparent; border-radius: 1cqw; padding: 0.9cqw 1.8cqw; letter-spacing: 0; text-transform: none; }
 #show-me button:disabled { opacity: 0.4; }
 #show-me button.go, #show-me .opt.on { background: var(--gg-accent); border-color: var(--gg-accent); color: var(--gg-on-accent); }
 #show-me button.quiet { background: none; color: var(--gg-accent-text); }
 #show-me button.pad-focus, #show-me button:focus-visible { outline: 0.45cqw solid var(--gg-focus) !important; outline-offset: 0.35cqw; box-shadow: none; }
-#show-me h2 { margin: 0; line-height: 1.1; font-weight: 700; }
+#show-me h2 { margin: 0; font-family: var(--gg-font-title); font-style: italic; font-weight: 800; line-height: 1.1; }
 #show-me p { margin: 0; }
 #show-me .sp { flex: 1; }
 #show-me .soft, #show-me .note { color: var(--gg-muted); }
@@ -28,10 +28,11 @@
 .sm-page .big small { display: block; margin-top: 0.3cqw; font-size: 1.75cqw; font-weight: 400; }
 .sm-mark { text-align: right; } .sm-mark b { display: block; font: italic 800 2.8cqw/1 var(--gg-font-title); } .sm-mark small { font-size: 1.6cqw; color: var(--gg-muted); }
 .welcome .sm-mark { position: absolute; right: 3cqw; bottom: 2.4cqw; }
-.sm-pill { display: inline-flex; align-items: center; gap: 0.8cqw; padding: 0.4cqw 1.4cqw; border: 0.2cqw solid var(--gg-text); border-radius: 3cqw; font-size: 1.8cqw; font-weight: 700; white-space: nowrap; }
+.sm-pill { display: inline-flex; align-items: center; gap: 0.8cqw; padding: 0.4cqw 1.4cqw; background: var(--gg-raised); border-radius: 3cqw; font-size: 1.8cqw; font-weight: 700; white-space: nowrap; }
 .sm-pill i { width: 1.2cqw; height: 1.2cqw; border: 0.25cqw solid; border-radius: 50%; }
 .sm-top { display: flex; align-items: flex-end; gap: 1.4cqw; } #show-me .sm-top p { margin-top: 0.4cqw; color: var(--gg-muted); }
 .sm-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.6cqw; }
+#show-me .tile, #show-me .item, #show-me .opt:not(.on) { background: var(--gg-panel); }
 #show-me .tile { display: flex; flex-direction: column; gap: 0.7cqw; min-height: 15cqw; padding: 2cqw 2cqw 0; overflow: hidden; }
 .tile b, .opt b { font-size: 2.6cqw; } .tile small, .tile span, .item span, .opt span span { font-size: 1.75cqw; font-weight: 400; color: var(--gg-muted); }
 .tile em { margin: auto -2cqw 0; padding: 0.8cqw 2cqw; background: var(--gg-raised); color: var(--gg-accent-text); font-size: 1.9cqw; font-style: normal; }
@@ -48,7 +49,7 @@
 .sm-script { flex: 1; min-height: 0; overflow: hidden; padding-top: 2cqw; font-family: var(--font-family, var(--gg-font)); font-weight: 700; line-height: 1.3; }
 .sm-run { position: relative; transition: transform 0.45s ease; } #show-me .sm-run p { margin: 0 0 0.35em; }
 .sm-run span, .sm-ptext span { color: var(--gg-muted); } .sm-run .now, .sm-ptext .now { color: var(--gg-text); } .sm-run .gone { opacity: 0.42; }
-.sm-coach { flex: none; display: flex; align-items: center; gap: 2.4cqw; padding: 1.5cqw 3cqw; background: var(--gg-raised); border-top: 0.2cqw solid var(--gg-line); }
+.sm-coach { flex: none; display: flex; align-items: center; gap: 2.4cqw; padding: 1.5cqw 3cqw; background: var(--gg-raised);  }
 .sm-say { flex: 1; } .sm-say small { margin-right: 1.2cqw; font-size: 1.75cqw; color: var(--gg-muted); } .sm-say b { font-size: 2.5cqw; } #show-me .sm-say p { margin-top: 0.3cqw; font-size: 2.15cqw; }
 .sm-how { font-size: 2.5cqw; font-weight: 700; white-space: nowrap; }
 #show-me kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 2.1em; height: 2.1em; padding: 0 0.55em; margin-inline: 0.2em; border-radius: 0.4em; background: var(--gg-text); color: var(--gg-bg); font: 700 0.95em/1 var(--gg-font); white-space: nowrap; }
@@ -73,7 +74,7 @@ body:has(#show-me.sm-glass:not([hidden])) #toasts { --up: 9vw !important; }
 .sm-phone { display: flex; flex-direction: column; font-size: 16px; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
 #show-me.sm-phone button { min-height: 48px; padding: 8px 14px; border-width: 1px; border-radius: 10px; font-size: 16px; }
 #show-me.sm-phone button.want { outline: 2px solid var(--gg-text); outline-offset: 1px; }
-.sm-phone header { padding: 10px 14px; border-bottom: 1px solid var(--gg-line); }
+.sm-phone header { padding: 10px 14px; border-bottom: 1px solid var(--gg-line-soft); }
 .sm-pmid { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px; } .sm-pmid h2 { font-size: 24px; }
 .sm-ptext { position: relative; overflow: hidden; font-size: 19px; } #show-me .sm-ptext p { margin: 0 0 10px; }
 .sm-phone .item b, .sm-phone .item span, .sm-phone .item small { display: block; font-size: 15px; } #show-me.sm-phone .item { display: block; }

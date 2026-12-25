@@ -20,17 +20,15 @@
         align-items: center;
         gap: 10px;
         padding: 10px 14px;
-        border-bottom: 1px solid var(--gg-line);
+        border-bottom: 1px solid var(--gg-line-soft);
         font-family: var(--gg-font);
         font-size: 13px;
-        letter-spacing: 1px;
-        text-transform: uppercase;
     }
     header .title { color: var(--gg-accent-text); font-weight: 700; flex: 1; }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--gg-rec); display: inline-block; }
     .dot.ok { background: var(--gg-ok); }
     .pill {
-        border: 1px solid var(--gg-line);
+        border: 1px solid transparent; background: var(--gg-raised); border-radius: 10px;
         padding: 3px 8px;
         color: var(--gg-muted);
         white-space: nowrap;
@@ -39,7 +37,7 @@
     #reading {
         padding: 10px 14px;
         background: var(--gg-panel);
-        border-bottom: 1px solid var(--gg-line);
+        border-bottom: 1px solid var(--gg-line-soft);
         font-size: 15px;
         line-height: 1.4;
         display: flex;
@@ -50,16 +48,13 @@
         font-family: var(--gg-font);
         font-size: 11px;
         color: var(--gg-muted);
-        text-transform: uppercase;
-        letter-spacing: 1px;
         white-space: nowrap;
         padding-top: 3px;
     }
     #reading-text { flex: 1; color: var(--gg-text); }
     #reading-text b { color: var(--gg-accent-text); font-weight: 700; }
     #find-btn {
-        background: none;
-        border: 1px solid var(--gg-line);
+        border: 1px solid transparent; background: var(--gg-raised); border-radius: 10px;
         color: var(--gg-text);
         font-family: var(--gg-font);
         font-size: 12px;
@@ -83,7 +78,7 @@
     }
     footer {
         padding: 8px 14px;
-        border-top: 1px solid var(--gg-line);
+        border-top: 1px solid var(--gg-line-soft);
         font-family: var(--gg-font);
         font-size: 12px;
         color: var(--gg-muted);

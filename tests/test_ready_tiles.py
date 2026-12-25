@@ -36,7 +36,7 @@ class TestThePage:
         foot = between('<div id="sb-foot">', '<div id="sb-review"')
         for name in ("sb-start", "sb-redos", "sb-review-btn", "sb-settings-btn", "sb-qr"):
             assert f'id="{name}"' in foot
-        assert 'id="sb-url"' in between('<div id="sb-top">', '<div id="sb-title">')
+        assert 'id="sb-url"' in between('<div id="sb-title">', '<div id="sb-tiles">')
 
     def test_the_highlight_starts_on_start(self):
         assert "items.find(el => el.matches('#sb-start, .btn-primary'))" in between("function padDefault(", "function padKeyOf(")
