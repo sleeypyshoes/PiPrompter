@@ -132,7 +132,7 @@ class TestThePage:
 
     def test_the_freestyle_list_moves_with_the_controller(self):
         html = page()
-        assert "if (cams.open && !pick.hidden) {" in html
+        assert "if (cams.open && !pick.hidden && scope.id !== 'cam-ask') {" in html      # one who asks to come in goes before it
         assert "scope = pick;       // the naming panel" in html
 
     def test_rt_goes_to_the_freestyle_button_and_starts_nothing(self):

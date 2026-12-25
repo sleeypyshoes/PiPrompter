@@ -148,7 +148,7 @@ async def look(width: int, height: int, agent: str = "", html: str = PAGE, scrip
                     if ready.get("result", {}).get("value"):
                         break
                     await asyncio.sleep(0.1)
-                return json.loads((await ask("Runtime.evaluate", expression=script))["result"]["value"])
+                return json.loads((await ask("Runtime.evaluate", expression=script, awaitPromise=True))["result"]["value"])
     finally:
         shown.terminate()
         shown.wait(10)
