@@ -89,7 +89,7 @@ def main() -> None:
         shutil.rmtree(old, ignore_errors=True)
     BUILD.mkdir(exist_ok=True)
     icon = BUILD / "piprompter.icns"
-    Image.open(ROOT / "packaging/piprompter.ico").convert("RGBA").resize((1024, 1024), Image.LANCZOS).save(icon)
+    Image.open(ROOT / "packaging/piprompter-1024.png").save(icon)
     run(sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--distpath", DIST, "--workpath", BUILD, ROOT / "packaging/piprompter.spec",
         cwd=ROOT, env={**os.environ, "PIPROMPTER_TOOLS": str(tools), "PIPROMPTER_MODELS": str(models),
                        "PIPROMPTER_ICON": str(icon), "PIPROMPTER_VERSION": version})
