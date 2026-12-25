@@ -17,7 +17,8 @@ same call link, so it is offered as an output that way too ("as a headset").
 
 Monitoring on the Pi: the mic's sound as it comes (16 kHz mono, as the
 recogniser has it) goes to aplay, with a short buffer, on the output chosen.
-If aplay falls behind, sound is skipped rather than let the delay grow.
+On Windows and Mac, where there is no aplay, speaker.py plays it.
+If it falls behind, sound is skipped rather than let the delay grow.
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from . import speaker
 
 ASOUND = Path("/proc/asound")
 ASOUNDRC = Path.home() / ".asoundrc"
@@ -261,6 +264,8 @@ class Monitor:
         if is_music(self.pcm):
             rate, channels = STEADY, 2
         try:
+            if self.tool == "aplay" and speaker.needed():
+                return await self._open_ours(rate)
             return await asyncio.create_subprocess_exec(
                 self.tool, "-q", "-D", self.pcm or "default", "-t", "raw", "-f", "S16_LE", "-c", str(channels),
                 "-r", str(rate), "--buffer-time=150000", "--period-time=30000", "-",
@@ -270,6 +275,27 @@ class Monitor:
         except OSError as e:
             self.problem = f"Couldn't play: {e}"
             return None
+
+    async def _open_ours(self, rate: int) -> asyncio.subprocess.Process | None:
+        """speaker.py, once it can be heard. What the mic heard while it started is dropped, or it would stay that far behind."""
+        child = await asyncio.create_subprocess_exec(
+            *speaker.command(rate, delay=0.15),
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        assert child.stdout is not None
+        wrong = "it took too long to start"
+        try:
+            with contextlib.suppress(asyncio.TimeoutError):
+                wrong = speaker.said(await asyncio.wait_for(child.stdout.readline(), speaker.PATIENCE))
+        except asyncio.CancelledError:      # turned off meanwhile
+            await self._close(child)
+            raise
+        if wrong:
+            self.problem = f"Couldn't play: {wrong}"
+            await self._close(child)
+            return None
+        while not self._queue.empty():
+            self._queue.get_nowait()
+        return child
 
     async def _run(self) -> None:
         child: asyncio.subprocess.Process | None = None
@@ -293,9 +319,10 @@ class Monitor:
                     rate = self.rate()
                     child = await self._open(rate)
                     if child is None:
-                        retry = now + 3.0
+                        retry = time.monotonic() + 3.0
                         continue
-                    began, sent = now, 0.0
+                    began = now = time.monotonic()
+                    sent = 0.0
                 rate = self.rate()
                 seconds = len(chunk) / 2 / rate
                 # aplay plays at its own pace: sound it has not caught up with is skipped, so the delay stays short

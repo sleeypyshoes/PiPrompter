@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from . import monitor
+from . import monitor, speaker
 from .audio import base_name, find_input, input_devices
 from .config import load_config, save_config
 from .mixer import Mixer
@@ -112,6 +112,13 @@ def chime(path: Path, rate: int = 48000) -> None:
         f.writeframes(np.repeat((whole * 32767).astype("<i2"), 2).tobytes())
 
 
+def raw(path: Path) -> tuple[int, int, bytes]:
+    """A wav file's rate, channels and bare samples."""
+    import wave
+    with wave.open(str(path), "rb") as f:
+        return f.getframerate(), f.getnchannels(), f.readframes(f.getnframes())
+
+
 class Refused(Exception):
     """What can't be done now, said plainly."""
 
@@ -158,6 +165,10 @@ class SoundPage:
     async def _outputs(self) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
         paired = await self.server._paired_sound()
         found = await asyncio.to_thread(sound_outputs, paired)
+        if not found and speaker.needed():
+            # Windows and Mac: where it plays, and how loud, is chosen on the computer itself
+            here = {"id": "computer", "name": "This computer's sound", "pcm": "", "ready": True, "kind": "computer"}
+            return [here], here
         kinds = {p["address"]: p.get("kind") for p in paired}
         for o in found:
             what, _, rest = o["id"].partition(":")
@@ -336,6 +347,8 @@ class SoundPage:
             state, ok, note = "A screen's own speakers", True, "Its volume is set on the screen"
         elif kind == "speaker":
             state, ok, note = "Speaker connected", True, "Its volume is set on the speaker"
+        elif kind == "computer":
+            state, ok, note = "Plays through whatever this computer is using", True, "Its volume is set on the computer"
         elif kind == "headset":
             state, ok, note = "Headset connected", True, "Its volume is set on it"
         elif jack is True:
@@ -447,7 +460,7 @@ class SoundPage:
         if now is None:
             raise Refused("Choose where to listen first")
         if not now["id"].startswith("card:") or now["kind"] == "screen":
-            raise Refused("Its volume is set on the " + {"screen": "screen", "speaker": "speaker"}.get(now["kind"], "headset"))
+            raise Refused("Its volume is set on the " + {"screen": "screen", "speaker": "speaker", "computer": "computer"}.get(now["kind"], "headset"))
         return str(now["id"][5:])
 
     async def _turn(self, card: str, to: int) -> bool:
@@ -498,15 +511,19 @@ class SoundPage:
             raise Refused("Choose where to listen first")
         path = Path(tempfile.gettempdir()) / "piprompter-test-sound.wav"
         await asyncio.to_thread(chime, path)
+        command, sound, patience = [self.player, "-q", "-D", now["pcm"] or "default", str(path)], None, 6.0
+        if self.player == "aplay" and speaker.needed():
+            rate, channels, sound = await asyncio.to_thread(raw, path)
+            command, patience = speaker.command(rate, channels), 6.0 + speaker.PATIENCE
         try:
             self._playing = await asyncio.create_subprocess_exec(
-                self.player, "-q", "-D", now["pcm"] or "default", str(path),
-                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                *command, stdin=asyncio.subprocess.DEVNULL if sound is None else asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         except OSError:
             raise Refused("The test sound could not be played here") from None
         child = self._playing
         try:
-            code = await asyncio.wait_for(child.wait(), 6)
+            await asyncio.wait_for(child.communicate(sound), patience)
+            code = child.returncode
         except asyncio.TimeoutError:
             with contextlib.suppress(ProcessLookupError):
                 child.kill()

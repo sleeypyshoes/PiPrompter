@@ -10,7 +10,7 @@ socket, the screen. The prompter plays it, not the page, because:
   which it does not count as a person pressing play.
 
 The read is the take to use of each line, end to end, in pieces (see
-LineCheck.timeline). One aplay is kept open for the whole run, so there is
+LineCheck.timeline). One aplay (on Windows and Mac, speaker.py) is kept open for the whole run, so there is
 no gap or Bluetooth start-up between lines, and it is fed no more than
 AHEAD seconds in front of the clock, so stopping or seeking is quick and
 where it has got to is known.
@@ -28,11 +28,15 @@ from typing import Any
 
 import numpy as np
 
+from . import speaker
+
 AHEAD = 0.3         # seconds fed to aplay in front of the clock
 CHUNK = 0.05        # seconds written at a time
 
 
 def player_command(pcm: str, rate: int) -> list[str]:
+    if speaker.needed():
+        return speaker.command(rate)
     return ["aplay", "-q", "-D", pcm or "default", "-t", "raw", "-f", "S16_LE", "-c", "1", "-r", str(rate)]
 
 
@@ -146,8 +150,13 @@ class ReviewPlayer:
                     if proc is not None:
                         self._close(proc)
                     rate = int(got_rate)
-                    proc = subprocess.Popen(self.command(self.pcm(), rate), stdin=subprocess.PIPE,
-                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    command = self.command(self.pcm(), rate)
+                    speaks = speaker.MODULE in command      # ours, which says when it can be heard
+                    proc = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                            stdout=subprocess.PIPE if speaks else subprocess.DEVNULL)
+                    if speaks and (wrong := self._wait_for(proc)):
+                        self.problem = f"Couldn't play: {wrong}"
+                        return
                     clock, fed, heard_from = time.monotonic(), 0.0, piece["at"] + skip
                 data = (np.clip(np.asarray(sound, dtype=np.float32), -1, 1) * 32767).astype("<i2").tobytes()
                 step = max(2, int(rate * CHUNK) * 2)
@@ -181,6 +190,17 @@ class ReviewPlayer:
                 self.finished()
 
     @staticmethod
+    def _wait_for(proc: subprocess.Popen[bytes]) -> str:
+        """Until our own player can be heard: "", or what is wrong."""
+        assert proc.stdout is not None
+        given_up = threading.Timer(speaker.PATIENCE, proc.kill)
+        given_up.start()
+        try:
+            return speaker.said(proc.stdout.readline())
+        finally:
+            given_up.cancel()
+
+    @staticmethod
     def _close(proc: subprocess.Popen[bytes], now: bool = False) -> None:
         try:
             if now:
@@ -190,3 +210,5 @@ class ReviewPlayer:
             proc.wait(timeout=2)
         except (OSError, subprocess.TimeoutExpired):
             proc.kill()
+        if proc.stdout:
+            proc.stdout.close()

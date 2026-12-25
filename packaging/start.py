@@ -185,6 +185,16 @@ def selftest(out: Path) -> int:
         if b"error" not in done.stdout:
             raise RuntimeError(f"{done.returncode} {done.stdout[-300:]!r} {done.stderr[-300:]!r}")
         return "ok"
+
+    def plays() -> str:
+        """So does playing sound: a tenth of a second of silence. The machines it is built on may have no speakers."""
+        from autocue import speaker
+        done = subprocess.run(speaker.command(48000), input=b"\0\0" * 4800, capture_output=True, timeout=120)
+        said = done.stdout.decode("utf-8", "replace").strip()
+        if said != speaker.NONE_HERE and (said != speaker.READY or done.returncode):
+            raise RuntimeError(f"{done.returncode} {said!r} {done.stderr[-300:]!r}")
+        return said
+    check("playing sound", plays)
     check("sound", lambda: __import__("sounddevice").get_portaudio_version()[1])
     check("speech", hears)
     check("bluetooth", lambda: __import__("bleak.backends.winrt.scanner", fromlist=["x"]).__name__ if sys.platform == "win32" else
@@ -209,11 +219,14 @@ def main() -> int:
     # After the person's own, which may be able to do more
     os.environ["PATH"] = os.pathsep.join([os.environ.get("PATH", ""), str(here / "tools")])
     os.environ.setdefault("AUTOCUE_MODELS", str(here / "models"))
-    if asked[:2] == ["-m", "autocue.conform.apart"]:
-        # The edit runs in a process of its own (conform/apart.py), as "python -m" from the source: here python is this program
+    if asked[:2] in (["-m", "autocue.conform.apart"], ["-m", "autocue.speaker"]):
+        # The edit (conform/apart.py) and playing sound (speaker.py) run in processes of their own, as "python -m" from the source: here python is this program
         for number, name, mode in ((0, "stdin", "r"), (1, "stdout", "w"), (2, "stderr", "w")):
             if getattr(sys, name) is None:
                 setattr(sys, name, open(number, mode, encoding="utf-8", closefd=False))      # noqa: SIM115
+        if asked[1] == "autocue.speaker":
+            from autocue import speaker
+            return speaker.main(asked[2:])
         from autocue.conform import apart
         return apart.main()
     folder = home()
