@@ -43,10 +43,10 @@ class TestOneWindowIsEither:
 
     @pytest.mark.parametrize("width, height", [(1920, 1080), (1024, 600), (1400, 600)])
     async def test_the_top_line_fits_at_its_longest(self, tmp_path, monkeypatch, width, height):
-        """The pill, how it stands and three buttons, with the longest words each can have."""
+        """The pill, how it stands and four buttons, with the longest words each can have."""
         got = await seen(tmp_path, monkeypatch, "/", width, height, """(async () => { const out = [], $ = id => document.getElementById(id); await new Promise(r => setTimeout(r, 1200)); standbyShow(true);
-          $('sb-kicker').textContent = 'Ready: sound only'; $('sb-full').hidden = false; $('sb-full').textContent = 'Exit full screen';
-          const all = ['sb-side', 'sb-kicker', 'sb-to-remote', 'sb-show-me', 'sb-full'].map(id => [id, $(id).getBoundingClientRect()]);
+          $('sb-kicker').textContent = 'Ready: sound only'; $('sb-full').hidden = $('studio-home').hidden = false; $('sb-full').textContent = 'Exit full screen';
+          const all = ['sb-side', 'sb-kicker', 'studio-home', 'sb-to-remote', 'sb-show-me', 'sb-full'].map(id => [id, $(id).getBoundingClientRect()]);
           all.forEach(([id, r], i) => { if (r.right > innerWidth * 0.985 || i && r.left < all[i - 1][1].right) out.push(id); });
           const line = $('sb-top').getBoundingClientRect(), title = $('sb-title').getBoundingClientRect(); if (title.top - line.bottom < innerHeight * 0.035) out.push('title close'); return JSON.stringify(out); })()""")
         assert got == []

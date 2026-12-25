@@ -871,7 +871,7 @@
     #cam-free { border-color: var(--gg-rec); color: var(--gg-text); }
     #cam-say { flex: 1; min-width: 0; font-size: 13px; color: var(--gg-text); overflow: hidden; text-overflow: ellipsis;
         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-variant-numeric: tabular-nums; }
-    :is(#cams-wide, #to-screen), .full-side { display: none; }
+    :is(#cams-wide, #to-screen, #studio-home), .full-side { display: none; }
     body.from-glass #to-screen { display: inline-block; }
     header > .pill { min-width: 0; overflow: hidden; text-overflow: ellipsis; }     /* too many for the width: they give way, the button doesn't */
     .cam-top, #nav-go { display: none; }
@@ -1143,7 +1143,7 @@
         }
         #tab-settings { display: flex; }
         /* The cameras take the whole page in turn: a button in the heading, as there are no tabs here */
-        :is(#cams-wide, #to-screen) { display: inline-block; cursor: pointer; }
+        :is(#cams-wide, #to-screen, #studio-home:not([hidden])) { display: inline-block; cursor: pointer; }
         body.cams-open #cams-wide { color: var(--gg-on-accent); background: var(--gg-accent); border-color: var(--gg-accent); }
         body.cams-open :is(#tab-live, #tab-scripts, #tab-settings, .side-tabs) { display: none; }
         body.cams-open #tab-cams { display: flex; grid-column: 1 / -1; grid-row: 1 / span 2; }
@@ -1260,6 +1260,7 @@
     <span class="title" id="script-title">PiPrompter</span>
     <button class="pill full-side" id="full-left" type="button" aria-pressed="false" title="Show or hide the scripts and sessions">Scripts</button>
     <button class="pill full-side" id="full-right" type="button" aria-pressed="false" title="Show or hide the settings">Settings</button>
+    <button class="pill" id="studio-home" type="button" title="Back to GORILLAGEAR Studio" hidden>Home</button>
     <button class="pill" id="to-screen" type="button" title="Show the script here, as the prompter">Prompter</button>
     <button class="pill" id="cams-wide" type="button">Cameras</button>
     <span class="pill" id="rec-pill" title="Cameras recording (as each camera itself reports)"></span>
@@ -1860,6 +1861,7 @@
 <script src="/sound-pick.js"></script>
 <script src="/clearing.js"></script>
 <script src="/show-me.js"></script>
+<script src="/studio-home.js"></script>
 <script>
     // ================================================================ state
     let ws = null;
@@ -7320,7 +7322,7 @@
         scripts: () => phoneGo('scripts'), settings: () => phoneGo('settings'),
         edit: () => { phoneGo('read'); setPlain(false); startEditing(false); }, plain: () => { phoneGo('read'); setPlain(true); },
         onscript: () => phoneOnScript(!document.body.classList.contains('on-script')),
-        screen: () => toScreen(),
+        screen: () => toScreen(), home: () => $('studio-home').click(),
         showme: () => showMe.open(),
         check: () => openSettingsSection('Sound check'), vlock: () => openSettingsSection('Battery'), wifi: () => openSettingsSection('Wi-Fi'),
     };
@@ -7336,7 +7338,7 @@
             (phoneAt === 'review' ? row('onscript', document.body.classList.contains('on-script') ? 'Show as a list' : 'Show on the script, with the files') : '') +
             row('scripts', 'Scripts and sessions') +
             (wordEls.length ? row('edit', 'Edit this script') : '') + row('plain', 'Edit as plain text') +
-            (state.prompting ? '' : row('check', 'Sound check') + row('screen', 'Use this device as the prompter') + row('showme', showMe.label())) + row('settings', 'Settings') +
+            (state.prompting ? '' : row('check', 'Sound check') + row('screen', 'Use this device as the prompter') + row('showme', showMe.label())) + row('settings', 'Settings') + ($('studio-home').hidden ? '' : row('home', 'Back to Studio')) +
             '<div class="sub">How things stand</div>' +
             (on1($('batt-pill')) ? row('vlock', 'V-lock battery', $('batt-pill').textContent.replace('V-lock ', ''), lit($('batt-pill'))) : '') +
             (on1($('ups-pill')) ? row('vlock', 'Pi battery', $('ups-pill').textContent, lit($('ups-pill'))) : '') +
