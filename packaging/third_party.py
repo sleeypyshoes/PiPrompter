@@ -20,7 +20,7 @@ NO = re.compile(r"(x26[45]|xvid|postproc|vidstab|rubberband|frei0r|fdk.?aac|libr
 # Not Python packages, or ones that forgot their text: name, licence, files
 PARTS = [("Vosk {VOSK} and its speech model", "Apache License 2.0", ("vosk.txt", *(() if MAC else ("vosk-windows.txt",)), "apache-2.0.txt")),
          ("PortAudio", "MIT", ("portaudio.txt",)), ("rclone", "MIT", ("rclone.txt",)),
-         ("OpenSSL", "Apache License 2.0 (above, under Vosk)", ()), ("Expat", "MIT", ("expat.txt",)),
+         ("ONNX Runtime", "MIT", ("onnxruntime.txt",)), ("OpenSSL", "Apache License 2.0 (above, under Vosk)", ()), ("Expat", "MIT", ("expat.txt",)),
          ("libffi", "MIT", ("libffi.txt",)), ("zlib", "zlib", ("zlib.txt",)), ("libmpdec", "BSD 2-Clause", ("libmpdec.txt",))]
 TOLD = {"vosk"}
 NO_TEXT = {"pyobjc-core": "pyobjc.txt", "pyobjc-framework-libdispatch": "pyobjc.txt"}
