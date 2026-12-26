@@ -5,9 +5,9 @@
 - **Quick** comes with PiPrompter. It writes no full stops and gets a good few words wrong.
 - **Accurate** is new. It is free and works on your own computer, with capitals and punctuation and far fewer mistakes. It is one 460 MB download, made only when you pick it in AnySync, and wants about 1.5 GB of free memory.
 - **Online** is AssemblyAI, with the key you've set in PiPrompter. It uploads the sound and they charge for it, so it is only used when you pick it. PiPrompter asks them to delete the recording afterwards.
-- Nothing changes on the prompter itself.
 
 **Fixed**
+- **On Windows and Mac**, the menus no longer offer what only a Raspberry Pi can do, such as Send to computer, the card reader and shutting down the Pi. Send to computer comes back if another computer asks for a session.
 - **Sound page:** the line under Hear yourself should no longer be cut off on Windows. It hasn't been seen on a real Windows PC yet.
 
 **Installing**
