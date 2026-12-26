@@ -16,6 +16,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from .suite import on_computer
+
 FOLDER = "Autocue"                  # the folder made on a drive
 LOW = 5e9                           # less room than this is worth a warning
 KINDS = ("ext4", "ext3", "exfat", "vfat", "ntfs", "ntfs3", "fuseblk", "btrfs", "xfs", "f2fs")
@@ -32,6 +34,11 @@ def space(path: Path | str) -> tuple[int, int]:
     except OSError:
         return 0, 0
     return usage.free, usage.total
+
+
+def own_card() -> str:
+    """What the place recordings are kept in, where no drive is chosen, is called."""
+    return "The computer's own drive" if on_computer() else "The Pi's own card"
 
 
 def drives(mounts: str | None = None) -> list[dict[str, Any]]:
@@ -102,13 +109,13 @@ def choose(wanted: str | None, default: str) -> tuple[str, str]:
         if not folder.parent.is_dir():
             mount_drives()
         if not folder.parent.is_dir():
-            return default, f"The drive for {wanted} is not plugged in: recording to the Pi's own card"
+            return default, f"The drive for {wanted} is not plugged in: recording to {own_card()[0].lower() + own_card()[1:]}"
         folder.mkdir(exist_ok=True)
         probe = folder / ".autocue-write-test"
         probe.write_bytes(b"")
         probe.unlink()
     except OSError as e:
-        return default, f"Can't write to {wanted} ({e.strerror or e}): recording to the Pi's own card"
+        return default, f"Can't write to {wanted} ({e.strerror or e}): recording to {own_card()[0].lower() + own_card()[1:]}"
     return str(folder), ""
 
 

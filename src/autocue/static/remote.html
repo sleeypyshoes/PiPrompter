@@ -779,6 +779,8 @@
     }
 
     /* -------------------------------------------------------------- wifi */
+    /* What only a Pi can do is not offered where the prompter runs on a Windows PC or a Mac (server.py says which it is) */
+    html[data-on="computer"] .pi-only, html:not([data-on="computer"]) .pc-only, .set-sec.not-offered { display: none !important; }
     .wifi-status { padding: 4px 16px 10px; font-size: 15px; line-height: 1.5; }
     .wifi-status .sub { color: var(--gg-muted); font-size: 13px; }
     .wifi-status .ok { color: var(--gg-ok); }
@@ -1543,7 +1545,7 @@
                     <input type="password" id="en-key" placeholder="Auphonic API key" autocomplete="off" autocapitalize="none" spellcheck="false">
                     <div class="btns"><button class="go-btn" id="en-key-save" type="button">Save key</button>
                         <button class="small-btn" id="en-key-remove" type="button" hidden>Remove key</button></div>
-                    <div class="warn">The key is stored on the Pi and never shown again. Find it in your Auphonic account settings.</div>
+                    <div class="warn">The key is kept on the prompter and never shown again. Find it in your Auphonic account settings.</div>
                 </div>
                 <div class="status-line" id="en-status"></div>
                 <div class="note">Optional, and it needs the internet. A third version of each session's sound, cleaned by Auphonic, is made beside the raw and the clean ones, before the edit. Nothing is cut out of it, and Auphonic deletes its copy as soon as the file is back. It uses your Auphonic credit: at least 3 minutes a time, so short reads are sent together.</div>
@@ -1553,7 +1555,7 @@
             <div class="row"><span class="lbl">Versions of the sound to send</span>
                 <select id="dl-versions"><option value="all">All: raw, clean and enhanced</option>
                     <option value="processed">Clean and enhanced only</option><option value="raw">Raw only</option></select></div>
-            <div class="note">What goes in the edit, and so to Google Drive and to a computer. It applies to the next edit made.</div>
+            <div class="note">What goes in the edit, and so to Google Drive<span class="pi-only"> and to a computer</span>. It applies to the next edit made.</div>
             <div class="row"><span class="lbl">Send finished sessions to</span>
                 <select id="dl-dest"><option value="none">Nowhere: keep them on the prompter</option><option value="drive">Google Drive</option></select></div>
             <div id="dl-drive">
@@ -1583,6 +1585,8 @@
                 <div class="note">Each folder is shared with the people listed as soon as its edit is up, and Google emails them its address. The edit goes first, then proxies, then the camera's clips, so the editor can begin while the big files are still on their way. Sending waits for the internet, and stops while the prompter is running. The prompter signs in with a Google client of your own (set up once: see the prompter's README), and is only allowed to see the files it puts in your Drive itself. The client's secret and the sign-in stay on the prompter.</div>
             </div>
 
+            <div class="note pc-only" id="ho-how">Sessions stay on the computer PiPrompter runs on. To edit on another one, open Autocue Edit there and choose "The finished edit from the prompter": Send to computer then shows here.</div>
+
             <div class="section-title">Send to computer</div>
             <div class="row"><span class="lbl">Let a computer on this network fetch finished sessions</span>
                 <label class="switch"><input type="checkbox" id="ho-on"><span></span></label></div>
@@ -1602,9 +1606,9 @@
             <button class="small-btn" type="button" id="st-clear">Clear space…</button>
             <div id="st-places"></div>
             <div id="st-browse" hidden></div>
-            <div class="row"><span class="lbl">Keep sessions on</span>
+            <div class="row pi-only"><span class="lbl">Keep sessions on</span>
                 <select id="media-drive"></select></div>
-            <div class="note">Sessions, their sound and footage are kept here. A USB SSD in one of the Pi's blue ports is the better home for footage: plug it in and it appears in this list. A change takes effect when autocue restarts (below), and sessions already made stay where they are. Saved scripts always stay on the Pi.</div>
+            <div class="note pi-only">Sessions, their sound and footage are kept here. A USB SSD in one of the Pi's blue ports is the better home for footage: plug it in and it appears in this list. A change takes effect when autocue restarts (below), and sessions already made stay where they are. Saved scripts always stay on the Pi.</div>
 
             <div class="section-title">Devices</div>
             <div class="status-line" id="dv-status"></div>
@@ -1629,7 +1633,7 @@
             <div class="note">The Pi reads the battery for a moment each time and lets go, so the SmallGoGo app can still connect. Forget it to use another SmallRig battery: the next one seen is taken.</div>
 
             <div class="section-title">System</div>
-            <div class="power-row">
+            <div class="power-row pi-only">
                 <button class="small-btn" data-power="restart" type="button">Restart autocue</button>
                 <button class="small-btn" data-power="reboot" type="button">Reboot Pi</button>
                 <button class="small-btn" data-power="shutdown" type="button">Shut down Pi</button>
@@ -1709,7 +1713,7 @@
                     <option value="0">Never</option><option value="1">1 second</option>
                     <option value="1.5">1.5 seconds</option><option value="2">2 seconds</option>
                     <option value="3">3 seconds</option></select></div>
-            <div class="note">Every read of a line is logged either way, and you say which are good (G and N on the keyboard, A and B on the controller). With this on, a second recogniser on the Pi writes down roughly what was said on each read, ad-libs included. It needs no internet, and it makes mistakes.</div>
+            <div class="note">Every read of a line is logged either way, and you say which are good (G and N on the keyboard, A and B on the controller). With this on, a second recogniser on the prompter writes down roughly what was said on each read, ad-libs included. It needs no internet, and it makes mistakes.</div>
             <div class="row"><span class="lbl">Accurate transcript online (AssemblyAI)</span>
                 <label class="switch"><input type="checkbox" id="on-enabled"><span></span></label></div>
             <div id="on-more" hidden>
@@ -1720,17 +1724,17 @@
                     <input type="password" id="on-key" placeholder="AssemblyAI API key" autocomplete="off" autocapitalize="none" spellcheck="false">
                     <div class="btns"><button class="go-btn" id="on-key-save" type="button">Save key</button>
                         <button class="small-btn" id="on-key-remove" type="button" hidden>Remove key</button></div>
-                    <div class="warn">The key is stored on the Pi and never shown again.</div>
+                    <div class="warn">The key is kept on the prompter and never shown again.</div>
                 </div>
             </div>
             <div class="status-line" id="on-status"></div>
-            <div class="note">Optional, and it needs the internet. With this on, the sound of each read is sent to AssemblyAI, and a few seconds later its accurate words replace the Pi's rough ones in the script, the cut list and the subtitles. The sound is deleted from their servers as soon as the words are back. Without the internet everything else carries on as normal.</div>
+            <div class="note">Optional, and it needs the internet. With this on, the sound of each read is sent to AssemblyAI, and a few seconds later its accurate words replace the prompter's rough ones in the script, the cut list and the subtitles. The sound is deleted from their servers as soon as the words are back. Without the internet everything else carries on as normal.</div>
             <div class="section-title">Tidy with Claude</div>
             <div class="wifi-form">
                 <input type="password" id="lc-key" placeholder="Claude (Anthropic) API key" autocomplete="off" autocapitalize="none" spellcheck="false">
                 <div class="btns"><button class="go-btn" id="lc-key-save" type="button">Save key</button>
                     <button class="small-btn" id="lc-key-remove" type="button" hidden>Remove key</button></div>
-                <div class="warn">The key is stored on the Pi and never shown again.</div>
+                <div class="warn">The key is kept on the prompter and never shown again.</div>
             </div>
             <div class="row"><span class="lbl">Tidy each line by itself as its accurate words arrive</span>
                 <label class="switch"><input type="checkbox" id="lc-auto"><span></span></label></div>
@@ -1745,13 +1749,13 @@
             <div class="section-title"><span>Camera Control</span><button class="small-btn" id="cam-scan" type="button">Find cameras</button></div>
             <div class="row"><span class="lbl">Roll cameras when the prompter starts</span>
                 <select id="cam-backend"><option value="off">Off</option><option value="multicam">Multicam: every camera in the multicam viewer</option><option value="sony_ble">Sony (Bluetooth): to the camera's card</option><option value="usb">USB: the Pi records the camera's feed</option><option value="both">Both: two cameras (a Sony will not do both at once)</option></select></div>
-            <div class="row"><span class="lbl">Camera picture in the prompter's review (extra work for a Pi)</span>
+            <div class="row"><span class="lbl">Camera picture in the prompter's review<span class="pi-only"> (extra work for a Pi)</span></span>
                 <label class="switch"><input type="checkbox" id="cam-review"><span></span></label></div>
             <div id="cam-list"></div>
             <div id="cam-found"></div>
             <div class="status-line" id="cam-status"></div>
             <div class="note">Sony cameras, up to three. On the camera: MENU, Network, Bluetooth, then Bluetooth Function On and Bluetooth Rmt Ctrl On. To add one, open Pairing on the camera so it shows its pairing screen, press Find cameras here, then Pair. Start rolls every camera and Stop cuts them: one clip per camera per session. REC shows only once every camera has itself reported that it is recording. The sound of each read is kept while this is on, since the clips are synced by it.</div>
-            <div class="note">USB: plug the camera into one of the Pi's blue USB ports and choose USB Streaming on it. The Pi then records the camera's picture itself (1080p, 25 frames a second), a clip each time the prompter runs, stamped by the Pi's clock so it lines up with the reads. The sound is the prompter mic's reads. The clips appear as Video above the script, and Autocue Edit on the PC fetches them with the session. It is webcam quality: for the best picture, choose Both and the camera records to its own card as well. Sony's help guide says a camera switches its Bluetooth off while it streams over USB, so with a single camera Both may only give the USB clip: it is meant for one camera on Bluetooth and another on USB.</div>
+            <div class="note pi-only">USB: plug the camera into one of the Pi's blue USB ports and choose USB Streaming on it. The Pi then records the camera's picture itself (1080p, 25 frames a second), a clip each time the prompter runs, stamped by the Pi's clock so it lines up with the reads. The sound is the prompter mic's reads. The clips appear as Video above the script, and Autocue Edit on the PC fetches them with the session. It is webcam quality: for the best picture, choose Both and the camera records to its own card as well. Sony's help guide says a camera switches its Bluetooth off while it streams over USB, so with a single camera Both may only give the USB clip: it is meant for one camera on Bluetooth and another on USB.</div>
 
             <div class="section-title">Audio</div>
             <div class="note" style="padding-bottom: 8px;">Check your microphone and headphones here before a read. Green is good.</div>
@@ -1880,6 +1884,7 @@
     let wordEls = [];          // preview word elements by word index
     let shownIndex = -1;       // word currently highlighted in the preview
 
+    const onComputer = document.documentElement.dataset.on === 'computer';      // Windows or a Mac, not a Pi
     const $ = id => document.getElementById(id);
 
     function send(message) {
@@ -3279,7 +3284,7 @@
             renderLineCheck(); renderLines(); renderSaid(); scheduleTimeline();
             return true;
         } catch (e) {
-            if (!quiet) flash('Could not reach the Pi', 'ng'); renderLineCheck(); return false;
+            if (!quiet) flash('Could not reach the prompter', 'ng'); renderLineCheck(); return false;
         }
     }
     function fetchLineCheck() { lineCheckRequest('GET', '/line-check', null, true); }
@@ -3318,6 +3323,7 @@
     function renderRec() {
         const cams = rec.cameras || [];
         $('cam-backend').value = rec.backend || 'off';
+        if (onComputer) [...$('cam-backend').options].forEach(o => { o.hidden = ['usb', 'both'].includes(o.value) && o.value !== rec.backend; });
         $('set-mode').value = rec.mode || 'video';
         $('cam-review').checked = !!rec.reviewPictures;
         const audio = rec.mode === 'audio';
@@ -3377,7 +3383,7 @@
             const data = await r.json().catch(() => ({}));
             if (!r.ok) { flash(data.error || 'Could not do that', 'ng'); renderRec(); return null; }
             return data;
-        } catch (e) { flash('Could not reach the Pi', 'ng'); renderRec(); return null; }
+        } catch (e) { flash('Could not reach the prompter', 'ng'); renderRec(); return null; }
     }
     // ---- camera preview and listening in: for somebody running the session from elsewhere
     let pvOn = localStorage.getItem('autocue-preview') === '1', pvTimer = null, pvUrl = null;
@@ -3393,7 +3399,7 @@
                 pvUrl = url;
                 $('pv-status').textContent = rec.recording ? 'Recording' : '';
             } else { $('pv-status').textContent = await r.text(); wait = 1000; }
-        } catch (e) { $('pv-status').textContent = 'Could not reach the Pi'; wait = 2000; }
+        } catch (e) { $('pv-status').textContent = 'Could not reach the prompter'; wait = 2000; }
         if (document.hidden) wait = 3000;
         pvTimer = setTimeout(pvNext, wait);
     }
@@ -3474,7 +3480,7 @@
             renderOnline(); renderLineCheck();
             return true;
         } catch (e) {
-            if (!quiet) flash('Could not reach the Pi', 'ng'); renderOnline(); return false;
+            if (!quiet) flash('Could not reach the prompter', 'ng'); renderOnline(); return false;
         }
     }
     function fetchOnline() { onlineRequest('GET', '/online', null, true); }
@@ -4706,7 +4712,7 @@
             else flash(t.lines ? `Tidied ${t.lines} line${t.lines === 1 ? '' : 's'}: ${t.words} word${t.words === 1 ? '' : 's'} cut` +
                 (t.failed ? ` (${t.failed} could not be checked)` : '') : 'Checked: nothing needed cutting');
         } catch (e) {
-            flash('Could not reach the Pi', 'ng');
+            flash('Could not reach the prompter', 'ng');
         }
         btn.disabled = false;
         btn.textContent = '✂ Tidy';
@@ -4857,6 +4863,7 @@
     // The settings are many: they are sorted into a few groups, one shown
     // at a time, what is needed on a shoot first. Each section (a title
     // and what follows it) is filed by its title.
+    const PI_ONLY = ['USB Webcam', 'Card reader', 'Battery', 'Wi-Fi'];          // what these do is done on the Pi only
     const SET_GROUPS = [
         ['Capture', ['Audio', 'Sound check', 'Mode', 'Camera Control', 'USB Webcam']],
         ['Voice', ['Voice tracking', 'Voice control', 'Speech model', 'What was said', 'Tidy with Claude']],
@@ -4879,6 +4886,8 @@
         'Battery': { sum: 'bt-status' },
         'Sound cleaning': { sel: 'cl-processing', none: 'off', opt: 'cl-preset', off: 'Off: raw only' }, 'Devices': { sum: 'dv-status' },
     };
+    // How clips are taken in goes with the camera's Wi-Fi where there is no card reader
+    if (onComputer) $('ft-ftp').closest('.row').after($('ft-proxies').closest('.row'), $('ft-loose').closest('.row'));
     (function groupSettings() {
         const scroll = document.querySelector('#tab-settings .scroll');
         const sections = {};
@@ -4896,7 +4905,8 @@
         const lines = [];
         function section(name, parts) {
             const line = SEC_LINE[name] || {}, sec = document.createElement('div'), body = document.createElement('div');
-            sec.className = 'set-sec' + (shut[name] ? ' open' : '');
+            sec.className = 'set-sec' + (shut[name] ? ' open' : '') + (PI_ONLY.includes(name) ? ' pi-only' : '') +
+                (name === 'Send to computer' && onComputer ? ' not-offered' : '');       // until another computer asks
             sec.dataset.sec = name;
             body.className = 'sec-body';
             parts.forEach(el => {
@@ -4990,6 +5000,8 @@
     function renderHandover() {
         const h = handoverState;
         if (!h) return;
+        document.querySelector('.set-sec[data-sec="Send to computer"]').classList.toggle('not-offered', !h.offer);
+        $('ho-how').hidden = h.offer;
         $('ho-on').checked = h.on; $('ho-clips').checked = h.clips; $('ho-proxies').checked = h.proxies;
         const names = [...new Set([h.to, ...h.computers.map(c => c.name)].filter(Boolean))];
         const to = $('ho-to');
@@ -5261,8 +5273,9 @@
     function renderFootage() {
         if (!footage) return;
         $('ft-card').checked = !!footage.card;
-        $('ft-proxies').checked = !!footage.proxies; $('ft-proxies').disabled = !footage.card;
-        $('ft-loose').checked = !!footage.loose; $('ft-loose').disabled = !footage.card || !footage.auto;
+        const takes = onComputer ? footage.ftp : footage.card;
+        $('ft-proxies').checked = !!footage.proxies; $('ft-proxies').disabled = !takes;
+        $('ft-loose').checked = !!footage.loose; $('ft-loose').disabled = !takes || !footage.auto;
         $('ft-after').querySelector('[value="mix"]').hidden = footage.after !== 'mix';
         $('ft-after').value = footage.after;
         $('ft-after-say').textContent = AFTER_SAYS[footage.after] || footage.after_now || '';
@@ -5487,7 +5500,7 @@
         dvPut('dv-now', dvHead('Connected now') + (inputs.length
             ? inputs.map(i => dvRow(i, escapeHtml(i.kind))).join('')
             : '<div class="note">Nothing is plugged in or connected</div>'));
-        if (!d.bluetooth) { dvPut('dv-bt', dvHead('Bluetooth') + '<div class="note">Only on the Pi</div>'); return; }
+        if (!d.bluetooth) { dvPut('dv-bt', dvHead('Bluetooth') + `<div class="note">${onComputer ? 'Pair Bluetooth devices in the computer’s own settings. They then work here.' : 'Only on the Pi'}</div>`); return; }
         const off = doing ? ' disabled' : '';
         const does = (what, address) => !!dvDoing && dvDoing.path === '/devices/' + what && dvDoing.address === address;
         const fresh = (dvFound || []).filter(f => !paired.some(p => p.address === f.address));
@@ -5575,7 +5588,7 @@
         const s = sound;
         if (!s) return;
         const m = s.monitor || {};
-        const options = '<option value="">As the Pi chooses</option>' + s.outputs.map(o =>
+        const options = '<option value="">' + (onComputer ? 'As the computer chooses' : 'As the Pi chooses') + '</option>' + s.outputs.map(o =>
             `<option value="${escapeHtml(o.id)}"${o.id === s.out ? ' selected' : ''}>${escapeHtml(o.name + (o.ready ? '' : ' (not connected)'))}</option>`).join('');
         const volumes = [25, 50, 75, 100, 150, 200, 300, 400].map(v => `<option value="${v}"${v === m.volume ? ' selected' : ''}>${v}%</option>`).join('');
         dvPut('dv-sound',
@@ -5583,7 +5596,7 @@
             `<div class="row"><span class="lbl">Hear the mic live there</span><button class="small-btn${m.on ? ' armed' : ''}" type="button" id="snd-monitor">${m.on ? 'On: turn off' : 'Off: turn on'}</button></div>` +
             `<div class="row"><span class="lbl">Its volume</span><select id="snd-volume">${volumes}</select></div>` +
             (m.problem ? `<div class="status-line ng">${escapeHtml(m.problem)}</div>` : '') +
-            '<div class="note">Reads heard back on the prompter, and the mic when it is heard there, play through this: a Bluetooth speaker or headset (connect it in Headphones, above), headphones in the Pi\'s socket, or the screen. To record from a Bluetooth headset and hear through it at once, choose it "as a headset". To listen on this phone instead, use Listen above.</div>');
+            '<div class="note">Reads heard back on the prompter, and the mic when it is heard there, play through this: a Bluetooth speaker or headset (connect it in Headphones, above), headphones in its socket, or the screen. To record from a Bluetooth headset and hear through it at once, choose it "as a headset". To listen on this phone instead, use Listen above.</div>');
     }
     async function soundSave(body) {
         try {
@@ -5818,13 +5831,14 @@
         if (!media) return;
         const drives = media.drives || [];
         const chosen = media.wanted ? (drives.find(d => media.wanted.startsWith(d.path + '/')) || { path: media.wanted, name: media.wanted, missing: true }) : null;
-        let options = `<option value="">The Pi's own card</option>`;
+        const own = onComputer ? "The computer's own drive" : "The Pi's own card";
+        let options = `<option value="">${own}</option>`;
         drives.forEach(d => { options += `<option value="${escapeHtml(d.path)}"${d.writable ? '' : ' disabled'}>${escapeHtml(d.name)} (${gb(d.free)} free)</option>`; });
         if (chosen && chosen.missing) options += `<option value="${escapeHtml(chosen.path)}">${escapeHtml(chosen.path)} (not plugged in)</option>`;
         $('media-drive').innerHTML = options;
         $('media-drive').value = chosen ? chosen.path : '';
         $('media-status').textContent = media.problem ? media.problem
-            : `${media.onCard ? "On the Pi's own card" : 'In ' + media.folder}: ${gb(media.free)} free of ${gb(media.total)}` +
+            : `${media.onCard ? 'On t' + own.slice(1) : 'In ' + media.folder}: ${gb(media.free)} free of ${gb(media.total)}` +
               (media.low ? '. Running low: clear old sessions or use a drive' : '') +
               (media.pending ? '. Restart autocue to move to the place chosen' : '');
         $('media-status').classList.toggle('ng', !!(media.problem || media.low));
@@ -6498,7 +6512,7 @@
             const data = await r.json().catch(() => ({}));
             if (!r.ok) flash(data.error || 'Could not ' + action, 'ng');
         } catch (e) {
-            flash('Could not reach the Pi', 'ng');
+            flash('Could not reach the prompter', 'ng');
         }
     }
     document.querySelectorAll('[data-power]').forEach(b =>
