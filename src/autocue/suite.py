@@ -158,6 +158,42 @@ def _write(path: Path, change: Callable[[dict[str, Any]], dict[str, Any]]) -> No
         print(f"[SUITE] couldn't write {path.name}: {e}")
 
 
+def _spelling(folder: str) -> str:
+    """A folder's name as this system tells folders apart: a slash at the end never matters, capitals only on some."""
+    plain = os.path.normcase(os.path.normpath(folder))
+    return plain.casefold() if sys.platform == "darwin" else plain
+
+
+def list_shoots(folder: Path) -> bool:
+    """
+    Put the folder the shoots are kept in on the list Studio looks through
+    (shoots.json), unless it is there already. True once it is on it. The
+    list is the whole suite's: one that is damaged, or made by a newer
+    version, is left exactly as it is, and so is all else that is in it.
+    """
+    path, own = shared_folder() / "shoots.json", os.path.abspath(folder)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with locked(path, WAIT):
+            try:
+                there = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                there = {}
+            if not isinstance(there, dict):
+                raise ValueError("it isn't a list of folders")
+            version, folders = there.get("version", 1), there.get("folders", [])
+            if type(version) is not int or version > 1:
+                raise ValueError("a newer version made it")
+            if not isinstance(folders, list) or not all(isinstance(f, str) for f in folders):
+                raise ValueError("it isn't a list of folders")
+            if _spelling(own) not in map(_spelling, folders):
+                write_safely(path, json.dumps({**there, "version": version, "folders": [*folders, own]}, indent=1))
+    except (OSError, ValueError) as e:
+        print(f"[SUITE] couldn't add the sessions to {path.name}, so it was left as it is: {e}")
+        return False
+    return True
+
+
 class Presence:
     """
     This copy's two files. `launch`: the program and arguments that open

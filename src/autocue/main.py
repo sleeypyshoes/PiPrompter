@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import os
 import queue
 import re
 import signal
@@ -765,6 +766,7 @@ class AutocueApp:
         await self.server.start()
         self.server.spoken.begin()
         self.presence.opened(self.port)     # the suite's other apps on this computer can find it now
+        await self._list_shoots()
         await self.server.restore_last()
         await self.server.practice.greet()
         self._start_drive_sync()
@@ -1174,6 +1176,23 @@ class AutocueApp:
                 raise
             except Exception as exc:  # noqa: BLE001 - nothing in here may end the read
                 await self._loop_failed(exc)
+
+    async def _list_shoots(self) -> None:
+        """
+        Tell Studio where the sessions are, once for each place they are
+        kept: a folder the person has since taken off its list stays off.
+        """
+        if self.media_problem:                  # not where they are kept, only where they go meanwhile
+            return
+        folder = os.path.abspath(Path(self.server.media_dir) / "sessions")
+        config = load_config()
+        told = (config.get("suite") or {}).get("shoots_listed") or []
+        if folder in told or not await asyncio.to_thread(suite.list_shoots, Path(folder)):
+            return
+        config = load_config()                  # afresh: a page may have saved a setting meanwhile
+        config["suite"] = {**(config.get("suite") or {}), "shoots_listed": [*told, folder]}
+        if not save_config(config):
+            print("[SUITE] couldn't save that Studio knows where the sessions are")
 
     def _start_drive_sync(self) -> None:
         """Mirror the configured Google Drive folder into scripts_folder."""
