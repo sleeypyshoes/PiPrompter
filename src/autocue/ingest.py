@@ -498,7 +498,8 @@ class Footage:
         cut_off = [n for _i, _a, tray in self.inbox.trays() for n in tray.incomplete()] if self.inbox is not None and self.settings["ftp"] and \
             self.inbox.running else []
         return footlist.build(self.pipeline.jobs, self.copying, self.waiting, self.unmatched, self.receiving, sorted(set(cut_off)),
-                              any(not c.get("inbox") for c in self.cards.values()), self.pipeline.busy())
+                              any(not c.get("inbox") for c in self.cards.values()), self.pipeline.busy(),
+                              others=sum(row["clips"] for row in self.older))
 
     def _look_at_whats_arriving(self) -> None:
         """How much of each file coming over Wi-Fi is here, and how fast it comes."""
@@ -753,8 +754,10 @@ class Footage:
                              for path, sub in files if not sub and path.suffix.lower() in CLIPS and self.here(stamp, path, have) is None]
                 tests = self._tests_on(card, folder)
                 left = sorted((f for f in every if f[0][0] not in its and f[0][0] not in tests), key=lambda f: -f[0][0].stat().st_mtime)
-                newest = left[0][0][0].stat().st_mtime if left else 0
-                # A card may hold months of other work: only what was shot around the newest is asked about
+                # A card may hold months of other work: only what was shot around the newest is asked about. Where such clips are
+                # copied only if asked for, that is the newest on the card, or each one settled would bring up one from before it
+                among = left if self.settings["loose"] else [f for f in every if f[0][0] not in tests]
+                newest = max((f[0][0].stat().st_mtime for f in among), default=0.0)
                 rows = [{"dev": dev, "id": cameras.fingerprint(f[0][0]), "name": f[0][0].name,
                          "camera": cameras.body(f[0][0])[0] or card["name"], "size": f[0][0].stat().st_size,
                          "written": f[0][0].stat().st_mtime, "seconds": clip_seconds(f[0][0]),

@@ -76,7 +76,7 @@ class WindowsVolumes(_Opened):
 
         def ask(code: int, given: Any = None, room: Any = None) -> bool:
             back = ctypes.c_ulong()
-            return bool(k.DeviceIoControl(handle, code, given, ctypes.sizeof(given) if given is not None else 0,
+            return bool(k.DeviceIoControl(handle, code, ctypes.byref(given) if given is not None else None, ctypes.sizeof(given) if given is not None else 0,
                                           room, ctypes.sizeof(room) if room is not None else 0, ctypes.byref(back), None))
         try:
             yield ask

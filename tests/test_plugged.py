@@ -110,6 +110,29 @@ class TestClipsThatMatchNoSession:
         assert rig.footage.older == []
 
 
+class TestWhatIsSaidOfThem:
+    async def test_what_is_settled_brings_up_nothing_from_before_it(self, rig):
+        """The card's newest clip is of a session: the days before are offered, not asked about one after another."""
+        await rig.footage.scan()
+        await until(lambda: rig.queue.jobs[STAMP]["stages"]["ingest"]["state"] == "done")
+        await rig.footage.scan()
+        assert rig.footage.unmatched == [] and [o["clips"] for o in rig.footage.older] == [1, 2]
+
+    async def test_never_all_copied_while_some_are_not(self, rig):
+        """Somebody may empty the card because of that line."""
+        await rig.footage.scan()
+        await until(lambda: rig.queue.jobs[STAMP]["stages"]["ingest"]["state"] == "done")
+        await rig.footage.scan()
+        assert rig.footage.coming()["line"] == "Your sessions are copied. 3 clips on the card are in no session"
+        for _ in range(2):
+            there = set(rig.queue.jobs)
+            assert rig.footage.bring(rig.footage.older[0]["key"]) == ""
+            made = next(iter(set(rig.queue.jobs) - there))
+            await until(lambda made=made: rig.queue.jobs[made]["stages"]["ingest"]["state"] == "done")
+            await rig.footage.scan()
+        assert rig.footage.coming()["line"] == "All copied, safe to take the card out"
+
+
 class TestOnAMac:
     SAID = {"USB CARD": {"DeviceNode": "/dev/disk4s1", "BusProtocol": "USB", "Internal": False, "VolumeName": "USB CARD", "FilesystemType": "exfat",
                          "TotalSize": 64, "MediaName": "Reader", "VolumeUUID": "A"},
