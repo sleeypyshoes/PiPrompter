@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en-GB" data-gg-theme="midnight"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PiPrompter: TV</title>
+<link rel="stylesheet" href="/gg/gg-theme.css">
+<!-- A television as a screen (tv.js): the script, the cameras, or both beside each other. Worked with the TV's own remote,
+     so everything is reached with the arrows, OK and Back. Read from metres away: nothing here is small.
+     TVs keep old browsers for years, so no newer JavaScript than prompter.html has: no ?. and no ?? -->
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { height: 100%; overflow: hidden; background: var(--gg-picture); }
+    body { color: var(--gg-text); font: 2.6vh/1.4 var(--gg-font); }
+    iframe { display: block; width: 100%; height: 100%; border: 0; background: var(--gg-picture); }
+    #views { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; }
+    .pane { position: relative; flex: 1 1 0; min-width: 0; height: 100%; }
+    #views.both #script { flex-grow: 3; } #views.both #cams { flex-grow: 2; border-left: 2px solid var(--gg-line); }
+    #cover { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }     /* a pointer's click on the script opens the bar */
+    #why { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: center; padding: 8%; text-align: center; font-size: 3.2vh; background: var(--gg-bg); }
+
+    button { font: 600 3vh var(--gg-font); color: var(--gg-text); background: var(--gg-raised); border: 0; border-radius: var(--gg-radius); min-height: 7.5vh; padding: 0 2.6vh; white-space: nowrap; cursor: pointer; }
+    button[aria-pressed="true"] { background: var(--gg-accent); color: var(--gg-on-accent); }
+    button:focus { outline: 0.6vh solid var(--gg-focus); outline-offset: 0.4vh; }
+
+    /* Kept in from the edges: some TVs cut the outer few percent off */
+    #bar { position: fixed; left: 4vw; right: 4vw; bottom: 4vh; z-index: 5; padding: 2vh; border-radius: var(--gg-radius); background: var(--gg-panel); text-align: center; }
+    #bar .set { display: flex; justify-content: center; flex-wrap: wrap; } #bar .set > * { margin: 1vh; }
+    #size-now { align-self: center; min-width: 13vh; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .hint { color: var(--gg-muted); font-size: 2.4vh; margin-top: 1vh; }
+
+    #start { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 6; background: var(--gg-bg); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 5vh 5vw; text-align: center; }
+    #start .gg-lockup { font-size: 7vh; margin-bottom: 3vh; }
+    #start h1 { font: italic 800 5vh/1.2 var(--gg-font-title); margin-bottom: 5vh; }
+    #start .set { display: flex; justify-content: center; } #start .set button { width: 25vw; height: 30vh; margin: 0 1.2vw; font-size: 3.6vh; white-space: normal; background: var(--gg-panel); }
+    #start .hint { margin-top: 5vh; }
+
+    #said { position: fixed; left: 50%; bottom: 5vh; transform: translateX(-50%); z-index: 4; padding: 1.2vh 3vh; border-radius: var(--gg-radius-sm); background: var(--gg-panel); font-size: 2.8vh; font-weight: 600; white-space: nowrap; }
+    #said.warn { background: var(--gg-warn); color: var(--gg-on-warn); }
+    #more { position: fixed; right: 2vw; bottom: 3vh; z-index: 3; opacity: 0.8; }
+</style></head>
+<body>
+<div id="views">
+    <div class="pane" id="script" hidden><iframe id="script-frame" title="The script" tabindex="-1"></iframe><div id="cover"></div></div>
+    <div class="pane" id="cams" hidden><iframe id="cams-frame" title="The cameras" tabindex="-1"></iframe><div id="why" role="status" hidden></div></div>
+</div>
+<button type="button" id="more" hidden>Menu</button>
+<div id="said" role="status" hidden></div>
+<div id="bar" role="dialog" aria-label="What this TV shows" hidden>
+    <div class="set">
+        <button type="button" data-view="script">Script</button>
+        <button type="button" data-view="cams">Cameras</button>
+        <button type="button" data-view="both">Script and cameras</button>
+    </div>
+    <div class="set" id="script-set">
+        <button type="button" id="size-less" aria-label="Smaller text">Text −</button><span id="size-now"></span><button type="button" id="size-more" aria-label="Larger text">Text +</button>
+        <button type="button" id="mirror" aria-pressed="false">Mirror</button>
+    </div>
+    <p class="hint" id="bar-hint"></p>
+</div>
+<div id="start" hidden>
+    <div class="gg-lockup centre"><b>PiPrompter</b><span>by <i class="gg-wordmark" role="img" aria-label="GorillaGear"></i></span></div>
+    <h1>What should this TV show?</h1>
+    <div class="set">
+        <button type="button" data-view="script">Script</button>
+        <button type="button" data-view="cams">Cameras</button>
+        <button type="button" data-view="both">Script and cameras</button>
+    </div>
+    <p class="hint">Start and stop the read from your phone, as usual.</p>
+</div>
+<script src="/camera-access.js"></script>
+<script src="/tv.js"></script>
+</body></html>

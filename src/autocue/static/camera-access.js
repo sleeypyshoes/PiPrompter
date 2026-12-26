@@ -58,6 +58,7 @@ async function stillIn() {
 // What a browser calls itself, for the person who is asked
 function deviceName() {
     const ua = navigator.userAgent, touch = navigator.maxTouchPoints > 1;
+    if (/GorillagearTV\/|\bAFT[A-Z0-9]+\b|\bGoogle TV\b|\bAndroid TV\b|SMART-TV|Web0S/.test(ua)) return 'TV';
     if (/iPhone/.test(ua)) return 'iPhone';
     if (/iPad/.test(ua) || /Macintosh/.test(ua) && touch) return 'iPad';
     const model = /Android [\d.]+; ([^);]{2,40}?)(?: Build|\)|;)/.exec(ua);
