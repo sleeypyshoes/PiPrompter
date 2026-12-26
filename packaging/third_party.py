@@ -23,7 +23,7 @@ PARTS = [("Vosk {VOSK} and its speech model", "Apache License 2.0", ("vosk.txt",
          ("ONNX Runtime", "MIT", ("onnxruntime.txt",)), ("OpenSSL", "Apache License 2.0 (above, under Vosk)", ()), ("Expat", "MIT", ("expat.txt",)),
          ("libffi", "MIT", ("libffi.txt",)), ("zlib", "zlib", ("zlib.txt",)), ("libmpdec", "BSD 2-Clause", ("libmpdec.txt",))]
 TOLD = {"vosk"}
-NO_TEXT = {"pyobjc-core": "pyobjc.txt", "pyobjc-framework-libdispatch": "pyobjc.txt"}
+NO_TEXT = {"sherpa-onnx-core": "apache-2.0.txt", "pyobjc-core": "pyobjc.txt", "pyobjc-framework-libdispatch": "pyobjc.txt"}
 
 
 class Refused(Exception):
