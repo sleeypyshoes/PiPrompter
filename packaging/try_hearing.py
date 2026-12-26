@@ -20,13 +20,25 @@ def speak(path: Path) -> None:
         subprocess.run(["say", "-o", str(path), "--data-format=LEI16@22050", SAYS], check=True, timeout=120)
 
 
+def asked(program: Path, *what: str) -> list[dict]:
+    """What it answers, a line at a time."""
+    ran = subprocess.run([str(program), "-m", "autocue.hear", *what], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                         timeout=600, check=False)
+    lines = [json.loads(line) for line in ran.stdout.splitlines()]
+    print(*lines[-6:], sep="\n", flush=True)
+    return lines
+
+
 def hears(program: Path) -> bool:
+    """With the engine that comes with it, and with the accurate one, which it downloads first."""
     with tempfile.TemporaryDirectory() as tmp:
         said = Path(tmp) / "said.wav"
         speak(said)
-        ran = subprocess.run([str(program), "-m", "autocue.hear", str(said)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, timeout=120, check=False)
-    print(ran.stdout.decode("ascii", "replace"), flush=True)
-    lines = [json.loads(line) for line in ran.stdout.splitlines()]
-    words = {w[0] for line in lines for w in line.get("words", [])}
-    return ran.returncode == 0 and lines[-1:] == [{"done": True}] and len(words & {"weather", "nice", "today", "welcome", "studio"}) >= 3
+        quick = asked(program, str(said), "quick")
+        got = asked(program, "--get", "accurate")
+        accurate = asked(program, str(said), "accurate")
+    ready = {e["id"] for e in asked(program, "--engines")[0]["engines"] if e["ready"]}
+
+    def words(lines: list[dict]) -> int:
+        return len({w[0].strip(".,").lower() for line in lines for w in line.get("words", [])} & {"weather", "nice", "today", "welcome", "studio"})
+    return all(lines[-1:] == [{"done": True}] for lines in (quick, got, accurate)) and words(quick) >= 3 and words(accurate) >= 4 and ready == {"quick", "accurate"}

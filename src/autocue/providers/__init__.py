@@ -9,14 +9,17 @@ This module provides a factory pattern for creating transcription providers
 and managing the registry of available providers.
 """
 
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
 from ..transcription_provider import ModelInfo, TranscriptionProvider
 from .vosk_provider import VoskProvider, model_folder
 
-# Try to import Sherpa provider
+# Try to import Sherpa provider. The installed app has sherpa-onnx for finished recordings only (hear.py)
 try:
+    if getattr(sys, "frozen", False):
+        raise ImportError
     from .sherpa_provider import SherpaProvider
 
     SHERPA_AVAILABLE = True

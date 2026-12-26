@@ -4,6 +4,8 @@ ones as extras, and the Pi's installer installs them from there. A package
 named only in the installer is one a fresh install by hand goes without.
 """
 
+import importlib.metadata
+import importlib.util
 import re
 from pathlib import Path
 
@@ -42,6 +44,20 @@ class TestOptionalPackages:
         installs = [line for line in script.splitlines() if re.search(r"\bpip\" install\b", line)]
         for line in installs:
             assert not re.search(r"install -q (\"?)(bleak|pyftpdlib|anthropic)", line), line
+
+
+class TestLicences:
+    def test_the_accurate_engine_has_its_licence_text(self):
+        """A part with no licence text stops the build of the Windows and Mac apps, minutes in: find out here."""
+        spec = importlib.util.spec_from_file_location("third_party", ROOT / "packaging/third_party.py")
+        third_party = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(third_party)
+        for name in ("sherpa-onnx", "sherpa-onnx-core"):
+            try:
+                part = importlib.metadata.distribution(name)
+            except importlib.metadata.PackageNotFoundError:
+                pytest.skip("the accurate engine isn't installed")
+            assert "Apache License" in third_party.package(part)[2]
 
 
 class TestLint:
