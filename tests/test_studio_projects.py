@@ -405,3 +405,10 @@ class TestAskedFromThePrompter:
         pair.hub_file.unlink()
         done = await pair.ask(do="part_film", id=pid, part="p1")
         assert not done["ok"] and "Studio isn't open" in done["why"]
+
+    async def test_an_empty_one_from_the_remote(self, pair):
+        """The remote makes it first and its words are typed after."""
+        await pair.say(POTATO, filming=film("s1", "p1"))
+        await pair.web._on_new_script_message(None, {"part": "p1"})
+        assert [a["script"]["filename"] for _, a in pair.studio.asked] == ["New script.md"]
+        assert pair.web.projects.of_script({"filename": "New script.md", "source": "saved"}) == pair.web.projects.by_studio("s1")["id"]

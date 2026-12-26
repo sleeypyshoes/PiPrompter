@@ -6910,7 +6910,7 @@ Ready when you are."></textarea>
         function ptFilming() {
             const x = ptNow(), press = x ? String(pj.filming.from) : '';
             let seen = '';
-            try { seen = localStorage.getItem('autocue.filming') || ''; if (press) localStorage.setItem('autocue.filming', press); } catch (e) { return; }
+            try { seen = sessionStorage.getItem('autocue.filming') || ''; if (press) sessionStorage.setItem('autocue.filming', press); } catch (e) { return; }
             if (!press || press === seen || prompterActive() || free.on || cams.open || osk.open || !document.getElementById('editor-container').classList.contains('standby')) return;
             if (pjPop) pjClose();
             if (ptBare(x)) { pjAll = false; scriptViewMode = 'folders'; standbyScripts(true); menuNext(ptNext(x.id)); }

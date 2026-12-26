@@ -328,6 +328,8 @@
     .lib mark { background: var(--gg-accent); color: var(--gg-on-accent); border-radius: 3px; }
     .lib .r.top p { flex: 1; min-width: 0; margin: 0; padding: 12px 4px 10px 12px; font-size: 13px; line-height: 1.4; color: var(--gg-muted); }
     .lib .none { margin: 0; padding: 14px 12px; font-size: 14px; line-height: 1.45; color: var(--gg-muted); }
+    .lib .pt { border-bottom: 1px solid var(--gg-line-soft); align-items: center; padding-right: 10px; } .lib .pt > .a { flex: none; padding: 6px 12px; } .lib .pt .n > span { white-space: normal; overflow-wrap: anywhere; }
+    .lib .pt-foot { display: flex; gap: 8px; }
     .lib .none.in { padding: 6px 12px 12px 34px; }
     .lib .say { padding: 10px 12px; border-bottom: 1px solid var(--gg-line-soft); }
     .lib .say p { margin: 0 0 8px; font-size: 14px; }
@@ -3737,6 +3739,7 @@
         if (wordEls.length && !state.loadedScript) {        // pasted, or a recording's whose script has gone
             html += `<div class="say"><p>The script on the prompter isn't in this list.</p><button class="a" type="button" data-do="keep">${libIcon('doc')}Save it here</button></div>`;
         }
+        if (pjHere() && (pjGet(pj.current) || {}).studio && !lib.sel) html += ptRows();
         if (!saved.length && pjHere()) html += `<p class="none">No scripts in ${escapeHtml(pjName(pj.current))} yet. New ones go here.</p>`;
         else if (!saved.length && !folders.length) html += '<p class="none">No scripts yet. Press New for an empty one to type or paste into. Those in Google Drive can be brought in with the button below.</p>';
         saved.filter(pjPlain).forEach(s => { html += libScript(s); });
@@ -3887,9 +3890,9 @@
         }
         lib.ren = null; renderLib(); libFocus(libKey(s));
     }
-    function libNew(folder) {
+    function libNew(folder, part) {
         if (state.prompting) { flash('Stop the prompter first', 'warning'); return; }
-        if (!send({ type: 'new_script', folder })) return;
+        if (!send({ type: 'new_script', folder, part })) return;
         lib.fresh = Date.now();         // named as soon as it is in the list
         if (folder) libFold('folder:' + folder, false);
         libTab('scripts');
@@ -3956,6 +3959,7 @@
         if (!b) return;
         const d = b.dataset;
         if (d.pick) { pjPick(d.pick); return; }
+        if (d.pt) { PT_DO[d.pt](d); return; }
         lib.last = d.script || (d.fold && d.fold.startsWith('folder:')) ? { key: d.script || d.fold, t: e.timeStamp, x: e.clientX, y: e.clientY } : null;
         if (d.fold) { libFold(d.fold, !d.shut); renderLib(); }
         else if (d.more) { lib.open = lib.open === d.more ? null : d.more; lib.ask = null; renderLib(); }
@@ -3967,7 +3971,7 @@
 
     // ---- projects ("one current project" was chosen, 22 Dec 2026): new things go into the one in use, the lists show it, and
     // the search is over all of them. Only labels change (projects.py): no file is moved. A thing is "s:<file>" or "r:<stamp>"
-    let pj = { current: '', projects: [], groups: [], unmatched: [], problem: '', readOnly: false };
+    let pj = { current: '', projects: [], groups: [], unmatched: [], problem: '', readOnly: false, filming: null };
     // sheet: null, or what it is for: { move: the things to move, or null to choose; drag; form; find }
     let sheet = null, pjWait = null;
     const pjGet = id => pj.projects.find(p => p.id === id), pjName = id => (pjGet(id) || { name: 'Unsorted' }).name;
@@ -3980,6 +3984,52 @@
         return [r && pjSome(r, 'session'), s && pjSome(s, 'script')].filter(Boolean).join(', ') || 'Empty';
     }
     const pjItem = x => x.startsWith('r:') ? { stamp: x.slice(2) } : { filename: x.slice(2), source: x.startsWith('e:') ? 'extras' : 'saved' };
+    // The parts of a project, as Studio has them: what is filmed, one after another, each with a script or without
+    const ptOf = id => (pjGet(id) || {}).parts || [], ptGet = (id, part) => ptOf(id).find(x => x.id === part);
+    const ptNow = () => { const f = pj.filming; return f && (!f.until || Date.now() < f.until) ? ptGet(f.in, f.part) : null; };
+    const ptIs = x => !!ptNow() && pj.filming.in === pj.current && pj.filming.part === x.id;
+    const ptBare = x => x.kind === 'camera' && !x.script;
+    function ptRows() {
+        const its = ptOf(pj.current), day = d => (d ? new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : '');
+        return its.map((x, i) => {
+            const say = x.kind === 'freestyle' ? 'Freestyle' : x.kind === 'interview' ? 'Interview' : x.script ? x.script.title : 'Add a script';
+            const small = `<small class="${ptBare(x) || ptIs(x) ? 'now' : ''}">${ptIs(x) ? 'Filming now · ' : ''}${escapeHtml([say, x.recordings ? pjSome(x.recordings, 'recording') : day(x.day)].filter(Boolean).join(' · '))}</small>`;
+            const words = `<span class="n"><span>${i + 1}. ${escapeHtml(x.name)}</span>${small}</span>`;
+            return `<div class="r pt${ptIs(x) ? ' sel' : ''}">` + (x.kind === 'camera' ? `<button class="m" type="button" data-pt="open" data-id="${libAttr(x.id)}">${words}</button>` : `<div class="m">${words}</div>`) +
+                `<button class="a" type="button" data-pt="film" data-id="${libAttr(x.id)}">${x.recordings ? 'Film more' : 'Film this'}</button></div>`;
+        }).join('') + `<div class="say pt-foot"><button class="a" type="button" data-pt="new">${libIcon('plus')}Add a part</button>${its.some(ptIs) ? '<button class="a" type="button" data-pt="finish">Finish filming</button>' : ''}</div>`;
+    }
+    const PT_DO = {
+        open: d => { sheet = { part: d.id, move: null, find: '', form: null }; pjSheet(); pjFocus(); },
+        film: d => { if (state.prompting) flash('Stop the prompter first', 'warning'); else ptFilm(d.id); },
+        new: () => { sheet = { move: null, find: '', form: null, from: 'new' }; pjForm('part'); },
+        finish: () => pjAsk({ do: 'part_finish' }, '', null),
+    };
+    const ptFilm = part => pjAsk({ do: 'part_film', id: pj.current, part }, '', () => { const x = ptGet(pj.current, part); if (x && !ptBare(x) && PHONE.matches) phoneGo('read'); });
+    // A part has its script now. If it is being filmed already, the script goes up at once
+    const ptGiven = part => { if (sheet) pjClose(); if (ptNow() && pj.filming.part === part && !state.prompting) ptFilm(part); };
+    // Film this was pressed in Studio, which shows this page: once for each press, to the part if it has no script yet
+    function ptFilming() {
+        const x = ptNow(), press = x ? String(pj.filming.from) : '';
+        let seen = '';
+        try { seen = sessionStorage.getItem('autocue.filmingRemote') || ''; if (press) sessionStorage.setItem('autocue.filmingRemote', press); } catch (e) { return; }
+        if (!press || press === seen || !window.IN_STUDIO || state.prompting || !ptBare(x)) return;
+        lib.all = false; lib.tab = 'scripts'; $('lib-find').value = '';
+        if (PHONE.matches) phoneGo('scripts');
+        renderLib();
+        const row = document.querySelector('#lib-list .pt.sel');
+        if (row) row.scrollIntoView({ block: 'nearest' });
+    }
+    function ptSheet(top) {
+        const x = ptGet(pj.current, sheet.part);
+        if (!x) return top('That part has gone');
+        const mine = libMine(), by = (a, b) => libName(a).localeCompare(libName(b), 'en', { numeric: true, sensitivity: 'base' }), own = s => (pjGet(s.project) ? s.project : '') === pj.current;
+        const is = s => !!x.script && x.script.filename === s.filename && x.script.source === s.source;
+        const row = (what, icon, name, under, id, now) => `<div class="r${now ? ' now' : ''}"><button class="m" type="button" data-pj="${what}" data-id="${libAttr(id || '')}">${libIcon(icon, 'kind')}<span class="n"><span>${escapeHtml(name)}</span>${under ? `<small>${escapeHtml(under)}</small>` : ''}</span></button></div>`;
+        const list = (say, its, under) => (its.length ? `<div class="r h"><div class="m"><span class="n"><span>${escapeHtml(say)}</span></span></div></div>` + its.sort(by).map(s => row('pt-pick', 'doc', libName(s), is(s) ? 'Chosen' : under && pjName(s.project), libItem(s), is(s))).join('') : '');
+        return top('A script for ' + x.name) + '<div class="its">' + row('pt-write', 'plus', 'New script', state.prompting ? 'Stop the prompter first' : '') + row('pt-import', 'cloud', 'Import from Google Drive…') + (x.script ? row('pt-none', 'x', 'No script') : '') +
+            list('In ' + pjName(pj.current), mine.filter(own)) + list('Other scripts', mine.filter(s => !own(s)), true) + '</div>';
+    }
     function pjPickRow(x, name, under) {
         const on = lib.sel.has(x);
         return `<div class="r${on ? ' sel' : ''}"><button class="m" type="button" role="checkbox" aria-checked="${on}" data-pick="${libAttr(x)}"><span class="box">${on ? '✓' : ''}</span><span class="n"><span>${libAttr(name)}</span>${under ? `<small>${libAttr(under)}</small>` : ''}</span></button></div>`;
@@ -3987,8 +4037,8 @@
     function pjPick(x) { if (lib.sel.has(x)) lib.sel.delete(x); else lib.sel.add(x); renderLib(); }
     const pjShown = () => { return lib.tab === 'recs' ? pjRecs().map(r => 'r:' + r.stamp) : lib.tab === 'scripts' ? pjScripts().map(libItem) : []; };
     function pjBars() {
-        const html = `${libIcon(lib.all ? 'find' : pj.current ? 'proj' : 'in', 'kind')}<span class="n"><b>${escapeHtml(lib.all ? 'Everything' : pjName(pj.current))}</b><small>` +
-            escapeHtml(pj.problem || (lib.all ? `New ones go into ${pjName(pj.current)}` : pj.current ? 'New sessions go here' : pj.projects.length ? 'No project chosen: new sessions go here' : 'No projects yet: everything is here')) + `</small></span>${libIcon('ch')}`;
+        const part = ptNow(), html = `${libIcon(lib.all ? 'find' : pj.current ? 'proj' : 'in', 'kind')}<span class="n"><b>${escapeHtml(lib.all ? 'Everything' : pjName(pj.current))}</b><small>` +
+            escapeHtml(pj.problem || (part ? `Filming ${part.name}${pj.filming.in === pj.current && !lib.all ? '' : ', ' + pjName(pj.filming.in)}` : lib.all ? `New ones go into ${pjName(pj.current)}` : pj.current ? 'New sessions go here' : pj.projects.length ? 'No project chosen: new sessions go here' : 'No projects yet: everything is here')) + `</small></span>${libIcon('ch')}`;
         if ($('lib-pick').innerHTML !== html) $('lib-pick').innerHTML = html;
         $('lib-sel').classList.toggle('on', !!lib.sel); $('lib-sel').setAttribute('aria-pressed', !!lib.sel);
         $('lib-sel-bar').hidden = !lib.sel;
@@ -4003,11 +4053,13 @@
         const top = (say, more) => `<div class="top"><button class="ib" type="button" data-pj="back" aria-label="Back">‹</button><span>${escapeHtml(say)}</span>${more || ''}</div>`;
         let html = '';
         if (sheet.imp) html = impSheet(top);
+        else if (sheet.part) html = ptSheet(top);
         else if (form) {
             const p = pjGet(form.id), g = pj.groups.find(x => x.id === form.id), bad = form.bad ? `<p class="bad" role="alert">${escapeHtml(form.bad)}</p>` : '';
             const box = (value, hint) => `<input id="pj-name" type="text" maxlength="80" autocomplete="off" enterkeyhint="done" value="${libAttr(value)}" placeholder="${hint}" aria-label="Name">${bad}`;
             const backUp = id => { const b = backups[id] || {}; return `<button class="a" type="button" data-pj="backup" data-id="${id}"${b.state === 'working' ? ' disabled' : ''}>${b.state === 'working' ? 'Backing up' : 'Back up to Google Drive'}</button>${b.said ? `<p role="status">${escapeHtml(b.said)}</p>` : ''}`; };
             if (form.kind === 'new') html = top('New project') + `<div class="form">${box('', 'What is the video called?')}<button class="a main" type="button" data-pj="make">${move ? 'Make it and move here' : 'Make it and use it'}</button></div>`;
+            else if (form.kind === 'part') html = top('New part') + `<div class="form">${box('', 'What is filmed in it?')}<button class="a main" type="button" data-pj="pt-make">Add it</button></div>`;
             else if (form.kind === 'project' && p) html = top(p.name) + `<div class="form"><p>${pjCount(p.id)}</p>${box(p.name, 'Name')}<button class="a main" type="button" data-pj="rename">Rename</button>` +
                 `<p>Folder</p><div class="pair"><button class="a${p.group ? '' : ' on'}" type="button" data-pj="group" data-to="">None</button>${pj.groups.map(x => `<button class="a${p.group === x.id ? ' on' : ''}" type="button" data-pj="group" data-to="${x.id}">${escapeHtml(x.name)}</button>`).join('')}<button class="a" type="button" data-pj="form" data-kind="group-new" data-id="${p.id}">New folder…</button></div>` +
                 backUp(p.id) + `<button class="a bad" type="button" data-pj="form" data-kind="sure" data-id="${p.id}">Delete this project…</button></div>`;
@@ -4059,11 +4111,12 @@
         if (!w) return;
         pjWait = null;
         if (!d.ok) {
-            const say = pj.readOnly ? pj.problem : 'That name is taken, or it can’t be done just now';
+            const say = pj.readOnly ? pj.problem : d.why || 'That name is taken, or it can’t be done just now';
             if (sheet && sheet.form) { sheet.form.bad = say; pjSheet(); } else flash(say, 'warning');
             return;
         }
         if (w.after) w.after(d);
+        if (d.why) flash(d.why, 'warning');
         if (d.undo) {
             clearTimeout(lib.undoTimer);
             lib.undo = { token: d.undo, say: w.say };
@@ -4076,6 +4129,7 @@
         pj = { ...pj, ...d };
         if (pj.current !== was) lib.open = null;
         renderLib();
+        ptFilming();
         renderFree();
         scheduleRecordings();
     }
@@ -4084,7 +4138,7 @@
     // ---- the import list: every script in the Google Drive folder. Choosing some puts them in the project in use, where they go
     // on following Drive. Nothing in Drive is ever changed from here
     const impList = f => (state.samples.importable || []).filter(i => !f || (i.title + ' ' + (i.path || []).join(' / ')).toLowerCase().includes(f.toLowerCase()));
-    function impOpen(find) { sheet = { imp: new Set(), move: null, find: find || '', form: null }; send({ type: 'refresh_scripts' }); pjSheet(); if (!PHONE.matches) $('lib-sheet').querySelector('input, button').focus({ preventScroll: true }); }
+    function impOpen(find, part) { sheet = { imp: new Set(), part, move: null, find: find || '', form: null }; send({ type: 'refresh_scripts' }); pjSheet(); if (!PHONE.matches) $('lib-sheet').querySelector('input, button').focus({ preventScroll: true }); }
     function impAsk(what, s, say, words) { if (s && s.drive) pjAsk({ do: what, id: s.drive.id }, say, d => { lib.open = null; if (words) flash(words); }); }
     function impSheet(top) {
         const d = state.samples.drive || {}, all = impList(''), its = impList(sheet.find), sel = sheet.imp, to = pjName(pj.current);
@@ -4103,13 +4157,18 @@
             [...new Set(its.map(place))].filter(Boolean).sort(by).map(p => `<div class="r h"><div class="m">${libIcon('folder')}<span class="n"><span>${escapeHtml(p)}</span></span></div></div>` + its.filter(i => place(i) === p).sort((a, b) => by(a.title, b.title)).map(i => one(i, true)).join('')).join('');
         if (!all.length && d.on && !d.problem && !d.checking) html += '<p class="none">No scripts there yet. Add Google Docs to the shared folder in your Drive and they appear here.</p>';
         else if (all.length && !its.length) html += '<p class="none">Nothing by that name in Google Drive.</p>';
-        return html + '</div>' + (all.length ? `<div class="foot"><button class="a main" type="button" data-pj="import"${sel.size ? '' : ' disabled'}>${sel.size ? `Import ${sel.size} into ${escapeHtml(to)}` : 'Choose what to import'}</button></div>` : '');
+        return html + '</div>' + (all.length ? `<div class="foot"><button class="a main" type="button" data-pj="import"${sel.size ? '' : ' disabled'}>${sel.size ? (sheet.part ? 'Import it for this part' : `Import ${sel.size} into ${escapeHtml(to)}`) : 'Choose what to import'}</button></div>` : '');
     }
     const PJ_DO = {
-        tick: d => { if (sheet.imp.has(d.id)) sheet.imp.delete(d.id); else sheet.imp.add(d.id); pjSheet(); },
+        tick: d => { const on = sheet.imp.has(d.id); if (sheet.part) sheet.imp.clear(); if (on) sheet.imp.delete(d.id); else sheet.imp.add(d.id); pjSheet(); },
         check: () => { if (send({ type: 'refresh_scripts' })) { state.samples.drive.checking = true; pjSheet(); } },
-        import: () => { const n = sheet.imp.size; pjAsk({ do: 'import', items: [...sheet.imp].map(id => ({ id })) }, `${pjSome(n, 'script')} imported into ${pjName(pj.current)}.`, () => pjClose()); },
-        back: () => { if (sheet.form && !(sheet.form.kind === 'new' && sheet.from === 'new')) { sheet.form = null; pjSheet(); pjFocus(); } else pjClose(); },
+        import: () => { const n = sheet.imp.size, part = sheet.part; pjAsk({ do: 'import', items: [...sheet.imp].map(id => ({ id })), part }, `${pjSome(n, 'script')} imported into ${pjName(pj.current)}.`, d => { if (part && !d.why) ptGiven(part); else pjClose(); }); },
+        'pt-make': () => { const name = $('pj-name').value.trim(); if (!name) { sheet.form.bad = 'A part needs a name'; pjSheet(); } else pjAsk({ do: 'part_make', id: pj.current, name }, '', () => pjClose()); },
+        'pt-write': () => { const part = sheet.part; pjClose(); libNew('', part); },
+        'pt-import': () => impOpen('', sheet.part),
+        'pt-none': () => pjAsk({ do: 'part_script', id: pj.current, part: sheet.part, script: null }, '', () => pjClose()),
+        'pt-pick': d => { const s = libMine().find(x => libItem(x) === d.id), part = sheet.part; if (s) pjAsk({ do: 'part_script', id: pj.current, part, script: { filename: s.filename, source: s.source, title: libName(s) } }, '', () => ptGiven(part)); },
+        back: () => { if (sheet.form && sheet.form.kind !== 'part' && !(sheet.form.kind === 'new' && sheet.from === 'new')) { sheet.form = null; pjSheet(); pjFocus(); } else pjClose(); },
         form: d => pjForm(d.kind, d.id),
         all: () => { lib.all = true; pjClose(); renderLib(); $('lib-list').scrollTop = 0; },
         fold: d => { libFold(d.id, !d.shut); pjSheet(); },
@@ -6839,7 +6898,7 @@
         switch (data.type) {
             case 'init':
                 versionSay();
-                if (data.projects) pj = { ...pj, ...data.projects };
+                if (data.projects) { pj = { ...pj, ...data.projects }; setTimeout(ptFilming, 0); }
                 if (data.freestyle) renderFree(data.freestyle);
                 if (data.soundcheck) renderSoundCheck(data.soundcheck);
                 if (data.profiles) renderProfiles(data.profiles);

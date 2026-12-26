@@ -2842,7 +2842,7 @@ class WebServer:
         return self.projects.put_script(item, pid if self.projects.get(pid) else "")
 
     async def _on_new_script_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
-        """Make an empty saved script (just its heading) and put it on screen."""
+        """Make an empty saved script (just its heading) and put it on screen. With a `part`, it is the script of that part of the project in use."""
         folder = self._saved_folder(data.get("folder") or "")
         if folder is None or self.is_prompting:
             return
@@ -2857,6 +2857,10 @@ class WebServer:
             logger.warning("Couldn't make the script: %s", e)
             return
         await self._open_script(text, self._saved_ref(target)["filename"], "saved")
+        if data.get("part"):
+            why = await self._give_part(self.projects.current, str(data["part"]), self._saved_ref(target))
+            if why:
+                await self.broadcast({"type": "recorder_warning", "message": why})
         await self._scripts_changed()
 
     async def _on_new_folder_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:

@@ -11,7 +11,7 @@ from .test_text_fits import seen
 START = """(async () => { const out = [], wait = ms => new Promise(r => setTimeout(r, ms)), at = () => padNav.el && padNav.el.id;
   const showing = () => ['main', 'scripts'].filter(p => !document.getElementById('sb-' + p).hidden).join(), text = id => document.getElementById(id).textContent;
   const type = t => [...t].forEach(c => window.dispatchEvent(new KeyboardEvent('keydown', { key: c === '|' ? 'Enter' : c, cancelable: true })));
-  await wait(1200); localStorage.removeItem('autocue.filming'); standbyShow(true); padNav.scope = menuScope(); padFocus(document.getElementById('sb-start'));
+  await wait(1200); sessionStorage.removeItem('autocue.filming'); standbyShow(true); padNav.scope = menuScope(); padFocus(document.getElementById('sb-start'));
   const asked = []; sendWs = m => asked.push(m); const last = () => { const { type, ...m } = asked[asked.length - 1]; return JSON.stringify(m); };
   standby.samples = { samples: [{ name: 'Welcome', filename: 'welcome.md', source: 'samples' }], saved: [{ name: 'Opening', filename: 'Opening.md', source: 'saved', project: 'a' },
     { name: 'Bikes', filename: 'Bikes.md', source: 'saved', project: '' }], drive: { on: true }, importable: [{ id: 'd1', title: 'Spuds', path: [] }, { id: 'd2', title: 'Chips', path: [] }] };
@@ -101,3 +101,59 @@ class TestPartsOnTheGlass:
           for (const id of ['sb-side', 'sb-kicker', 'studio-home', 'sb-to-remote', 'sb-show-me', 'sb-full']) { const e = document.getElementById(id), o = e && box(e); if (o && o.width && k.right > o.left + 1 && k.left < o.right && k.bottom > o.top + 1 && k.top < o.bottom - 1) out.push('top over ' + id); }
           if (k.right > innerWidth) out.push('top off');""", width, height)
         assert got == []
+
+
+REMOTE = START.split("  await wait(1200);")[0].split("  const showing")[0] + """
+  await wait(1200); sessionStorage.removeItem('autocue.filmingRemote'); lib.tab = 'scripts';
+  const asked = []; send = m => { asked.push(m); return true; }; const last = () => { const { type, ...m } = asked[asked.length - 1]; return JSON.stringify(m); };
+  state.samples = { samples: [], folders: [], saved: [{ name: 'Opening', filename: 'Opening.md', source: 'saved', project: 'a' }, { name: 'Bikes', filename: 'Bikes.md', source: 'saved', project: '' }],
+    drive: { on: true }, importable: [{ id: 'd1', title: 'Spuds', path: [] }, { id: 'd2', title: 'Chips', path: [] }] };
+  const part = (id, name, more) => ({ id, name, kind: 'camera', day: '', recordings: 0, script: null, ...more }), op = { filename: 'Opening.md', source: 'saved', title: 'Opening' };
+  let parts = [part('p1', 'Intro', { script: op, recordings: 2 }), part('p2', 'The field'), part('p3', 'Walk and talk', { kind: 'freestyle', day: '2026-12-28' })];
+  const arrive = (filming, current) => pjArrived({ projects: [{ id: 'a', name: 'Potato history', group: '', studio: 's1', parts }, { id: 'b', name: 'Other', group: '' }], current: current === undefined ? 'a' : current, filming: filming || null });
+  const film = (p, from) => ({ project: 's1', part: p, from: from || 1, until: Date.now() + 1e6, in: 'a' });
+  const press = (what, id) => document.querySelector(`#tab-scripts [data-pt="${what}"]` + (id ? `[data-id="${id}"]` : '')).click(), pick = (what, id) => document.querySelector(`#lib-sheet [data-pj="${what}"]` + (id ? `[data-id="${id}"]` : '')).click();
+  const rows = () => [...document.querySelectorAll('#lib-list .pt')].map(e => [...e.querySelectorAll('.n > *, .a')].map(x => x.textContent).join(' | '));
+  """
+
+
+@pytest.mark.skipif(not browser(), reason="no browser to look with")
+class TestPartsOnTheRemote:
+    async def look(self, tmp_path, monkeypatch, does, width=1440, height=900):
+        return await seen(tmp_path, monkeypatch, "/remote", width, height, REMOTE + does + END)
+
+    async def test_the_parts_come_first_in_the_project(self, tmp_path, monkeypatch):
+        got = await self.look(tmp_path, monkeypatch, """arrive(film('p2')); out.push(...rows(), document.querySelector('#lib-pick small').textContent);
+          press('finish'); out.push(last()); pjDone({ do: 'part_finish', ok: true }); arrive(null, 'b'); out.push(rows().length);""")
+        assert got == ["1. Intro | Opening · 2 recordings | Film more", "2. The field | Filming now · Add a script | Film this",
+                       "3. Walk and talk | Freestyle · Mon 28 Dec | Film this", "Filming The field", '{"do":"part_finish"}', 0]
+
+    async def test_a_part_added_and_filmed(self, tmp_path, monkeypatch):
+        got = await self.look(tmp_path, monkeypatch, """arrive(); press('new'); document.getElementById('pj-name').value = 'Outro'; pick('pt-make'); out.push(last()); pjDone({ do: 'part_make', ok: true, id: 'p4' }); out.push(!!sheet);
+          press('film', 'p1'); out.push(last()); pjDone({ do: 'part_film', ok: false, why: "GORILLAGEAR Studio isn't open" }); out.push(document.body.textContent.includes("GORILLAGEAR Studio isn't open"));
+          pjWait = null; const n = asked.length; state.prompting = true; press('film', 'p1'); out.push(asked.length - n);""")
+        assert got == ['{"do":"part_make","id":"a","name":"Outro"}', False, '{"do":"part_film","id":"a","part":"p1"}', True, 0]
+
+    async def test_a_script_for_it_every_way(self, tmp_path, monkeypatch):
+        """A new one, one from Google Drive, one that is here, and none."""
+        got = await self.look(tmp_path, monkeypatch, """arrive(); press('open', 'p2'); pick('pt-write'); out.push(JSON.stringify(asked[asked.length - 1]));
+          press('open', 'p2'); pick('pt-import'); pick('tick', 'd1'); pick('tick', 'd2'); pick('import'); out.push(last()); pjDone({ do: 'import', ok: true, undo: 1 }); out.push(!!sheet);
+          press('open', 'p2'); pick('pt-pick'); out.push(last()); pjDone({ do: 'part_script', ok: true }); out.push(!!sheet);
+          press('open', 'p1'); pick('pt-none'); out.push(last()); pjDone({ do: 'part_script', ok: true });
+          arrive(film('p2')); press('open', 'p2'); pick('pt-pick'); pjDone({ do: 'part_script', ok: true }); out.push(last());""")
+        assert got == ['{"type":"new_script","folder":"","part":"p2"}', '{"do":"import","items":[{"id":"d2"}],"part":"p2"}', False,
+                       '{"do":"part_script","id":"a","part":"p2","script":{"filename":"Opening.md","source":"saved","title":"Opening"}}', False,
+                       '{"do":"part_script","id":"a","part":"p1","script":null}', '{"do":"part_film","id":"a","part":"p2"}']
+
+    async def test_film_this_in_studio_opens_the_scripts_there(self, tmp_path, monkeypatch):
+        """Shown inside Studio, once for each press. A remote of its own is left where it is."""
+        got = await self.look(tmp_path, monkeypatch, """lib.tab = 'recs'; arrive(film('p2')); out.push(lib.tab); window.IN_STUDIO = true; arrive(film('p2')); out.push(lib.tab); arrive(film('p2', 2)); out.push(lib.tab, phoneAt);""", 420, 860)
+        assert got == ["recs", "recs", "scripts", "scripts"]
+
+    @pytest.mark.parametrize("width, height", [(1440, 900), (1024, 600), (360, 740)])
+    async def test_long_names_fit(self, tmp_path, monkeypatch, width, height):
+        got = await self.look(tmp_path, monkeypatch, """const long = 'Everything about potatoes from the Andes to the chip shop and back again, twice over'; parts = [part('p1', long, { script: { ...op, title: long }, recordings: 12 }), part('p2', long)];
+          if (PHONE.matches) phoneGo('scripts'); arrive(film('p2')); await wait(500); const box = e => e.getBoundingClientRect(), list = box(document.getElementById('lib-list')); out.push(rows().length);
+          for (const e of document.querySelectorAll('#lib-list .pt .a, #lib-list .pt-foot .a')) { const b = box(e); if (!b.width || b.right > list.right + 1 || e.scrollWidth > e.clientWidth + 1) out.push(e.textContent); }
+          for (const e of document.querySelectorAll('#lib-list .pt')) if (box(e.querySelector('.n')).right > box(e.querySelector('.a')).left + 1) out.push('words under the button');""", width, height)
+        assert got == [2]
