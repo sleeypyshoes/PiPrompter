@@ -92,6 +92,8 @@ class Config(TypedDict):
     # Input channel to listen to (1-based). None = mix all channels to mono.
     audio_channel: int | None
     chunk_ms: int
+    # What the suite's other apps have been told: `shoots_listed`, the session folders Studio's list has had
+    suite: dict[str, Any]
     # Take logging
     takes_dir: str
     tc_fps: int
@@ -150,6 +152,7 @@ DEFAULT_CONFIG: Config = {
     "audio_device": None,
     "audio_channel": None,
     "chunk_ms": 100,
+    "suite": {"shoots_listed": []},
     "takes_dir": "takes",
     "tc_fps": 25,
     # video: the cameras roll with the read; audio: sound only, no cameras
