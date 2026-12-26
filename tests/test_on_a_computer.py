@@ -16,7 +16,7 @@ from tests.test_remote_tabs import PAGE as REMOTE
 from tests.test_remote_tabs import SETTINGS, browser, look
 
 KINDS = [("pi", False), ("linux", False), ("windows", True), ("mac", True)]
-NOT_THERE = {"USB Webcam", "Card reader", "Send to computer", "Battery", "Wi-Fi"}
+NOT_THERE = {"USB Webcam", "Send to computer", "Battery", "Wi-Fi"}
 
 
 @pytest.fixture

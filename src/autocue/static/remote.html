@@ -1481,6 +1481,7 @@
             <div class="fl-head"><b id="fl-line" role="status"></b><span id="fl-count"></span>
                 <button class="small-btn" id="fl-eject" type="button" hidden>Eject the card</button></div>
             <div id="fl-rows"></div>
+            <div id="fl-older"></div>
             <div class="note">Every clip coming in, from a card or over Wi-Fi. In the wrong session? Choose the right one: the clip is moved, not copied again, and nothing is lost.</div>
 
             <div class="section-title">After filming</div>
@@ -1497,7 +1498,7 @@
             </div>
 
             <div class="section-title">Card reader</div>
-            <div class="row"><span class="lbl">Copy footage from a camera or card plugged into the Pi</span>
+            <div class="row"><span class="lbl">Copy footage from a camera or card plugged into the <span class="pi-only">Pi</span><span class="pc-only">computer</span></span>
                 <label class="switch"><input type="checkbox" id="ft-card"><span></span></label></div>
             <div class="row"><span class="lbl">Bring the camera's proxy files too</span>
                 <label class="switch"><input type="checkbox" id="ft-proxies"><span></span></label></div>
@@ -1505,7 +1506,7 @@
                 <label class="switch"><input type="checkbox" id="ft-loose"><span></span></label></div>
             <div class="status-line" id="ft-status"></div>
             <div id="ft-cards"></div>
-            <div class="note">After the shoot, plug the camera into one of the Pi's blue USB ports with its USB connection set to Mass Storage (or put its card in a reader). The clips of each session are found by their times, copied with their sidecar files, and every copy is read back and checked. The card is only read: nothing on it is changed or removed. Copying waits while the prompter is running.</div>
+            <div class="note">After the shoot, plug the camera into <span class="pi-only">one of the Pi's blue USB ports</span><span class="pc-only">the computer</span> with its USB connection set to Mass Storage (or put its card in a reader). The clips of each session are found by their times, copied with their sidecar files, and every copy is read back and checked. The card is only read: nothing on it is changed or removed. Copying waits while the prompter is running.</div>
 
             <div class="section-title">Camera Wi-Fi</div>
             <div class="row"><span class="lbl">Take clips the camera sends over Wi-Fi (FTP)</span>
@@ -4866,7 +4867,7 @@
     // The settings are many: they are sorted into a few groups, one shown
     // at a time, what is needed on a shoot first. Each section (a title
     // and what follows it) is filed by its title.
-    const PI_ONLY = ['USB Webcam', 'Card reader', 'Battery', 'Wi-Fi'];          // what these do is done on the Pi only
+    const PI_ONLY = ['USB Webcam', 'Battery', 'Wi-Fi'];         // what these do is done on the Pi only
     const SET_GROUPS = [
         ['Capture', ['Audio', 'Sound check', 'Mode', 'Camera Control', 'USB Webcam']],
         ['Voice', ['Voice tracking', 'Voice control', 'Speech model', 'What was said', 'Tidy with Claude']],
@@ -4889,8 +4890,6 @@
         'Battery': { sum: 'bt-status' },
         'Sound cleaning': { sel: 'cl-processing', none: 'off', opt: 'cl-preset', off: 'Off: raw only' }, 'Devices': { sum: 'dv-status' },
     };
-    // How clips are taken in goes with the camera's Wi-Fi where there is no card reader
-    if (onComputer) $('ft-ftp').closest('.row').after($('ft-proxies').closest('.row'), $('ft-loose').closest('.row'));
     (function groupSettings() {
         const scroll = document.querySelector('#tab-settings .scroll');
         const sections = {};
@@ -5276,9 +5275,8 @@
     function renderFootage() {
         if (!footage) return;
         $('ft-card').checked = !!footage.card;
-        const takes = onComputer ? footage.ftp : footage.card;
-        $('ft-proxies').checked = !!footage.proxies; $('ft-proxies').disabled = !takes;
-        $('ft-loose').checked = !!footage.loose; $('ft-loose').disabled = !takes || !footage.auto;
+        $('ft-proxies').checked = !!footage.proxies; $('ft-proxies').disabled = !footage.card;
+        $('ft-loose').checked = !!footage.loose; $('ft-loose').disabled = !footage.card || !footage.auto;
         $('ft-after').querySelector('[value="mix"]').hidden = footage.after !== 'mix';
         $('ft-after').value = footage.after;
         $('ft-after-say').textContent = AFTER_SAYS[footage.after] || footage.after_now || '';
@@ -5350,7 +5348,18 @@
             if (box.children[n] !== el) box.insertBefore(el, box.children[n] || null);
         });
         [...box.children].forEach(x => { if (!seen.has(x.dataset.key)) x.remove(); });
+        const older = footage.older || [];
+        dvPut('fl-older', !older.length ? '' : '<div class="note">On the card, in no session: filmed without the prompter. Copy makes a shoot of its own, and nothing on the card is changed.</div>' +
+            older.map(o => `<div class="row"><span class="lbl">${escapeHtml(o.about)}</span><button class="small-btn" type="button" data-bring="${flAttr(o.key)}">Copy</button></div>`).join(''));
     }
+    $('fl-older').addEventListener('click', async e => {
+        const b = e.target.closest('[data-bring]');
+        if (!b) return;
+        b.disabled = true;
+        if (await footagePost('/footage/clip', { do: 'bring', key: b.dataset.bring })) flash('It will be copied, as a shoot of its own');
+        b.disabled = false;
+        await fetchJobs(); renderClips();
+    });
     $('fl-rows').addEventListener('change', async e => {
         const s = e.target, d = s.dataset, to = s.value;
         if (!to) return;

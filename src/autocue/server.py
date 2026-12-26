@@ -1099,6 +1099,8 @@ class WebServer:
         self.app.router.add_get('/edit', self._handle_editor)
         self.app.router.add_get('/remote', self._handle_remote)
         self.app.router.add_get('/prompter', self._handle_prompter)
+        self.app.router.add_get('/tv', self._handle_tv)
+        self.app.router.add_get('/tv.js', self._handle_prompter_part)
         self.app.router.add_get('/keep-awake.mp4', self._handle_prompter_part)
         self.app.router.add_get('/prompter.js', self._handle_prompter_part)
         self.app.router.add_get('/prompter-screens.js', self._handle_prompter_part)
@@ -2090,16 +2092,18 @@ class WebServer:
     async def _handle_footage_clip(self, request: web.Request) -> web.Response:
         """
         A clip put with a recording by hand: {"do": "pick", "dev", "id", "to"} for one not matched yet,
-        {"do": "move", "stamp", "key", "to"} for one that went to the wrong recording (moved, not copied again).
+        {"do": "move", "stamp", "key", "to"} for one that went to the wrong recording (moved, not copied again),
+        {"do": "bring", "key"} for all that was filmed in one go and is in no recording, as a shoot of its own.
         """
         try:
             data = await request.json()
         except ValueError:
             data = None
-        if not isinstance(data, dict) or data.get("do") not in ("pick", "move"):
+        if not isinstance(data, dict) or data.get("do") not in ("pick", "move", "bring"):
             return web.json_response({"error": "Bad request"}, status=400)
         to = str(data.get("to") or "")
-        problem = (self.footage.pick(str(data.get("dev") or ""), str(data.get("id") or ""), to) if data["do"] == "pick"
+        problem = (self.footage.bring(str(data.get("key") or "")) if data["do"] == "bring"
+                   else self.footage.pick(str(data.get("dev") or ""), str(data.get("id") or ""), to) if data["do"] == "pick"
                    else self.footage.move(str(data.get("stamp") or ""), str(data.get("key") or ""), to))
         if problem:
             return web.json_response({"error": problem}, status=409)
@@ -4281,8 +4285,12 @@ class WebServer:
         """The script alone, for a phone or tablet that is the prompter's screen."""
         return self._page(request, "prompter.html")
 
+    async def _handle_tv(self, request: web.Request) -> web.Response:
+        """The script, the cameras or both, for a television and its remote."""
+        return self._page(request, "tv.html")
+
     async def _handle_prompter_part(self, request: web.Request) -> web.StreamResponse:
-        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js", "in-studio.js") if request.path == "/" + n)
+        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js", "in-studio.js", "tv.js") if request.path == "/" + n)
         kind = "video/mp4" if name.endswith("mp4") else "text/javascript; charset=utf-8"
         return web.FileResponse(Path(__file__).parent / "static" / name, headers={"Content-Type": kind, "Cache-Control": "no-cache"})
 

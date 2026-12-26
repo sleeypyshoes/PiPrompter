@@ -1,15 +1,21 @@
 """PiPrompter in the GORILLAGEAR Studio suite: its manifest, its two small files and its ping (suite.py)."""
 
 import json
+import ntpath
 import os
+import posixpath
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from autocue import __version__, suite
+from autocue import main as main_mod
+from autocue.config import load_config, save_config
 from autocue.conform import pull
 from autocue.linecheck import LineCheck
+from autocue.safefile import locked
 
 from .test_camera_access import rig  # noqa: F401 - the real server, and devices that are not its own screen
 
@@ -148,3 +154,112 @@ class TestTheWords:
     def test_what_other_programs_read_keeps_its_name(self):
         remote = self.page("remote.html")
         assert "fetch('/recordings')" in remote and "type: 'use_take'" in remote and "type: 'delete_recording'" in remote
+
+
+class TestStudioKnowsWhereTheSessionsAre:
+    """shoots.json, the list of folders Studio looks for shoots in. PiPrompter adds its own, once."""
+
+    @pytest.fixture
+    def app(self, studio, tmp_path, monkeypatch):
+        """The app as it is once its server runs, with settings that are really saved."""
+        config = tmp_path / "config.yaml"
+        monkeypatch.setattr(main_mod, "load_config", lambda: load_config(config))
+        monkeypatch.setattr(main_mod, "save_config", lambda c: save_config(c, config))
+        app = main_mod.AutocueApp(takes_dir=str(tmp_path / "takes"))
+        app.server = SimpleNamespace(media_dir=str(tmp_path / "media"))
+        return app
+
+    @staticmethod
+    def folders(studio):
+        return json.loads((studio / "shoots.json").read_text(encoding="utf-8"))["folders"]
+
+    def test_the_folder_that_holds_the_sessions_is_added(self, studio, tmp_path):
+        """The first app to need the list makes it, in the form Studio reads."""
+        assert suite.list_shoots(tmp_path / "media" / "sessions")
+        assert json.loads((studio / "shoots.json").read_text(encoding="utf-8")) == {
+            "version": 1, "folders": [str(tmp_path / "media" / "sessions")]}
+
+    def test_a_relative_folder_is_written_in_full(self, studio, tmp_path, monkeypatch):
+        """Studio passes over a folder that isn't written in full."""
+        monkeypatch.chdir(tmp_path)
+        assert suite.list_shoots(Path("takes/sessions"))
+        assert self.folders(studio) == [str(tmp_path / "takes" / "sessions")]
+
+    def test_what_others_put_there_stays(self, studio, tmp_path):
+        """Other folders keep their order, and what this version doesn't know is kept."""
+        studio.mkdir()
+        (studio / "shoots.json").write_text(json.dumps({"version": 1, "folders": ["/one", "/two"], "later": {"a": 1}}))
+        assert suite.list_shoots(tmp_path / "sessions")
+        assert json.loads((studio / "shoots.json").read_text()) == {
+            "version": 1, "folders": ["/one", "/two", str(tmp_path / "sessions")], "later": {"a": 1}}
+
+    def test_another_spelling_of_it_is_not_added_again(self, studio, tmp_path):
+        """A slash at the end is the same folder."""
+        studio.mkdir()
+        there = [str(tmp_path / "sessions") + os.sep]
+        (studio / "shoots.json").write_text(json.dumps({"version": 1, "folders": there}))
+        assert suite.list_shoots(tmp_path / "sessions")
+        assert self.folders(studio) == there
+
+    def test_capitals_are_one_folder_on_windows_and_a_mac_only(self, monkeypatch):
+        """On Linux two folders can differ in capitals alone."""
+        monkeypatch.setattr(suite.sys, "platform", "darwin")
+        assert suite._spelling("/Films/Sessions") == suite._spelling("/films/sessions/")
+        monkeypatch.setattr(suite.sys, "platform", "win32")
+        monkeypatch.setattr(suite.os, "path", ntpath)
+        assert suite._spelling("D:\\Films\\Sessions") == suite._spelling("d:/films/sessions/")
+        monkeypatch.setattr(suite.sys, "platform", "linux")
+        monkeypatch.setattr(suite.os, "path", posixpath)
+        assert suite._spelling("/Films") != suite._spelling("/films")
+
+    @pytest.mark.parametrize("text", [
+        '{"version": 1, "folders": ["/one"', "", "[]", '{"version": 2, "folders": []}', '{"version": "1", "folders": []}',
+        '{"version": 1, "folders": "/one"}', '{"version": 1, "folders": [1]}'])
+    def test_one_that_is_damaged_or_newer_is_left_as_it_is(self, text, studio, tmp_path):
+        """Not a letter of it changes, and it isn't taken as added."""
+        studio.mkdir()
+        (studio / "shoots.json").write_text(text)
+        assert not suite.list_shoots(tmp_path / "sessions")
+        assert (studio / "shoots.json").read_text() == text
+
+    def test_it_waits_its_turn(self, studio, tmp_path, monkeypatch):
+        """While another app holds the file nothing is written, and it isn't taken as added."""
+        monkeypatch.setattr(suite, "WAIT", 0.05)
+        studio.mkdir()
+        with locked(studio / "shoots.json"):
+            assert not suite.list_shoots(tmp_path / "sessions")
+        assert not (studio / "shoots.json").exists()
+
+    async def test_taken_off_by_the_person_it_stays_off(self, app, studio, tmp_path):
+        """It is added at the first start only."""
+        await app._list_shoots()
+        assert self.folders(studio) == [str(tmp_path / "media" / "sessions")]
+        (studio / "shoots.json").write_text('{"version": 1, "folders": []}')
+        await app._list_shoots()
+        assert self.folders(studio) == []
+
+    async def test_sessions_kept_somewhere_else_are_added_too(self, app, studio, tmp_path):
+        """The old place stays: its shoots are still there. Moving back adds nothing."""
+        await app._list_shoots()
+        app.server.media_dir = str(tmp_path / "drive")
+        await app._list_shoots()
+        both = [str(tmp_path / "media" / "sessions"), str(tmp_path / "drive" / "sessions")]
+        assert self.folders(studio) == both
+        app.server.media_dir = str(tmp_path / "media")
+        await app._list_shoots()
+        assert self.folders(studio) == both
+
+    async def test_it_is_tried_again_after_a_start_that_couldnt(self, app, studio, tmp_path):
+        """A damaged list that has been put right gets it at the next start."""
+        studio.mkdir()
+        (studio / "shoots.json").write_text("{")
+        await app._list_shoots()
+        (studio / "shoots.json").unlink()
+        await app._list_shoots()
+        assert self.folders(studio) == [str(tmp_path / "media" / "sessions")]
+
+    async def test_not_while_the_recordings_drive_is_missing(self, app, studio):
+        """Where recordings go meanwhile is not where the sessions are kept."""
+        app.media_problem = "The drive isn't there"
+        await app._list_shoots()
+        assert not (studio / "shoots.json").exists()

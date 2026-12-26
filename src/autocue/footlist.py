@@ -49,6 +49,13 @@ def about(row: dict[str, Any]) -> str:
     return " · ".join(words)
 
 
+def shooting(began: float, ended: float, clips: int, size: float, cards: list[str]) -> str:
+    """What was shot in one go, in a line: the day, from when to when, how much of it and what with."""
+    a, b = datetime.fromtimestamp(began), datetime.fromtimestamp(ended)
+    until = b.strftime("%H:%M") if a.date() == b.date() else f"{b.day} {b.strftime('%b %H:%M')}"
+    return " · ".join([f"{a.day} {a.strftime('%b %Y, %H:%M')} to {until}", _plural(clips, "clip"), _size(size), *cards])
+
+
 def _plural(n: int, what: str) -> str:
     return f"{n} {what}{'' if n == 1 else 's'}"
 
@@ -94,8 +101,11 @@ def live(copying: dict[str, Any] | None, now: float) -> list[dict[str, Any]]:
     return rows
 
 
-def the_line(rows: list[dict[str, Any]], card: bool, paused: bool, copying: bool) -> tuple[str, str]:
-    """The one line at the top, and how it is to look: "busy", "ok" or "ask" (it needs the person)."""
+def the_line(rows: list[dict[str, Any]], card: bool, paused: bool, copying: bool, others: int = 0) -> tuple[str, str]:
+    """
+    The one line at the top, and how it is to look: "busy", "ok" or "ask" (it needs the person). `others`: clips on the
+    card in no session, listed below it. Never "all copied" with those there: somebody may empty the card on the strength of it.
+    """
     def of(*states: str) -> list[dict[str, Any]]:
         return [r for r in rows if r["state"] in states]
     moving = of("arriving", "checking", "waiting")
@@ -113,13 +123,16 @@ def the_line(rows: list[dict[str, Any]], card: bool, paused: bool, copying: bool
     if strays := of("unmatched"):
         on_card = card and any(not r.get("wifi") for r in strays)
         return f"Say where {_plural(len(strays), 'clip')} {'belongs' if len(strays) == 1 else 'belong'}" + (", leave the card in until then" if on_card else ""), "ask"
+    if card and others:
+        return f"{'Your sessions are copied. ' if rows else ''}{_plural(others, 'clip')} on the card {'is' if others == 1 else 'are'} in no session", "ok"
     if card:
         return ("All copied, safe to take the card out" if rows else "No clips of your sessions on this card"), "ok"
     return ("All copied and safe" if rows else "Nothing coming in"), "ok"
 
 
 def build(jobs: dict[str, dict[str, Any]], copying: dict[str, Any] | None, waiting: list[dict[str, Any]], unmatched: list[dict[str, Any]],
-          receiving: list[dict[str, Any]], cut_off: list[str], card: bool, paused: bool = False, now: float | None = None) -> dict[str, Any]:
+          receiving: list[dict[str, Any]], cut_off: list[str], card: bool, paused: bool = False, now: float | None = None,
+          others: int = 0) -> dict[str, Any]:
     now = time.time() if now is None else now
     rows = live(copying, now)
     rows += [{**r, "wifi": True, "state": "arriving"} for r in receiving]
@@ -141,6 +154,6 @@ def build(jobs: dict[str, dict[str, Any]], copying: dict[str, Any] | None, waiti
         if row.get("stamp") in jobs:
             row["to"] = jobs[row["stamp"]].get("name") or "Untitled"
         row["word"], row["about"] = WORDS[row["state"]], about(row)
-    line, look = the_line(rows, card, paused, copying is not None)
+    line, look = the_line(rows, card, paused, copying is not None, others)
     count = f"{len(done)} of {_plural(len(rows), 'clip')} in" if rows else ""
     return {"line": line, "look": look, "count": count, "rows": rows[:MOST], "more": max(0, len(rows) - MOST)}

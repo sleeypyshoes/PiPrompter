@@ -494,7 +494,7 @@ class TestTheDoor:
                 continue
             path = re.sub(r"\{[^}]*\}", "1", path)
             async with phone.http.request(method, phone.base + path, headers=phone.headers) as r:
-                if method in ("GET", "HEAD") and path in ("/", "/remote", "/edit", "/prompter", "/cams"):
+                if method in ("GET", "HEAD") and path in ("/", "/remote", "/edit", "/prompter", "/tv", "/cams"):
                     assert r.status == 200 and (method == "HEAD" or "Ask to come in" in await r.text()), path
                 else:
                     assert r.status == 401, (method, path, r.status)

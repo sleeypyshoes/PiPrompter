@@ -97,7 +97,7 @@ class PinGate:
                 return await self._check_pin(request)
             return self._page()
         if not self.signed_in(request):
-            if request.method == "GET" and request.path in ("/", "/remote", "/prompter"):
+            if request.method == "GET" and request.path in ("/", "/remote", "/prompter", "/tv"):
                 raise web.HTTPFound("/pin")
             if request.method == "GET" and LOOK.fullmatch(request.raw_path):
                 return await handler(request)
