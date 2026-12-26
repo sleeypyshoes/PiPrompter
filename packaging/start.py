@@ -244,7 +244,9 @@ def main() -> int:
         suite.this_copy().uninstalled()
         return 0
     first_settings()
-    if not {"--window", "--fullscreen", "--display"} & {a.split("=")[0] for a in asked}:
+    if "--no-window" in asked:           # GORILLAGEAR Studio shows its pages in its own window
+        sys.argv.remove("--no-window")
+    elif not {"--window", "--fullscreen", "--display"} & {a.split("=")[0] for a in asked}:
         sys.argv.append("--window")
     if not {"--port", "-p"} & {a.split("=")[0] for a in asked}:
         port = which_port()

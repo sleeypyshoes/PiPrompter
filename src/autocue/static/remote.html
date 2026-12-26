@@ -9,6 +9,7 @@
 <!-- The PiPrompter app may draw this page under the camera hole: what is up there keeps clear of it (body.in-app) -->
 <meta name="piprompter-app" content="cutout">
 <title>PiPrompter Remote</title>
+<script src="/in-studio.js"></script>
 <!-- The shared GorillaGear theme (static/gg): use its names below, never a typed-in colour -->
 <link rel="stylesheet" href="/gg/gg-theme.css">
 <link rel="stylesheet" href="/show-me.css">
@@ -876,6 +877,8 @@
     :is(#cams-wide, #to-screen, #studio-home), .full-side { display: none; }
     body.from-glass #to-screen { display: inline-block; }
     header > .pill { min-width: 0; overflow: hidden; text-overflow: ellipsis; }     /* too many for the width: they give way, the button doesn't */
+    /* A section of Studio's page (in-studio.js): its menu has the prompter, the cameras and full screen */
+    .in-studio :is(#to-screen, #cams-wide, #nav-cams, #full-btn) { display: none !important; }
     .cam-top, #nav-go { display: none; }
     body.cams-open .cam-top:not([hidden]) { flex: none; width: 40px; height: 32px; margin: -6px 0; padding: 0; display: flex; align-items: center; justify-content: center; background: none; border: 0; color: var(--gg-text); cursor: pointer; }
     .cam-top svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; }

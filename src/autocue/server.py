@@ -1101,6 +1101,7 @@ class WebServer:
         self.app.router.add_get('/prompter.js', self._handle_prompter_part)
         self.app.router.add_get('/prompter-screens.js', self._handle_prompter_part)
         self.app.router.add_get('/studio-home.js', self._handle_prompter_part)
+        self.app.router.add_get('/in-studio.js', self._handle_prompter_part)
         self.app.router.add_get('/fonts/{name}', self._handle_font)
         self.app.router.add_get('/gg/{name}', self._handle_look)
         self.app.router.add_get('/wifi', self._handle_wifi_status)
@@ -4245,7 +4246,7 @@ class WebServer:
         return self._page(request, "prompter.html")
 
     async def _handle_prompter_part(self, request: web.Request) -> web.StreamResponse:
-        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js") if request.path == "/" + n)
+        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js", "in-studio.js") if request.path == "/" + n)
         kind = "video/mp4" if name.endswith("mp4") else "text/javascript; charset=utf-8"
         return web.FileResponse(Path(__file__).parent / "static" / name, headers={"Content-Type": kind, "Cache-Control": "no-cache"})
 
