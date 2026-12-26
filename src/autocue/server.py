@@ -2831,6 +2831,8 @@ class WebServer:
         project = self.projects.get(pid)
         if project is None or project.get("studio"):
             return
+        if (await suite.ask_studio("prompter/projects"))[1]:
+            return                          # not open, or from before it told us of its projects (0.16.0)
         said, _why = await suite.ask_studio("projects", {"name": project["name"]})
         if said.get("id") and self.projects.by_studio(said["id"]) is None:      # Studio may have said so already
             self.projects.link(pid, str(said["id"]))

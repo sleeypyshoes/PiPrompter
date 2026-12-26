@@ -122,7 +122,7 @@ class Studio:
     """Studio as the prompter sees it: what was asked of it, and what it answers."""
 
     def __init__(self):
-        self.asked, self.no = [], ""
+        self.asked, self.no, self.old = [], "", False
         self.list = {"projects": [], "filming": None}
         self.app = web.Application()
         self.app.router.add_get("/api/ping", self.ping)
@@ -133,6 +133,8 @@ class Studio:
         return web.json_response({"id": "hub"})
 
     async def projects(self, _request):
+        if self.old:
+            return web.json_response({"error": "Not found"}, status=404)
         return web.json_response(self.list)
 
     async def do(self, request):
@@ -344,6 +346,12 @@ class TestAskedFromThePrompter:
         pair.hub_file.unlink()
         done = await pair.ask(do="make", name="Bike review")
         assert done["ok"] and "studio" not in pair.web.projects.get(done["id"])
+
+    async def test_an_older_studio_is_left_alone(self, pair):
+        """It would keep the project and never say what is in it."""
+        pair.studio.old = True
+        done = await pair.ask(do="make", name="Bike review")
+        assert done["ok"] and pair.studio.asked == [] and "studio" not in pair.web.projects.get(done["id"])
 
     async def test_a_new_name_goes_to_studio(self, pair):
         await pair.say(POTATO)
