@@ -278,6 +278,14 @@ What it heard shows on the prompter. It works on the machine itself, with no int
 speech model. Nothing said can delete or upload anything. Other programs on the machine can send the same commands to
 `POST /control`, such as `{"do": "top"}`.
 
+### Listening to finished recordings
+
+AnySync and GORILLAGEAR Studio ask PiPrompter what is said in a film or sound file (`python -m autocue.hear FILE [ENGINE]`).
+There are three engines, all English only: `quick` (Vosk, comes with it), `accurate` (NVIDIA Parakeet, on this computer after
+one 460 MB download) and `online` (AssemblyAI, with your key: it uploads the sound and they charge for it, so it is never used
+unless it is named). `--engines` lists them and `--get accurate` downloads that one. From source, `accurate` needs
+`pip install -e ".[hear]"`.
+
 ### Changing settings while prompting
 
 Press `S` (or the ⚙ button) in the prompter to open settings over it.

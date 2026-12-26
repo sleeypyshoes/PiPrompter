@@ -33,6 +33,10 @@ recorder = [
 ftp = [
     "pyftpdlib>=2.0",
 ]
+# Hearing a finished recording with few mistakes (hear.py). From 2.0 it holds no GPL code
+hear = [
+    "sherpa-onnx>=2.0",
+]
 dev = [
     "pytest>=7.0.0",
     "pytest-asyncio>=0.23.0",

@@ -20,7 +20,7 @@ SOUND = "_sounddevice_data/portaudio-binaries"
 PORTAUDIO = "libportaudio.dylib" if MAC else "libportaudio64bit.dll"
 binaries = [(str(Path(__import__("_sounddevice_data").__path__[0]).parent / SOUND / PORTAUDIO), SOUND)]
 hiddenimports = collect_submodules("autocue")
-for name in ("vosk", "bleak", *(("objc", "CoreBluetooth", "Foundation", "libdispatch") if MAC else ("winrt",)), "anthropic", "pyftpdlib", "num2words", "_sounddevice_data"):
+for name in ("vosk", "bleak", *(("objc", "CoreBluetooth", "Foundation", "libdispatch") if MAC else ("winrt",)), "anthropic", "pyftpdlib", "num2words", "sherpa_onnx", "_sounddevice_data"):
     d, b, h = collect_all(name)
     d, b = ([x for x in found if "pyinstaller" not in x[0].lower() and (Path(x[0]).suffix not in (".dll", ".dylib") or name != "_sounddevice_data")] for found in (d, b))
     datas += d
@@ -34,7 +34,7 @@ a = Analysis(
     # num2words is under the LGPL: left as files of its own, which a person may change
     module_collection_mode={"num2words": "py"},
     # PyInstaller's own code is GPL (only the starter in the .exe may go in any app)
-    excludes=["tkinter", "setuptools", "pkg_resources", "pytest", "_pytest", "PyInstaller", "_pyinstaller_hooks_contrib", "sherpa_onnx", "IPython", "matplotlib", *(["readline"] if MAC else [])],
+    excludes=["tkinter", "setuptools", "pkg_resources", "pytest", "_pytest", "PyInstaller", "_pyinstaller_hooks_contrib", "IPython", "matplotlib", *(["readline"] if MAC else [])],
 )
 # PyInstaller's own recipe for sounddevice brings them all; on a Mac the Windows ones count as data
 a.binaries, a.datas = ([x for x in found if "portaudio" not in Path(x[0]).name or x[0].endswith(PORTAUDIO)] for found in (a.binaries, a.datas))
