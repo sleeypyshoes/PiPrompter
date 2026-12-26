@@ -7,6 +7,9 @@
 - **Online** is AssemblyAI, with the key you've set in PiPrompter. It uploads the sound and they charge for it, so it is only used when you pick it. PiPrompter asks them to delete the recording afterwards.
 - Nothing changes on the prompter itself.
 
+**Fixed**
+- **Sound page:** the line under Hear yourself should no longer be cut off on Windows. It hasn't been seen on a real Windows PC yet.
+
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
