@@ -88,6 +88,23 @@ PHONE = "(async () => {" + WALK + """
   return JSON.stringify(out);
 })()"""
 
+# The Sound page with the longest messages and every word a little wider
+WIDER = "(async () => {" + WALK + """
+  await wait(1200);
+  const wide = document.createElement('style'), page = document.getElementById('sb-sound'); document.head.append(wide);
+  for (const c of ['photo', 'wait', 'fail']) {
+    window.CASE = c; standbyShow(true); standbyCheck(true); await wait(900);
+    for (const by of [0, 0.01, 0.02, 0.03, 0.04]) {
+      wide.textContent = `#sb-sound * { letter-spacing: ${by}em !important; }`; await wait(60); look(`${c}, ${by}em wider`);
+      if (page.scrollHeight > page.clientHeight + 1) out.push(`${c}, ${by}em wider: ${page.scrollHeight - page.clientHeight}px too tall`);
+      for (const card of page.children) if (card.scrollHeight > card.clientHeight + 1) out.push(`${c}, ${by}em wider: ${card.id} is cut`);
+      for (const body of page.querySelectorAll('.sp-body')) if (body.checkVisibility() && body.scrollHeight > body.clientHeight + 1) out.push(`${c}, ${by}em wider: ${body.id} is cut`);
+    }
+    standbyCheck(false); standbyCheck(false);
+  }
+  return JSON.stringify(out);
+})()"""
+
 # The rows as they were: squashed into the room there was
 OLD_ROWS = """(async () => { const s = document.createElement('style'); s.textContent = '#sb-ft-steps > * { flex: 0 1 auto !important; }'; document.head.append(s); })();"""
 
@@ -169,6 +186,10 @@ async def seen(tmp_path, monkeypatch, path: str, width: int, height: int, script
 class TestNothingIsCut:
     async def test_on_the_glass(self, tmp_path, monkeypatch):
         assert await seen(tmp_path, monkeypatch, "/", 1920, 1080, GLASS) == []
+
+    async def test_the_sound_page_has_room_to_spare(self, tmp_path, monkeypatch):
+        """Another system draws letters a little wider (Windows, 26 Dec 2026: the line under Hear yourself was sliced): nothing is cut then either."""
+        assert await seen(tmp_path, monkeypatch, "/", 1920, 1080, WIDER) == []
 
     @pytest.mark.parametrize("width, height, big", [(360, 640, 100), (360, 640, 130), (412, 915, 115)])
     async def test_on_a_phone(self, tmp_path, monkeypatch, width, height, big):
