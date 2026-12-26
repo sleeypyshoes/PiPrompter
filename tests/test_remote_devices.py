@@ -71,9 +71,10 @@ class TestTheDevicesSection:
         assert "data-forget=" in draw and "Nothing paired yet" in draw
 
     def test_off_the_pi_the_bluetooth_parts_give_way(self):
-        """Without Bluetooth there is nothing to pair: it says so, and draws no buttons."""
+        """Without Bluetooth there is nothing to pair: it says where to (a computer has its own settings for it), and draws no buttons."""
         draw = between(devices_code(), "function renderDevices()", "async function fetchDevices()")
-        gone = "if (!d.bluetooth) { dvPut('dv-bt', dvHead('Bluetooth') + '<div class=\"note\">Only on the Pi</div>'); return; }"
+        gone = ("if (!d.bluetooth) { dvPut('dv-bt', dvHead('Bluetooth') + `<div class=\"note\">${onComputer ? 'Pair Bluetooth devices in the computer’s own settings. "
+                "They then work here.' : 'Only on the Pi'}</div>`); return; }")
         assert gone in draw
         assert draw.index(gone) < draw.index("dvHead('Paired by Bluetooth')")
 

@@ -36,6 +36,7 @@ async def site(tmp_path, monkeypatch):
     """The real server, routes and all, on a real port."""
     monkeypatch.setattr(server_mod, "load_config", lambda: {})
     monkeypatch.setattr(server_mod, "save_config", lambda config: True)
+    monkeypatch.setattr(server_mod.suite, "machine_kind", lambda: "pi")       # wherever the tests are run
     monkeypatch.chdir(tmp_path)
     server = WebServer(takes_dir=str(tmp_path / "takes"), samples_dir=str(tmp_path / "samples"),
                        scripts_folder=str(tmp_path / "scripts"))
