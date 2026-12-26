@@ -507,6 +507,9 @@
         #sb-kicker::before { content: ''; flex: none; width: 0.8vw; height: 0.8vw; border-radius: 50%; background: var(--gg-ok); }
         #standby #sb-kicker.bad { color: var(--gg-error-text); } #sb-kicker.bad::before { background: currentColor; }
         /* Over a session's own name, which is the heading there */
+        #sb-filming { flex: 0 1 auto; min-width: 0; margin: 0 1.6vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 1.7vw var(--ui-font); color: var(--gg-accent-text); }
+        #sb-filming.bad { color: var(--gg-warn); }
+        #sb-top .sb-btn { flex: none; }
         #standby #sb-ft-kicker { font: 600 1.8vw var(--ui-font) !important; letter-spacing: 0; color: var(--gg-muted); }
         #standby .sb-btn { font-size: 2.5vw; letter-spacing: 0; }
         #standby .sb-ft-name { font-size: 4.6vw; }
@@ -1513,6 +1516,15 @@
         .sb-script-more .sb-row-more, #sb-list > .sb-row-more { font-family: var(--ui-font); }
         #sb-list > .sb-row-more { padding: 1vh 0.4vw; font-size: 2vw; }
         .sb-script-recs { display: flex; flex-direction: column; gap: 0.8vh; }
+        /* A project's parts, in order, each with its script and Film this */
+        .sb-part { flex: none; display: flex; align-items: center; gap: 0.8vw; padding: 0.7vw 0.7vw 0.7vw 1.4vw; border-left: 0.4vw solid var(--gg-line); background: var(--gg-panel); font-family: var(--ui-font); }
+        .sb-part.filming { border-left-color: var(--gg-accent-text); }
+        .sb-part-words { flex: 1; min-width: 0; }
+        .sb-part-words b { display: block; font-size: 2.5vw; line-height: 1.2; overflow-wrap: anywhere; }
+        .sb-part-words small { display: block; margin-top: 0.3vh; font-size: 1.7vw; font-weight: 600; color: var(--gg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sb-part-words small em { font-style: normal; font-weight: 800; color: var(--gg-accent-text); }
+        #sb-list .sb-part .sb-btn { flex: none; font-size: 1.9vw !important; background: var(--gg-raised); }
+        #sb-list .sb-part-foot { flex: none; display: flex; justify-content: flex-end; gap: 0.8vw; padding-right: 0.7vw; margin-bottom: 1vh; } #sb-list .sb-part-foot .sb-btn { font-size: 1.9vw !important; }
         .sb-folder-icon.grey { background: var(--gg-line); }
         #sb-scripts .sb-seg[hidden] { display: none; }
         .sb-rec-safe { flex: none; font-size: 1.7vw; font-weight: 800; white-space: nowrap; }
@@ -1707,7 +1719,7 @@
             </span>
             <div id="sb-main">
                 <div id="sb-top">
-                    <div class="sb-kicker" id="sb-kicker">Ready</div>
+                    <div class="sb-kicker" id="sb-kicker">Ready</div><div id="sb-filming" hidden></div>
                     <button class="sb-btn" id="studio-home" title="Back to GORILLAGEAR Studio" hidden>Home</button>
                     <button class="sb-btn" id="sb-to-remote" onclick="openRemote()">Remote</button>
                     <button class="sb-btn" id="sb-show-me" onclick="showMe.open()">Show me how</button>
@@ -5788,7 +5800,10 @@ Ready when you are."></textarea>
             // Short, so the buttons keep to one row: the Microphone tile says the read will scroll by hand
             document.getElementById('sb-start').textContent = '▶ Start';
             const kicker = hasScript ? (audio ? 'Ready: sound only' : 'Ready') : 'No script';
+            const part = ptNow();       // what is recorded now is of this part
             set('sb-kicker', kicker, kicker === 'No script');
+            document.getElementById('sb-filming').hidden = !part;
+            set('sb-filming', part ? `Filming ${part.name}, ${pjName(pj.filming.in)}${ptBare(part) ? '. No script for it yet' : ''}` : '', part && ptBare(part));
             renderLast();
         }
         // The last recording in a line and a half: how far it has got, then the one thing most worth knowing.
@@ -6852,7 +6867,7 @@ Ready when you are."></textarea>
 
         // ------------------------------------------------------------ projects
         // One is current: what is recorded next goes into it (projects.py). None has to be chosen
-        let pj = { current: '', projects: [], groups: [] }, pjAll = false, pjPop = null, pjWait = null;
+        let pj = { current: '', projects: [], groups: [], filming: null }, pjAll = false, pjPop = null, pjWait = null;
         const pjGet = id => pj.projects.find(p => p.id === id), pjName = id => (pjGet(id) || { name: 'Unsorted' }).name;
         const pjOf = x => (pjGet(x.project) ? x.project : '');
         const pjHere = x => pjAll || pjOf(x) === pj.current;
@@ -6866,10 +6881,62 @@ Ready when you are."></textarea>
             renderStandby();
             libraryDraw();
             if (pjPop) pjDraw();
+            if (ptWant && ptGet(pj.current, ptWant)) { menuNext(ptNext(ptWant)); ptWant = ''; }
+            ptFilming();
             mxLoad('recordings').then(() => { libraryDraw(); if (pjPop) pjDraw(); });
         }
+        let ptWant = '';        // a part made here, until Studio says it is there
+        // The parts of a project, as Studio has them: what is filmed, one after another, each with a script or without
+        const ptOf = id => (pjGet(id) || {}).parts || [], ptGet = (id, part) => ptOf(id).find(x => x.id === part);
+        const ptNow = () => { const f = pj.filming; return f && (!f.until || Date.now() < f.until) ? ptGet(f.in, f.part) : null; };
+        const ptIs = x => !!ptNow() && pj.filming.in === pj.current && pj.filming.part === x.id;
+        const ptBare = x => x.kind === 'camera' && !x.script;
+        // Where the list opens: the part being filmed, else the first not filmed yet. On its script if it has none, else on Film this
+        function ptNext(part) {
+            const its = ptOf(pj.current), x = part ? its.find(i => i.id === part) : its.find(ptIs) || its.find(i => !i.recordings) || its[0];
+            return x ? document.getElementById((ptBare(x) ? 'pt-script-' : 'pt-film-') + x.id) : document.getElementById('pt-new');
+        }
+        function ptRows() {
+            const its = ptOf(pj.current), day = d => (d ? new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : '');
+            return its.map((x, i) => {
+                const say = [ptIs(x) ? '<em>Filming now</em>' : '', x.kind === 'freestyle' ? 'Freestyle' : x.kind === 'interview' ? 'Interview' : x.script ? escapeHtml(x.script.title) : 'No script yet',
+                    x.recordings ? `${x.recordings} recording${x.recordings === 1 ? '' : 's'}` : escapeHtml(day(x.day))].filter(Boolean).join(' · ');
+                return `<div class="sb-part${ptIs(x) ? ' filming' : ''}"><div class="sb-part-words"><b>${i + 1}. ${escapeHtml(x.name)}</b><small>${say}</small></div>` +
+                    (x.kind === 'camera' ? `<button type="button" class="sb-btn" id="pt-script-${escapeHtml(x.id)}" data-ptscript="${escapeHtml(x.id)}">${x.script ? 'Change script' : 'Add a script'}</button>` : '') +
+                    `<button type="button" class="sb-btn" id="pt-film-${escapeHtml(x.id)}" data-ptfilm="${escapeHtml(x.id)}">${x.recordings ? 'Film more' : 'Film this'}</button></div>`;
+            }).join('') + `<div class="sb-part-foot"><button type="button" class="sb-btn" id="pt-new">+ Add a part</button>${its.some(ptIs) ? '<button type="button" class="sb-btn" id="pt-finish">Finish filming</button>' : ''}</div>`;
+        }
+        // Film this was pressed, here or in Studio: once for each press, the way on from it. With no script yet, that is adding one
+        function ptFilming() {
+            const x = ptNow(), press = x ? String(pj.filming.from) : '';
+            let seen = '';
+            try { seen = localStorage.getItem('autocue.filming') || ''; if (press) localStorage.setItem('autocue.filming', press); } catch (e) { return; }
+            if (!press || press === seen || prompterActive() || free.on || cams.open || osk.open || !document.getElementById('editor-container').classList.contains('standby')) return;
+            if (pjPop) pjClose();
+            if (ptBare(x)) { pjAll = false; scriptViewMode = 'folders'; standbyScripts(true); menuNext(ptNext(x.id)); }
+            else { standbyScripts(false); menuNext(document.getElementById('sb-start')); }
+        }
+        function ptFilm(part) { pjAsk({ do: 'part_film', id: pj.current, part }, ''); }
+        // A script for a part: a new one, one from Google Drive, or one that is here
+        function ptOpen(part) { pjOpen(); pjPop.part = part; pjPop.back = 'pt-script-' + part; pjDraw(); if (padNav.el) padFocus(padDefault(padNav.scope, padItems(padNav.scope))); }
+        function ptDraw() {
+            const x = ptGet(pj.current, pjPop.part), has = x && x.script, all = standbyAll().filter(s => (s.source || 'samples') !== 'samples');
+            const row = s => { const now = has && refKey(x.script) === scriptKey(s); return `<button type="button" class="sb-btn${now ? ' now' : ''}" data-ptpick="${encodeURIComponent(scriptKey(s))}"><span class="n">${escapeHtml(s.title || s.name)}</span><span class="c">${now ? 'Chosen' : pjOf(s) === pj.current ? '' : escapeHtml(pjName(pjOf(s)))}</span></button>`; };
+            const by = (a, b) => (a.title || a.name).localeCompare(b.title || b.name, 'en', { sensitivity: 'base', numeric: true }), here = all.filter(s => pjOf(s) === pj.current).sort(by), rest = all.filter(s => pjOf(s) !== pj.current).sort(by);
+            return `<div class="top"><button type="button" class="sb-btn" id="pj-back">&#9664; Back</button><span>${x ? 'A script for ' + escapeHtml(x.name) : 'That part has gone'}</span></div><div id="pj-list">` +
+                (x ? '<button type="button" class="sb-btn" id="pt-write"><span class="n">+ New script</span></button><button type="button" class="sb-btn" id="pt-import"><span class="n">Import from Google Drive…</span></button>' +
+                    (has ? '<button type="button" class="sb-btn" id="pt-none"><span class="n">No script</span></button>' : '') + (here.length ? `<div class="f">In ${escapeHtml(pjName(pj.current))}</div>` + here.map(row).join('') : '') +
+                    (rest.length ? '<div class="f">Other scripts</div>' + rest.map(row).join('') : '') : '') + '</div><div class="why">The same script can be on more than one part.</div>';
+        }
+        // A part has its script now: on to filming it. If it is being filmed already, the script goes up at once
+        function ptGiven(part, why) {
+            if (why) { toast(why, 'warning'); libraryDraw(); return; }
+            if (pj.filming && pj.filming.part === part && ptNow()) { ptFilm(part); return; }
+            libraryDraw();
+            menuNext(document.getElementById('pt-film-' + part));
+        }
         // move: what is to go into the one chosen, [{stamp} or {filename, source}]
-        function impOpen() { pjOpen(); pjPop.imp = new Set(); pjPop.find = ''; sendWs({ type: 'refresh_scripts' }); pjDraw(); if (padNav.el) padFocus(padDefault(padNav.scope, padItems(padNav.scope))); }
+        function impOpen(part) { pjOpen(); pjPop.imp = new Set(); if (part) { pjPop.part = part; pjPop.back = 'pt-script-' + part; } pjPop.find = ''; sendWs({ type: 'refresh_scripts' }); pjDraw(); if (padNav.el) padFocus(padDefault(padNav.scope, padItems(padNav.scope))); }
         // What is in Google Drive's folder, to bring some of it into the project in use. Nothing in Drive is changed from here
         function impDraw() {
             const s = standby.samples || {}, d = s.drive || {}, all = s.importable || [], sel = pjPop.imp, f = pjPop.find.toLowerCase();
@@ -6887,9 +6954,9 @@ Ready when you are."></textarea>
                     `<span class="c">${i.added ? 'Already in ' + escapeHtml(pjName(i.project)) : ''}</span></button>`;
             }).join('');
             return `<div class="top"><button type="button" class="sb-btn" id="pj-back">&#9664; Back</button><span>Import from Google Drive</span>` +
-                (all.length ? `<button type="button" class="sb-btn" id="pj-find">${f ? 'Search: ' + escapeHtml(pjPop.find) : 'Search…'}</button><button type="button" class="sb-btn go" id="pj-import"${sel.size ? '' : ' disabled'}>${sel.size ? 'Import ' + sel.size : 'Import'}</button>` : '') + '</div>' +
+                (all.length ? `<button type="button" class="sb-btn" id="pj-find">${f ? 'Search: ' + escapeHtml(pjPop.find) : 'Search…'}</button><button type="button" class="sb-btn go" id="pj-import"${sel.size ? '' : ' disabled'}>${sel.size && !pjPop.part ? 'Import ' + sel.size : 'Import'}</button>` : '') + '</div>' +
                 `<div id="pj-list">${rows || `<div class="why">${all.length ? 'Nothing by that name in Google Drive.' : d.on && !d.problem && !d.checking ? 'No scripts there yet. Add Google Docs to the shared folder in your Drive.' : ''}</div>`}</div>` +
-                `<div class="why${bad ? ' bad' : ''}">${escapeHtml(say + (bad ? '' : ` They go into ${pjName(pj.current)}.`))}</div>`;
+                `<div class="why${bad ? ' bad' : ''}">${escapeHtml(say + (bad ? '' : pjPop.part ? ` It is the script of ${(ptGet(pj.current, pjPop.part) || { name: 'the part' }).name}.` : ` They go into ${pjName(pj.current)}.`))}</div>`;
         }
         function pjOpen(move, name) {
             pjPop = { move: move || null, name: name || '', back: padNav.el && padNav.el.id };
@@ -6938,7 +7005,7 @@ Ready when you are."></textarea>
             // The one in use first, then those made last
             const order = (a, b) => (b.id === pj.current) - (a.id === pj.current) || (b.made || 0) - (a.made || 0);
             const its = g => pj.projects.filter(p => (pj.groups.some(x => x.id === p.group) ? p.group : '') === g).sort(order).map(p => one(p.id, p.name, pjCount(p.id))).join('');
-            const html = pjPop.imp ? impDraw() : `<div class="top"><button type="button" class="sb-btn" id="pj-back">&#9664; Back</button><span>${move ? 'Move ' + escapeHtml(pjPop.name || 'it') + ' to' : 'Which project?'}</span>` +
+            const html = pjPop.imp ? impDraw() : pjPop.part ? ptDraw() : `<div class="top"><button type="button" class="sb-btn" id="pj-back">&#9664; Back</button><span>${move ? 'Move ' + escapeHtml(pjPop.name || 'it') + ' to' : 'Which project?'}</span>` +
                 (pj.readOnly ? '' : '<button type="button" class="sb-btn" id="pj-new">+ New</button>') + '</div><div id="pj-list">' + one('', 'Unsorted', pjCount('')) + its('') +
                 pj.groups.map(g => { const h = its(g.id); return h ? `<div class="f">${escapeHtml(g.name)}</div>` + h : ''; }).join('') +
                 (!move && lib && pj.projects.length ? `<button type="button" class="sb-btn${pjAll ? ' now' : ''}" id="pj-every"><span class="n">Every project</span><span class="c">To look through, all together</span></button>` : '') + '</div>' +
@@ -6958,21 +7025,32 @@ Ready when you are."></textarea>
             else if (b.dataset.pjact) pjAct(b.dataset.pjact, b.dataset.id);
             else if (b.dataset.more) { pjPop.open = pjPop.open === b.dataset.more ? '' : b.dataset.more; pjPop.sure = false; pjDraw(); }
             else if (b.id === 'pj-undo') { pjAsk({ do: 'undo', undo: pjPop.undo.token }, pjPop.undo.name + ' is back'); pjPop.undo = null; }
-            else if (b.dataset.imp) { if (pjPop.imp.has(b.dataset.imp)) pjPop.imp.delete(b.dataset.imp); else pjPop.imp.add(b.dataset.imp); pjDraw(); }
+            else if (b.dataset.imp) { const on = pjPop.imp.has(b.dataset.imp); if (pjPop.part) pjPop.imp.clear(); if (on) pjPop.imp.delete(b.dataset.imp); else pjPop.imp.add(b.dataset.imp); pjDraw(); }
             else if (b.id === 'pj-find') oskOpen({ label: 'Search Google Drive', value: pjPop.find, back: () => document.getElementById('pj-find'), save: text => { if (pjPop && pjPop.imp) { pjPop.find = text.trim(); pjDraw(); } } });
-            else if (b.id === 'pj-import') { const n = pjPop.imp.size; pjAsk({ do: 'import', items: [...pjPop.imp].map(id => ({ id })) }, `${n} script${n === 1 ? '' : 's'} imported into ${pjName(pj.current)}`); }
+            else if (b.id === 'pj-import') { const n = pjPop.imp.size; pjAsk({ do: 'import', items: [...pjPop.imp].map(id => ({ id })), part: pjPop.part }, `${n} script${n === 1 ? '' : 's'} imported into ${pjName(pj.current)}`); }
+            else if (b.id === 'pt-write') { const part = pjPop.part; pjClose(); scriptNew(part); }
+            else if (b.id === 'pt-import') { const part = pjPop.part; pjClose(); impOpen(part); }
+            else if (b.id === 'pt-none') pjAsk({ do: 'part_script', id: pj.current, part: pjPop.part, script: null }, '');
+            else if (b.dataset.ptpick) { const s = standbyAll().find(x => scriptKey(x) === decodeURIComponent(b.dataset.ptpick)); if (s) pjAsk({ do: 'part_script', id: pj.current, part: pjPop.part, script: { filename: s.filename, source: s.source, title: s.title || s.name } }, ''); }
             else if (b.id === 'pj-every') { pjAll = true; pjClose(); pjArrived({}); }
             else if (b.id === 'pj-new') oskOpen({ label: 'What is the new project called?', value: '', back: () => document.getElementById('pj-new'),
                 save: name => { if (name.trim()) pjAsk({ do: 'make', name: name.trim(), items: move || undefined }, name.trim(), !move); } });
             else if (move) pjAsk({ do: 'put', id: b.dataset.to, items: move }, pjName(b.dataset.to));
             else { pjAll = false; pjAsk({ do: 'choose', id: b.dataset.to }, pjName(b.dataset.to)); }
         });
-        function pjAsk(what, name, choose) { pjWait = { do: what.do, name, choose, was: pj.current, id: what.id }; sendWs({ type: 'project', ...what }); }
+        function pjAsk(what, name, choose) { pjWait = { do: what.do, name, choose, was: pj.current, id: what.id, part: what.part, bare: 'script' in what && !what.script }; sendWs({ type: 'project', ...what }); }
         function pjDone(d) {
             const w = pjWait;
             if (!w || w.do !== d.do) return;
             pjWait = null;
-            if (!d.ok) { toast(pj.problem || "That couldn't be done just now", 'warning'); return; }
+            if (!d.ok) { toast(pj.problem || d.why || "That couldn't be done just now", 'warning'); return; }
+            if (d.do === 'part_make') { if (ptGet(w.id, d.id)) menuNext(ptNext(d.id)); else ptWant = d.id; return; }
+            if (d.do === 'part_finish') { libraryDraw(); menuNext(ptNext()); return; }
+            // It is up: on to Start. With no script to read, ptFilming has said what is next
+            if (d.do === 'part_film') { const x = ptGet(w.id, w.part); if (x && !ptBare(x)) { standbyScripts(false); menuNext(document.getElementById('sb-start')); } return; }
+            if (d.do === 'part_script') { pjClose(); if (w.bare) { libraryDraw(); menuNext(document.getElementById('pt-script-' + w.part)); } else ptGiven(w.part); return; }
+            if (d.do === 'import' && w.part) { pjClose(); ptGiven(w.part, d.why); return; }
+            if (d.why) toast(d.why, 'warning');
             if (w.choose) { pjAsk({ do: 'choose', id: d.id }, w.name); return; }
             if (d.do === 'choose') { pjClose(); pjArrived({ current: w.id || '' }); if (!document.getElementById('sb-scripts').hidden && !cams.open) pjChosen(w.was); return; }
             if (['remove', 'rename', 'undo'].includes(d.do) && pjPop) {        // still looking through them
@@ -7151,7 +7229,7 @@ Ready when you are."></textarea>
         function standbyPick() {
             if (scriptViewMode === 'recordings') scriptViewMode = 'folders';
             standbyScripts(true);
-            menuNext();
+            menuNext(ptOf(pj.current).length && !pjAll ? ptNext() : null);
         }
         // A script chosen: back to the ready screen, the highlight on Start
         function scriptRead(item) {
@@ -7165,31 +7243,32 @@ Ready when you are."></textarea>
         }
         // A new script: its name, then its words, then the ready screen with it chosen. Cancelled, what was typed is there next time
         let scriptDraft = { name: '', words: '' }, scriptMaking = false;
-        function scriptNew() {
+        function scriptNew(part) {
             if (scriptMaking) return;
-            const back = () => document.getElementById('sb-new');
+            const back = () => document.getElementById(part ? 'pt-script-' + part : 'sb-new');
             oskOpen({ label: 'What is the new script called?', value: scriptDraft.name, back, drop: name => { scriptDraft.name = name; }, save: name => {
                 scriptDraft.name = name = name.trim();
                 if (name) oskOpen({ label: `The words of “${name}”`, value: scriptDraft.words, many: true, back,
-                    drop: words => { scriptDraft.words = words; }, save: words => { scriptDraft.words = words; scriptMake(name, words.trim()); } });
+                    drop: words => { scriptDraft.words = words; }, save: words => { scriptDraft.words = words; scriptMake(name, words.trim(), part); } });
             } });
         }
-        async function scriptMake(name, words) {
+        async function scriptMake(name, words, part) {
             // Into the folder being looked at, if it is one of the prompter's own
             const folder = scriptViewMode === 'folders' && scriptPath && scriptPath.length === 1 && standbyAll().some(s => s.source === 'saved' && s.folder === scriptPath[0]) ? scriptPath[0] : '';
             scriptMaking = true;
-            const made = await mxPost('recordings', '/scripts', { name, folder, project: pj.current, text: words.startsWith('#') ? words : `# ${name}\n\n${words}` });
+            const made = await mxPost('recordings', '/scripts', { name, folder, part, project: pj.current, text: words.startsWith('#') ? words : `# ${name}\n\n${words}` });
             scriptMaking = false;
             if (!made) return;          // it has said why, and what was typed is kept
             scriptDraft = { name: '', words: '' };
             toast(words ? `“${made.title}” is saved` : `“${made.title}” is made. Its words can be added from the remote`, 'ok');
+            if (part) { ptGiven(part, made.part_problem); return; }
             if (!prompterActive() && !free.on && !document.getElementById('sb-scripts').hidden) scriptRead({ filename: made.filename, source: made.source, name: made.title });
         }
         // A project chosen from the library: its scripts, or straight to the ready screen with the only one it has
         function pjChosen(was) {
             const own = standbyAll().filter(s => (s.source || 'samples') !== 'samples' && pjOf(s) === pj.current);
-            if (scriptViewMode !== 'recordings' && pj.current && pj.current !== was && own.length === 1) { scriptRead(own[0]); return; }
-            menuNext(document.querySelector('#sb-list .sb-btn') ? null : document.getElementById('sb-new'));
+            if (scriptViewMode !== 'recordings' && pj.current && pj.current !== was && own.length === 1 && !(pjGet(pj.current) || {}).studio) { scriptRead(own[0]); return; }
+            menuNext(ptOf(pj.current).length && !pjAll ? ptNext() : document.querySelector('#sb-list .sb-btn') ? null : document.getElementById('sb-new'));
         }
         // The library (once two panes: Scripts and Recordings)
         function standbyScripts(open) {
@@ -7339,7 +7418,8 @@ Ready when you are."></textarea>
             const isNow = item => !!l && l.filename === item.filename && (l.source || 'samples') === (item.source || 'samples');
             // The project's own (Google Drive's scripts among them, once imported), with the samples as ever. A folder of the project's name says it twice
             const all = standbyAll(), same = (a, b) => a.toLowerCase() === b.toLowerCase();
-            const scripts = all.filter(s => (s.source || 'samples') === 'samples' || pjHere(s)).map(s => (s.drive && s.source === 'extras' ? { ...s, path: [] } : !pjAll && pj.current && s.source === 'saved' && s.folder && same(s.folder, pjName(pj.current)) ? { ...s, path: [] } : s));
+            const parted = view === 'folders' && !pjAll && !!(pjGet(pj.current) || {}).studio;       // Studio has it: its parts come first
+            const scripts = all.filter(s => ((s.source || 'samples') === 'samples' ? !(parted && ptOf(pj.current).length) : pjHere(s))).map(s => (s.drive && s.source === 'extras' ? { ...s, path: [] } : !pjAll && pj.current && s.source === 'saved' && s.folder && same(s.folder, pjName(pj.current)) ? { ...s, path: [] } : s));
             const known = new Set(scripts.map(scriptKey));
             const recsOf = new Map();
             recs.forEach(x => { const k = refKey(x.r.script); if (known.has(k)) recsOf.set(k, [...(recsOf.get(k) || []), x]); });
@@ -7365,7 +7445,7 @@ Ready when you are."></textarea>
                 html = rows.map(x => recRow(x, can)).join('') || `<div class="sb-row-more">${pj.current && !pjAll ? 'Nothing recorded in ' + escapeHtml(pjName(pj.current)) + ' yet.' : 'Nothing recorded yet.'}</div>`;
             } else {
                 // Opened at the folder of the script on screen
-                if (scriptPath === null) { const here = scripts.find(isNow); scriptPath = here && view === 'folders' ? (here.path || []) : []; }
+                if (scriptPath === null) { const here = scripts.find(isNow); scriptPath = here && view === 'folders' && !parted ? (here.path || []) : []; }
                 if (view === 'folders' && [ORPHANS, 'Other sessions'].includes(scriptPath[0])) {
                     where.textContent = loose;
                     html = upRow('All folders') + orphans.map(x => recRow(x, can)).join('');
@@ -7413,9 +7493,14 @@ Ready when you are."></textarea>
                         return out;
                     }).join('');
                 }
+                const has = parted && ptOf(pj.current).length;
                 // A project with none of its own: said before the samples, with what to do about it
-                if (pj.current && !pjAll && !scripts.some(s => (s.source || 'samples') !== 'samples')) html = `<div class="sb-row-more">No scripts in ${escapeHtml(pjName(pj.current))} yet. Make or import one below, or send one from the remote.</div>` + html;
-                else if (!html) html = '<div class="sb-row-more">No scripts on the prompter yet.</div>';
+                if (pj.current && !pjAll && !has && !scripts.some(s => (s.source || 'samples') !== 'samples')) html = `<div class="sb-row-more">No scripts in ${escapeHtml(pjName(pj.current))} yet. Make or import one below, or send one from the remote.</div>` + html;
+                else if (!html && !has) html = '<div class="sb-row-more">No scripts on the prompter yet.</div>';
+                if (parted && !scriptPath.length) {
+                    where.textContent = pjName(pj.current);
+                    html = ptRows() + (has && html ? '<div class="sb-row-more">Its scripts and sessions</div>' : '') + html;
+                }
             }
             if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; }
         }
@@ -7461,7 +7546,11 @@ Ready when you are."></textarea>
             }
             const b = e.target.closest('button');
             if (!b) return;
-            if (b.dataset.rec) { recOpen = recOpen === b.dataset.rec ? null : b.dataset.rec; libraryDraw(); }
+            if (b.dataset.ptfilm) ptFilm(b.dataset.ptfilm);
+            else if (b.dataset.ptscript) ptOpen(b.dataset.ptscript);
+            else if (b.id === 'pt-finish') pjAsk({ do: 'part_finish' }, '');
+            else if (b.id === 'pt-new') oskOpen({ label: 'What is the new part called?', value: '', back: () => document.getElementById('pt-new'), save: name => { if (name.trim()) pjAsk({ do: 'part_make', id: pj.current, name: name.trim() }, ''); } });
+            else if (b.dataset.rec) { recOpen = recOpen === b.dataset.rec ? null : b.dataset.rec; libraryDraw(); }
             else if (b.dataset.move) { const s = standbyAll().find(x => scriptKey(x) === decodeURIComponent(b.dataset.move)); if (s) pjOpen([{ filename: s.filename, source: s.source }], s.name); }
             else if (b.dataset.drv) pjAsk({ do: b.dataset.drv, id: b.dataset.id }, { unimport: 'Out of this list. It stays in Google Drive', drive_keep: 'Yours stays', drive_use: 'Drive’s version is back. Yours is kept beside it', drive_own: 'It is your own script now' }[b.dataset.drv]);
             else if (b.dataset.up) scriptOpen(scriptPath.slice(0, -1));
