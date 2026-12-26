@@ -5084,7 +5084,9 @@ Ready when you are."></textarea>
                     (r.state === 'unmatched' ? mxClipTo(n, 'Which session?', { do: 'pick', dev: r.dev, id: r.id }, [['', 'Choose'], ...names, ['new', 'None of these: on its own']])
                         : r.state === 'safe' ? mxClipTo(n, 'In ' + r.to, { do: 'move', stamp: r.stamp, key: r.key }, [['', 'Move to'], ...names.filter(([s]) => s !== r.stamp), ['new', 'None of these: on its own']])
                         : r.to ? `<div class="ab">In ${mxE(r.to)}</div>` : '') + '</div>').join('') +
-                (l.rows.length + l.more > 12 ? mxSay(`And ${l.rows.length + l.more - 12} more: see them on the phone remote`) : '');
+                (l.rows.length + l.more > 12 ? mxSay(`And ${l.rows.length + l.more - 12} more: see them on the phone remote`) : '') +
+                ((f.older || []).length ? mxSub('On the card, in no session') + mxSay('Filmed without the prompter. Copy makes a shoot of its own, and nothing on the card is changed.') +
+                    f.older.slice(0, 8).map(o => mxFact('Shoot', o.about) + mxBtns(mxBtn('ft-bring', 'Copy', o.key))).join('') : '');
         };
         const mxClipTo = (n, label, body, options) => mxPick('ft-clip', label, '', options).replace('id="mx-ft-clip"', `id="mx-ft-clip-${n}" data-clip="${mxE(JSON.stringify(body))}"`);
         const mxBtns = (...buttons) => `<div class="mx-btns">${buttons.filter(Boolean).join('')}</div>`;
@@ -5174,13 +5176,13 @@ Ready when you are."></textarea>
                 if (!f) return '';
                 const cards = (f.cards || []).filter(c => !c.inbox);
                 const states = FT_CARD;
-                const proxies = mxSwitch('ft-proxies', 'Bring the camera\'s proxy files too', f.proxies, !(onComputer ? f.ftp : f.card));
-                let card = mxSwitch('ft-card', 'Copy footage from a camera or card plugged in', f.card) + proxies +
+                let card = mxSwitch('ft-card', 'Copy footage from a camera or card plugged in', f.card) +
+                    mxSwitch('ft-proxies', 'Bring the camera\'s proxy files too', f.proxies, !f.card) +
                     mxSay(f.problem, true) + (f.card && !cards.length && !f.problem ? mxSay('No camera or card plugged in') : '') +
                     cards.map(c => mxFact(c.name, `${c.clips} clip${c.clips === 1 ? '' : 's'}, ${states[c.state] || c.state}`) +
                         mxBtns(c.state === 'copying' ? '' : mxBtn('ft-eject', 'Eject ' + c.name, c.dev))).join('');
                 const w = f.wifi;
-                let wifi = mxSwitch('ft-ftp', 'Take clips the camera sends over Wi-Fi', f.ftp, !w) + (onComputer ? proxies : '');
+                let wifi = mxSwitch('ft-ftp', 'Take clips the camera sends over Wi-Fi', f.ftp, !w);
                 if (w && f.ftp) {
                     const wrong = w.problem || (!w.on ? 'Not listening' : !w.addresses.length ? 'The prompter is not on a network the camera can reach' : '');
                     wifi += mxSay(wrong || (w.arriving ? `Receiving ${w.arriving} file${w.arriving === 1 ? '' : 's'}`
@@ -5198,7 +5200,7 @@ Ready when you are."></textarea>
                     mxSay({ auto: 'Does all the processing, then uploads. Older shoots wait until you press Start',
                         manual: 'Waits until you press Start on the session, then does everything, the upload too' }[f.after] || f.after_now || '');
                 return mxCard('footage', 'Clips coming in', mxClips(f, (d.jobs || {}).jobs || [])) + mxCard('footage', 'After filming', after) +
-                    (onComputer ? '' : mxCard('footage', 'Card reader', card)) + mxCard('footage', 'Camera Wi-Fi', wifi);     // cards are read on the Pi only (ingest.py)
+                    mxCard('footage', 'Card reader', card) + mxCard('footage', 'Camera Wi-Fi', wifi);
             },
             // Where finished recordings go. Two ways, each folded away until it is
             // wanted, each saying in a word whether it is on.
@@ -5553,6 +5555,7 @@ Ready when you are."></textarea>
             'cam-scan': async () => { const d = await mxPost('cameras', '/recorder/scan', {}, 'Looking for cameras (about 6 seconds)'); if (d) { mx.found = d.cameras || []; mxRender('cameras'); } },
             'cam-pair': arg => mxPost('cameras', '/recorder/pair', { address: arg }, 'Pairing: confirm on the camera if it asks (up to a minute)'),
             'cam-forget': arg => { if (mxArmed('cam-forget:' + arg, 'cameras')) mxPost('cameras', '/recorder/forget', { address: arg }); },
+            'ft-bring': arg => mxPost('footage', '/footage/clip', { do: 'bring', key: arg }),
             'ft-eject': arg => mxPost('footage', '/footage/eject', { dev: arg }),
             'dl-signin': () => mxPost('delivery', '/delivery/signin'),
             'dl-signout': () => { if (mxArmed('dl-signout:', 'delivery')) mxPost('delivery', '/delivery/signout'); },
@@ -6214,7 +6217,6 @@ Ready when you are."></textarea>
             const enhance = stage("enhance");
             const w = f && f.wifi;
             const audio = standby.mode === "audio";
-            const reader = !!(f && f.card) && !onComputer;       // a card is read on the Pi only
             // A row: its words, how it stands ("" is well, "busy", "bad", "off"), and how far along if it is going
             const row = (text, state, s) => ({ text, state, p: s && s.state === "running" ? (s.progress || 0) : null });
             let sound;
@@ -6235,8 +6237,8 @@ Ready when you are."></textarea>
             else if (ingest.state === "done") footage = row("In" + (cards.length ? ". " + cards[0].name + ": " + (FT_CARD[cards[0].state] || cards[0].state) : ""), "");
             else if (cards.length) footage = row(`${cards[0].name}: ${cards[0].clips} clip${cards[0].clips === 1 ? "" : "s"}, ${FT_CARD[cards[0].state] || cards[0].state}`, "");
             else if (ingest.asked) footage = row("Waiting for the camera or card: plug it in", "busy");
-            else if (!reader && !f.ftp) footage = row("Off", "off");
-            else footage = row(open ? (reader ? "Not copied yet: plug the camera in" : "Nothing sent by the camera yet") : "Nothing recorded yet", "off");
+            else if (!f.card && !f.ftp) footage = row("Off", "off");
+            else footage = row(open ? "Not copied yet: plug the camera in" : "Nothing recorded yet", "off");
             const word = (s, done, doing) => s.state === "running" ? row(doing + pct(s), "busy", s) : s.state === "done" ? row(done, "")
                 : s.state === "failed" ? row(s.message || "Failed", "bad") : s.state === "skipped" ? row("Not set up", "off")
                 : s.asked ? row("Waiting its turn", "busy") : row("Not yet", "off");
@@ -6277,7 +6279,7 @@ Ready when you are."></textarea>
                 both.includes("bad") ? "bad" : both.includes("busy") ? "busy" : both.every(s => s === "off") ? "off" : "");
             return { open, job, cards, audio, first, second, rows: { sound, enhanced, footage, edit, sent, pc }, clean, enhance, enhanceOn, ingest, conform, deliver,
                 can: (mx.data.jobs || {}).available || [],
-                auto: !!(f && f.auto), autoEdit: !!(f && f.edit), reader, canCopy: !onComputer || !!(f && f.ftp),
+                auto: !!(f && f.auto), autoEdit: !!(f && f.edit), reader: !!(f && f.card),
                 drive, driveShown: !!v && (v.destination === "drive" || !!v.signedIn), pcOn: !!(h && h.on), pcShown: !!h && h.offer };
         }
         // An edit asked for before a camera's clip was in: it is made by itself when it comes
@@ -6359,7 +6361,7 @@ Ready when you are."></textarea>
             // A thing asked for and not yet begun says what it is waiting for, where its button was
             // One short word on each step's button; asked for and not begun, it says Waiting (what for is in the line beside it)
             btn("sb-ft-copy", waits(n.ingest) ? "Waiting" : n.ingest.state === "done" ? "Copy again" : "Copy",
-                !n.audio && idle(n.ingest) && n.canCopy, waits(n.ingest));
+                !n.audio && idle(n.ingest), waits(n.ingest));
             btn("sb-ft-clean", waits(n.clean) ? "Waiting" : n.clean.state === "done" ? "Clean again" : "Clean",
                 idle(n.clean) && n.can.includes("clean"), waits(n.clean));
             btn("sb-ft-enhance", waits(n.enhance) ? "Waiting" : n.enhance.state === "done" ? "Enhance again" : "Enhance now",

@@ -49,6 +49,13 @@ def about(row: dict[str, Any]) -> str:
     return " · ".join(words)
 
 
+def shooting(began: float, ended: float, clips: int, size: float, cards: list[str]) -> str:
+    """What was shot in one go, in a line: the day, from when to when, how much of it and what with."""
+    a, b = datetime.fromtimestamp(began), datetime.fromtimestamp(ended)
+    until = b.strftime("%H:%M") if a.date() == b.date() else f"{b.day} {b.strftime('%b %H:%M')}"
+    return " · ".join([f"{a.day} {a.strftime('%b %Y, %H:%M')} to {until}", _plural(clips, "clip"), _size(size), *cards])
+
+
 def _plural(n: int, what: str) -> str:
     return f"{n} {what}{'' if n == 1 else 's'}"
 

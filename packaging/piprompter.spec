@@ -48,4 +48,5 @@ if MAC:
                      "LSUIElement": True,       # its window is a browser's, with a place of its own in the Dock
                      "NSMicrophoneUsageDescription": "PiPrompter listens to you read, so that the script follows your voice.",
                      "NSBluetoothAlwaysUsageDescription": "PiPrompter starts and stops your cameras over Bluetooth.",
+                     "NSRemovableVolumesUsageDescription": "PiPrompter copies your clips from a camera or its card. It never changes the card.",
                      "NSLocalNetworkUsageDescription": "PiPrompter talks to your phone, tablet and cameras on your network."})

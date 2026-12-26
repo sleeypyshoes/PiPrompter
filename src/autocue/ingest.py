@@ -4,8 +4,8 @@ Mass Storage mode), or its card in a reader, shows up as a drive; a
 Sony card is known by PRIVATE/M4ROOT/CLIP. The clips of a recording are
 chosen by their times against the recording's own, copied with their
 sidecar files (and proxies), and every copy is read back and checked.
-The card is only ever read: it is mounted read-only, and nothing on it
-is changed or removed.
+The card is only ever read: it is mounted read-only (a Windows PC or a
+Mac opens it itself, plugged.py), and nothing on it is changed or removed.
 
 Each camera's clips go in a folder of their own (conform/cameras.py):
 two cameras can each have a C0001.MP4, so a clip is here already only if
@@ -29,12 +29,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import footlist, ftpin, unlined
+from . import footlist, ftpin, plugged, unlined
 from .conform import cameras
 from .conform.cards import CLIPS, card_at, kept_as, maker, raw_said, recordings, sorted_out
 from .pipeline import CLEARED, Pipeline, Skip
 from .safefile import write_safely
 from .storage import LOW
+from .suite import on_computer
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,7 @@ DEFAULTS: dict[str, Any] = {
     "loose": True,              # a shoot of their own for clips that belong to no session (filmed without the prompter)
     "ftp": False,               # take clips the camera sends over Wi-Fi (FTP)
 }
+MOST_DAYS = 30                  # shootings listed of what is on a card and in no session, the latest first
 INBOX = "wifi"                  # what arrives over Wi-Fi, in the list of cards
 
 try:                            # much the quicker check, if it is installed
@@ -432,16 +434,18 @@ class Footage:
         self.home = home
         self.pipeline, self.folder, self.changed = pipeline, Path(folder), changed
         self.refresh = refresh          # brings the queue's jobs up to date with the recordings there are
-        self.volumes = volumes or Volumes()
+        self.volumes = volumes or plugged.volumes() or Volumes()
         self.inbox = inbox              # what the camera sends over Wi-Fi (ftpin.Inbox), if that can be had
-        self.settings = dict(DEFAULTS)
+        self.settings = self._defaults()
         self.since = 0.0                # when work was last set to go by itself: a shoot begun before then waits for the person (0: none does)
         self._began: dict[str, tuple[Any, float]] = {}
         pipeline.old = self.old
         self.cards: dict[str, dict[str, Any]] = {}      # dev -> {dev, mount, name, clips, ours, state}
         self.others: set[str] = set()                   # plugged-in drives that are not cards: left alone
         self.unmatched: list[dict[str, Any]] = []       # clips that belong to no recording as far as can be told
-        self._strays: dict[str, tuple[Any, list[dict[str, Any]], list[dict[str, Any]]]] = {}
+        self._strays: dict[str, tuple[Any, list[dict[str, Any]], list[dict[str, Any]], list[tuple[Path, float, int, str]]]] = {}
+        self.older: list[dict[str, Any]] = []           # clips on the cards that are in no session, by when they were shot, to copy if asked
+        self._older: dict[str, tuple[Any, dict[str, Any], list[Path]]] = {}
         self.waiting: list[dict[str, Any]] = []         # clips on the cards that are some recording's and not here yet
         self.copying: dict[str, Any] | None = None      # the recording being copied and how far each clip of it is
         self._receiving: dict[str, tuple[int, float, float]] = {}       # what is coming over Wi-Fi: (bytes, when, speed)
@@ -460,8 +464,14 @@ class Footage:
         self._task: asyncio.Future[None] | None = None
         pipeline.register("ingest", self.work)
 
+    @staticmethod
+    def _defaults() -> dict[str, Any]:
+        # On somebody's own computer any camera's card may be put in, for anything: what matches no session is copied when
+        # they ask (`older`), not by itself
+        return {**DEFAULTS, "loose": not on_computer()}
+
     def configure(self, settings: dict[str, Any] | None) -> None:
-        self.settings = {**DEFAULTS, **{k: bool(v) for k, v in (settings or {}).items() if k in DEFAULTS}}
+        self.settings = {**self._defaults(), **{k: bool(v) for k, v in (settings or {}).items() if k in DEFAULTS}}
         since = (settings or {}).get("since")
         self.since = float(since) if isinstance(since, (int, float)) and not isinstance(since, bool) else 0.0
         (self.pipeline.auto.add if self.settings["edit"] else self.pipeline.auto.discard)("conform")
@@ -479,7 +489,7 @@ class Footage:
             del self.cards[dev]
 
     def state(self) -> dict[str, Any]:
-        return {**self.settings, "problem": self.problem, "check": CHECK, "unmatched": self.unmatched, "list": self.coming(),
+        return {**self.settings, "problem": self.problem, "check": CHECK, "unmatched": self.unmatched, "older": self.older, "list": self.coming(),
                 "wifi": self.inbox.state() if self.inbox is not None else None,
                 "cards": [{k: v for k, v in card.items() if k not in ("ours", "account", "uuid", "maker")} for card in self.cards.values()]}
 
@@ -751,11 +761,74 @@ class Footage:
                          **({"wifi": True} if card.get("inbox") else {}),
                          **({"undated": True} if card.get("inbox") and ftpin.written(f[0][0]) is None else {})}
                         for f in left[:20] if newest - f[0][0].stat().st_mtime < 24 * 3600]
-                self._strays[dev] = ((known, said), rows, todo)
+                self._strays[dev] = ((known, said), rows, todo, [(f[0][0], (st := f[0][0].stat()).st_mtime, st.st_size, card["name"]) for f in left]
+                                     if not card.get("inbox") else [])
             strays += self._strays[dev][1]
             due += self._strays[dev][2]
         self._strays = {dev: kept for dev, kept in self._strays.items() if dev in self.cards}
         self.unmatched, self.waiting = strays, due
+        self._look_for_older()
+
+    def _look_for_older(self) -> None:
+        """
+        What is on the cards and in no session, however long ago it was shot, as shootings with a pause between them. The
+        filming of several days, copied at home, is there to be asked for (bring). What is about to come by itself is not listed.
+        """
+        spans = sorted((clip for kept in self._strays.values() for clip in kept[3]), key=lambda c: -c[1])
+        groups: list[list[tuple[Path, float, int, str]]] = []
+        for clip in spans:
+            if groups and groups[-1][-1][1] - clip[1] <= LOOSE_GAP:
+                groups[-1].append(clip)
+            elif len(groups) < MOST_DAYS:
+                groups.append([clip])
+            else:
+                break
+        found: dict[str, tuple[Any, dict[str, Any], list[Path]]] = {}
+        by_itself = self.settings["loose"] and self.settings["auto"]
+        for group in groups:
+            first, ended = group[-1], group[0][1]
+            if by_itself and abs(time.time() - ended) < LOOSE_AGE and ended >= self.since:
+                continue
+            key = f"{int(first[1])}-{int(ended)}"
+            known = tuple((str(c[0]), c[1], c[2]) for c in group)
+            if self._older.get(key, (None,))[0] != known:
+                began = first[1] - (clip_seconds(first[0]) or 0)
+                cards = sorted({cameras.body(c[0])[0] or c[3] for c in {c[3]: c for c in group}.values()})
+                self._older[key] = known, {"key": key, "began": began, "ended": ended, "clips": len(group), "size": sum(c[2] for c in group),
+                                           "about": footlist.shooting(began, ended, len(group), sum(c[2] for c in group), cards)}, [c[0] for c in group]
+            found[key] = self._older[key]
+        self._older, self.older = found, [row for _known, row, _paths in found.values()]
+
+    def bring(self, key: str) -> str:
+        """Copy one of the shootings in `older`, as a shoot of its own. Returns "" or why not."""
+        if key not in self._older:
+            return "Those clips are not there any more"
+        _known, row, paths = self._older[key]
+        free = shutil.disk_usage(self.folder).free
+        if row["size"] + LOW > free:
+            return f"Not enough room: the clips are {row['size'] / 1e9:.1f} GB and {free / 1e9:.1f} GB is free"
+        idents = [ident for path in paths if (ident := cameras.fingerprint(path))]
+        if not idents:
+            return "Those clips could not be read"
+        try:
+            to = unlined.bare(self.folder, row["began"], "", datetime.fromtimestamp(row["began"]).strftime("Shoot %d %b %Y %H.%M"))
+        except OSError as e:
+            return f"Couldn't make a shoot for them: {e.strerror or e}"
+        if self.refresh is not None:
+            self.refresh()
+        if to not in self.pipeline.jobs:
+            return "Couldn't make a shoot for them"
+        return self._fill(to, row["began"], row["ended"], idents)
+
+    def _fill(self, to: str, began: float, ended: float, idents: list[str]) -> str:
+        """Clips that were filmed without the prompter, copied to the shoot made for them. Returns "" or why not."""
+        facts = self.pipeline.jobs[to]["facts"]
+        was = facts.get("loose") or [began, ended]
+        facts["loose"] = [min(was[0], began), max(was[1], ended)]
+        facts["picked"] = sorted({*(facts.get("picked") or ()), *idents})
+        problem = self.pipeline.ask(to, "ingest")
+        self._look_for_strays()
+        return problem
 
     def _read_lately(self) -> bool:
         """Whether there is a session of the last day or so that a clip could be put with: made at the prompter, not of loose clips."""
@@ -819,12 +892,7 @@ class Footage:
             self.refresh()
         if to not in self.pipeline.jobs:
             return
-        facts = self.pipeline.jobs[to]["facts"]
-        was = facts.get("loose") or [began, ended]
-        facts["loose"] = [min(was[0], began), max(was[1], ended)]
-        facts["picked"] = sorted({*(facts.get("picked") or ()), *(c["id"] for _a, _b, c in group)})
-        self.pipeline.ask(to, "ingest")
-        self._look_for_strays()
+        self._fill(to, began, ended, [c["id"] for _a, _b, c in group])
 
     def _changed_since_the_edit(self, stamp: str) -> None:
         """A recording's clips are not what its edit was made from: it is to be made again, when the person asks."""
