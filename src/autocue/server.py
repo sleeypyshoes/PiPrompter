@@ -1097,6 +1097,8 @@ class WebServer:
         self.app.router.add_get('/edit', self._handle_editor)
         self.app.router.add_get('/remote', self._handle_remote)
         self.app.router.add_get('/prompter', self._handle_prompter)
+        self.app.router.add_get('/tv', self._handle_tv)
+        self.app.router.add_get('/tv.js', self._handle_prompter_part)
         self.app.router.add_get('/keep-awake.mp4', self._handle_prompter_part)
         self.app.router.add_get('/prompter.js', self._handle_prompter_part)
         self.app.router.add_get('/prompter-screens.js', self._handle_prompter_part)
@@ -4246,8 +4248,12 @@ class WebServer:
         """The script alone, for a phone or tablet that is the prompter's screen."""
         return self._page(request, "prompter.html")
 
+    async def _handle_tv(self, request: web.Request) -> web.Response:
+        """The script, the cameras or both, for a television and its remote."""
+        return self._page(request, "tv.html")
+
     async def _handle_prompter_part(self, request: web.Request) -> web.StreamResponse:
-        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js") if request.path == "/" + n)
+        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js", "tv.js") if request.path == "/" + n)
         kind = "video/mp4" if name.endswith("mp4") else "text/javascript; charset=utf-8"
         return web.FileResponse(Path(__file__).parent / "static" / name, headers={"Content-Type": kind, "Cache-Control": "no-cache"})
 

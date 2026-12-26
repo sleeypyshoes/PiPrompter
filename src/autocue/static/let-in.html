@@ -71,6 +71,7 @@
     $('pin').value = '';
     if (pin) show(await post({ do: 'pin', pin, name: deviceName() }));
   });
+  if (deviceName() === 'TV') { document.querySelector('main').style.zoom = 1.4; $('ask').focus(); }       // read from the sofa, and its remote has only arrows and OK
   setInterval(look, 2000);
   look();
 </script></body></html>
