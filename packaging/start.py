@@ -219,14 +219,18 @@ def main() -> int:
     # After the person's own, which may be able to do more
     os.environ["PATH"] = os.pathsep.join([os.environ.get("PATH", ""), str(here / "tools")])
     os.environ.setdefault("AUTOCUE_MODELS", str(here / "models"))
-    if asked[:2] in (["-m", "autocue.conform.apart"], ["-m", "autocue.speaker"]):
-        # The edit (conform/apart.py) and playing sound (speaker.py) run in processes of their own, as "python -m" from the source: here python is this program
+    if asked[:2] in (["-m", "autocue.conform.apart"], ["-m", "autocue.speaker"], ["-m", "autocue.hear"]):
+        # The edit (conform/apart.py), playing sound (speaker.py) and hearing a file (hear.py) run in processes of their own, as "python -m" from the source:
+        # here python is this program
         for number, name, mode in ((0, "stdin", "r"), (1, "stdout", "w"), (2, "stderr", "w")):
             if getattr(sys, name) is None:
                 setattr(sys, name, open(number, mode, encoding="utf-8", closefd=False))      # noqa: SIM115
         if asked[1] == "autocue.speaker":
             from autocue import speaker
             return speaker.main(asked[2:])
+        if asked[1] == "autocue.hear":
+            from autocue import hear
+            return hear.main(asked[2:])
         from autocue.conform import apart
         return apart.main()
     folder = home()
