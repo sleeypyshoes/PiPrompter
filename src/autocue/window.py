@@ -286,6 +286,13 @@ def address(host: str, port: int) -> str:
     return f"http://{'127.0.0.1' if host in ('', '0.0.0.0', '::', 'localhost') else host}:{port}/"
 
 
+def has_one(port: int) -> bool:
+    """Whether the prompter on this port was started with a window, which may still be on its way. Studio starts it without."""
+    with contextlib.suppress(OSError, ValueError), urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=2) as r:
+        return json.loads(r.read().decode("utf-8")).get("window") is not False
+    return True
+
+
 def running(port: int) -> bool:
     """Whether a prompter of this computer's is open on this port: the file says so, and it answers."""
     said = suite.read(suite.shared_folder() / "running" / f"{suite.APP}.json")

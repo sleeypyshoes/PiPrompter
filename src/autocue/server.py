@@ -624,6 +624,8 @@ class WebServer:
         self.line_check.project_for = lambda ref: self.projects.of_script(ref) or self.projects.current
         self.line_check.on_kept = self.projects.put_recording
         self.recorder_busy = False
+        self.quit: Callable[[], None] | None = None      # closes the whole program (main.py says how)
+        self.own_window = True
         self.recorder_usb: dict[str, Any] = {}      # the tests' stand-ins for the camera on USB and ffmpeg
         self.preview = recorders.Preview()          # what the camera on USB sees, for the remote
         self.listeners: set[asyncio.Queue[bytes]] = set()      # remotes listening to the mic
@@ -1142,6 +1144,8 @@ class WebServer:
         self.app.router.add_get('/remote-address', self._handle_remote_address)
         self.app.router.add_get('/studio', self._handle_studio)
         self.app.router.add_post('/studio', self._handle_studio)
+        self.app.router.add_get('/api/quit', self._handle_quit)
+        self.app.router.add_post('/api/quit', self._handle_quit)
         self.app.router.add_get('/remote-qr.svg', self._handle_remote_qr)
         self.app.router.add_get(OPENS_MULTICAM, self._handle_open_multicam)
         self.app.router.add_get('/handover/settings', self._handle_handover_settings)
@@ -1230,7 +1234,7 @@ class WebServer:
     async def _handle_ping(self, request: web.Request) -> web.Response:
         """That a prompter is here, for the suite's other apps. Answered to a device that isn't in too, without the process id."""
         way_in = OPENS_MULTICAM if self.host not in HERE and self._multicam_here() else ""      # where nobody else can reach this, there is none
-        return web.json_response(suite.ping(not self.camera_access.shut(request), self._busy_with(), way_in), headers={"Cache-Control": "no-store"})
+        return web.json_response(suite.ping(not self.camera_access.shut(request), self._busy_with(), way_in, self.own_window), headers={"Cache-Control": "no-store"})
 
     async def _handle_suite(self, _request: web.Request) -> web.Response:
         """What this app is and can do for the others (suite-app.json)."""
@@ -1879,6 +1883,38 @@ class WebServer:
         found = {} if public else await suite.studio(show=here and request.method == "POST")
         port = found.get("port", 0) if here or found.get("open") else 0
         return web.json_response({"port": port, "shown": found.get("shown") is True}, headers={"Cache-Control": "no-store"})
+
+    def _under_way(self) -> str:
+        """What closing the prompter would break off, in a word Studio can show ("" if nothing)."""
+        if self.is_prompting:
+            return "prompting"
+        if self._busy_with() or self.sound_check.busy() or self.cameras_page.test.busy():
+            return "recording"
+        inbox = self.footage.inbox
+        if inbox is not None and any(tray.arriving() for _i, _a, tray in inbox.trays()):
+            return "copying"
+        if any(time.time() - c.get("busy", 0.0) < 6 for c in self.__dict__.get("computers", {}).values()):
+            return "copying"
+        running = {name for job in self.pipeline.jobs.values() for name, stage in job["stages"].items() if stage["state"] == "running"}
+        return "" if not running else "uploading" if "deliver" in running else "working"
+
+    async def _handle_quit(self, request: web.Request) -> web.Response:
+        """
+        For Studio on this same computer, before an update or when its window is closed. GET: {busy}, what is under way.
+        POST: close, but never while something is, nor, asked gently, while a page of it is open on any device (Studio's window
+        was closed: a phone may still be the remote). A web page can't ask: its browser says where it is from.
+        """
+        if request.remote not in ("127.0.0.1", "::1") or request.url.host not in HERE or "Origin" in request.headers or (
+                self.gate is not None and self.gate.is_public(request)):
+            return web.json_response({"error": "Only Studio on this computer can do that"}, status=403)
+        busy = self._under_way()
+        if request.method == "POST":
+            if not busy and self.websockets and (await self._recorder_body(request) or {}).get("gently"):
+                busy = "in use"
+            if busy or self.quit is None:
+                return web.json_response({"error": "The prompter is busy", "busy": busy}, status=409)
+            asyncio.get_running_loop().call_later(0.3, self.quit)
+        return web.json_response({"busy": busy}, headers={"Cache-Control": "no-store"})
 
     def _multicam_here(self) -> bool:
         """Whether the multicam it uses is on this same computer: only that one shares its sign-in."""
