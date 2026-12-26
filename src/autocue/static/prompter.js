@@ -5,6 +5,8 @@
  * steady script has come (`steady_at`). A script goes on moving through a short loss of the Wi-Fi: at a steady speed for
  * as long as it lasts, and by voice to the end of the line.
  *
+ * On a television it is a frame in tv.html (`?in=tv`), begun without a touch and set from there (window.prompterLook).
+ *
  * No newer JavaScript than Safari 13.4 has (tests/test_prompter_screens.py looks).
  */
 'use strict';
@@ -12,6 +14,7 @@
     const $ = id => document.getElementById(id);
     const glass = $('glass'), script = $('script'), film = $('awake');
     const now = () => performance.now() / 1000;
+    const onTv = /[?&]in=tv(&|$)/.test(location.search), keptOn = /[?&]awake=1(&|$)/.test(location.search);     // keptOn: the TV app sees to it
 
     // ------------------------------------------------------- how this screen is set
     const store = {
@@ -245,8 +248,9 @@
     // ------------------------------------------------------- the screen stays on
     // The proper way needs https, which a prompter on a home network hasn't got. A silent film that plays does it too
     let lock = null, started = false, wasAwake = false;
-    const awake = () => !!lock || started && !film.paused;
+    const awake = () => keptOn || !!lock || started && !film.paused;
     async function keepAwake() {
+        if (keptOn) return;             // and no film, which is work for a TV
         if (navigator.wakeLock) {
             try {
                 if (!lock) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; awakeSay(); }); }
@@ -320,13 +324,13 @@
     $('full').addEventListener('click', () => fullScreen(!inFull()));
     $('done').addEventListener('click', e => { e.stopPropagation(); openBar(false); });
     // One touch does all that a browser wants a touch for: the whole screen, and the film that keeps it on
-    $('begin').addEventListener('click', () => {
+    function begin() {
         started = true;
         $('card').hidden = true;
-        if (canFull && !asApp) fullScreen(true);
         keepAwake();
         dress(); say(); tellScreen();
-    });
+    }
+    $('begin').addEventListener('click', () => { if (canFull && !asApp) fullScreen(true); begin(); });
 
     // ------------------------------------------------------- begun
     const name = deviceName();
@@ -340,4 +344,5 @@
     dress();
     say();
     connect();
+    if (onTv) { window.prompterLook = { set: setLook, size, look: () => look }; begin(); }
 }());

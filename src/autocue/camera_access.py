@@ -70,7 +70,7 @@ GRANTS = (12, 60)                   # codes for one device
 HERE = ("127.0.0.1", "localhost", "::1")
 CODE_LASTS = 600                    # seconds a code read over SSH can be typed for, once
 OPENS_MULTICAM = "/cams"   # sends a device that is in on to multicam's own page: what its code on the ready screen holds
-PAGES = ("/", "/remote", "/edit", "/prompter", OPENS_MULTICAM)   # what a device that isn't in is shown the asking page for; anything else is refused
+PAGES = ("/", "/remote", "/edit", "/prompter", "/tv", OPENS_MULTICAM)   # what a device that isn't in is shown the asking page for; anything else is refused
 ASKING = re.compile(r"/api/ping|/phone/join|/camera-access(\.js)?|/gg/gg-[a-z0-9-]+\.(css|woff2|svg)")      # what that page needs, and the suite's ping
 
 

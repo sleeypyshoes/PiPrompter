@@ -173,7 +173,7 @@ def selftest(out: Path) -> int:
     def pages() -> str:
         import autocue
         static = Path(autocue.__file__).parent / "static"
-        for name in ("index.html", "remote.html", "prompter.html", "gg/gg-theme.css"):
+        for name in ("index.html", "remote.html", "prompter.html", "tv.html", "gg/gg-theme.css"):
             if not (static / name).is_file():
                 raise FileNotFoundError(name)
         return str(static)
