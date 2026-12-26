@@ -1262,7 +1262,9 @@ class WebServer:
 
     def _page(self, request: web.Request | None, name: str) -> web.Response:
         """
-        One of the two big pages, gzipped for a browser that takes it: about
+        One of the two big pages, told whether the prompter runs on a Windows
+        PC or a Mac (what only a Pi can do is then not offered), and
+        gzipped for a browser that takes it: about
         a quarter of the size, which a phone on the hotspot feels. Squeezed
         once and kept until the file changes.
         """
@@ -1271,6 +1273,8 @@ class WebServer:
         kept = self._pages.get(name)
         if kept is None or kept[0] != changed:
             raw = path.read_bytes()
+            if suite.on_computer():
+                raw = raw.replace(b"<html ", b'<html data-on="computer" ', 1)
             kept = (changed, raw, gzip.compress(raw, 6))
             self._pages[name] = kept
         headers = {"Vary": "Accept-Encoding"}
@@ -2219,7 +2223,7 @@ class WebServer:
         """Where recordings are or could be kept: the Pi's own card, and each drive plugged in."""
         card, active = str(Path(self.takes_dir).resolve()), str(Path(self.media_dir).resolve())
         free, total = storage.space(card)
-        places = [{"path": card, "name": "The Pi's own card", "kind": "card", "folder": card,
+        places = [{"path": card, "name": storage.own_card(), "kind": "card", "folder": card,
                    "free": free, "total": total, "active": active == card}]
         for drive in storage.drives():
             folder = str(Path(drive["path"]) / storage.FOLDER)
@@ -2337,7 +2341,10 @@ class WebServer:
         now = time.time()
         computers = sorted(self.__dict__.get("computers", {}).values(), key=lambda c: -c.get("seen", 0))
         jobs = self.pipeline.jobs
-        return {**self.handover_settings,
+        # On a Windows PC or a Mac a session is already on the computer it is edited on: sending it to one is offered
+        # once another computer has asked, or was chosen before
+        asked = any(c.get("address") not in ("", "127.0.0.1", "::1") for c in computers)
+        return {**self.handover_settings, "offer": not suite.on_computer() or asked or bool(self.handover_settings["to"]),
                 "computers": [{"name": c["name"], "address": c.get("address", ""), "ago": round(now - c.get("seen", now)),
                                "fetching": now - c.get("busy", 0.0) < 6,
                                "fetched": [{"name": (jobs.get(stamp) or {}).get("name") or stamp, "bytes": n}

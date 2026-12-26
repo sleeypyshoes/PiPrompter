@@ -51,7 +51,7 @@ const els = {}; const make = id => { const c = new Set(); return { id, textConte
   classList: { toggle: (n, on) => on ? c.add(n) : c.delete(n), contains: n => n === 'standby' || c.has(n) } }; };
 const document = { getElementById: id => els[id] = els[id] || make(id) };
 let scriptHtml = '<p>x</p>', totalWords = 300, missingAudioName = null, currentAudioDevice = 1, audioDevices = [{ index: 1, name: 'DJI MIC MINI: USB Audio' }];
-let retakes = { of: 0 }, tileEar = '';
+let retakes = { of: 0 }, tileEar = '', onComputer = false;
 const pj = { current: 'p' }, pjName = () => 'Spring launch';
 const standbyTitle = () => 'A script', etaWords = () => '', FT_CARD = { copied: 'copied' };
 const standby = { mode: 'video', backend: 'multicam', engineUp: true, cameras: [['Wide', 90], ['Close', 65], ['Nano', 74], ['Action', 80]].map(([name, battery]) => ({ name, battery, connected: true })) };

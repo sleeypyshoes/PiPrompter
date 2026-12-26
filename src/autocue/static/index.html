@@ -675,6 +675,8 @@
         .bf-row.missing { opacity: 0.5; }
         .bf-row.none { opacity: 0.7; }
         .bf-row.none .bf-icon, .bf-row.none .bf-name { display: none; }
+        /* What only a Pi can do is not offered where the prompter runs on a Windows PC or a Mac (server.py says which it is) */
+        html[data-on="computer"] .pi-only { display: none !important; }
         /* The Wi-Fi: four bars, lit by the signal */
         .bf-wifi { display: inline-flex; align-items: flex-end; gap: 0.15vw; width: 2.6vw; height: 1.4vw; }
         .bf-wifi i { flex: 1; background: currentColor; opacity: 0.25; border-radius: 0.1vw; }
@@ -1788,7 +1790,7 @@
                             <button class="sb-btn ft-act" id="sb-ft-make" onclick="footageDo('make')">Make</button></div>
                         <div class="ft-step"><span class="sb-dot off" id="sb-ft-d-sent"></span><span class="ft-name">Drive</span><span class="ft-val" id="sb-ft-sent"></span>
                             <button class="sb-btn ft-act" id="sb-ft-send" onclick="footageDo('send')">Upload</button></div>
-                        <div class="ft-step"><span class="sb-dot off" id="sb-ft-d-pc"></span><span class="ft-name">Computer</span><span class="ft-val" id="sb-ft-pc"></span></div>
+                        <div class="ft-step" id="sb-ft-r-pc"><span class="sb-dot off" id="sb-ft-d-pc"></span><span class="ft-name">Computer</span><span class="ft-val" id="sb-ft-pc"></span></div>
                     </div>
                     <!-- What happens by itself after each read: switches, not buttons -->
                     <div id="sb-ft-auto-box">
@@ -1879,7 +1881,7 @@ Ready when you are."></textarea>
                 <button type="button" data-menu="footage">Footage</button>
                 <button type="button" data-menu="delivery">Delivery</button>
                 <button type="button" data-menu="storage">Storage</button>
-                <button type="button" data-menu="network">Network</button>
+                <button type="button" class="pi-only" data-menu="network">Network</button>
                 <button type="button" data-menu="words">Transcripts</button>
                 <button type="button" data-menu="help">Buttons and keys</button>
                 <button type="button" data-menu="system">System</button>
@@ -2104,7 +2106,7 @@ Ready when you are."></textarea>
                 <div id="save-status" style="font-size: 11px; color: var(--gg-muted); margin-top: 12px; text-align: center;"></div>
             </div>
 
-            <div class="settings-section" data-group="system">
+            <div class="settings-section pi-only" data-group="system">
                 <div class="settings-title">Power</div>
                 <div class="power-buttons">
                     <button class="btn btn-secondary" data-power="restart" type="button">Restart autocue</button>
@@ -4235,7 +4237,7 @@ Ready when you are."></textarea>
                 const data = await r.json().catch(() => ({}));
                 if (!r.ok) toast(data.error || 'Could not ' + action, 'error');
             } catch (e) {
-                toast('Could not reach the Pi', 'error');
+                toast('Could not reach the prompter', 'error');
             }
         }
         document.querySelectorAll('[data-power]').forEach(b =>
@@ -5045,6 +5047,9 @@ Ready when you are."></textarea>
         // to scan). Keys and secrets are only ever typed on the phone and are
         // never shown here.
         const mx = { data: {}, html: {}, found: null, nets: null, armed: null, armTimer: null, typed: {}, tried: {}, busy: '', open: {} };
+        // The prompter runs on the computer the edit is made on (Windows or Mac), not on a Pi beside it
+        const onComputer = document.documentElement.dataset.on === 'computer';
+        const OWN_CARD = onComputer ? 'The computer\'s own drive' : 'The Pi\'s own card';
         const MX_SOURCES = { recorder: '/recorder', footage: '/footage', delivery: '/delivery', handover: '/handover/settings',
             recordings: '/recordings', jobs: '/jobs', media: '/media', storage: '/storage', wifi: '/wifi',
             linecheck: '/line-check', online: '/online', ups: '/ups', devices: '/devices', cleaning: '/cleaning', sound: '/sound', soundpage: '/sound-page', access: '/camera-access' };
@@ -5135,20 +5140,20 @@ Ready when you are."></textarea>
             cameras(d) {
                 const rec = d.recorder;
                 if (!rec) return '';
-                const names = { off: 'Off', multicam: 'Multicam: every camera in the multicam viewer', sony_ble: 'Sony, over Bluetooth', usb: 'USB: the Pi records the feed', both: 'Sony and USB' };
+                const names = { off: 'Off', multicam: 'Multicam: every camera in the multicam viewer', sony_ble: 'Sony, over Bluetooth', usb: 'USB: the prompter records the feed', both: 'Sony and USB' };
                 const cams = rec.cameras || [];
                 const audio = rec.mode === 'audio';
                 // The multicam view, in either mode: the prompter's screen as a camera monitor
                 const multicam = mxCard('cameras', 'Multicam', mxBtns(mxBtn('cams-open', 'Show the cameras')) +
                     mxSay('The multicam viewer full screen. B or View comes back to the prompter.') +
                     mxSwitch('review-pictures', 'Camera picture in the review', !!rec.reviewPictures) +
-                    mxSay('Shows what a camera saw as a read plays back. Extra work for a Pi: best left off there.'));
+                    mxSay('Shows what a camera saw as a read plays back.' + (onComputer ? '' : ' Extra work for a Pi: best left off there.')));
                 const mode = multicam + mxCard('cameras', 'Mode', mxPick('mode', 'Record', rec.mode || 'video',
                     [['video', 'Cameras and sound'], ['audio', 'Sound only']]) +
                     (audio ? mxSay('Your cameras are kept for when you turn them back on.') : ''));
                 if (audio) return mode;
                 let body = mxPick('cam-backend', 'Roll cameras when the read starts', rec.backend || 'off',
-                    (rec.backends || ['off']).map(b => [b, names[b] || b])) + mxSay(rec.problem, true) + mxSay(mx.busy);
+                    (rec.backends || ['off']).filter(b => !onComputer || b === rec.backend || !['usb', 'both'].includes(b)).map(b => [b, names[b] || b])) + mxSay(rec.problem, true) + mxSay(mx.busy);
                 let list = cams.map(c => mxFact(c.name, !c.connected ? (c.address === 'usb' ? 'No camera on USB' : 'Not connected')
                     : c.recording === true ? 'Recording' : c.error || 'Connected', !c.connected || !!c.error) +
                     (c.address === 'usb' || String(c.address).startsWith('multicam:') ? '' : mxBtns(mxBtn('cam-forget', 'Forget ' + c.name, c.address)))).join('');
@@ -5169,13 +5174,13 @@ Ready when you are."></textarea>
                 if (!f) return '';
                 const cards = (f.cards || []).filter(c => !c.inbox);
                 const states = FT_CARD;
-                let card = mxSwitch('ft-card', 'Copy footage from a camera or card plugged in', f.card) +
-                    mxSwitch('ft-proxies', 'Bring the camera\'s proxy files too', f.proxies, !f.card) +
+                const proxies = mxSwitch('ft-proxies', 'Bring the camera\'s proxy files too', f.proxies, !(onComputer ? f.ftp : f.card));
+                let card = mxSwitch('ft-card', 'Copy footage from a camera or card plugged in', f.card) + proxies +
                     mxSay(f.problem, true) + (f.card && !cards.length && !f.problem ? mxSay('No camera or card plugged in') : '') +
                     cards.map(c => mxFact(c.name, `${c.clips} clip${c.clips === 1 ? '' : 's'}, ${states[c.state] || c.state}`) +
                         mxBtns(c.state === 'copying' ? '' : mxBtn('ft-eject', 'Eject ' + c.name, c.dev))).join('');
                 const w = f.wifi;
-                let wifi = mxSwitch('ft-ftp', 'Take clips the camera sends over Wi-Fi', f.ftp, !w);
+                let wifi = mxSwitch('ft-ftp', 'Take clips the camera sends over Wi-Fi', f.ftp, !w) + (onComputer ? proxies : '');
                 if (w && f.ftp) {
                     const wrong = w.problem || (!w.on ? 'Not listening' : !w.addresses.length ? 'The prompter is not on a network the camera can reach' : '');
                     wifi += mxSay(wrong || (w.arriving ? `Receiving ${w.arriving} file${w.arriving === 1 ? '' : 's'}`
@@ -5193,19 +5198,20 @@ Ready when you are."></textarea>
                     mxSay({ auto: 'Does all the processing, then uploads. Older shoots wait until you press Start',
                         manual: 'Waits until you press Start on the session, then does everything, the upload too' }[f.after] || f.after_now || '');
                 return mxCard('footage', 'Clips coming in', mxClips(f, (d.jobs || {}).jobs || [])) + mxCard('footage', 'After filming', after) +
-                    mxCard('footage', 'Card reader', card) + mxCard('footage', 'Camera Wi-Fi', wifi);
+                    (onComputer ? '' : mxCard('footage', 'Card reader', card)) + mxCard('footage', 'Camera Wi-Fi', wifi);     // cards are read on the Pi only (ingest.py)
             },
             // Where finished recordings go. Two ways, each folded away until it is
             // wanted, each saying in a word whether it is on.
             delivery(d) {
                 const v = d.delivery, h = d.handover;
                 let out = mxCard('delivery', 'Where finished sessions go',
-                    mxSay('A finished session is its sound, its footage and the edit made of them. It can be uploaded to Google Drive, fetched by a computer on this network, or both. Open one to set it up.'));
+                    mxSay(!h || h.offer ? 'A finished session is its sound, its footage and the edit made of them. It can be uploaded to Google Drive, fetched by a computer on this network, or both. Open one to set it up.'
+                        : 'A finished session is its sound, its footage and the edit made of them. It stays on this computer, and can be uploaded to Google Drive too. To edit on another computer, open Autocue Edit there and choose “The finished edit from the prompter”: that computer then shows here.'));
                 if (v) {
                     out += mxCard('delivery', 'Versions of the sound',
                         mxPick('dl-versions', 'Versions to send', v.versions || 'all',
                             [['all', 'All: raw, clean and enhanced'], ['processed', 'Clean and enhanced only'], ['raw', 'Raw only']]) +
-                        mxSay('What goes in the edit, and so to Google Drive and to a computer. It applies to the next edit made.'));
+                        mxSay('What goes in the edit, and so to ' + (!h || h.offer ? 'Google Drive and to a computer' : 'Google Drive') + '. It applies to the next edit made.'));
                     const on = v.destination === 'drive';
                     const wrong = v.problem || (!v.rclone ? 'rclone is not installed on the prompter yet'
                         : !v.clientSaved ? 'The Google client ID and secret are not saved yet' : '');
@@ -5232,7 +5238,7 @@ Ready when you are."></textarea>
                     out += mxFold('delivery', 'drive', 'Upload to Google Drive',
                         !on ? 'Off' : wrong ? 'On: needs setting up' : v.signedIn ? 'On: signed in' : 'On: not signed in', body);
                 }
-                if (h) {
+                if (h && h.offer) {
                     const names = [...new Set([...(h.computers || []).map(c => c.name), h.to].filter(Boolean))];
                     const first = (h.computers || [])[0];
                     out += mxFold('delivery', 'computer', 'Send to a computer', !h.on ? 'Off' : 'On: ' + (h.to || 'any computer that asks'),
@@ -5358,7 +5364,7 @@ Ready when you are."></textarea>
                         (a.devices.length ? a.devices.map(x => mxFact(x.name, x.phone ? 'Phone camera: follows the script only' : 'Allowed') + mxBtns(mxBtn('ca-remove', 'Remove', x.id))).join('')
                             : mxSay(a.on ? 'No phone or computer yet. Open Cameras on the phone remote to ask.' : 'Nobody yet, and nobody needs to be')));
                 }
-                if (!v.bluetooth) return out + mxCard('devices', 'Bluetooth', mxSay('Only on the Pi'));
+                if (!v.bluetooth) return out + mxCard('devices', 'Bluetooth', mxSay(onComputer ? 'Pair Bluetooth devices in this computer\'s own settings. They then work here.' : 'Only on the Pi'));
                 let paired = mxSay(mx.busy || v.busy);
                 v.paired.forEach(p => {
                     paired += mxFact(p.name, p.kind + (p.connected ? ', connected' : ', not connected')) +
@@ -5387,7 +5393,7 @@ Ready when you are."></textarea>
                     phones += p.outs.filter(o => o.ready && o.id.startsWith('bt:')).map(o => mxFact(o.name, 'Connected')).join('') +
                         away.map(o => mxFact(o.name, 'Not connected') + mxBtns(mxBtn('hs-connect', 'Connect', o.id.slice(3)))).join('') +
                         (p.found || []).map(f => mxFact(f.name, 'Found') + mxBtns(mxBtn('hs-pair', 'Pair', f.address))).join('');
-                    phones += !p.bluetooth ? mxSay('Bluetooth headsets are only on the Pi')
+                    phones += !p.bluetooth ? mxSay(onComputer ? 'Pair a Bluetooth headset in this computer\'s own settings.' : 'Bluetooth headsets are only on the Pi')
                         : p.reading ? mxSay('A new headset can be paired when you have stopped reading.')
                         : mxSay('New headset: hold its button until its light flashes, then press Pair.') + mxBtns(mxBtn('hs-find', 'Pair a new headset'));
                     out += mxCard('sound', 'Bluetooth headphones', phones);
@@ -5395,12 +5401,12 @@ Ready when you are."></textarea>
                 if (s) {
                     const m = s.monitor || {};
                     out += mxCard('sound', 'Headphones and speakers',
-                        mxPick('snd-out', 'Play through', s.out, [['', 'As the Pi chooses'], ...s.outputs.map(o => [o.id, o.name + (o.ready ? '' : ' (not connected)')])]) +
+                        mxPick('snd-out', 'Play through', s.out, [['', onComputer ? 'As the computer chooses' : 'As the Pi chooses'], ...s.outputs.map(o => [o.id, o.name + (o.ready ? '' : ' (not connected)')])]) +
                         mxSwitch('snd-monitor', 'Hear the mic live through it', m.on) +
                         mxPick('snd-volume', 'Its volume', m.volume, [25, 50, 75, 100, 150, 200, 300, 400].map(v => [v, v + '%'])) +
                         mxSay(m.problem, true) +
                         '<div class="lvl" id="mx-level"><div class="lvl-bar"></div><div class="lvl-peak"></div></div><div class="mx-say" id="mx-level-say"></div>' +
-                        mxSay('Reads heard back on the review pane, and the mic when it is heard here, play through this: a Bluetooth speaker or headset connected above, headphones in the Pi\'s socket, or the screen. The phone remote can listen too (Settings, Audio).'));
+                        mxSay('Reads heard back on the review pane, and the mic when it is heard here, play through this: a Bluetooth speaker or headset connected above, headphones in its socket, or the screen. The phone remote can listen too (Settings, Audio).'));
                 }
                 return out;
             },
@@ -5410,12 +5416,12 @@ Ready when you are."></textarea>
                 if (m) {
                     const drives = m.drives || [];
                     const chosen = m.wanted ? (drives.find(x => m.wanted.startsWith(x.path + '/')) || { path: m.wanted, name: m.wanted, missing: true }) : null;
-                    const options = [['', 'The Pi\'s own card'], ...drives.map(x => [x.path, `${x.name} (${mxGb(x.free)} free)`, !x.writable])];
+                    const options = [['', OWN_CARD], ...drives.map(x => [x.path, `${x.name} (${mxGb(x.free)} free)`, !x.writable])];
                     if (chosen && chosen.missing) options.push([chosen.path, chosen.path + ' (not plugged in)']);
                     out += mxCard('storage', 'Where sessions are kept',
-                        mxSay(m.problem || `${m.onCard ? 'On the Pi\'s own card' : 'In ' + m.folder}: ${mxGb(m.free)} free of ${mxGb(m.total)}` +
+                        mxSay(m.problem || `${m.onCard ? 'On t' + OWN_CARD.slice(1) : 'In ' + m.folder}: ${mxGb(m.free)} free of ${mxGb(m.total)}` +
                             (m.low ? '. Running low' : '') + (m.pending ? '. Restart autocue (System) to move to the place chosen' : ''), !!(m.problem || m.low)) +
-                        mxPick('media-drive', 'Keep sessions on', chosen ? chosen.path : '', options));
+                        (onComputer && !drives.length && !chosen ? '' : mxPick('media-drive', 'Keep sessions on', chosen ? chosen.path : '', options)));
                 }
                 if (s) {
                     out += (s.places || []).map(p => mxCard('storage', p.name + (p.active ? ' (in use)' : ''),
@@ -5848,12 +5854,12 @@ Ready when you are."></textarea>
             cameras: 'The cameras that start and stop with the prompter.',
             devices: 'Controllers, keyboards, clickers and pedals, by Bluetooth or cable. Headphones are under Audio.',
             footage: 'Copies the clips off your cameras and makes the edit from them.',
-            delivery: 'Where finished sessions are sent: Google Drive, or your computer.',
+            delivery: 'Where finished sessions are sent' + (onComputer ? '.' : ': Google Drive, or your computer.'),
             storage: 'Where sessions are kept, and how much room is left.',
             network: 'The Wi-Fi the prompter is on, and how your phone finds it.',
             words: 'What was heard, written down next to the script.',
             help: 'What every button and key does. You can change them here.',
-            system: 'The version, the battery, and switching off safely.',
+            system: 'The version' + (onComputer ? ', and keeping these settings.' : ', the battery, and switching off safely.'),
         };
         // The menu shows one group of settings at a time, chosen down its left side
         function menuGroup(group) {
@@ -6208,6 +6214,7 @@ Ready when you are."></textarea>
             const enhance = stage("enhance");
             const w = f && f.wifi;
             const audio = standby.mode === "audio";
+            const reader = !!(f && f.card) && !onComputer;       // a card is read on the Pi only
             // A row: its words, how it stands ("" is well, "busy", "bad", "off"), and how far along if it is going
             const row = (text, state, s) => ({ text, state, p: s && s.state === "running" ? (s.progress || 0) : null });
             let sound;
@@ -6228,8 +6235,8 @@ Ready when you are."></textarea>
             else if (ingest.state === "done") footage = row("In" + (cards.length ? ". " + cards[0].name + ": " + (FT_CARD[cards[0].state] || cards[0].state) : ""), "");
             else if (cards.length) footage = row(`${cards[0].name}: ${cards[0].clips} clip${cards[0].clips === 1 ? "" : "s"}, ${FT_CARD[cards[0].state] || cards[0].state}`, "");
             else if (ingest.asked) footage = row("Waiting for the camera or card: plug it in", "busy");
-            else if (!f.card && !f.ftp) footage = row("Off", "off");
-            else footage = row(open ? "Not copied yet: plug the camera in" : "Nothing recorded yet", "off");
+            else if (!reader && !f.ftp) footage = row("Off", "off");
+            else footage = row(open ? (reader ? "Not copied yet: plug the camera in" : "Nothing sent by the camera yet") : "Nothing recorded yet", "off");
             const word = (s, done, doing) => s.state === "running" ? row(doing + pct(s), "busy", s) : s.state === "done" ? row(done, "")
                 : s.state === "failed" ? row(s.message || "Failed", "bad") : s.state === "skipped" ? row("Not set up", "off")
                 : s.asked ? row("Waiting its turn", "busy") : row("Not yet", "off");
@@ -6270,8 +6277,8 @@ Ready when you are."></textarea>
                 both.includes("bad") ? "bad" : both.includes("busy") ? "busy" : both.every(s => s === "off") ? "off" : "");
             return { open, job, cards, audio, first, second, rows: { sound, enhanced, footage, edit, sent, pc }, clean, enhance, enhanceOn, ingest, conform, deliver,
                 can: (mx.data.jobs || {}).available || [],
-                auto: !!(f && f.auto), autoEdit: !!(f && f.edit), reader: !!(f && f.card),
-                drive, driveShown: !!v && (v.destination === "drive" || !!v.signedIn), pcOn: !!(h && h.on), pcShown: !!h };
+                auto: !!(f && f.auto), autoEdit: !!(f && f.edit), reader, canCopy: !onComputer || !!(f && f.ftp),
+                drive, driveShown: !!v && (v.destination === "drive" || !!v.signedIn), pcOn: !!(h && h.on), pcShown: !!h && h.offer };
         }
         // An edit asked for before a camera's clip was in: it is made by itself when it comes
         const waitsFor = s => `Waiting for the ${s.waits.join(" and the ")}'s clip` + (s.waits.length === 1 ? "" : "s");
@@ -6344,13 +6351,15 @@ Ready when you are."></textarea>
             Object.entries(n.rows).forEach(([key, r]) => { put("sb-ft-" + key, r, true); dot("sb-ft-d-" + key, r.state); });
             // Audio mode has no footage: its row is not there
             document.getElementById("sb-ft-r-footage").hidden = n.audio;
+            // Nor is there a computer to send to where the prompter is the computer, until another one asks
+            document.getElementById("sb-ft-r-pc").hidden = !n.pcShown;
             const idle = s => !!n.open && s.state !== "running";
             const waits = s => !!s.asked && s.state === "waiting";
             const btn = (id, label, shown, off) => { const b = document.getElementById(id); b.hidden = !shown; b.disabled = !!off; if (label) b.textContent = label; };
             // A thing asked for and not yet begun says what it is waiting for, where its button was
             // One short word on each step's button; asked for and not begun, it says Waiting (what for is in the line beside it)
             btn("sb-ft-copy", waits(n.ingest) ? "Waiting" : n.ingest.state === "done" ? "Copy again" : "Copy",
-                !n.audio && idle(n.ingest), waits(n.ingest));
+                !n.audio && idle(n.ingest) && n.canCopy, waits(n.ingest));
             btn("sb-ft-clean", waits(n.clean) ? "Waiting" : n.clean.state === "done" ? "Clean again" : "Clean",
                 idle(n.clean) && n.can.includes("clean"), waits(n.clean));
             btn("sb-ft-enhance", waits(n.enhance) ? "Waiting" : n.enhance.state === "done" ? "Enhance again" : "Enhance now",

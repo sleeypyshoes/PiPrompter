@@ -66,6 +66,11 @@ def machine_kind() -> str:
     return "linux"
 
 
+def on_computer() -> bool:
+    """Whether this is a Windows PC or a Mac: a computer a session can be edited on, not a Pi that sends it to one."""
+    return machine_kind() in ("windows", "mac")
+
+
 def ping(inside: bool = True, busy: list[str] | None = None, let_in: str = "") -> dict[str, Any]:
     """
     The answer to GET /api/ping. `inside`: asked by a device that has been let in; any other is not told the process id.
