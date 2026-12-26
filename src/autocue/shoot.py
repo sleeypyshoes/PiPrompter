@@ -68,17 +68,17 @@ def _joined(was: Any, new: list[dict[str, Any]], *keys: str) -> list[Any]:
 
 
 def write(root: Path, name: str, began: float | None, fps: float, devices: list[dict[str, Any]],
-          takes: list[dict[str, Any]], sessions: list[str], clocks: dict[str, int] | None = None) -> str:
+          takes: list[dict[str, Any]], sessions: list[str], clocks: dict[str, int] | None = None, part: dict[str, str] | None = None) -> str:
     """Write the index, or add to the one that is there. `began`: seconds since 1970. Returns what to tell the person ("" if all is well)."""
     try:
         with locked(root / NAME):
-            return _add(root, name, began, fps, devices, takes, sessions, clocks)
+            return _add(root, name, began, fps, devices, takes, sessions, clocks, part)
     except OSError as e:
         return f"{NAME} couldn't be written ({e.strerror or e})"
 
 
 def _add(root: Path, name: str, began: float | None, fps: float, devices: list[dict[str, Any]],
-         takes: list[dict[str, Any]], sessions: list[str], clocks: dict[str, int] | None) -> str:
+         takes: list[dict[str, Any]], sessions: list[str], clocks: dict[str, int] | None, part: dict[str, str] | None) -> str:
     """write, with the file locked: it is read, added to and replaced with no other app in between."""
     try:
         was = load(root)
@@ -95,7 +95,7 @@ def _add(root: Path, name: str, began: float | None, fps: float, devices: list[d
     started = None if began is None else {"at": datetime.fromtimestamp(began).astimezone().isoformat(timespec="milliseconds"), "ts": round(began * 1000)}
     whole = {**was, "format": "shoot", "version": VERSION}
     for key, value in (("id", str(uuid.uuid4())), ("name", name), ("started", started), ("fps", int(fps) if float(fps).is_integer() else fps),
-                       ("made_by", {"app": "piprompter", "version": __version__})):
+                       ("for", part or None), ("made_by", {"app": "piprompter", "version": __version__})):
         if value is not None:
             whole.setdefault(key, value)        # whoever made the folder said it first
     whole["clocks"] = {**(was["clocks"] if isinstance(was.get("clocks"), dict) else {}), **(clocks or {})}
@@ -135,4 +135,12 @@ def index(root: Path, name: str, session: dict[str, Any], spoken: list[dict[str,
     logs = sorted((where["session"] / "takes").glob("*.json"))
     takes = [{"id": p.stem, "name": name if len(logs) == 1 else f"{name} {n}", "log": rel(p)} for n, p in enumerate(logs, start=1)]
     return write(root, name, min(began, default=None), session.get("fps") or 25, devices, takes,
-                 [rel(p) for p in sorted(where["session"].glob("session_*.json"))], clocks)
+                 [rel(p) for p in sorted(where["session"].glob("session_*.json"))], clocks, filmed_for(session))
+
+
+def filmed_for(session: dict[str, Any]) -> dict[str, str] | None:
+    """Which part of Studio's running order a session was filmed for, if any: how Studio puts it in its place, on any machine."""
+    said = session.get("for")
+    if not isinstance(said, dict) or not said.get("project") or not said.get("part"):
+        return None
+    return {key: str(said.get(key) or "") for key in ("project", "part", "project_name", "part_name")}

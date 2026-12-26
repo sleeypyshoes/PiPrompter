@@ -120,6 +120,27 @@ async def studio(show: bool = False) -> dict[str, Any]:
         return {}
 
 
+async def ask_studio(path: str, send: dict[str, Any] | None = None) -> tuple[dict[str, Any], str]:
+    """
+    Something only Studio can do, on this computer: (its answer, "") or ({}, why not, in words for the person). With nothing
+    to `send` it is only looked up.
+    """
+    import asyncio
+
+    import aiohttp
+    port = (await studio()).get("port")
+    if not port:
+        return {}, "GORILLAGEAR Studio isn't open. It keeps the projects and their parts"
+    try:
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20, sock_connect=1)) as http,
+                    http.request("GET" if send is None else "POST", f"http://127.0.0.1:{port}/api/{path}", json=send, allow_redirects=False) as r):
+            said = await r.json(content_type=None)
+            said = said if isinstance(said, dict) else {}
+            return (said, "") if r.status == 200 else ({}, str(said.get("error") or "Studio couldn't do that").rstrip("."))
+    except (aiohttp.ClientError, asyncio.TimeoutError, TimeoutError, ValueError, OSError):
+        return {}, "Studio didn't answer"
+
+
 async def recording_elsewhere(before: str = "") -> str:
     """
     Which other app of the suite, running on this computer, says it is recording or prompting ("" if none). `before`: what
