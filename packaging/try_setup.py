@@ -17,6 +17,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+import try_hearing
+
 QUIET = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
 APP = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/PiPrompter"
 OWN = Path.home() / "PiPrompter"
@@ -53,6 +55,7 @@ def main() -> None:
         sys.exit("For a Windows computer without PiPrompter")
     program = APP / "PiPrompter.exe"
     need(subprocess.run([setup, *QUIET], timeout=600).returncode == 0 and program.is_file(), "installs")
+    need(try_hearing.hears(program), "hears what is said in a recording")
     app = subprocess.Popen([program])
     need(opened(version), "opens, and serves its page")
     second = subprocess.run([program], timeout=120)

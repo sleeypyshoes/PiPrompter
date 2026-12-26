@@ -26,6 +26,7 @@ from pathlib import Path
 
 import parts
 import third_party
+import try_hearing
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST, BUILD = ROOT / "dist", ROOT / "build"
@@ -122,6 +123,8 @@ def main() -> None:
         program = Path(tmp) / app.name / "Contents/MacOS/PiPrompter"
         selftest(program, version)
         opens(program, version)
+        if not try_hearing.hears(program):
+            sys.exit("It didn't hear what is said in a recording")
     digest = hashlib.sha256(image.read_bytes()).hexdigest()
     Path(f"{image}.sha256").write_text(f"{digest}  {image.name}\n", encoding="utf-8")
     print(image, f"{image.stat().st_size:,} bytes", digest)
