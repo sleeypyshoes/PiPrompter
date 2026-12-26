@@ -5,6 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>PiPrompter</title>
+    <script src="/in-studio.js"></script>
     <!-- The colours, fonts and wordmark: the shared GorillaGear theme, copied in whole (static/gg). Never edited here, and
          never a typed-in colour below: use its names. Only the script itself is in the presenter's own colours -->
     <link rel="stylesheet" href="/gg/gg-theme.css">
@@ -558,6 +559,8 @@
         #sb-address b { color: var(--gg-text); font-weight: 700; }
         #sb-address:has(#sb-url:empty) { display: none; }
         #standby #sb-top .sb-btn { flex: none; margin-left: 0.8vw; font-size: 1.6vw; padding: 0.6vw 1.3vw; white-space: nowrap; }
+        /* A section of Studio's page (in-studio.js): its menu has the remote, the cameras and full screen */
+        .in-studio :is(#sb-to-remote, #sb-full, #sb-side, #fullscreen-btn) { display: none !important; } .in-studio #standby #sb-top #sb-show-me { margin-left: auto; } .in-studio #sb-top { margin-left: 0 !important; }
         #standby #sb-top #sb-to-remote { margin-left: auto; }
         #standby #sb-top #studio-home:not([hidden]) { margin-left: auto; } #studio-home:not([hidden]) + #sb-to-remote { margin-left: 0.8vw !important; } #studio-home[hidden] { display: none; }
         #standby #sb-full[hidden] { display: none; }

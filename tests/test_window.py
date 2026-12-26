@@ -66,7 +66,8 @@ class TestASecondStart:
     def test_the_open_one_comes_to_the_front_and_there_is_no_second(self, there, shared, monkeypatch, capsys):
         shown = []
         monkeypatch.setattr(window, "running", lambda port: port == 8123)
-        monkeypatch.setattr(window, "forward", lambda full=None: there and full is True)
+        monkeypatch.setattr(window, "forward", lambda full=None, wait=15.0: there and full is True and wait == 15.0)
+        monkeypatch.setattr(window, "has_one", lambda port: there)        # with none to wait for, one is opened at once
         monkeypatch.setattr(window, "show", lambda *a: shown.append(a))
         monkeypatch.setattr(main_mod, "AutocueApp", lambda **_: pytest.fail("a second one was started"))
         start(monkeypatch, "--port", "8123", "--fullscreen")

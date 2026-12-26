@@ -71,16 +71,17 @@ def on_computer() -> bool:
     return machine_kind() in ("windows", "mac")
 
 
-def ping(inside: bool = True, busy: list[str] | None = None, let_in: str = "") -> dict[str, Any]:
+def ping(inside: bool = True, busy: list[str] | None = None, let_in: str = "", window: bool = True) -> dict[str, Any]:
     """
     The answer to GET /api/ping. `inside`: asked by a device that has been let in; any other is not told the process id.
     `busy`: what is going on that heavy work elsewhere must wait for (recording, prompting), and nothing else.
+    `window`: false if it was started without one of its own, as Studio does.
     `let_in`: the page where a device can ask to come in, which then sends it on to multicam (its PIN page offers it).
     """
     from . import __version__
     return {"app": APP, "version": __version__, "api": API, **({"pid": os.getpid()} if inside else {}),
             "suite": 1, "id": APP, "machine": machine(), "machine_kind": machine_kind(), "busy": busy or [], "ts": round(time.time() * 1000),
-            **({"let_in": let_in} if let_in else {})}
+            **({"let_in": let_in} if let_in else {}), **({} if window else {"window": False})}
 
 
 def read(path: Path) -> dict[str, Any]:

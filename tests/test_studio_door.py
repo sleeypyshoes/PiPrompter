@@ -111,3 +111,58 @@ class TestTheHomeButton:
     async def test_without_studio_there_is_none(self, server):
         """No note in the shared folder: nothing is asked."""
         assert await suite.studio() == {} and (await told(server, ask()))["port"] == 0
+
+
+class TestInStudio:
+    """The prompter as a section of Studio's own page, with no window of its own."""
+
+    async def test_it_closes_for_studio_but_never_in_the_middle_of_something(self, server):
+        """Studio closes it for an update: refused while reading, and while a recording is being sent."""
+        import asyncio
+        closed = []
+        server.quit = lambda: closed.append(1)
+
+        def studio_asks(method="POST", **more):
+            made = ask(host="127.0.0.1:8000", remote="127.0.0.1", method=method)
+            made.headers = more.pop("headers", {})
+
+            async def body():
+                return more.get("body", {})
+            made.json = body
+            return made
+        server.is_prompting = True
+        said = await server._handle_quit(studio_asks())
+        assert said.status == 409 and json.loads(said.text)["busy"] == "prompting"
+        server.is_prompting = False
+        server.pipeline.jobs["20261226-1000"] = {"stamp": "20261226-1000", "stages": {"deliver": {"state": "running"}}}
+        assert json.loads((await server._handle_quit(studio_asks("GET"))).text) == {"busy": "uploading"}
+        assert (await server._handle_quit(studio_asks())).status == 409
+        server.pipeline.jobs.clear()
+        server.websockets.add(object())         # a phone is the remote: Studio's window closing doesn't close this
+        assert json.loads((await server._handle_quit(studio_asks(body={"gently": True}))).text)["busy"] == "in use"
+        assert (await server._handle_quit(studio_asks())).status == 200
+        await asyncio.sleep(0.4)
+        assert closed == [1]
+
+    async def test_nobody_else_can_close_it(self, server):
+        """Not another device, not a web page open on this computer, not a name pointed here."""
+        server.quit = lambda: pytest.fail("closed")
+        for made, headers in ((ask(remote="10.0.0.9", method="POST"), {}), (ask(host="127.0.0.1:8000", remote="127.0.0.1", method="POST"), {"Origin": "http://evil.example"}),
+                              (ask(host="evil.example", remote="127.0.0.1", method="POST"), {})):
+            made.headers = headers
+            assert (await server._handle_quit(made)).status == 403
+
+    def test_both_pages_know_when_they_are_in_studio(self):
+        """The script that says so comes before every other, and what Studio's own menu has is hidden."""
+        from pathlib import Path
+        static = Path(srv.__file__).parent / "static"
+        for page, hidden in (("index.html", "#sb-to-remote"), ("remote.html", "#nav-cams")):
+            text = (static / page).read_text(encoding="utf-8")
+            assert text.index('src="/in-studio.js"') == text.index("<script") + len("<script ")
+            assert any(".in-studio" in line and hidden in line and "display: none" in line for line in text.splitlines())
+
+    def test_studio_may_start_it_with_no_window(self):
+        """The manifest says so: Studio's page shows only an app that does."""
+        from pathlib import Path
+        root = Path(__file__).parent.parent
+        assert json.loads((root / "suite-app.json").read_text(encoding="utf-8"))["window"]["none"] is True

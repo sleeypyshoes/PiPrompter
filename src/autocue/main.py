@@ -761,6 +761,8 @@ class AutocueApp:
             tc_fps=self.tc_fps,
             remote_access=self.remote_access,
         )
+        self.server.quit = lambda: setattr(self, "running", False)
+        self.server.own_window = self.show is not None
         self.server.audio_idle = lambda: self.audio is None
         self.server.practice.load = self.server.spoken.load = self._practice_model
         await self.server.start()
@@ -1474,7 +1476,7 @@ def main() -> None:
     # Started again while it is open: that one comes to the front, and there is no second
     if wants_window and window.running(args.port):
         print(f"PiPrompter is already open, on port {args.port}")
-        if not window.forward(True if args.fullscreen else False if args.window else None):
+        if not window.forward(True if args.fullscreen else False if args.window else None, wait=15.0 if window.has_one(args.port) else 0.0):
             window.show(window.address(args.host, args.port), args.fullscreen, args.display)
         return
 
