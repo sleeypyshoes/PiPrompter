@@ -357,7 +357,7 @@ class TestThePages:
         assert 'data-tab="drive"' not in self.REMOTE and "libDriveTab" not in self.REMOTE
 
     def test_the_glass_shows_one_project_at_a_time_drive_or_not(self):
-        assert "all.filter(s => (s.source || 'samples') === 'samples' || pjHere(s))" in self.GLASS
+        assert "all.filter(s => ((s.source || 'samples') === 'samples' ? !(parted && ptOf(pj.current).length) : pjHere(s)))" in self.GLASS
 
     def test_both_say_plainly_when_drive_is_out_of_reach(self):
         for page in (self.REMOTE.replace("\\'", "'"), self.GLASS):

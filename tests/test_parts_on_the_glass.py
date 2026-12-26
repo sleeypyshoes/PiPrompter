@@ -51,7 +51,7 @@ class TestPartsOnTheGlass:
         got = await self.look(tmp_path, monkeypatch, """arrive(null, 'b'); out.push(showing()); arrive(film('p2')); out.push(showing(), at(), rows()[1], text('sb-filming'));
           standbyScripts(false); arrive(film('p2')); out.push(showing()); arrive(film('p2', 2)); out.push(showing()); arrive(film('p1', 3)); out.push(showing(), at());""")
         assert got == ["main", "scripts", "pt-script-p2", "2. The field | Filming now · No script yet | Add a script, Film this",
-                       "Filming The field, Potato history. No script for it yet", "main", "scripts", "main", "sb-start"]
+                       "Filming The field. No script for it yet", "main", "scripts", "main", "sb-start"]
 
     async def test_somebody_reading_is_not_taken_away_from_it(self, tmp_path, monkeypatch):
         got = await self.look(tmp_path, monkeypatch, "arrive(); prompterActive = () => true; arrive(film('p2')); out.push(showing());")

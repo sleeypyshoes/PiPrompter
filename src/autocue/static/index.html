@@ -1852,7 +1852,7 @@
                         <button class="sb-btn" data-sort="safe" onclick="recSort('safe')">Not backed up</button>
                     </span>
                 </div>
-                <div class="sb-why sb-whyrow"><span>Press a script to read it. More has its sessions and the rest.</span><span class="sb-pair"><button class="sb-btn sb-proj" id="sb-clear" onclick="clearOpen()">Clear space…</button><button class="sb-btn sb-proj" id="sb-lib-proj" onclick="pjOpen()"></button></span></div>
+                <div class="sb-why sb-whyrow"><span id="sb-lib-why">Press a script to read it. More has its sessions and the rest.</span><span class="sb-pair"><button class="sb-btn sb-proj" id="sb-clear" onclick="clearOpen()">Clear space…</button><button class="sb-btn sb-proj" id="sb-lib-proj" onclick="pjOpen()"></button></span></div>
                 <div id="sb-list"></div>
                 <div class="sb-lib-foot"><button class="sb-btn" id="sb-scripts-back" onclick="standbyScripts(false)">&#9664; Back</button><span class="sb-pair"><button class="sb-btn" id="sb-import" onclick="impOpen()">Import from Google Drive…</button><button class="sb-btn" id="sb-new" onclick="scriptNew()">+ New script</button></span></div>
             </div>
@@ -5803,7 +5803,7 @@ Ready when you are."></textarea>
             const part = ptNow();       // what is recorded now is of this part
             set('sb-kicker', kicker, kicker === 'No script');
             document.getElementById('sb-filming').hidden = !part;
-            set('sb-filming', part ? `Filming ${part.name}, ${pjName(pj.filming.in)}${ptBare(part) ? '. No script for it yet' : ''}` : '', part && ptBare(part));
+            set('sb-filming', part ? `Filming ${part.name}${ptBare(part) ? '. No script for it yet' : ''}` : '', part && ptBare(part));
             renderLast();
         }
         // The last recording in a line and a half: how far it has got, then the one thing most worth knowing.
@@ -7502,6 +7502,7 @@ Ready when you are."></textarea>
                     html = ptRows() + (has && html ? '<div class="sb-row-more">Its scripts and sessions</div>' : '') + html;
                 }
             }
+            document.getElementById('sb-lib-why').textContent = parted && !scriptPath.length ? 'Film this starts a new recording for that part.' : 'Press a script to read it. More has its sessions and the rest.';
             if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; }
         }
         document.getElementById('sb-list').addEventListener('click', async e => {
