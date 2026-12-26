@@ -11,9 +11,9 @@ from aiohttp import web
 
 from autocue import server as server_mod
 from autocue import storage, suite
+from tests.test_menu_pages import between, page
 from tests.test_remote_tabs import PAGE as REMOTE
 from tests.test_remote_tabs import SETTINGS, browser, look
-from tests.test_menu_pages import between, page
 
 KINDS = [("pi", False), ("linux", False), ("windows", True), ("mac", True)]
 NOT_THERE = {"USB Webcam", "Card reader", "Send to computer", "Battery", "Wi-Fi"}
