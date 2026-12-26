@@ -434,7 +434,7 @@
         .cp-mic .st-level { width: 22vw; margin: 0; } .cp-mic .sb-btn { flex: none; font-size: 1.8vw; padding: 0.6vw 1.4vw; }
         .cp-sound { flex: 1; min-height: 0; display: flex; }
         /* A camera still recording is said over it: the cards keep their words whole, and it scrolls */
-        .cp-loud:not([hidden]) ~ .cp-sound #sb-sound { overflow-y: auto; grid-template-rows: minmax(min-content, 1fr) minmax(min-content, 1fr); }
+        .cp-loud:not([hidden]) ~ .cp-sound #sb-sound { overflow-y: auto; }
         .cp-sound[hidden], .cp-mic[hidden], .cp-body[hidden] { display: none; }
         .cp-off { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; border-radius: 1vw; border: 1px dashed var(--gg-line); font-size: 2.1vw; color: var(--gg-muted); }
         .cp-acts { flex: none; display: flex; align-items: center; gap: 1.6vw; font-size: 1.75vw; color: var(--gg-muted); } .cp-acts .sb-btn { flex: none; }
@@ -448,36 +448,35 @@
         .cp-row .good { color: var(--gg-ok); } .cp-row .check { color: var(--gg-warn); } .cp-row .wait { color: var(--gg-muted); } .cp-row .bad { color: var(--gg-error-text); }
         .cp-run { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; font-size: 2.4vw; color: var(--gg-muted); }
         .cp-run b { font-size: 12vw; line-height: 1.1; color: var(--gg-text); font-variant-numeric: tabular-nums; } .cp-run b:empty { display: none; }
-        /* The Sound page: four cards that fill the glass; while a test is on, only the test */
-        #sb-sound { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); gap: 1.2vw; }
+        /* The Sound page: four cards that fill the glass; a row whose words need more takes it from the other. While a test is on, only the test */
+        #sb-sound { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); grid-template-rows: minmax(min-content, 1fr) minmax(min-content, 1fr); gap: 0.8vw 1.2vw; }
         #sb-check .sb-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.6vw; }
         #standby #sb-sc-back { font-size: 2vw; padding: 0.7vw 1.8vw; }
-        .sp-card { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0.8vw 1.5vw; border-radius: 1vw; background: var(--gg-panel); font-family: var(--ui-font); overflow: hidden; }
+        .sp-card { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0.5vw 1.5vw; border-radius: 1vw; background: var(--gg-panel); font-family: var(--ui-font); overflow: hidden; }
         .sp-card h3 { margin: 0; font-size: 1.6vw; font-weight: 700; color: var(--gg-muted); }
-        .sp-card h3:not(:first-child) { margin-top: 1vw; }
+        .sp-card h3:not(:first-child) { margin-top: 0.6vw; }
         .sp-head { display: flex; align-items: center; gap: 1.2vw; }
         .sp-name { font-size: 2.2vw; line-height: 1.35; font-weight: 800; color: var(--gg-text); min-width: 0; overflow-wrap: anywhere; }
         .sp-name.long { font-size: 1.7vw; line-height: 1.15; }
         .sp-chip { flex: none; margin-left: auto; padding: 0.2vw 1.1vw; border-radius: 2vw; font-size: 1.7vw; font-weight: 700; background: var(--gg-raised); color: var(--gg-text); }
         .sp-chip.ok { color: var(--gg-ok); } .sp-chip.warn { background: var(--gg-warn); color: var(--gg-on-warn); } .sp-chip.bad { color: var(--gg-error-text); }
         .sp-body, .sp-list { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-        .sp-meter { flex: none; position: relative; height: 2.8vw; margin-top: 0.7vw; border-radius: 0.5vw; background: var(--gg-bg); overflow: hidden; }
+        .sp-meter { flex: none; position: relative; height: 2.6vw; margin-top: 0.4vw; border-radius: 0.5vw; background: var(--gg-bg); overflow: hidden; }
         .sp-good { position: absolute; top: 0; bottom: 0; background: var(--gg-ok); opacity: 0.28; }
-        .sp-bar { position: absolute; inset: 0.55vw 0; background: var(--gg-text); transform: scaleX(0); transform-origin: 0 50%; transition: transform 0.1s linear; will-change: transform; }
+        .sp-bar { position: absolute; inset: 0.5vw 0; background: var(--gg-text); transform: scaleX(0); transform-origin: 0 50%; transition: transform 0.1s linear; will-change: transform; }
         .sp-scale { flex: none; position: relative; display: flex; justify-content: space-between; font-size: 1.6vw; color: var(--gg-muted); margin-top: 0.2vw; }
         .sp-good-word { position: absolute; left: 70%; width: 20%; text-align: center; color: var(--gg-ok); }
         .sp-say { font-size: 1.75vw; line-height: 1.3; color: var(--gg-text); }
         .sp-note { font-size: 1.6vw; line-height: 1.3; color: var(--gg-muted); margin-top: 0.4vw; }
         .sp .bad { color: var(--gg-error-text); }
-        .sp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.8vw; margin-top: 1vw; }
-        #sb-sc-out-body .sp-row { margin-top: 0.6vw; }
+        .sp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.8vw; margin-top: 0.6vw; }
         .sp-turn { display: flex; align-items: center; gap: 0.8vw; font-size: 1.75vw; }
         .sp-turn b { min-width: 5.4vw; text-align: center; font-variant-numeric: tabular-nums; }
         .sp-lbl { color: var(--gg-muted); }
         #standby .sp .sb-btn { font-size: 1.6vw; padding: 0.5vw 1.1vw; white-space: nowrap; }
         .sp .sb-btn.on { background: var(--gg-accent); border-color: var(--gg-accent); color: var(--gg-on-accent); }
         .sp [hidden] { display: none !important; }
-        .sp-list { gap: 0.7vw; margin-top: 0.2vw; padding: 0.5vw; margin-left: -0.5vw; margin-right: -0.5vw; overflow-y: auto; }
+        .sp-list { flex: 1 1 0px; gap: 0.7vw; margin-top: 0.2vw; padding: 0.5vw; margin-left: -0.5vw; margin-right: -0.5vw; overflow-y: auto; }
         #standby .sp-list .sb-btn { flex: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .sp-step { font-size: 2.5vw; font-weight: 800; line-height: 1.25; color: var(--gg-text); }
         .sp-step.good { color: var(--gg-ok); }
