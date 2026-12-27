@@ -17,6 +17,9 @@
 
 **A new logo** that looks like the prompter itself.
 
+**Ready for Multicam's Auto switching**
+- When a coming Multicam has Auto on, the prompter tells it when somebody is speaking and when nobody is, so it can change camera between sentences. No sound and no words are sent, and nothing at all when Auto is off.
+
 On its own, PiPrompter works as it did in 0.27.0. None of this has been tried yet on a Raspberry Pi or with real cameras.
 
 **Installing**
