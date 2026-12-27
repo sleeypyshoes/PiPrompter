@@ -443,7 +443,8 @@ class Clearing:
                 raise RuntimeError("It was cleared off the prompter: it is on Google Drive already")
             pieces = await in_background(lambda: self.everything(stamp) if every else self.pieces(stamp))
             root = await asyncio.to_thread(self.shoots.ready, stamp)
-            job["facts"].setdefault("under", job["facts"].get("into", ""))
+            if "under" not in job["facts"]:
+                job["facts"].update(under=job["facts"].get("into", ""), under_part=job["facts"].get("part", ""))
             self.queue.save()
             there = await self.there(job) if job.get("link") or job["facts"].get("sent_at") else set()
             await in_background(lambda: self._summed(pieces, lambda part: on(part / 4)))

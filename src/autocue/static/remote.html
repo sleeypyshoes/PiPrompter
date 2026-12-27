@@ -4078,11 +4078,12 @@
             if (!move && !f) html += `<div class="r${lib.all ? ' now' : ''}"><button class="m" type="button" data-pj="all">${libIcon('find', 'kind')}<span class="n"><span>Everything</span><small>All projects together</small></span></button></div>`;
             if (!f) html += `<div class="r${!move && !lib.all && !pj.current ? ' now' : ''}" data-to=""><button class="m" type="button" data-pj="to" data-id="">${libIcon('in', 'kind')}<span class="n"><span>Unsorted</span><small>${pjCount('')}</small></span></button>${more ? `<button class="ib" type="button" data-pj="form" data-kind="loose" data-id="" aria-label="Back up Unsorted">${libIcon('pen')}</button>` : ''}</div>`;
             html += pj.projects.filter(p => !p.group && hit(p)).map(p => one(p)).join('');
-            pj.groups.slice().sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true, sensitivity: 'base' })).forEach(g => {
-                const its = pj.projects.filter(p => p.group === g.id && hit(p)), key = 'group:' + g.id, shut = !f && !sheet.drag && libFolded(key, false);
-                if (f && !its.length) return;
+            // The Archive comes last and is shut until it is opened: what is put away stays out of the way
+            pj.groups.slice().sort((a, b) => !!a.archive - !!b.archive || a.name.localeCompare(b.name, 'en', { numeric: true, sensitivity: 'base' })).forEach(g => {
+                const its = pj.projects.filter(p => p.group === g.id && hit(p)), key = 'group:' + g.id, shut = !f && !sheet.drag && libFolded(key, !!g.archive);
+                if ((f || g.archive) && !its.length) return;
                 html += `<div class="r f${shut ? ' shut' : ''}"><button class="m" type="button" data-pj="fold" data-id="${key}" data-shut="${shut ? 1 : ''}" aria-expanded="${!shut}">${libIcon('ch', 'ch')}${libIcon('folder', 'kind')}<span class="n"><span>${escapeHtml(g.name)}</span></span><span class="c">${its.length}</span></button>` +
-                    (more ? `<button class="ib" type="button" data-pj="form" data-kind="group" data-id="${g.id}" aria-label="Rename or remove the folder ${libAttr(g.name)}">${libIcon('pen')}</button>` : '') + '</div>' + (shut ? '' : its.map(p => one(p, true)).join('') || '<p class="none in">Empty</p>');
+                    (more && !g.archive ? `<button class="ib" type="button" data-pj="form" data-kind="group" data-id="${g.id}" aria-label="Rename or remove the folder ${libAttr(g.name)}">${libIcon('pen')}</button>` : '') + '</div>' + (shut ? '' : its.map(p => one(p, true)).join('') || '<p class="none in">Empty</p>');
             });
             if (!pj.projects.length) html += '<p class="none">A project holds everything for one video: its scripts, freestyles and sessions. You don’t have to use them.</p>';
             else if (f && !pj.projects.some(hit)) html += '<p class="none">No project by that name.</p>';
@@ -4129,6 +4130,8 @@
         pj = { ...pj, ...d };
         if (pj.current !== was) lib.open = null;
         renderLib();
+        // A project's own page says which folder it is in: the answer to a press there arrives before the new list does
+        if (sheet && sheet.form && sheet.form.kind === 'project') { const typed = $('pj-name') ? $('pj-name').value : null; pjSheet(); if (typed !== null && $('pj-name')) $('pj-name').value = typed; }
         ptFilming();
         renderFree();
         scheduleRecordings();
@@ -5386,7 +5389,9 @@
             const [, m, d, h, min] = j.stamp.match(/^\d+-(\d+)-(\d+)_(\d+)-(\d+)/) || [];
             return { stamp: j.stamp, name: `${j.name}${h ? ` (${+d}/${+m}, ${h}:${min})` : ''}` };
         });
-        const choose = (data, label, but, first, last) => `<select ${data} aria-label="${flAttr(label)}"><option value="">${first}</option>` +
+        // The parts of the project it could be for, the likeliest first (the server's footage "for")
+        const parts = (footage.for || []).map(o => `<option value="${flAttr(o.to)}">For ${escapeHtml(o.name)}</option>`).join('');
+        const choose = (data, label, but, first, last) => `<select ${data} aria-label="${flAttr(label)}"><option value="">${first}</option>` + (data.includes('data-stray') ? parts : '') +
             all.filter(r => r.stamp !== but).map(r => `<option value="${flAttr(r.stamp)}">${escapeHtml(r.name)}</option>`).join('') + last + '</select>';
         const box = $('fl-rows'), seen = new Set();
         list.rows.forEach((r, n) => {
@@ -5396,8 +5401,8 @@
             let html = `<div class="fl-top"><span class="nm">${escapeHtml(r.name)}</span><span class="st">${escapeHtml(r.word)}</span></div>` +
                 `<div class="ab">${escapeHtml(r.about)}</div>` + (r.why ? `<div class="ab why">${escapeHtml(r.why)}</div>` : '') +
                 (r.done != null && r.state !== 'waiting' ? `<div class="bar" role="progressbar" aria-valuenow="${Math.round(r.done * 100)}" aria-label="${flAttr(r.name)}"><i style="width: ${r.done * 100}%"></i></div>` : '');
-            if (r.state === 'unmatched') html += `<div class="fl-to"><span>Which session?</span>` +
-                choose(`data-stray="${flAttr(r.id)}" data-dev="${flAttr(r.dev)}"`, `Which session ${r.name} belongs to`, '', 'Choose…', '<option value="new">None of these: on its own</option>') + '</div>';
+            if (r.state === 'unmatched') html += `<div class="fl-to"><span>${parts ? 'What is it for?' : 'Which session?'}</span>` +
+                choose(`data-stray="${flAttr(r.id)}" data-dev="${flAttr(r.dev)}"`, parts ? `What ${r.name} is for` : `Which session ${r.name} belongs to`, '', 'Choose…', '<option value="new">None of these: on its own</option>') + '</div>';
             else if (r.to) html += `<div class="fl-to"><span>In ${escapeHtml(r.to)}</span>` + (r.state === 'safe' ?
                 choose(`data-filed="${flAttr(r.key)}" data-stamp="${flAttr(r.stamp)}"`, `Move ${r.name} to`, r.stamp, 'Move to…', '<option value="new">None of these: on its own</option>') : '') + '</div>';
             let el = [...box.children].find(x => x.dataset.key === key);
@@ -5408,8 +5413,8 @@
         });
         [...box.children].forEach(x => { if (!seen.has(x.dataset.key)) x.remove(); });
         const older = footage.older || [];
-        dvPut('fl-older', !older.length ? '' : '<div class="note">On the card, in no session: filmed without the prompter. Copy makes a shoot of its own, and nothing on the card is changed.</div>' +
-            older.map(o => `<div class="row"><span class="lbl">${escapeHtml(o.about)}</span><button class="small-btn" type="button" data-bring="${flAttr(o.key)}">Copy</button></div>`).join(''));
+        dvPut('fl-older', !older.length ? '' : `<div class="note">On the card, in no session: filmed without the prompter. ${parts ? 'Say what it is for and it is copied into that part. ' : ''}Copy makes a shoot of its own, and nothing on the card is changed.</div>` +
+            older.map(o => `<div class="row"><span class="lbl">${escapeHtml(o.about)}</span>${parts ? `<select data-bring-to="${flAttr(o.key)}" aria-label="What is ${flAttr(o.about)} for?"><option value="">What is it for?</option>${parts}</select>` : ''}<button class="small-btn" type="button" data-bring="${flAttr(o.key)}">Copy</button></div>`).join(''));
     }
     $('fl-older').addEventListener('click', async e => {
         const b = e.target.closest('[data-bring]');
@@ -5417,6 +5422,14 @@
         b.disabled = true;
         if (await footagePost('/footage/clip', { do: 'bring', key: b.dataset.bring })) flash('It will be copied, as a shoot of its own');
         b.disabled = false;
+        await fetchJobs(); renderClips();
+    });
+    $('fl-older').addEventListener('change', async e => {
+        const s = e.target.closest('[data-bring-to]');
+        if (!s || !s.value) return;
+        s.disabled = true;
+        if (await footagePost('/footage/clip', { do: 'bring', key: s.dataset.bringTo, to: s.value })) flash('It will be copied into that part');
+        s.disabled = false; s.value = '';
         await fetchJobs(); renderClips();
     });
     $('fl-rows').addEventListener('change', async e => {

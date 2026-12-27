@@ -241,6 +241,7 @@ class Pipeline:
         """A job for every recording there is, and none for one that has gone. True if anything changed."""
         stamps = {str(r["stamp"]): str(r.get("name") or "Untitled") for r in recordings}
         into = {str(r["stamp"]): str(r.get("into") or "") for r in recordings}
+        part = {str(r["stamp"]): str(r.get("part") or "") for r in recordings}
         before = json.dumps(self.jobs, sort_keys=True)
         for stamp, name in stamps.items():
             job = self.jobs.setdefault(stamp, {"stamp": stamp, "name": name, "link": "", "facts": {}, "notes": {},
@@ -255,6 +256,10 @@ class Pipeline:
             if "into" not in facts and (job["link"] or sent["asked"] or sent["state"] != "waiting"):
                 facts["under"] = ""
             facts["into"] = into.get(stamp, "")
+            # Its part's folder in its project's (projectfolder.py), the same in the Drive. Kept once it is known:
+            # the folder never moves
+            if part.get(stamp):
+                facts["part"] = part[stamp]
         for stamp in [s for s in self.jobs if s not in stamps]:
             if not any(st["state"] == "running" for st in self.jobs[stamp]["stages"].values()):
                 del self.jobs[stamp]

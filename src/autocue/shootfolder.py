@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -36,11 +37,14 @@ def untouched(root: Path) -> bool:
     return not storage.size(where["footage"]) and not any(any(root.rglob(kind)) for kind in ("*.xml", "*.wav", "*.prproj", "*.fcpxml", "*.srt"))
 
 
-def make(folder: Path, stamp: str, template: Path | None = None) -> Path:
+def make(folder: Path, stamp: str, template: Path | None = None, home: Callable[[str, dict[str, Any]], Path | None] | None = None) -> Path:
     """
     A recording's shoot folder, made if there is none, with its session
     files as they are now. One that is there is found by the session file
-    in it, whatever it is called: a recording has only one. Raises OSError.
+    in it, whatever it is called: a recording has only one. home: given
+    its stamp and its session, the folder a new one is made in (its part's, in its
+    project's folder), or None for the sessions folder. One that is there
+    stays where it is. Raises OSError.
     """
     from .conform.cli import copied, from_template, places
     session, lines = folder / f"session_{stamp}.json", folder / f"lines_{stamp}.jsonl"
@@ -52,7 +56,8 @@ def make(folder: Path, stamp: str, template: Path | None = None) -> Path:
         raise FileNotFoundError(2, "no such session", str(session))
     about = about if isinstance(about, dict) else {}
     wanted, plain = called(stamp, str(about.get("name") or ""))
-    root, edits = storage.edit_folder(folder, stamp), folder / "sessions"
+    root = storage.edit_folder(folder, stamp)
+    edits = root.parent if root is not None else (home(stamp, about) if home is not None else None) or folder / "sessions"
     if root is None:
         root = storage.own_folder(edits, wanted, stamp)
     elif root.name != wanted and untouched(root) and stamp in storage.whose(root):
@@ -146,6 +151,7 @@ class Shoots:
 
     def __init__(self, jobs: dict[str, dict[str, Any]], folder: Path | str, template: Path | None = None) -> None:
         self.jobs, self.folder, self.template = jobs, Path(folder), template
+        self.home: Callable[[str, dict[str, Any]], Path | None] | None = None       # where a new one is made, if not with the sessions
 
     def root(self, stamp: str) -> Path | None:
         """A recording's shoot folder, if it has one."""
@@ -160,7 +166,7 @@ class Shoots:
 
     def ready(self, stamp: str) -> Path:
         """The same, made if there is none, and with the session files as they are now. Raises OSError."""
-        root = make(self.folder, stamp, self.template)
+        root = make(self.folder, stamp, self.template, self.home)
         job = self.jobs.get(stamp)
         if job is not None:
             facts, was = job["facts"], job["facts"].get("shoot")

@@ -19,15 +19,17 @@ from pathlib import Path
 
 from . import storage
 from .conform.cli import places
+from .projectfolder import homes
 
 
 def shoots(media: Path) -> dict[str, Path]:
     """Each session that has a shoot folder: its stamp, and the folder."""
     found = {}
-    for path in sorted((media / "sessions").glob("*/**/session_*.json")):
-        root = media / "sessions" / path.relative_to(media / "sessions").parts[0]
-        if path.parent == places(root)["session"]:
-            found.setdefault(path.stem.removeprefix("session_"), root)
+    for home in homes(media):               # with the sessions, and in each project's own folder (projectfolder.py)
+        for path in sorted(home.glob("*/**/session_*.json")):
+            root = home / path.relative_to(home).parts[0]
+            if path.parent == places(root)["session"]:
+                found.setdefault(path.stem.removeprefix("session_"), root)
     return found
 
 

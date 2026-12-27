@@ -173,6 +173,11 @@ class TestStudioKnowsWhereTheSessionsAre:
     def folders(studio):
         return json.loads((studio / "shoots.json").read_text(encoding="utf-8"))["folders"]
 
+    @staticmethod
+    def kept(media):
+        """Where a prompter keeps recordings: the sessions, and the projects' own folders beside them."""
+        return [str(media / "sessions"), str(media / "Projects")]
+
     def test_the_folder_that_holds_the_sessions_is_added(self, studio, tmp_path):
         """The first app to need the list makes it, in the form Studio reads."""
         assert suite.list_shoots(tmp_path / "media" / "sessions")
@@ -233,7 +238,7 @@ class TestStudioKnowsWhereTheSessionsAre:
     async def test_taken_off_by_the_person_it_stays_off(self, app, studio, tmp_path):
         """It is added at the first start only."""
         await app._list_shoots()
-        assert self.folders(studio) == [str(tmp_path / "media" / "sessions")]
+        assert self.folders(studio) == self.kept(tmp_path / "media")
         (studio / "shoots.json").write_text('{"version": 1, "folders": []}')
         await app._list_shoots()
         assert self.folders(studio) == []
@@ -243,7 +248,7 @@ class TestStudioKnowsWhereTheSessionsAre:
         await app._list_shoots()
         app.server.media_dir = str(tmp_path / "drive")
         await app._list_shoots()
-        both = [str(tmp_path / "media" / "sessions"), str(tmp_path / "drive" / "sessions")]
+        both = self.kept(tmp_path / "media") + self.kept(tmp_path / "drive")
         assert self.folders(studio) == both
         app.server.media_dir = str(tmp_path / "media")
         await app._list_shoots()
@@ -256,7 +261,17 @@ class TestStudioKnowsWhereTheSessionsAre:
         await app._list_shoots()
         (studio / "shoots.json").unlink()
         await app._list_shoots()
-        assert self.folders(studio) == [str(tmp_path / "media" / "sessions")]
+        assert self.folders(studio) == self.kept(tmp_path / "media")
+
+    async def test_the_projects_folder_reaches_a_prompter_that_listed_its_sessions_before(self, app, studio, tmp_path):
+        """An update brings the projects' folder: it is added once, after the sessions that were listed already."""
+        sessions = str(tmp_path / "media" / "sessions")
+        assert suite.list_shoots(Path(sessions))
+        config = load_config()
+        save_config({**config, "suite": {**(config.get("suite") or {}), "shoots_listed": [sessions]}})
+        await app._list_shoots()
+        await app._list_shoots()
+        assert self.folders(studio) == self.kept(tmp_path / "media")
 
     async def test_not_while_the_recordings_drive_is_missing(self, app, studio):
         """Where recordings go meanwhile is not where the sessions are kept."""

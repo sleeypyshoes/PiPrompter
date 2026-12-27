@@ -163,11 +163,15 @@ def own_folder(edits: Path, name: str, stamp: str) -> Path:
 
 
 def edit_folder(folder: Path, stamp: str) -> Path | None:
-    """The session folder made for a recording (named by its date, time and script), if there is one."""
+    """
+    The session folder made for a recording (named by its date, time and script), if there is one: with the sessions,
+    or in its part's folder in its project's (projectfolder.py).
+    """
     day, _, clock = stamp.partition("_")
     start = f"{day} {clock[:2]}{clock[3:5]}"
     try:
-        near = [p for p in sorted((folder / "sessions").iterdir()) if p.is_dir() and p.name.startswith(start)]
+        from .projectfolder import homes
+        near = [p for home in homes(folder) if home.is_dir() for p in sorted(home.iterdir()) if p.is_dir() and p.name.startswith(start)]
         said = {p: whose(p) for p in near}
         # Two made in the same minute begin alike: the one with this recording's own file in it
         return next((p for p in near if stamp in said[p]), None) or \

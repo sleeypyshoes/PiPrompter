@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 import time
 import traceback
 from collections import deque
@@ -28,7 +29,17 @@ from urllib.parse import urlparse
 from aiohttp import web
 from yarl import URL
 
-from . import __version__, debug_log, handover, multicam_link, shoot, storage, suite, takelogs
+from . import (
+    __version__,
+    debug_log,
+    handover,
+    multicam_link,
+    projectfolder,
+    shoot,
+    storage,
+    suite,
+    takelogs,
+)
 from . import battery as batteries
 from . import director as director_keys
 from . import online as online_keys
@@ -538,6 +549,8 @@ class WebServer:
         # Each recording's shoot folder: its clips, edit and everything else of it in one place
         # A project template folder put beside the takes is what each shoot folder starts as
         self.shoots: Shoots = Shoots(self.pipeline.jobs, self.media_dir, Path(takes_dir).parent / "template")
+        self.shoots.home = self._home_of
+        self._keeping_scripts = threading.Lock()
         self.line_check.held = self.pipeline.unfinished
         self.line_check.sent = self._sent_whole
         self.line_check.nearly_full = self._nearly_full
@@ -1992,7 +2005,12 @@ class WebServer:
 
     def _recordings_into(self) -> list[dict[str, Any]]:
         """Every recording, with the folder its project has on Drive and on a computer (none for Unsorted)."""
-        return [{**r, "into": self.projects.folder_of(r.get("project"))} for r in self.line_check.recordings()]
+        return [{**r, "into": self.projects.folder_of(r.get("project")), "part": self._part_folder(r["stamp"])} for r in self.line_check.recordings()]
+
+    def _part_folder(self, stamp: str) -> str:
+        """What a recording's part's folder is called, if it was made in one: it has the same folder in the Drive."""
+        root = self.shoots.root(stamp)
+        return projectfolder.under(Path(self.media_dir), root)[1] if root is not None else ""
 
     def _jobs_state(self) -> dict[str, Any]:
         self.pipeline.sync(self._recordings_into())
@@ -2024,7 +2042,37 @@ class WebServer:
 
     def _footage_state(self) -> dict[str, Any]:
         """What comes in from the cameras, and what is done with it by itself."""
-        return {**self.footage.state(), "anysync": self.syncing.state(), **self._after()}
+        return {**self.footage.state(), "anysync": self.syncing.state(), **self._after(), "for": self._footage_for()}
+
+    def _footage_for(self) -> list[dict[str, str]]:
+        """
+        What clips filmed without the prompter can be said to be for, the likeliest first: [{"to", "name"}]. The parts of
+        the project in use (of every project of Studio's, if that one isn't one of them), then the project with no part
+        chosen. Likeliest is the part being filmed, then a part with nothing filmed yet.
+        """
+        projects, film = self.projects, self.projects.filming
+        mine = projects.get(projects.current) or {}
+        listed = [mine] if mine.get("studio") else [p for p in projects.listed() if p.get("studio") and not p.get("archived")]
+        found: list[tuple[int, dict[str, str]]] = []
+        for project in listed[:12]:
+            for n, part in enumerate(project.get("parts") or [], 1):
+                rank = 0 if film and film["project"] == project["studio"] and film["part"] == part["id"] else 1 if not part.get("recordings") else 2
+                found.append((rank, {"to": f"part:{project['id']}:{part['id']}", "name": f"{project['name']}: {n}. {part['name']}"}))
+            found.append((3, {"to": f"project:{project['id']}", "name": f"{project['name']}: decide the part later"}))
+        return [row for _rank, row in sorted(found, key=lambda f: f[0])][:60]
+
+    def _footage_place(self, to: str) -> dict[str, Any] | None:
+        """Where the person said clips are for (ingest._shoot_for), from one of _footage_for's `to`. None: it isn't there any more."""
+        kind, _, rest = to.partition(":")
+        pid, _, part_id = rest.partition(":")
+        project = self.projects.get(pid)
+        if project is None or not project.get("studio"):
+            return None
+        part = self.projects.part(pid, part_id) if kind == "part" else None
+        if kind == "part" and part is None:
+            return None
+        said = {"project": project["studio"], "part": part["id"], "project_name": project["name"], "part_name": part["name"]} if part else None
+        return {"key": to, "name": part["name"] if part else "", "part": said, "label": lambda stamp: self.projects.put_recording(stamp, pid)}
 
     def _after(self) -> dict[str, str]:
         """
@@ -2106,8 +2154,12 @@ class WebServer:
         if not isinstance(data, dict) or data.get("do") not in ("pick", "move", "bring"):
             return web.json_response({"error": "Bad request"}, status=400)
         to = str(data.get("to") or "")
-        problem = (self.footage.bring(str(data.get("key") or "")) if data["do"] == "bring"
-                   else self.footage.pick(str(data.get("dev") or ""), str(data.get("id") or ""), to) if data["do"] == "pick"
+        # "It is for this part": to is "part:<project here>:<Studio's part>", or "project:<project here>" with no part chosen
+        place = self._footage_place(to) if to.startswith(("part:", "project:")) and data["do"] in ("pick", "bring") else None
+        if place is None and to.startswith(("part:", "project:")):
+            return web.json_response({"error": "That part isn't there any more"}, status=409)
+        problem = (self.footage.bring(str(data.get("key") or ""), place) if data["do"] == "bring"
+                   else self.footage.pick(str(data.get("dev") or ""), str(data.get("id") or ""), to, place) if data["do"] == "pick"
                    else self.footage.move(str(data.get("stamp") or ""), str(data.get("key") or ""), to))
         if problem:
             return web.json_response({"error": problem}, status=409)
@@ -2658,6 +2710,31 @@ class WebServer:
         project = self.projects.by_studio(film["project"]) if film else None
         return str(project["id"]) if project else self.projects.of_script(ref) or self.projects.current
 
+    def _filmed_for(self, stamp: str, about: dict[str, Any]) -> dict[str, Any] | None:
+        """
+        What a recording was filmed for, by Studio's ids: its part and project, as its session says, or else only the
+        project it is in here, if that is one of Studio's. None: it is no project of Studio's.
+        """
+        said = about.get("for")
+        if isinstance(said, dict) and said.get("project") and said.get("part"):
+            return said
+        project = self.projects.get(self.projects.of_recording(stamp)) or {}
+        return {"project": project["studio"], "project_name": project.get("name", "")} if project.get("studio") else None
+
+    def _home_of(self, stamp: str, about: dict[str, Any]) -> Path | None:
+        """Where a new recording's folder is made: in its part's folder in its project's (projectfolder.py), else with the sessions."""
+        filmed = self._filmed_for(stamp, about)
+        if filmed is None:
+            return None
+        project = self.projects.by_studio(filmed["project"]) or {}
+        order = [x["id"] for x in project.get("parts") or []]
+        number = order.index(filmed["part"]) + 1 if filmed.get("part") in order else 0
+        try:
+            return projectfolder.home(Path(self.media_dir), filmed, number)
+        except OSError as e:
+            print(f"[SHOOT] {stamp} goes with the sessions: its project's folder couldn't be made ({e.strerror or e})")
+            return None
+
     def _for_this_part(self, said: object) -> bool:
         """Whether a recording is of the part being filmed, since Film this was last pressed (or no part is)."""
         film = self.projects.filming
@@ -2690,6 +2767,7 @@ class WebServer:
         was = json.dumps(self.projects.state())
         if self.projects.from_studio(data.get("projects"), data.get("filming")):
             self._opened_by_hand = False
+        self.projects.put_away()
         # The clock is on the ready screen's side here: while somebody reads, theirs is carried on until they stop
         if not self.is_prompting and not self.free.on and not self._opened_by_hand and self._fresh_for_part():
             await self.broadcast({"type": "line_check_state", **self.line_check.state()})
@@ -2786,7 +2864,12 @@ class WebServer:
             held = projects.remove(pid)
             ok, undo = held is not None, ("remove", held)
         elif do == "group":
+            was = bool((projects.get(pid) or {}).get("archived"))
             ok = projects.put_in_group(pid, str(data.get("group") or ""))
+            now, sid = bool((projects.get(pid) or {}).get("archived")), (projects.get(pid) or {}).get("studio")
+            if ok and sid and now != was:
+                # Put away or brought back: in Studio too. If Studio is closed or older, it holds here all the same
+                await suite.ask_studio(f"projects/{sid}", {"archived": now})
         elif do == "group_make":
             made = projects.make_group(name)
             ok = made is not None and (not pid or projects.put_in_group(pid, made))
@@ -2970,9 +3053,24 @@ class WebServer:
         mine = isinstance(ref, dict) and ref.get("source") == "saved"
         self.projects.put_script(self._saved_ref(target), self.projects.of_script(ref) or ("" if mine else self.projects.current))
 
+    def _keep_scripts(self) -> None:
+        """A copy of each script of Studio's projects is kept in the project's own folder (projectfolder.py). On a thread."""
+        with self._keeping_scripts:
+            for project in self.projects.listed():
+                if not project.get("studio"):
+                    continue
+                try:
+                    projectfolder.keep_scripts(Path(self.media_dir), project["studio"], project["name"], self.projects.scripts_in(project["id"]))
+                except OSError as e:
+                    print(f"[PROJECT] {project['name']}: its scripts couldn't be copied into its folder ({e.strerror or e})")
+
     async def _scripts_changed(self) -> None:
         await self.broadcast({"type": "scripts_refreshed", "samples": self._get_sample_scripts(),
                               "loadedScript": self._loaded_script_info()})
+        # Off the loop: it reads each script's file, and a slow drive must not hold the screens up
+        task = asyncio.get_running_loop().create_task(asyncio.to_thread(self._keep_scripts))
+        self._log_tasks.add(task)
+        task.add_done_callback(self._log_tasks.discard)
 
     async def _open_script(self, text: str, filename: str | None, source: str | None,
                            stamp: str | None = None, carry_on: bool = False) -> None:
