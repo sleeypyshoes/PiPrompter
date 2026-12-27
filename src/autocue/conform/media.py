@@ -149,6 +149,10 @@ def probe(path: Path) -> Clip:
                 clip.seconds = length / scale if scale else 0.0
             elif not tracks:
                 continue
+            elif kind == b"tkhd":
+                data = f.read(88)
+                a, b = struct.unpack(">ii", data[40:48] if data[0] == 0 else data[52:60])
+                tracks[-1]["upright"] = a == 0 and b != 0       # filmed on its side, and shown turned: a phone held upright
             elif kind == b"mdhd":
                 data = f.read(36)
                 tracks[-1]["scale"] = struct.unpack(">I", data[20:24] if data[0] == 1 else data[12:16])[0]
@@ -166,6 +170,8 @@ def probe(path: Path) -> Clip:
             entry = track.get("stsd", b"")
             if track.get("kind") == b"vide" and len(entry) >= 44:
                 clip.width, clip.height = struct.unpack(">HH", entry[40:44])
+                if track.get("upright"):
+                    clip.width, clip.height = clip.height, clip.width
                 if track.get("delta") and track.get("scale"):
                     clip.fps = track["scale"] / track["delta"]
             elif track.get("kind") == b"soun" and len(entry) >= 44 and not clip._audio:
