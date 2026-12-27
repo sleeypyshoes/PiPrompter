@@ -105,7 +105,7 @@ console.log(JSON.stringify([rows, rows.every(r => typeof PHONE_MORE[r] === 'func
 
 class TestMore:
     def test_before_a_read(self):
-        assert sheet() == ["prev", "next", "top", "scripts", "edit", "plain", "check", "screen", "showme", "settings"]
+        assert sheet() == ["prev", "next", "top", "scripts", "edit", "plain", "close", "check", "screen", "showme", "settings"]
 
     def test_while_reading(self):
         assert sheet(prompting=True) == ["good", "ng", "top", "scripts", "edit", "plain", "settings"]

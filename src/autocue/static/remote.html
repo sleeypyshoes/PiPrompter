@@ -153,6 +153,12 @@
     body.reading.steady #preview .word.past { color: inherit; }
     body.reading.steady #preview .word.current { background: none; color: inherit; }
     #preview .empty { color: var(--gg-muted); text-align: center; font-family: var(--gg-font); }
+    /* Nothing open: the script's place is empty, with what can go there */
+    #preview .empty-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+    #preview .empty-acts button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 12px; background: var(--gg-raised); color: var(--gg-text); font: 600 15px var(--gg-font); cursor: pointer; }
+    #preview .empty-acts button:first-child { background: var(--gg-accent); color: var(--gg-on-accent); }
+    body.no-script :is(#hint, #eye, #view-bar > :not(#plain-btn), #plain-close, #ph-close),
+    body:is(.reading, .filming) :is(#close-btn, #plain-close, #ph-close) { display: none; }
     #eye {
         position: absolute; left: 0; right: 0; top: 35%;
         border-top: 1px dashed var(--gg-line);
@@ -973,7 +979,10 @@
         body:not([data-view="read"]) :is(#mover-row, #mover-lost) { display: none; }
         body[data-view="read"] :is(#hint, #eye, #view-bar > :not(#undo-btn)) { display: none; }
         body[data-view="read"] #preview::before { height: 8px; }
-        body.reading #ph-script, body:not(.filming) #ph-filming { display: none; }
+        body.no-script[data-view="read"] #preview::before { height: 25%; }
+        #ph-script-row { display: flex; border-bottom: 1px solid var(--gg-line-soft); } #ph-script { flex: 1; min-width: 0; width: auto; border-bottom: 0; }
+        #ph-close { flex: none; width: 56px; background: none; border: 0; color: var(--gg-muted); font-size: 17px; }
+        body.reading #ph-script-row, body:not(.filming) #ph-filming { display: none; }
         body.filming :is(.controls, #mover-row) { display: none; }
         #mover-row { gap: 8px; } #mover-row > :is(#mover-speed, #mover-voice-say) { flex-basis: 134px; } #mover-how button { flex: 1 1 auto; padding: 0 2px; }
         #ph-filming { margin: 8px; width: auto; min-height: 60px; border: 1px solid var(--gg-error-text); border-radius: 10px; }
@@ -1332,12 +1341,13 @@
             <button class="small-btn" id="done-close" type="button" title="Not now">✕</button>
         </div>
         <div id="top-bar"><div id="job-bar" hidden></div><div id="lines-list"></div></div>
-        <button class="pho ph-bar" id="ph-script" type="button" title="Choose a script"><b id="ph-script-name"></b><span id="ph-script-long"></span><span>▾</span></button>
+        <div class="pho" id="ph-script-row"><button class="pho ph-bar" id="ph-script" type="button" title="Choose a script"><b id="ph-script-name"></b><span id="ph-script-long"></span><span>▾</span></button>
+            <button class="pho" id="ph-close" type="button" data-close-script aria-label="Close this script">✕</button></div>
         <div class="pho" id="review-seg"><button id="rv-all" type="button">All lines</button><button id="rv-redo" type="button"></button></div>
         <div class="pho" id="review-list"></div>
         <div class="pho" id="review-foot"><button class="ctl" id="rv-play" type="button">▶ Play all</button><button class="ctl go" id="rv-again" type="button" hidden></button></div>
         <div id="preview-wrap">
-            <div id="preview"><p class="empty">No script loaded. Choose one in Scripts.</p></div>
+            <div id="preview"></div>
             <div id="eye"></div>
             <div id="over-bar">
             <div id="hint">Tap a word to jump · double-click to edit</div>
@@ -1351,6 +1361,7 @@
                 </span>
                 <button id="plain-btn" type="button" title="Edit the script as plain text (Markdown)">Plain text</button>
                 <button id="edit-btn" type="button">✎ Edit text</button>
+                <button id="close-btn" type="button" data-close-script title="Put this script away, with nothing in its place. It stays in your scripts">✕ Close</button>
             </div>
             </div>
             <div id="edit-bar">
@@ -1371,6 +1382,7 @@
                 <span id="reading-text">–</span>
                 <button class="small-btn" id="find-btn" type="button">Find</button>
                 <button class="small-btn" id="plain-off" type="button" title="Back to the script as it is read">Script view</button>
+                <button class="small-btn" id="plain-close" type="button" data-close-script title="Put this script away, with nothing in its place. It stays in your scripts">Close</button>
             </div>
             <textarea id="script" spellcheck="true" placeholder="Connecting…"></textarea>
             <div class="edit-foot">
@@ -2168,12 +2180,14 @@
     }
     function setScriptHtml(html) {
         latestHtml = html || '';
+        document.body.classList.toggle('no-script', !html && !state.loadedScript);
         // While editing in place, keep the user's text and caret; the new
         // version is shown when they press Done
         if (editing) { renderTitle(); return; }
         const preview = $('preview');
         if (!html) {
-            preview.innerHTML = '<p class="empty">No script loaded. Choose one in Scripts.</p>';
+            preview.innerHTML = state.loadedScript ? '<p class="empty">There are no words in this script yet.</p>'
+                : '<p class="empty">No script open</p><div class="empty-acts"><button type="button" data-empty="choose">Choose a script</button><button type="button" data-empty="new">New script</button></div>';
             wordEls = [];
         } else {
             preview.innerHTML = html;
@@ -2190,6 +2204,32 @@
         renderReading();
         renderSaid();
     }
+
+    // Close: the script is put away and nothing takes its place. What was typed last is saved first, and its takes stay with it
+    let closeAsked = 0;
+    function closeScript() {
+        if (state.prompting || free.on) { flash('Stop first, then close the script', 'warning'); return; }
+        stopEditing();
+        if (saveTimer) { clearTimeout(saveTimer); saveScript(); }
+        const listed = !!state.loadedScript;
+        if (!listed && wordEls.length && !lineCheck.recording && Date.now() - closeAsked > 5000) {
+            closeAsked = Date.now();
+            flash('This script isn’t in your list, so closing it loses it. Press Close again to do that', 'warning');
+            return;
+        }
+        closeAsked = lastTyped = 0;
+        quiet();
+        if (send({ type: 'close_script' }) && listed) flash('Closed. It is still in your scripts');
+    }
+    document.querySelectorAll('[data-close-script]').forEach(b => b.addEventListener('click', closeScript));
+    $('preview').addEventListener('click', e => {
+        const b = e.target.closest('[data-empty]');
+        if (!b) return;
+        if (PHONE.matches) phoneGo('scripts'); else if (fullOn()) fullSide('left', true);
+        if (b.dataset.empty === 'new') { libNew(''); return; }
+        libTab('scripts');
+        if (!PHONE.matches) $('lib-find').focus();
+    });
 
     // Mark words before the reader as read and the reader's word as current.
     // Only the words between the old and new position change.
@@ -3741,13 +3781,14 @@
         if (lib.ask === key) {
             return html + `<p class="full">You are reading. Put this script on the prompter instead?</p><div class="g">${act('ask-no', '', 'Keep reading')}${act('load', '', 'Change script', ' main half')}</div></div>`;
         }
-        if (!mine) return html + `<div class="g">${act('copy', 'doc', 'Copy to my scripts', ' wide')}</div></div>`;
+        const close = libLoaded(s) && !state.prompting ? act('close', 'x', 'Close script', ' wide') : '';
+        if (!mine) return html + `<div class="g">${act('copy', 'doc', 'Copy to my scripts', ' wide')}${close}</div></div>`;
         const d = s.drive, theirs = d ? `<a class="a wide" href="/scripts/download?source=extras&amp;filename=${encodeURIComponent(d.filename)}" download>${libIcon('down')}Drive's version, to look at</a>` : '';
         if (d && d.gone) html += `<p class="full">It was deleted in Google Drive, or moved out of the folder. Nothing here is lost.</p><div class="g">${act('drive-own', '', 'Keep as my own script', ' main wide')}</div>`;
         else if (d && d.state === 'both') html += `<p class="full"><b>You changed this here, and it was changed in Google Drive too.</b> Which one do you want? The other is kept.</p><div class="g">${act('drive-keep', '', 'Keep mine')}${act('drive-use', '', "Use Drive's", ' main')}${theirs}</div><p class="full">Yours would stay as “${escapeHtml(name)} (my edit)”.</p>`;
         else if (d && d.state === 'changed') html += `<p class="full">You changed it here, so it stays as you left it. The one in Google Drive is as it was.</p><div class="g">${act('drive-use', '', "Go back to Drive's", ' wide')}</div>`;
         html += `<div class="g">${saved ? act('ren', 'pen', 'Rename') : ''}${act('move', 'proj', 'Move…')}${act('copy', 'doc', 'Copy')}` +
-            `<a class="a" href="${link}" download>${libIcon('down')}Download</a></div>`;
+            `<a class="a" href="${link}" download>${libIcon('down')}Download</a>${close}</div>`;
         if (!saved) return html + (!d || d.gone ? '' : state.prompting && libLoaded(s) ? '<p class="full last">Stop reading to take it out of this list.</p>' : act('drive-out', 'x', 'Take out of this list', ' del') + '<p class="full">It stays in Google Drive.</p>') + '</div>';
         return html + (state.prompting && libLoaded(s) ? '<p class="full last">Stop reading to delete this script.</p>' : act('del', 'bin', 'Delete script', ' del')) + '</div>';
     }
@@ -4052,7 +4093,7 @@
         'drive-use': k => impAsk('drive_use', libFind(k), '', 'Drive\'s version is back. Yours is kept beside it'),
         'drive-own': k => impAsk('drive_own', libFind(k), '', 'It is your own script now'),
         copy: k => { const s = libFind(k); if (s) send({ type: 'copy_script', filename: s.filename, source: s.source }); },
-        del: k => libDelete(k), load: k => libLoad(k), 'ask-no': () => { lib.ask = lib.open = null; renderLib(); },
+        close: () => closeScript(), del: k => libDelete(k), load: k => libLoad(k), 'ask-no': () => { lib.ask = lib.open = null; renderLib(); },
         'new-in': (k, d) => libNew(d.folder), 'folder-ren': (k, d) => libName4('folder:' + d.folder),
         'folder-del': (k, d) => { if (armed('folder:' + d.folder, renderLib)) { if (send({ type: 'delete_folder', folder: d.folder })) flash('Folder deleted'); renderLib(); } },
         keep: () => { const m = /^#{1,6}\s+(.+?)\s*#*\s*$/m.exec(textarea.value); if (send({ type: 'save_script_as', name: m ? m[1] : 'Untitled' })) lib.fresh = Date.now(); },
@@ -7151,6 +7192,7 @@
                 if (data.script === lastSentText) setSaveStatus('Live ✓', 'saved');
                 applyRemoteText(data.script || '');
                 if (data.wordIndex !== undefined && data.wordIndex !== null) state.wordIndex = data.wordIndex;
+                else if (!data.scriptHtml) state.wordIndex = 0;     // closed: the next one starts at its top
                 state.loadedScript = data.loadedScript || null;
                 setScriptHtml(data.scriptHtml);
                 renderScripts();
@@ -7612,7 +7654,7 @@
         good: () => send({ type: 'mark_take', rating: 'good' }), ng: () => send({ type: 'mark_take', rating: 'ng' }),
         top: () => { phoneGo('read'); $('top-btn').click(); }, prev: () => $('prev-btn').click(), next: () => $('next-btn').click(),
         scripts: () => phoneGo('scripts'), settings: () => phoneGo('settings'),
-        edit: () => { phoneGo('read'); setPlain(false); startEditing(false); }, plain: () => { phoneGo('read'); setPlain(true); },
+        edit: () => { phoneGo('read'); setPlain(false); startEditing(false); }, plain: () => { phoneGo('read'); setPlain(true); }, close: () => closeScript(),
         onscript: () => phoneOnScript(!document.body.classList.contains('on-script')),
         screen: () => toScreen(), home: () => $('studio-home').click(),
         showme: () => showMe.open(),
@@ -7629,7 +7671,7 @@
             (wordEls.length ? row('top', 'Back to the top') : '') +
             (phoneAt === 'review' ? row('onscript', document.body.classList.contains('on-script') ? 'Show as a list' : 'Show on the script, with the files') : '') +
             row('scripts', 'Scripts and sessions') +
-            (wordEls.length ? row('edit', 'Edit this script') : '') + row('plain', 'Edit as plain text') +
+            (wordEls.length ? row('edit', 'Edit this script') : '') + row('plain', 'Edit as plain text') + (wordEls.length && !state.prompting ? row('close', 'Close this script') : '') +
             (state.prompting ? '' : row('check', 'Sound check') + row('screen', 'Use this device as the prompter') + row('showme', showMe.label())) + row('settings', 'Settings') + ($('studio-home').hidden ? '' : row('home', 'Back to Studio')) +
             '<div class="sub">How things stand</div>' +
             (on1($('batt-pill')) ? row('vlock', 'V-lock battery', $('batt-pill').textContent.replace('V-lock ', ''), lit($('batt-pill'))) : '') +

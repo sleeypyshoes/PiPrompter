@@ -543,7 +543,7 @@ class Assist:
     async def clear(self, _data: dict[str, Any]) -> dict[str, Any]:
         """Take the script off the prompter. Its file stays."""
         self._free()
-        await self.server._open_script("", None, None)
+        await self.server.close_script()
         return {"cleared": True}
 
     async def _open(self, stamp: str) -> None:
