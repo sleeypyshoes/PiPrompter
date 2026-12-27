@@ -39,13 +39,15 @@ def strip_frontmatter(text: str) -> str:
 # A camera mark: "[camera: Wide]" (a camera's name in multicam), "[camera: 2]" (its number there) or "[camera: auto]", straight before
 # the words it belongs to. While multicam's Auto chooses the live camera, it cuts there when the reader gets to those words. It is
 # never read, counted or matched: in the HTML it is an element with nothing in it, which the screens draw a label in.
-CAMERA_MARK = re.compile(r"\[[ \t]*camera[ \t]*:[ \t]*([^\[\]\n]{1,60}?)[ \t]*\]", re.IGNORECASE)
+# "[language: Spanish]" says that what comes next, to the end of the paragraph or "[language: English]", is in another language,
+# whose words the recogniser doesn't have (other_language.py).
+SCRIPT_MARK = re.compile(r"\[[ \t]*(?:camera|language)[ \t]*:[ \t]*([^\[\]\n]{1,60}?)[ \t]*\]", re.IGNORECASE)
 _HELD = re.compile("\ue000(\\d+)\ue001")       # stands in for one while Markdown is at work
 
 
 def strip_camera_marks(text: str) -> str:
-    """The script without its camera marks."""
-    return CAMERA_MARK.sub("", text)
+    """The script without its marks, for a camera or a language."""
+    return SCRIPT_MARK.sub("", text)
 
 
 # Punctuation that gets spoken as words
@@ -137,6 +139,8 @@ class ParsedScript:
     speakable_to_raw: dict[int, int]
     # Camera marks: the raw token each stands before, and what it says
     camera_marks: list[tuple[int, str]] = field(default_factory=list)
+    # Languages: the raw token each begins at, and its name ("" where the paragraph of one ends)
+    languages: list[tuple[int, str]] = field(default_factory=list)
 
     @property
     def total_raw_tokens(self) -> int:
@@ -441,6 +445,7 @@ class HTMLTextExtractor(HTMLParser):
         self.is_header_tokens: list[bool] = []  # Track if each token is from a header
         self.in_header: bool = False  # Track if we're currently inside a header tag
         self.camera_marks: list[tuple[int, str]] = []   # the word each stands before, and its camera
+        self.languages: list[tuple[int, str]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Track when we enter a header tag."""
@@ -450,11 +455,16 @@ class HTMLTextExtractor(HTMLParser):
             camera = dict(attrs).get("data-camera")
             if camera:
                 self.camera_marks.append((len(self.tokens), camera))
+            language = dict(attrs).get("data-language")
+            if language:
+                self.languages.append((len(self.tokens), language))
 
     def handle_endtag(self, tag: str) -> None:
         """Track when we exit a header tag."""
         if tag in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
             self.in_header = False
+        if tag in ('p', 'li', 'td', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6') and self.languages and self.languages[-1][1]:
+            self.languages.append((len(self.tokens), ""))
 
     def handle_data(self, data: str) -> None:
         """Extract words from text content."""
@@ -476,18 +486,20 @@ def render_markdown(text: str) -> str:
     md = markdown.Markdown(extensions=['nl2br', 'sane_lists'])
     md.preprocessors.deregister('html_block')
     md.inlinePatterns.deregister('html')
-    cameras: list[str] = []
+    marks: list[tuple[str, str]] = []
 
     def hold(m: re.Match[str]) -> str:
-        cameras.append(re.sub(r"\\([*_`\\])", r"\1", m.group(1)))      # typed on the remote, those come escaped
-        return f"\ue000{len(cameras) - 1}\ue001"
+        kind = "camera" if m.group(0).lstrip("[ \t").lower().startswith("camera") else "language"
+        marks.append((kind, re.sub(r"\\([*_`\\])", r"\1", m.group(1))))      # typed on the remote, those come escaped
+        return f"\ue000{len(marks) - 1}\ue001"
 
-    out = md.convert(CAMERA_MARK.sub(hold, re.sub("[\ue000\ue001]", "", text)))
-    if not cameras:
+    out = md.convert(SCRIPT_MARK.sub(hold, re.sub("[\ue000\ue001]", "", text)))
+    if not marks:
         return out
 
     def mark(m: re.Match[str]) -> str:
-        return f'<span class="camera-mark" data-camera="{html_escape(cameras[int(m.group(1))], quote=True)}" contenteditable="false"></span>'
+        kind, name = marks[int(m.group(1))]
+        return f'<span class="{kind}-mark" data-{kind}="{html_escape(name, quote=True)}" contenteditable="false"></span>'
     # One inside a tag (a link's title) is no place to cut at
     return "".join(_HELD.sub("" if part.startswith("<") else mark, part) for part in re.split(r"(<[^>]*>)", out))
 
@@ -515,12 +527,14 @@ def parse_script(text: str, rendered_html: str | None = None) -> ParsedScript:
     tokens: list[str]
     is_header_flags: list[bool]
     camera_marks: list[tuple[int, str]] = []
+    languages: list[tuple[int, str]] = []
     if rendered_html:
         extractor: HTMLTextExtractor = HTMLTextExtractor()
         extractor.feed(rendered_html)
         tokens = extractor.tokens
         is_header_flags = extractor.is_header_tokens
         camera_marks = extractor.camera_marks
+        languages = extractor.languages
     else:
         # Fallback to raw text parsing (no header detection)
         tokens = []
@@ -640,6 +654,7 @@ def parse_script(text: str, rendered_html: str | None = None) -> ParsedScript:
         raw_to_speakable=raw_to_speakable,
         speakable_to_raw=speakable_to_raw,
         camera_marks=camera_marks,
+        languages=languages,
     )
 
 

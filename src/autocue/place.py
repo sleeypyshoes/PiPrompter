@@ -12,8 +12,9 @@ progress, each time, and only the words that changed are worked out again.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -34,6 +35,11 @@ AGAIN = 1.5         # and off one that goes back to the start of a line just rea
 AGAIN_WITHIN = 45   # words
 SKIP = 0.8          # each script word left out
 TWICE = 1.5         # a word said twice, or split in two
+ANY = 0.3           # any word at all, where the script is in another language (other_language.py): neither proof nor a miss
+PAST_ANY = 0.5      # going on from anywhere in such a stretch to what comes after it
+INTO_ANY = 20.0     # and landing in one from afar: never, as anything would match there
+MORE_ANY = 0.6      # more words than are written there: no cheaper than being off the script, or it would hold on to any talk
+BEFORE_ANY = 5      # the place shown goes into one only from so many words before it
 KEEP = 24           # how many of the best places so far a far move may start from
 NEVER = 1e6
 TRAIL = 400         # words back that the way here is remembered
@@ -65,6 +71,7 @@ class Node:
     line: int = 0                   # the line (sentence) it is in
     first: bool = False             # the first of its line
     long: bool = False              # takes several spoken words
+    any: bool = False               # in another language: whatever is heard there may be it
 
 
 @dataclass
@@ -76,6 +83,7 @@ class Said:
     node: int = -1
     on: bool = False                # on the script at all
     hit: bool = False               # and it is that word
+    passed: bool = False            # not a word at all, but where the reader was taken to have got to
 
 
 @dataclass
@@ -98,10 +106,14 @@ class _Step:
     end: float = 0.0
     shown: int = -1                 # the live place after this word
     parts: list[Any] = field(default_factory=list)
+    passed: bool = False            # not a word: the reader was taken to have got here (pass_to)
 
 
-def nodes_of(sentences: Iterable[Any], headers: bool = False) -> list[Node]:
-    """The script as the finder wants it, from judge.split_sentences. Headings only if they are to be read out."""
+def nodes_of(sentences: Iterable[Any], headers: bool = False, others: Collection[int] = ()) -> list[Node]:
+    """
+    The script as the finder wants it, from judge.split_sentences. Headings only if they are to be read out.
+    others: the words on the screen that are in another language.
+    """
     out: list[Node] = []
     for sentence in sentences:
         if sentence.header and not headers:
@@ -123,6 +135,8 @@ def nodes_of(sentences: Iterable[Any], headers: bool = False) -> list[Node]:
             out.append(Node(slot.raw_index, frozenset(w for way in ways for w in way), sentence.index, first,
                             min(len(w) for w in ways) > 1))
             first = False
+    for node in out:
+        node.any = node.raw in others
     return out
 
 
@@ -150,7 +164,19 @@ class PlaceFinder:
         light = [all(w in SMALL or len(w) <= 2 for w in node.words) for node in self.nodes]
         self.worth = np.array([0.55 if x else 1.0 for x in light], np.float32)
         self.first = np.array([node.first for node in self.nodes], bool)
+        self.any = np.array([node.any for node in self.nodes], bool)
         self.long = np.array([node.long for node in self.nodes], bool)
+        self.worth[self.any] = (1.0 - ANY) / 1.6
+        # Each stretch in another language: its first word, and the one after its last
+        edges = np.flatnonzero(np.diff(np.concatenate(([0], self.any.astype(np.int8), [0]))))
+        self.others = [(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2], strict=True)]
+        # What the recogniser may put together or take apart: "data set" for "dataset", and the other way round
+        self.joined: dict[str, tuple[str, str]] = {}
+        for one, two in pairwise(self.nodes):
+            if not one.long and not two.long and one.line == two.line:
+                for a in one.words:
+                    for b in two.words:
+                        self.joined.setdefault(a + b, (a, b))
         self.index = np.arange(n)
         self.steps: list[_Step] = []
         self.settled = 0            # so many of the steps are words the recogniser will not change any more
@@ -174,7 +200,7 @@ class PlaceFinder:
     def _hit(self, word: str) -> np.ndarray:
         h = self.hits.get(word)
         if h is None:
-            h = np.zeros(self.n, bool)
+            h = self.any.copy()
             for s, js in self.where.items():
                 if s and word and same(s, word):
                     h[js] = True
@@ -194,7 +220,11 @@ class PlaceFinder:
 
         for k in range(1, min(6, n)):                               # the next word, or up to four left out
             offer(on[:-k] + SKIP * (k - 1), index[:-k], slice(k, None))
-        offer(on + np.where(self.long & hit, 0.1, TWICE), index)
+        offer(on + np.where(self.any, MORE_ANY, np.where(self.long & hit, 0.1, TWICE)), index)
+        for a, b in self.others:
+            if b < n:
+                j = a + int(on[a:b].argmin())
+                offer(on[j:j + 1] + PAST_ANY, index[j:j + 1], slice(b, b + 1))
         for src, is_off in ((on, False), (off, True)):
             js = np.argpartition(src, KEEP)[:KEEP] if n > KEEP else index
             js = js[src[js] < NEVER / 2]
@@ -210,7 +240,7 @@ class PlaceFinder:
                 cost = np.where((d == 0) | (d == 1), BACK, np.maximum(cost, BACK))
             else:
                 cost = JUMP + far - np.where(begins, LINE_START, 0) - np.where(again, AGAIN, 0)
-            total = src[js][:, None] + cost
+            total = src[js][:, None] + cost + np.where(self.any[None, :] & ((d < 0) | (d > 5)), INTO_ANY, 0)
             which = total.argmin(0)
             offer(total[which, index].astype(np.float32), js[which] + (n if is_off else 0))
         new_on = (best + np.where(hit, 1.0 - 1.6 * self.worth, MISS)).astype(np.float32)
@@ -226,6 +256,7 @@ class PlaceFinder:
         """
         heard = [(w, 0.0, 0.0) if isinstance(w, str) else w for w in words]
         clean = [(k, a, b) for k, a, b in ((norm(w), a, b) for w, a, b in heard) if k]
+        clean = self._mended(clean)
         if not self.n:
             return Place(-1, False)
         i, before = self.settled, self.shown
@@ -256,11 +287,43 @@ class PlaceFinder:
             self.shown, d = before, 0       # the recogniser thought again, during talk: that never takes the script back
         return Place(self.shown, away == 0, away >= AWAY_WORDS, d > NEAR or d < 0)
 
+    def _mended(self, heard: list[tuple[str, float, float]]) -> list[tuple[str, float, float]]:
+        """Words that the script writes as one put together, and one that it writes as two taken apart."""
+        out: list[tuple[str, float, float]] = []
+        for word, a, b in heard:
+            if out and out[-1][0] + word in self.where and (out[-1][0], word) != self.joined.get(out[-1][0] + word):
+                out[-1] = (out[-1][0] + word, out[-1][1], b)
+            elif word in self.joined and word not in self.where:
+                one, two = self.joined[word]
+                middle = a + (b - a) * len(one) / len(word)
+                out += [(one, a, middle), (two, middle, b)]
+            else:
+                out.append((word, a, b))
+        return out
+
+    def pass_to(self, node: int, at: float) -> Place:
+        """
+        The reader has said what there is up to `node`, though it wasn't made out. Only between stretches of speech (nothing
+        heard is still being thought about), so that nothing takes it back.
+        """
+        last = self.steps[-1]
+        n = self.n
+        on, off = np.full(n, NEVER, np.float32), np.full(n, NEVER, np.float32)
+        on[node] = 0.0
+        is_on = bool(last.on.min() <= last.off.min())
+        came = np.full(n, int((last.on if is_on else last.off).argmin()) + (0 if is_on else n), np.int32)
+        self.steps.append(_Step("", on, off, came, np.zeros(n, bool), np.ones(n, bool), at, at, node, passed=True))
+        self.settled = len(self.steps)
+        self.shown = node
+        return Place(node, True)
+
     def _shown(self, step: _Step, held: int) -> int:
         """The place to show: near the one shown before, unless there is good proof that the reader is elsewhere."""
         on, off = step.on, step.off
         j = int(on.argmin()) if on.min() <= off.min() else int(off.argmin())
         d = j - held
+        if self.any[j] and held < next(a for a, b in self.others if a <= j < b) - BEFORE_ANY:
+            return held         # talk, and anything matches there
         if 0 <= d <= NEAR:
             return j
         a, b = max(0, held), min(self.n, held + NEAR + 1)
@@ -275,7 +338,7 @@ class PlaceFinder:
         for s in [step, *reversed(self.steps[-12:])]:
             if not is_on:
                 break
-            found += bool(s.hit[at])
+            found += bool(s.hit[at]) and not self.any[at]
             came = int(s.from_on[at])
             is_on = came < self.n
             came %= self.n
@@ -305,7 +368,7 @@ class PlaceFinder:
         j = int((last.on if is_on else last.off).argmin())
         out: list[Said] = []
         for s in reversed(self.steps):
-            out.append(Said(s.word, s.start, s.end, j, is_on, is_on and bool(s.hit[j])))
+            out.append(Said(s.word, s.start, s.end, j, is_on, is_on and bool(s.hit[j]), s.passed))
             if is_on:
                 came = int(s.from_on[j])
                 is_on, j = came < self.n, came % self.n

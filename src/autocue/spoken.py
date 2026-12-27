@@ -5,8 +5,14 @@ It works on the machine itself: no internet, no AI. A recogniser of its own hear
 knows only the commands below (that is what makes it sure of them: the full vocabulary hears "Hey Studio" half the time).
 
 A script must never be taken for a command. So a command counts only when "Hey Studio" comes after a short pause, the
-command follows with nothing else in it, and then nothing more is said. "Hey Studio" alone opens a few seconds in which
-the command can be said by itself. Near a place where the script itself says "Hey Studio", it is ignored.
+command follows with nothing else in it, and then nothing more is said. Between reads "Hey Studio" alone opens a few
+seconds in which the command can be said by itself; in a read it is always both, said in one go. Near a place where the
+script itself says "Hey Studio", it is ignored.
+
+A recogniser that knows only the commands can hear nothing else, and is sure of it: on 27 December 2026 it took "of course"
+in a script for "pause". So whatever it hears is listened to again, from the sound itself and with every word there is
+(_sounds), and counts only when that sounds like the command too, and no more like the script (agrees). Every command that
+is done is logged with what was heard, is shown, and can be undone.
 
 A new project's name is asked for on the screen and heard with the full vocabulary. Which script or project to open is
 asked for too, and only the names there are are listened for. Nothing here deletes, uploads or changes a setting.
@@ -19,7 +25,9 @@ import asyncio
 import json
 import re
 import time
+from collections import deque
 from collections.abc import Callable
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
@@ -66,6 +74,12 @@ WAITS = 7.0             # seconds for the command, after "Hey Studio" alone
 ANSWERS = 15.0          # and for the answer to a question
 FEW = 4                 # words after "Hey Studio" that were meant as a command, when they weren't made out
 NEAR = 15               # words of the script either side of the reader in which its own "Hey Studio" is looked for
+KEPT = 15.0             # seconds of sound held on to, to be listened to again
+ROUND = 0.3             # and so much either side of the words
+SOUNDS = 52             # how like the whole command the second hearing must be: real ones score 55 to 100, reading under 45
+SOUNDS_ALONE = 75       # and like a command said by itself, after "Hey Studio"
+NOTED = 20              # commands remembered, for Settings
+UNDO = 12.0             # seconds a command can be undone in
 ALIKE, CLEARLY = 70, 6  # how much a name must sound like what was said, and by how much more than the next
 
 
@@ -96,6 +110,21 @@ def command_in(words: list[Heard], awake: bool = False) -> tuple[str, float] | N
     return None
 
 
+def _letters(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def agrees(words: list[Heard], sounded: str, script: str = "", awake: bool = False) -> bool:
+    """Whether the second hearing bears out the first: like what it heard, and no more like the script that is being read."""
+    said = [w.word for w in words]
+    at = max((i for i in range(len(said) - 1) if said[i] in HEY and said[i + 1] == STUDIO), default=None)
+    heard, sound = _letters("".join(said[at or 0:])), _letters(sounded)
+    if not sound or (at is None and not awake):
+        return False
+    like = fuzz.ratio(heard, sound)
+    return like >= (SOUNDS if at is not None else SOUNDS_ALONE) and like > fuzz.partial_ratio(sound, _letters(script))
+
+
 def _plain(text: str) -> str:
     """A name as it would be said."""
     from .script_parser import parse_script
@@ -116,7 +145,7 @@ class Spoken:
     def __init__(self, server: WebServer) -> None:
         self.server = server
         self.load: Callable[[], Any] = lambda: None
-        self.on = bool((load_config().get("voice_control") or {}).get("on"))
+        self.on = bool((load_config().get("voice_control") or {}).get("wanted"))
         self.problem = ""
         self.asking = ""                # the question on the screen: a key of QUESTIONS, "wake", or ""
         self.listener: Any = None
@@ -130,6 +159,9 @@ class Spoken:
         self._rests_until = 0.0         # the microphone is let go until then (let_go)
         self._reading = False           # what the recogniser was last set up for
         self._model: Any = None
+        self._sound: deque[tuple[bytes, float]] = deque()       # the last of what was heard, each piece with when it ended
+        self.noted: deque[dict[str, Any]] = deque(maxlen=NOTED)
+        self._undo: tuple[str, float, Any] | None = None        # what was done last, until when it can be undone, and what to
         routes = server.app.router
         routes.add_get("/voice-control", self._handle)
         routes.add_post("/voice-control", self._handle_save)
@@ -138,7 +170,7 @@ class Spoken:
     # ------------------------------------------------------------ on and off
 
     def state(self) -> dict[str, Any]:
-        return {"on": self.on, "ready": self.listener is not None, "problem": self.problem,
+        return {"on": self.on, "ready": self.listener is not None, "problem": self.problem, "done": list(self.noted)[::-1],
                 "commands": [{"say": PHRASES[what][0], "or": list(PHRASES[what][1:]), "does": does} for what, does in HELP]}
 
     def begin(self) -> None:
@@ -193,7 +225,7 @@ class Spoken:
 
     async def switch(self, on: bool) -> bool:
         config = load_config()
-        config["voice_control"] = {**(config.get("voice_control") or {}), "on": on}
+        config["voice_control"] = {**(config.get("voice_control") or {}), "on": on, "wanted": on}
         if not save_config(config):
             return False
         if on != self.on:
@@ -207,7 +239,7 @@ class Spoken:
     def wants_mic(self) -> bool:
         """Between reads: whether the microphone is to be open for this. Never over something else that uses the sound."""
         s = self.server
-        return bool(self.on and self.listener is not None and not s.practice.screen and not s.review_player.playing
+        return bool(self.on and self.listener is not None and not s.practice.screen and not s.review_player.playing and not s.sounding
                     and time.monotonic() >= self._rests_until)
 
     async def let_go(self) -> None:
@@ -226,7 +258,26 @@ class Spoken:
         if self._reading != bool(self.server.is_prompting):
             self._reading = not self._reading
             self.listener.reset()       # it is given the other commands
+        now = time.monotonic() if at is None else at
+        self._sound.append((chunk, now))
+        while now - self._sound[0][1] > KEPT:
+            self._sound.popleft()
         self.listener.feed(chunk, at)
+
+    async def _sounds(self, start: float, end: float) -> str:
+        """That stretch of sound again, with the full vocabulary. "" when there is none of it."""
+        model, sound = self._model, b"".join(c for c, at in list(self._sound) if at >= start - ROUND and at - len(c) / 32000 <= end + ROUND)
+        if model is None or not sound:
+            return ""
+
+        def work() -> str:
+            from vosk import KaldiRecognizer
+            ear, said = KaldiRecognizer(model, 16000), []
+            for i in range(0, len(sound), 8000):
+                if ear.AcceptWaveform(sound[i:i + 8000]):
+                    said.append(json.loads(ear.Result()).get("text", ""))
+            return " ".join([*said, json.loads(ear.FinalResult()).get("text", "")]).strip()
+        return await asyncio.get_running_loop().run_in_executor(None, work)
 
     def _heard(self, words: list[Heard], final: bool) -> None:
         """On the listener's thread."""
@@ -252,15 +303,23 @@ class Spoken:
             self._ask("")
         if self.asking in QUESTIONS and self.server.reading():
             self._ask("")               # started by hand meanwhile
-        found = command_in(words, self.asking == "wake")
+        reading, awake = bool(self.server.is_prompting), self.asking == "wake" and not self.server.is_prompting
+        found = command_in(words, awake)
         if self.asking in QUESTIONS and found is None:
             await self._answer(" ".join(w.word for w in words if w.word != UNKNOWN))
             return
-        self._ask("")
         if found is None or self._in_the_script():
+            self._ask("")
             return
         what, began = found
-        if what in ("wake", "unclear"):
+        sounded = await self._sounds(began, words[-1].end)
+        if not agrees(words, sounded, self._near(), awake):
+            print(f"[SPOKEN] Left alone: it sounded like “{' '.join(w.word for w in words)}”, and was “{sounded}”")
+            return
+        self._ask("")
+        if reading and what in ("wake", "unclear"):
+            await self.say("Didn’t catch that. Say it all in one go, like “Hey Studio, stop”")
+        elif what in ("wake", "unclear"):
             self._ask("wake", WAITS)
             await self.say("Listening…" if what == "wake" else "Didn’t catch that. Say the command again", WAITS)
         elif what in QUESTIONS:
@@ -275,8 +334,57 @@ class Spoken:
             self._ask(what, ANSWERS)
             await self.say(QUESTIONS[what], ANSWERS)
         else:
-            _, told = await self.do(what, began)
-            await self.say(told)
+            undo = self._to_undo(what)
+            done, told = await self.do(what, began)
+            if not done:
+                await self.say(told)
+                return
+            phrase = " ".join(w.word for w in words if w.start >= began)
+            sure = round(min(w.conf for w in words if w.start >= began), 2)
+            self.server.line_check.note_press("voice", did=what, heard=phrase, sure=sure, sounded=sounded)
+            self.noted.append({"did": what, "at": round(time.time()), "heard": phrase, "sounded": sounded, "sure": sure,
+                               "line": self.server.take_log.position if reading else None})
+            print(f"[SPOKEN] {datetime.now().strftime('%H:%M:%S')} {what}: heard “{phrase}” (sure {sure:.0%}), “{sounded}” the second time")
+            self._undo = (undo[0], time.monotonic() + UNDO, undo[1]) if undo else None
+            await self.say(f"{told.split('. ')[0]}: heard “{phrase[0].upper() + phrase[1:]}”", UNDO if undo else 4.0, bool(undo))
+            await self._tell()
+
+    def _to_undo(self, what: str) -> tuple[str, Any] | None:
+        """What takes a command back, as things are before it."""
+        s, at = self.server, self.server.take_log.position
+        if s.free.on or what == "freestyle":
+            return None
+        return {"pause": ("resume", None), "resume": ("pause", None), "start": ("stop", None), "stop": ("start", at),
+                "again": ("jump", at), "top": ("jump", at) if s.is_prompting else ("stop", None)}.get(what)
+
+    async def undo(self) -> tuple[bool, str]:
+        """The last command taken back, while it can be."""
+        undo, self._undo = self._undo, None
+        if undo is None or time.monotonic() > undo[1]:
+            return False, "There’s nothing to undo now"
+        what, _, at = undo
+        s = self.server
+        if what == "jump":
+            if not s.is_prompting:
+                return False, "The read has ended"
+            await s._on_jump_to_message(None, {"wordIndex": at})
+            return True, "Back where you were"
+        if what == "start":
+            for _ in range(40):                 # the stop is still being tidied away
+                if not s.stop_prompting_requested:
+                    break
+                await asyncio.sleep(0.05)
+            s.take_log.position = at
+        done, told = await self.do(what)
+        return done, "Undone" if done else told
+
+    def _near(self) -> str:
+        """The script about here, when it is being read."""
+        s = self.server
+        if not s.is_prompting or s.free.on or s.parsed_script is None:
+            return ""
+        at = s.take_log.position
+        return " ".join(t.text for t in s.parsed_script.raw_tokens[max(0, at - 2 * NEAR):at + 2 * NEAR])
 
     def _ask(self, what: str, seconds: float = 0.0) -> None:
         other = what != self.asking and (what in QUESTIONS or self.asking in QUESTIONS)
@@ -305,9 +413,9 @@ class Spoken:
     async def _tell(self) -> None:
         await self.server.broadcast({"type": "voice_control", **self.state()})
 
-    async def say(self, text: str, seconds: float = 4.0) -> None:
-        """On the prompter, large, for somebody standing back from it."""
-        await self.server.broadcast({"type": "heard", "say": text, "seconds": seconds})
+    async def say(self, text: str, seconds: float = 4.0, undo: bool = False) -> None:
+        """On the prompter, large, for somebody standing back from it. undo: with a button that takes it back."""
+        await self.server.broadcast({"type": "heard", "say": text, "seconds": seconds, **({"undo": True} if undo else {})})
 
     # ------------------------------------------------------------------ doing
 
@@ -467,7 +575,10 @@ class Spoken:
             done, told = await self.new_project(name)
             mine = self.server.projects.get(self.server.projects.current) or {}
             more = {"id": mine.get("id", ""), "studio": mine.get("studio") or ""}
+        elif what == "undo":
+            done, told = await self.undo()
         elif what in PHRASES and what not in QUESTIONS:
+            self.server.line_check.note_press("asked by another app", did=what)
             done, told = await self.do(what)
             if done and (what == "start" or what == "freestyle" or what == "top"):
                 more = await self.server.assist.begun()     # said to have begun only once sound is being kept

@@ -2142,6 +2142,17 @@ class LineCheck:
                     takes.append(take)
         return takes
 
+    def first_words(self, stamp: object) -> dict[str, float]:
+        """Just before the first word of a line in each run of a recording (seconds), by run: where to start hearing it from."""
+        first: dict[str, float] = {}
+        for take in self._takes_of(stamp):
+            name, at = take.get("master"), take.get("masterAt")
+            if name and isinstance(at, (int, float)):
+                words = take.get("words") or []
+                said = float(at) + float(take.get("audioLead") or 0) + (words[0][1] / 1000 if words else 0.0)
+                first[str(name)] = min(first.get(str(name), said), said)
+        return {name: round(max(0.0, at - PLAY_LEAD), 2) for name, at in first.items()}
+
     def lines_in_runs(self, stamp: object) -> dict[str, list[tuple[float, int]]]:
         """
         Where each take's line begins in its run (seconds) and how many

@@ -780,6 +780,8 @@
         #topline { position: fixed; top: 24px; left: 24px; right: 24px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 14px 12px; z-index: 10; pointer-events: none; }
         #topline > * { pointer-events: auto; }
         @media (max-width: 899px) { body.mouse #status { order: 1; } }
+        /* Under how it is going, so that the buttons keep their row */
+        @media (min-width: 900px) { #topline #status { position: relative; } #voice-badge { position: absolute; top: calc(100% + 8px); right: 0; margin: 0; white-space: nowrap; } }
         #topbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch; }
         #topbar > * {
             position: static !important; zoom: 1 !important; font-size: 15px !important; font-weight: 700 !important;
@@ -938,8 +940,9 @@
             display: none;
         }
 
-        /* [camera: Wide]: a small label before the words it belongs to, never read */
-        .camera-mark::before { content: attr(data-camera); font: 600 0.42em var(--gg-font); color: var(--dim-color); border: 1px solid currentColor;
+        /* [camera: Wide] and [language: Spanish]: a small label before the words it belongs to, never read */
+        .language-mark::before { content: attr(data-language) !important; }
+        .camera-mark::before, .language-mark::before { content: attr(data-camera); font: 600 0.42em var(--gg-font); color: var(--dim-color); border: 1px solid currentColor;
             border-radius: 0.5em; padding: 0.15em 0.5em; margin-right: 0.15em; vertical-align: middle; white-space: nowrap; }
         .script-line {
             transition: all 0.15s ease-out;
@@ -1019,6 +1022,9 @@
         #heard.mh { transform: scaleX(-1); } #heard.mv { transform: scaleY(-1); } #heard.mh.mv { transform: scale(-1, -1); }
         #heard span { max-width: 86vw; padding: 0.4em 1em; background: var(--gg-panel); color: var(--gg-text); border: 2px solid var(--gg-accent); border-radius: 0.4em;
             font: 700 max(26px, 3vw)/1.3 var(--ui-font); text-align: center; overflow-wrap: anywhere; }
+        #heard button { pointer-events: auto; flex: none; margin-left: 0.4em; padding: 0 1em; min-height: 48px; background: var(--gg-accent); color: var(--gg-on-accent); border: 0; border-radius: 0.4em;
+            font: 700 max(26px, 3vw)/1.3 var(--ui-font); cursor: pointer; }
+        #heard button[hidden] { display: none; }
 
         /* Markdown styles for prompter */
         #script-display h1,
@@ -1111,6 +1117,7 @@
         #rec-badge { margin-left: 12px; letter-spacing: 1px; }
         /* Live switching in multicam: the camera that is live, so the presenter knows which lens */
         #tally-badge { margin-left: 12px; color: var(--gg-text); font-weight: 800; }
+        #voice-badge { margin-left: 12px; color: var(--gg-accent-text); font-weight: 800; }
         #tally-badge .next { color: var(--gg-muted); margin-left: 8px; }
         #rec-badge.all { background: var(--gg-rec); color: var(--gg-on-rec); padding: 2px 8px; border-radius: 4px; }
         #rec-badge.part { color: var(--gg-warn); }
@@ -1334,7 +1341,7 @@
             border: 1px solid var(--gg-line); border-left: var(--edge) solid var(--gg-line); box-shadow: 0 6px 24px color-mix(in srgb, var(--gg-picture) 50%, transparent); animation: toast-in 0.16s ease-out; }
         .toast[hidden] { display: none; }
         #off-ask, #cam-ask { cursor: default; } #cam-ask > span { -webkit-line-clamp: 6; overflow-wrap: anywhere; }
-        #off-ask > button, #cam-ask > button { color: var(--gg-text); font-weight: 700; padding: 0 1em; white-space: nowrap; }
+        #off-ask > button, #cam-ask > button, #sound-on > button, #undo-ask > button { color: var(--gg-text); font-weight: 700; padding: 0 1em; white-space: nowrap; }
         .toast > span { flex: 1; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
         .toast > button { flex: none; align-self: stretch; background: none; border: 0; color: var(--gg-muted); cursor: pointer; font: inherit; }
         .toast.ok { border-left-color: var(--gg-ok); } .toast.warning { border-left-color: var(--gg-warn); } .toast.error { border-left-color: var(--gg-error-text); }
@@ -2043,6 +2050,10 @@ Ready when you are."></textarea>
             <div class="settings-section" data-group="sound">
                 <div class="settings-title">Following the voice</div>
                 <div class="setting-row">
+                    <span class="setting-label" title="“Hey Studio, pause” and the other commands. The script follows your voice either way">Voice control (“Hey Studio”)</span>
+                    <input type="checkbox" id="setting-voiceControl" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--gg-accent);">
+                </div>
+                <div class="setting-row">
                     <span class="setting-label">Skip Headers</span>
                     <input type="checkbox" id="setting-skipHeaders" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--gg-accent);">
                 </div>
@@ -2185,7 +2196,7 @@ Ready when you are."></textarea>
             <span class="status-dot listening"></span>
             <span id="status-text">On Air</span>
             <span id="latency-text"></span>
-            <span id="rec-badge" hidden>● REC</span><span id="tally-badge" hidden></span>
+            <span id="rec-badge" hidden>● REC</span><span id="tally-badge" hidden></span><span id="voice-badge" title="Voice control is on: “Hey Studio” is listened for" hidden>Hey Studio on</span>
         </div>
         <div id="mover-bar" data-gg-theme="dark"><button type="button" id="again-btn" onclick="RUN.again()">&#8634; Read again</button><button type="button" id="smaller-btn" onclick="RUN.smaller()" aria-label="Smaller text">A&minus;</button><button type="button" id="bigger-btn" onclick="RUN.bigger()" aria-label="Bigger text">A+</button><button type="button" id="mover-voice" onclick="mover.set('voice')">My voice</button><button type="button" id="mover-steady" onclick="mover.set('steady')">Steady speed</button><span class="pace"><button type="button" class="by" onclick="RUN.slower()" aria-label="Slower">&minus;</button><b id="mover-speed"></b><button type="button" class="by" onclick="RUN.faster()" aria-label="Faster">+</button></span></div>
         </div>
@@ -2245,7 +2256,7 @@ Ready when you are."></textarea>
 
     <!-- Controller hints and notices -->
     <div id="pad-hints"></div>
-    <div id="heard" role="status" hidden><span></span></div>
+    <div id="heard" role="status" hidden><span></span><button type="button" id="heard-undo" hidden>Undo</button></div>
     <div id="toasts"><div id="off-ask" class="toast error" role="alert" hidden><span id="off-say"></span><button id="off-keep" type="button">Keep it on</button></div><div id="cam-ask" class="toast warning" role="alert" hidden><span></span><button type="button">Allow</button><button type="button">Not now</button></div></div>
     <div id="conn-lost">No connection to the prompter, reconnecting</div>
 
@@ -2262,6 +2273,7 @@ Ready when you are."></textarea>
     <script src="/cameras-page.js"></script>
     <script src="/camera-access.js"></script>
     <script src="/add-device.js"></script>
+    <script src="/one-sound.js"></script>
     <script src="/sound-pick.js"></script>
     <script src="/clearing.js"></script>
     <script src="/show-me.js"></script>
@@ -2658,6 +2670,8 @@ Ready when you are."></textarea>
             switch (data.type) {
                 case 'init':
                     versionSay();
+                    if (data.voiceControl) voiceControl(data.voiceControl);
+                    OneSound.heard(data);
                     if (data.profiles) mx.profiles = data.profiles;
                     if (data.soundcheck) checkRender(data.soundcheck);
                     if (data.camerasPage) { camsPage.state(data.camerasPage); readStrip(); }
@@ -2716,7 +2730,9 @@ Ready when you are."></textarea>
                     setPaused(!!data.paused);
                     break;
                 case 'practice': showMe.arrived(data); break;
-                case 'heard': heardSays(data.say, data.seconds); break;
+                case 'heard': heardSays(data.say, data.seconds, data.undo); break;
+                case 'voice_control': voiceControl(data); break;
+                case 'sounding': case 'stop_sound': OneSound.heard(data); break;
                 case 'left_out':
                     toast((data.out ? 'Left out of the edit. Choose the line to put it back' : 'Back in the edit') + (data.behind ? '. An edit was already made: make it again' : ''), data.behind ? 'warning' : 'ok');
                     break;
@@ -4993,15 +5009,34 @@ Ready when you are."></textarea>
         }
         // Voice control: what it heard, or asks (spoken.py)
         let heardTimer = 0;
-        function heardSays(text, seconds) {
+        function heardSays(text, seconds, undo) {
             const box = document.getElementById('heard'), s = settings || {}, reading = toastReading();
             box.firstElementChild.textContent = text || '';
             box.classList.toggle('mh', !!s.mirrorHorizontal && (reading || !!s.mirrorMenus));
             box.classList.toggle('mv', !!s.mirrorVertical && (reading || !!s.mirrorMenus));
             box.hidden = !text;
+            document.getElementById('heard-undo').hidden = !undo;
             clearTimeout(heardTimer);
             heardTimer = setTimeout(() => { box.hidden = true; }, (seconds || 4) * 1000);
         }
+        document.getElementById('heard-undo').addEventListener('click', e => { e.stopPropagation(); document.getElementById('heard').hidden = true; sendWs({ type: 'voice_undo' }); });
+        // Whether it is on: said on the bar of every read, and on the ready screen
+        let voiceOn = false;
+        function voiceControl(v) {
+            voiceOn = !!v.on;
+            document.getElementById('voice-badge').hidden = !voiceOn;
+            document.getElementById('setting-voiceControl').checked = voiceOn;
+            renderStandby();
+        }
+        document.getElementById('setting-voiceControl').addEventListener('change', async e => {
+            const box = e.target, on = box.checked;
+            try {
+                const r = await fetch('/voice-control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) });
+                if (!r.ok) throw new Error();
+                voiceControl(await r.json());
+            } catch (err) { box.checked = !on; toast('Could not change voice control', 'error'); }
+        });
+        OneSound.start(document.getElementById('toasts'), m => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); });
         // ---- messages: small cards in the corner (the same in index.html and remote.html, checked by a test)
         const TOAST_MS = { ok: 4000, info: 4000, warning: 6000, error: 0 };     // 0: stays until it is closed
         const TOAST_MOST = 3, TOAST_READING_MS = 8000;
@@ -5051,7 +5086,7 @@ Ready when you are."></textarea>
         }
         // Above whatever is along the bottom at the right, and left of whatever stands down the right side
         function toastPlace() {
-            if (!toasts.length && document.getElementById('off-ask').hidden && !document.querySelector('.sn-said:not([hidden]), #cam-ask:not([hidden])')) return;
+            if (!toasts.length && document.getElementById('off-ask').hidden && !document.querySelector('.sn-said:not([hidden]), #cam-ask:not([hidden]), #sound-on:not([hidden]), #undo-ask:not([hidden])')) return;
             const box = document.getElementById('toasts'), W = window.innerWidth, H = window.innerHeight;
             let up = 0, left = 0;
             for (const el of document.querySelectorAll(TOAST_CLEAR)) {
@@ -5849,7 +5884,7 @@ Ready when you are."></textarea>
             const micGone = !!missingAudioName || !audioDevices.length;
             const micBad = micGone || tileEar === 'No sound' || tileEar === 'Too loud', micLow = !micGone && tileEar === 'Too quiet';
             set('sb-mic', missingAudioName ? 'Not plugged in' : !audioDevices.length ? 'No mic. Scroll by hand'
-                : (micBad || micLow ? tileEar + ': ' : '') + (mic ? micShort(mic) : 'System default'), micBad);
+                : (micBad || micLow ? tileEar + ': ' : '') + (mic ? micShort(mic) : 'System default') + (voiceOn ? ' · Hey Studio on' : ''), micBad);
             dot('sb-mic-dot', micBad ? 'bad' : micLow ? 'warn' : '');
             // The cameras: off, or anything that would spoil a take, by name; else how many are there
             const audio = standby.mode === 'audio';

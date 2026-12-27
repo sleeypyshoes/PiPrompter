@@ -51,7 +51,7 @@ const els = {}; const make = id => { const c = new Set(); return { id, textConte
   classList: { toggle: (n, on) => on ? c.add(n) : c.delete(n), contains: n => n === 'standby' || c.has(n) } }; };
 const document = { getElementById: id => els[id] = els[id] || make(id) };
 let scriptHtml = '<p>x</p>', totalWords = 300, missingAudioName = null, currentAudioDevice = 1, audioDevices = [{ index: 1, name: 'DJI MIC MINI: USB Audio' }];
-let retakes = { of: 0 }, tileEar = '', onComputer = false;
+let retakes = { of: 0 }, voiceOn = false, tileEar = '', onComputer = false;
 const pj = { current: 'p' }, pjName = () => 'Spring launch', ptNow = () => null, ptBare = () => false;
 const standbyTitle = () => 'A script', etaWords = () => '', FT_CARD = { copied: 'copied' };
 const standby = { mode: 'video', backend: 'multicam', engineUp: true, cameras: [['Wide', 90], ['Close', 65], ['Nano', 74], ['Action', 80]].map(([name, battery]) => ({ name, battery, connected: true })) };
@@ -77,6 +77,10 @@ class TestWhatTheySay:
     def test_all_well(self):
         assert ready() == {"script": ["Spring launch", "A script"], "ready": "Ready", "mic": ["DJI MIC MINI", ""],
                            "cam": ["4 cameras, lowest 65%", ""], "last": ["Edit ready", "Footage copied", ""]}
+
+    def test_voice_control_is_on(self):
+        """The microphone's tile says that "Hey Studio" is listened for, only while it is."""
+        assert ready("voiceOn = true;")["mic"] == ["DJI MIC MINI · Hey Studio on", ""]
 
     def test_no_script(self):
         assert ready("totalWords = 0;")["script"] == ["Spring launch", "No script chosen"]

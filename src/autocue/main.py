@@ -328,12 +328,18 @@ class AutocueApp:
             self.follower = None
         elif self.follower is None or rebuild:
             self.follower = Follower(parsed, not self.tracking_settings.get("skip_headers", False),
-                                     self._current_raw_position() if at is None else at, before=self.follower)
+                                     self._current_raw_position() if at is None else at, before=self.follower, knows=self._knows())
             if server.is_paused:
                 self.follower.pause()
         if server is not None:
             server.follower = self.follower
             server.line_check.placed = self.follower.words if self.follower is not None else None
+
+    def _knows(self) -> Callable[[str], bool] | None:
+        """Whether the recogniser has a word at all: several together that it hasn't are in another language."""
+        model = getattr(getattr(self.transcriber, "_provider", None), "model", None)
+        find = getattr(model, "vosk_model_find_word", None)
+        return (lambda word: find(word) >= 0) if find is not None else None
 
     def _heard(self, words: list[Heard], final: bool) -> None:
         """From the listener's thread: what it has heard of the stretch in progress."""
@@ -368,6 +374,7 @@ class AutocueApp:
             return
         if server.is_paused:
             return
+        follower.quiet(server.redos[server.redo_at] if server.redos is not None else None)
         place = follower.news()
         if place is not None:
             await server.mover.heard(place.on)

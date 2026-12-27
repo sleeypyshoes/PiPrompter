@@ -65,6 +65,14 @@ def run_sound(files: dict[str, Path]) -> dict[str, Any] | None:
             "have": {kind: {"bars": v["bars"], "gain": round(min(1.0, 10 ** ((quiet - v["db"]) / 20)), 3)} for kind, v in have.items()}}
 
 
+def first_loud(run: dict[str, Any]) -> float:
+    """About where the speaking starts, from the picture of the sound: for a recording with no words noted. Seconds."""
+    bars = run["have"]["raw"]["bars"]
+    loud = max(bars, default=0) * 0.4
+    at = next((i for i, bar in enumerate(bars) if loud and bar >= loud), 0)
+    return round(max(0.0, (at - 1) / max(1, len(bars)) * float(run["seconds"])), 2)
+
+
 def used(kept: str | None, runs: list[dict[str, Any]], versions: str = "all") -> str:
     """The version the edit has switched on: the one kept if it is there, else the cleaned."""
     have = {kind for run in runs for kind in run["have"]}

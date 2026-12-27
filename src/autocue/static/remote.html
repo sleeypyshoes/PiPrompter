@@ -142,8 +142,9 @@
     #preview::after { content: ""; display: block; height: 60%; }
     #preview h1, #preview h2, #preview h3 { font-size: 1.1em; color: var(--gg-accent-text); margin: 1.2em 0 .4em; }
     #preview p, #preview li { margin: 0 0 .8em; }
-    /* [camera: Wide]: a small label before the words it belongs to, never read */
-    .camera-mark::before { content: attr(data-camera); font: 600 0.42em var(--gg-font); color: var(--gg-muted); border: 1px solid currentColor;
+    /* [camera: Wide] and [language: Spanish]: a small label before the words it belongs to, never read */
+    .language-mark::before { content: attr(data-language) !important; }
+    .camera-mark::before, .language-mark::before { content: attr(data-camera); font: 600 0.42em var(--gg-font); color: var(--gg-muted); border: 1px solid currentColor;
         border-radius: 0.5em; padding: 0.15em 0.5em; margin-right: 0.15em; vertical-align: middle; white-space: nowrap; }
     .camera-mark.unknown::before { color: var(--gg-warn); content: 'No camera called ' attr(data-camera); }
     #preview .word { border-radius: 3px; padding: 0 1px; }
@@ -523,7 +524,7 @@
         border: 1px solid var(--gg-line); border-left: var(--edge) solid var(--gg-line); box-shadow: 0 6px 24px color-mix(in srgb, var(--gg-picture) 50%, transparent); animation: toast-in 0.16s ease-out; }
     .toast[hidden] { display: none; }
     #off-ask, #cam-ask { cursor: default; } #cam-ask > span { -webkit-line-clamp: 6; overflow-wrap: anywhere; }
-    #off-ask > button, #cam-ask > button { color: var(--gg-text); font-weight: 700; padding: 0 1em; white-space: nowrap; }
+    #off-ask > button, #cam-ask > button, #sound-on > button, #undo-ask > button { color: var(--gg-text); font-weight: 700; padding: 0 1em; white-space: nowrap; }
     .toast > span { flex: 1; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
     .toast > button { flex: none; align-self: stretch; background: none; border: 0; color: var(--gg-muted); cursor: pointer; font: inherit; }
     .toast.ok { border-left-color: var(--gg-ok); } .toast.warning { border-left-color: var(--gg-warn); } .toast.error { border-left-color: var(--gg-error-text); }
@@ -1754,7 +1755,8 @@
                 <label class="switch"><input type="checkbox" id="vc-on"><span></span></label></div>
             <div class="status-line" id="vc-status"></div>
             <div id="vc-say"></div>
-            <div class="note">Say “Hey Studio” and the command in one go, after a short pause in your reading, then stay quiet for a moment. Or say “Hey Studio” by itself and wait for the prompter to show that it is listening. It works without the internet or an AI. While it is on, the microphone stays open between reads: what it hears isn’t kept, and goes nowhere.</div>
+            <div id="vc-done"></div>
+            <div class="note">Say “Hey Studio” and the command in one go, after a short pause in your reading, then stay quiet for a moment. Between reads you can say “Hey Studio” by itself and wait for the prompter to show that it is listening. What it does is shown with the words it heard, and can be undone for a few seconds. The script follows your voice whether this is on or off. It works without the internet or an AI. While it is on, the microphone stays open between reads: what it hears isn’t kept, and goes nowhere.</div>
 
             <div class="section-title"><span>What was said</span></div>
             <div class="row"><span class="lbl">Note what was said on each read</span>
@@ -1944,6 +1946,7 @@
 <script src="/camera-access.js"></script>
 <script src="/add-device.js"></script>
 <script src="/prompter-screens.js"></script>
+<script src="/one-sound.js"></script>
 <script src="/sound-pick.js"></script>
 <script src="/clearing.js"></script>
 <script src="/show-me.js"></script>
@@ -2040,7 +2043,7 @@
     }
     // Above whatever is along the bottom at the right, and left of whatever stands down the right side
     function toastPlace() {
-        if (!toasts.length && document.getElementById('off-ask').hidden && !document.querySelector('.sn-said:not([hidden]), #cam-ask:not([hidden])')) return;
+        if (!toasts.length && document.getElementById('off-ask').hidden && !document.querySelector('.sn-said:not([hidden]), #cam-ask:not([hidden]), #sound-on:not([hidden]), #undo-ask:not([hidden])')) return;
         const box = document.getElementById('toasts'), W = window.innerWidth, H = window.innerHeight;
         let up = 0, left = 0;
         for (const el of document.querySelectorAll(TOAST_CLEAR)) {
@@ -2687,6 +2690,7 @@
         if (node.nodeType !== 1) return '';
         if (node.classList.contains('said')) return '';     // a note of ours, not script
         if (node.dataset.camera) return `[camera: ${node.dataset.camera}]`;
+        if (node.dataset.language) return `[language: ${node.dataset.language}]`;
         // A line shown as it was said. Left alone, the script keeps its own
         // words (hidden beside it); edited, the new wording takes their place
         if (node.classList.contains('said-line')) return saidLineEdited(node) ? inlineChildren(node, st) : '';
@@ -4696,6 +4700,7 @@
         markPlaying();
     }
     player.addEventListener('ended', stopPlaying);
+    player.addEventListener('pause', () => { if (player.paused && playingId !== null) stopPlaying(); });      // stopped by another sound (one-sound.js)
     let undoText = null, undoTimer = null;
     const sayKey = w => w.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
@@ -5300,7 +5305,31 @@
         $('vc-status').textContent = !v.on ? 'Off' : v.problem || (v.ready ? 'Listening for “Hey Studio”' : 'Getting ready to listen');
         $('vc-say').innerHTML = v.commands.map(c => `<div class="row"><span class="lbl">“Hey Studio, ${escapeHtml(c.say)}”` +
             `<small style="display: block; opacity: .75;">${escapeHtml(c.does)}</small></span></div>`).join('');
+        // What it did, so that one nobody meant can be looked into
+        $('vc-done').innerHTML = !v.done || !v.done.length ? '' : '<div class="section-title">What it heard and did</div>' + v.done.map(d =>
+            `<div class="row"><span class="lbl">“${escapeHtml(d.heard)}”<small style="display: block; opacity: .75;">${escapeHtml(new Date(d.at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}` +
+            `, ${Math.round(d.sure * 100)}% sure, “${escapeHtml(d.sounded)}” the second time</small></span></div>`).join('');
     }
+    // What voice control did, with a way back for as long as there is one
+    const undoAsk = document.createElement('div');
+    undoAsk.id = 'undo-ask'; undoAsk.className = 'toast info'; undoAsk.hidden = true;
+    undoAsk.setAttribute('role', 'status');
+    undoAsk.innerHTML = '<span></span><button type="button">Undo</button>';
+    $('toasts').append(undoAsk);
+    let undoGoes = 0;
+    function undoShow(text, seconds) {
+        clearTimeout(undoGoes);
+        undoAsk.firstElementChild.textContent = text;
+        undoAsk.hidden = !text;
+        if (text) undoGoes = setTimeout(() => undoShow(''), seconds * 1000);
+        toastPlace();
+    }
+    undoAsk.lastElementChild.addEventListener('click', () => { undoShow(''); send({ type: 'voice_undo' }); });
+    function heardSays(d) {
+        undoShow(d.undo ? d.say : '', d.seconds);
+        if (d.say && !d.undo) flash(d.say, 'info', 'heard');
+    }
+    OneSound.start($('toasts'), m => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); });
     async function askSpoken(on) {
         try {
             const r = await fetch('/voice-control', on === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) });
@@ -7372,7 +7401,8 @@
                 break;
             case 'practice': showMe.arrived(data); break;
             case 'voice_control': renderSpoken(data); break;
-            case 'heard': if (data.say) flash(data.say, 'info', 'heard'); break;
+            case 'heard': heardSays(data); break;
+            case 'sounding': case 'stop_sound': OneSound.heard(data); break;
             case 'net':
                 renderNet(data);
                 break;

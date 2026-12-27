@@ -135,6 +135,7 @@ class SoundPage:
         self._hand = asyncio.Lock()     # one hand on the volume at a time
         self._turning = 0               # the newest turn of the volume: an older one still rising stops
         self._playing: asyncio.subprocess.Process | None = None
+        self._hushed = False            # it was stopped, not broken
         self._watch: asyncio.Task[None] | None = None
         self.doing = ""                 # what is being done with a headset, for every screen
         self.trouble: dict[str, str] = {}       # what went wrong with it: {what, address, say}
@@ -501,6 +502,13 @@ class SoundPage:
             raise Refused("This output has no mute. Turn it down instead")
         await asyncio.to_thread(self.mixer.set_output, card, None, bool(to))
 
+    def hush(self) -> None:
+        """Something else is to be heard, or nothing: the test sound stops."""
+        if self._playing is not None and self._playing.returncode is None:
+            self._hushed = True
+            with contextlib.suppress(ProcessLookupError):
+                self._playing.kill()
+
     async def _do_chime(self, _to: Any) -> None:
         """The test sound. Never in a recording, where the microphone could hear it."""
         if self.server.is_prompting or self.server.line_check.master is not None:
@@ -523,7 +531,7 @@ class SoundPage:
                 *command, stdin=asyncio.subprocess.DEVNULL if sound is None else asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         except OSError:
             raise Refused("The test sound could not be played here") from None
-        child = self._playing
+        child, self._hushed = self._playing, False
         try:
             await asyncio.wait_for(child.communicate(sound), patience)
             code = child.returncode
@@ -531,7 +539,7 @@ class SoundPage:
             with contextlib.suppress(ProcessLookupError):
                 child.kill()
             code = 1
-        if code != 0:
+        if code != 0 and not self._hushed:
             raise Refused("The test sound could not be played. Is something else using the headphones?")
 
     async def _do_hear(self, to: Any) -> None:

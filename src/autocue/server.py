@@ -53,7 +53,7 @@ from .camera_marks import CameraMarks
 from .camerapage import CamerasPage
 from .carried import EVERY as CARRY_EVERY
 from .carried import Carried
-from .cleancheck import KINDS, CleanCheck, run_sound
+from .cleancheck import KINDS, CleanCheck, first_loud, run_sound
 from .cleancheck import used as sound_used
 from .cleaning import NOISE_LEVELS, NOISE_SAYS, Cleaner, is_clean, level_of, noise_level
 from .clearingpage import ClearingPage
@@ -282,6 +282,7 @@ def render_script_with_word_indices(script_text: str) -> tuple[str, int, ParsedS
     return indexed_html, parsed_script.total_raw_tokens, parsed_script
 
 
+SPEAKERS = "prompter"               # what is playing is on this computer's own speakers, not on a page
 LONGEST_SCRIPT = 200_000        # letters in a script another app may add: about four hours of reading
 
 
@@ -704,6 +705,8 @@ class WebServer:
         self.review_player.finished = self._review_finished
         self._monitor_was_on = False
         self._review_task: asyncio.Task[None] | None = None
+        self.sounding = ""              # what is playing: a page's id, SPEAKERS, or nothing
+        self._sounds_on: web.WebSocketResponse | None = None
         self._review_loop: asyncio.AbstractEventLoop | None = None
         self.sound_out = ""                 # the output chosen: an id from monitor.outputs, "" for the Pi's own
         sound = load_config().get("sound") or {}
@@ -1303,6 +1306,8 @@ class WebServer:
         self.app.router.add_post('/recording-sound/{stamp}', self._handle_recording_sound_do)
         self.app.router.add_get(r'/recording-sound/{stamp}/{run:\d{1,3}}/{kind}', self._handle_recording_sound_audio)
         self.app.router.add_get('/sound-pick.js', self._handle_sound_pick_script)
+        self.app.router.add_get('/one-sound.js', self._handle_sound_pick_script)
+        self.app.router.add_post('/sound/stop', self._handle_stop_sound)
         self.app.router.add_post('/profiles', self._handle_profiles_do)
         self.app.router.add_post('/soundcheck/{what}', self._handle_soundcheck_do)
         self.app.router.add_get('/soundcheck/audio/{kind}', self._handle_soundcheck_audio)
@@ -4541,12 +4546,16 @@ class WebServer:
         """A recording's sound for the player: its runs with their pictures, what the edit uses, and what else could be made."""
         runs, job = await asyncio.to_thread(self._sound_runs, stamp), self.pipeline.jobs[stamp]
         facts, stages = job.get("facts") or {}, job["stages"]
+        said, masters = await asyncio.to_thread(lambda: (self.line_check.first_words(stamp), self._masters(stamp)))
         kept, conform = self._sound_kept(stamp), stages.get("conform", {})
         level = noise_level(self.cleaning.settings_for(stamp))
         now = sound_used(kept, runs, self._versions_for(stamp))
         service = self.enhancing.service
         made = facts.get("edit_sound") if conform.get("state") == "done" else None
         other = made == "clean" == now and facts.get("edit_level") not in (None, level)       # the same version, at another strength
+        for run in runs:
+            path = masters[run["n"]]
+            run["speech"] = said.get(f"{path.parent.name}/{path.name}", first_loud(run))
         return {"stamp": stamp, "name": str(job.get("name") or ""), "runs": runs, "used": now, "kept": kept, "edit": made,
                 "stages": {n: {k: stages[n].get(k) for k in ("state", "asked", "progress", "message")} for n in ("clean", "enhance", "conform") if n in stages},
                 "level": level, "all": noise_level(self.cleaning.settings), "own": facts.get("noise_level") in NOISE_LEVELS, "oldEdit": made is not None and (made != now or other),
@@ -4729,8 +4738,9 @@ class WebServer:
         return web.json_response(self.clean_check.state())
 
     async def _handle_sound_pick_script(self, request: web.Request) -> web.StreamResponse:
-        """The player, which the prompter and the remote both draw."""
-        return web.FileResponse(Path(__file__).parent / "static" / "sound-pick.js",
+        """The player, which the prompter and the remote both draw, and what keeps to one sound at a time."""
+        name = "one-sound.js" if request.path == "/one-sound.js" else "sound-pick.js"
+        return web.FileResponse(Path(__file__).parent / "static" / name,
                                 headers={"Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache"})
 
     def _room_kept(self) -> None:
@@ -5214,6 +5224,8 @@ class WebServer:
                 "clean_check": self.clean_check.state(),
                 "clearing": self.clearing_page.told(),
                 "practice": self.practice.state(),
+                "voiceControl": {"on": self.spoken.on},
+                "sounding": self.sounding,
                 "ups": self.ups.state(),
                 "net": self.net.last,
                 "prompterScreens": self.prompters.state()["screens"],
@@ -5255,6 +5267,8 @@ class WebServer:
             self.websockets.discard(ws)
             self.camera_access.left(ws)
             await self.prompters.left(ws)
+            if self._sounds_on is ws:
+                await self._sounding_now("")
             print(f"WebSocket disconnected. Total: {len(self.websockets)}")
 
         return ws
@@ -5329,6 +5343,9 @@ class WebServer:
             "leave_out": self._on_leave_out_message,
             "good_take": self._on_good_take_message,
             "page_playing": self._on_page_playing_message,
+            "sounding": self._on_sounding_message,
+            "stop_sound": self._on_stop_sound_message,
+            "voice_undo": self._on_voice_undo_message,
             "showing": self.assist.seen,
         }
 
@@ -5847,6 +5864,12 @@ class WebServer:
         """
         self.is_listening = True
         await self.broadcast({"type": "listening", "microphone": not self.audio_idle()})
+        await self._say_recording("Recording")
+
+    async def _say_recording(self, text: str) -> None:
+        """Large on the glass for a moment, so that nobody (nor an AI) has to say it out loud over the first words."""
+        if self.is_prompting and self.line_check.master is not None:
+            await self.broadcast({"type": "heard", "say": text, "seconds": 2.0})
 
     async def stop_prompting(self) -> None:
         """Stop as the Stop button does, for the app itself (the speech model would not load)."""
@@ -5863,6 +5886,9 @@ class WebServer:
         self.mover.reckon()
         self.is_paused = (not self.is_paused) if paused is None else bool(paused)
         if self.is_paused != was:
+            if was and self.is_prompting:
+                await self.stop_sounds()        # a preview begun in the pause is no part of the read
+                await self._say_recording("Recording again")
             self.line_check.note_press("pause" if self.is_paused else "resume", word=self.take_log.position)
             if self.follower is not None and not self.mover.steady:
                 # The place is held; what is said meanwhile is recorded and written down, and not looked at
@@ -6160,6 +6186,10 @@ class WebServer:
     async def _end_reached(self, last: int) -> None:
         try:
             await asyncio.sleep(self.end_pause)     # the last word is still being said
+            for _ in range(80):                     # and in another language nobody can tell which word that is
+                if self.follower is None or not self.follower.still_saying(self.end_pause):
+                    break
+                await asyncio.sleep(0.1)
             if not self.is_prompting or self.is_paused or self.take_log.position < last:
                 return                              # they went back, or stopped it themselves
             await self._on_stop_prompting_message(None, {})
@@ -6340,6 +6370,7 @@ class WebServer:
         self._review_loop = asyncio.get_running_loop()
         if not await asyncio.to_thread(self.review_player.play, pieces, at):
             return False
+        await self._sounding_now(SPEAKERS)
         if self._review_task is None or self._review_task.done():
             self._review_task = asyncio.create_task(self._review_follow())
         return True
@@ -6349,8 +6380,52 @@ class WebServer:
         self.assist.heard_on_page(data)
 
     async def _review_stop_for_read(self) -> None:
-        if self.review_player.playing:
-            await asyncio.to_thread(self.review_player.stop)
+        await self.stop_sounds()
+
+    # ---- one sound at a time (one-sound.js): the newest is heard, wherever it plays, and one press stops it
+
+    async def _sounding_now(self, by: str, ws: web.WebSocketResponse | None = None) -> None:
+        """What is playing: a page's id, SPEAKERS for the prompter's own speakers, "" for nothing. The other pages go quiet."""
+        self.sounding, self._sounds_on = by, ws
+        await self.broadcast({"type": "sounding", "id": by})
+
+    async def _on_sounding_message(self, ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        by = str(data.get("id") or "")[:40]
+        if not by or by == SPEAKERS:
+            return
+        if data.get("on") is True:
+            await self._sounding_now(by, ws)
+            await self._quiet_here()
+        elif by == self.sounding:
+            await self._sounding_now("")
+
+    async def _quiet_here(self) -> bool:
+        """The prompter's own speakers. Whether they were playing anything."""
+        self.sound_page.hush()
+        if not self.review_player.playing:
+            return False
+        await asyncio.to_thread(self.review_player.stop)
+        return True
+
+    async def stop_sounds(self) -> bool:
+        """Stop whatever is played back, here and on every page: a read starts or goes on, or somebody pressed Stop."""
+        was = bool(self.sounding)
+        was = await self._quiet_here() or was
+        self.sounding, self._sounds_on = "", None
+        await self.broadcast({"type": "stop_sound"})
+        return was
+
+    async def _on_stop_sound_message(self, _ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
+        await self.stop_sounds()
+
+    async def _handle_stop_sound(self, _request: web.Request) -> web.Response:
+        """The same for the suite's other apps, and for Claude. {"stopped": whether anything was playing}."""
+        return web.json_response({"stopped": await self.stop_sounds()})
+
+    async def _on_voice_undo_message(self, _ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
+        """Undo, beside what voice control did."""
+        _, told = await self.spoken.undo()
+        await self.spoken.say(told)
 
     def _take_piece(self, take_id: int) -> list[dict[str, Any]]:
         from .linecheck import public
@@ -6380,6 +6455,8 @@ class WebServer:
             await self.broadcast({"type": "review_player", **self.review_player.state()})
             await asyncio.sleep(0.2)
         await self.broadcast({"type": "review_player", **self.review_player.state()})
+        if self.sounding == SPEAKERS:
+            await self._sounding_now("")
 
     async def _on_leave_out_message(self, ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
         """Delete a line from the edit, or put it back (LineCheck.leave_out). An edit already made says it is behind."""
