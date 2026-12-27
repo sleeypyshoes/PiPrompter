@@ -279,6 +279,6 @@ class TestThePage:
         assert "if (prompting) press = setTimeout(" in self.CODE
 
     def test_the_remote_offers_it_but_not_during_a_read(self):
-        assert "['Display', ['Phone or tablet as prompter', " in self.REMOTE
+        assert "'Phone or tablet as prompter', 'Voice tracking'" in self.REMOTE
         more = self.REMOTE[self.REMOTE.index("function phoneSheet(on)"):]
         assert re.search(r"state\.prompting \? '' : row\('check', 'Sound check'\) \+ row\('screen', 'Use this device as the prompter'\)", more)

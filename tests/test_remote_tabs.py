@@ -20,14 +20,17 @@ from aiohttp import web
 STATIC = Path(__file__).parents[1] / "src" / "autocue" / "static"
 PAGE = (STATIC / "remote.html").read_text(encoding="utf-8")
 
-SETTINGS = {
-    "Capture": ["Audio", "Sound check", "Mode", "Camera Control", "USB Webcam"],
-    "Voice": ["Voice tracking", "Voice control", "Speech model", "What was said", "Tidy with Claude"],
-    "Post": ["Footage", "After filming", "Sound cleaning", "Card reader", "Camera Wi-Fi", "Delivery", "Send to computer", "Storage"],
-    "Display": ["Phone or tablet as prompter", "Theme", "Text", "Layout", "Glass", "Colours"],
-    "System": ["Battery", "Devices", "Wi-Fi", "System"],
+SETTINGS = {        # by the names of GORILLAGEAR Studio's Settings, and in its order
+    "This machine": ["Theme", "Battery", "System"],
+    "Wi-Fi and devices": ["Wi-Fi", "Devices"],
+    "Storage": ["Storage"],
+    "After filming": ["Footage", "After filming", "Card reader", "Camera Wi-Fi", "Delivery", "Send to computer"],
+    "Accounts and AI": ["Google Drive", "Tidy with Claude", "Transcripts online", "Enhanced sound online"],
+    "Prompter": ["Text", "Layout", "Glass", "Colours", "Phone or tablet as prompter", "Voice tracking", "Voice control", "What was said", "Speech model"],
+    "Sound": ["Audio", "Sound check", "Sound cleaning"],
+    "Cameras and lights": ["Mode", "Camera Control", "USB Webcam"],
 }
-ON_EVERY_ONE = ["set-nav", "about"]     # the tabs themselves, and the version
+ON_EVERY_ONE = []     # with an entry open there is only what is in it
 
 
 class Settings(HTMLParser):
@@ -63,9 +66,9 @@ def test_every_setting_belongs_to_a_tab():
     parser = Settings()
     parser.feed(PAGE[PAGE.index('id="tab-settings"'):])
     first = next(i for i, f in enumerate(parser.found) if f[1] == "section-title")
-    assert [f[0] for f in parser.found[:first]] == ["about"], "above the first title it shows on every tab"
+    assert [f[0] for f in parser.found[:first]] == ["about", "film-box"], "above the first title it shows on every tab"
     titles = [f[2] for f in parser.found if f[1] == "section-title"]
-    groups = re.findall(r"\['(\w+)', \[('[^\]]*')\]\]", PAGE[PAGE.index("const SET_GROUPS"):PAGE.index("const SEC_LINE")])
+    groups = re.findall(r"\['([^']+)', \[('[^\]]*')\]\]", PAGE[PAGE.index("const SET_GROUPS"):PAGE.index("const SEC_LINE")])
     assert {name: re.findall(r"'([^']+)'", names) for name, names in groups} == SETTINGS
     assert sorted(titles) == sorted(n for names in SETTINGS.values() for n in names)
 
@@ -88,7 +91,7 @@ SEEN = """(() => {
   const scroll = document.querySelector('#tab-settings .scroll');
   out.settings = [...document.querySelectorAll('#set-nav button')].map(b => {
     b.click();
-    return [b.textContent, [...scroll.children].filter(c => !c.classList.contains('set-group') && (v(c) || c.id === 'about')).map(c => c.id),
+    return [b.textContent, [...scroll.children].filter(c => !c.classList.contains('set-group') && v(c)).map(c => c.id),
             [...scroll.querySelectorAll('.set-sec')].filter(v).map(s => s.dataset.sec)];
   });
   return JSON.stringify(out);
@@ -101,7 +104,9 @@ async def look(width: int, height: int, agent: str = "", html: str = PAGE, scrip
         return web.Response(text=html, content_type="text/html")
     app = web.Application()
     app.router.add_get("/remote", page)
+    app.router.add_get("/real", lambda _r: web.Response(text=PAGE, content_type="text/html"))      # for a page that shows it in a frame
     app.router.add_static("/gg", STATIC / "gg")
+    app.router.add_get("/in-studio.js", lambda _r: web.FileResponse(STATIC / "in-studio.js"))
     app.router.add_get("/sound-page.js", lambda _r: web.FileResponse(STATIC / "sound-page.js"))
     app.router.add_get("/cameras-page.js", lambda _r: web.FileResponse(STATIC / "cameras-page.js"))
     app.router.add_get("/camera-access.js", lambda _r: web.FileResponse(STATIC / "camera-access.js"))
@@ -186,3 +191,69 @@ class TestInABrowser:
     def settings(seen):
         assert {name: secs for name, _loose, secs in seen["settings"]} == SETTINGS
         assert all(loose == ON_EVERY_ONE for _name, loose, _secs in seen["settings"])
+
+    async def test_what_is_changed_while_filming_is_beside_the_script(self):
+        """Each works the setting's own control, and All settings opens the list where there is no Studio to."""
+        seen = await look(1440, 900, script="""(() => {
+          const $ = id => document.getElementById(id), size = document.querySelector('[data-setting="fontSize"]'), mirror = document.querySelector('[data-setting="mirrorHorizontal"]');
+          const was = +size.value, out = {};
+          $('fb-more').click(); out.larger = +size.value - was;
+          $('fb-less').click(); out.back = +size.value - was;
+          const before = mirror.checked; $('fb-mirror').click(); out.mirror = mirror.checked !== before;
+          openSettingsSection('Glass');
+          out.open = [...document.querySelectorAll('.set-group')].filter(g => !g.hidden).map(g => g.querySelector('.set-name').textContent);
+          out.box = $('film-box').checkVisibility();
+          document.querySelector('.set-group:not([hidden]) .set-back').click();
+          out.list = $('set-nav').checkVisibility() && $('film-box').checkVisibility();
+          return JSON.stringify(out);
+        })()""")
+        assert seen == {"larger": 2, "back": 0, "mirror": True, "open": ["Prompter"], "box": False, "list": True}
+
+
+IN_STUDIO = """<!DOCTYPE html><title>Studio</title><body style="margin:0"><i id="set-nav"></i><script>
+  const said = [];
+  addEventListener('message', e => said.push(e.data));
+  const frame = src => { const f = Object.assign(document.createElement('iframe'), { name: 'studio', src, width: 1300, height: 900 }); document.body.append(f);
+    return new Promise(done => { f.onload = () => done(f); }); };
+  const until = async ok => { for (let i = 0; i < 80 && !ok(); i++) await new Promise(r => setTimeout(r, 50)); return !!ok(); };
+</script>"""
+
+
+@pytest.mark.skipif(not browser(), reason="no browser to open the remote in")
+class TestInStudiosSettings:
+    """GORILLAGEAR Studio has one Settings, and shows this page's in it: what the two say to each other is in Studio's README."""
+
+    async def test_its_settings_are_all_studio_shows(self):
+        """One entry at a time, every section open, with its height, and a list of them for the search."""
+        seen = await look(1440, 900, html=IN_STUDIO, script="""(async () => {
+          const f = await frame('/real?settings=sound'), d = f.contentDocument, out = {};
+          const show = (settings, find = '') => f.contentWindow.postMessage({ type: 'studio', shown: true, settings, find }, '*');
+          const secs = () => [...d.querySelectorAll('.set-sec')].filter(s => s.checkVisibility()).map(s => s.dataset.sec + (s.classList.contains('open') ? '' : ' shut'));
+          show('sound'); await until(() => secs().length);
+          out.sound = secs();
+          show('machine'); await until(() => secs()[0] === 'Battery'); out.machine = secs();
+          show('clips'); await until(() => secs()[0] === 'Footage'); out.clips = secs();
+          said.length = 0; show('prompter', 'Glass'); await until(() => said.some(m => m.at !== undefined));
+          out.at = said.some(m => m.at > 100); out.tall = said.some(m => m.height > 1000);
+          out.left = ['header', 'nav', '#film-box', '#set-nav', '.set-back'].filter(s => d.querySelector(s).checkVisibility());
+          out.kept = localStorage.getItem('autocue-settings-open');
+          return JSON.stringify(out);
+        })()""")
+        assert seen["sound"] == ["Audio", "Sound check", "Sound cleaning"]
+        assert seen["machine"] == ["Battery", "System"] and seen["clips"] == ["Footage"]       # the theme is Studio's own
+        assert seen["at"] and seen["tall"] and seen["left"] == [] and seen["kept"] is None
+
+    async def test_beside_the_script_is_only_what_changes_while_filming(self):
+        """With a Studio that has the one Settings. In an older one they all stay here."""
+        seen = await look(1440, 900, html=IN_STUDIO, script="""(async () => {
+          const f = await frame('/real'), d = f.contentDocument, out = {}, v = s => d.querySelector(s).checkVisibility();
+          f.contentWindow.postMessage({ type: 'studio', shown: true, go: '' }, '*'); await new Promise(r => setTimeout(r, 200));
+          out.older = [v('#set-nav'), v('#fb-all')];
+          f.contentWindow.postMessage({ type: 'studio', shown: true, go: '', settings: true }, '*'); await until(() => !v('#set-nav'));
+          out.now = [v('#set-nav'), v('#film-box'), v('#fb-all')];
+          d.getElementById('fb-all').click(); f.contentWindow.openSettingsSection('Sound check');
+          await until(() => said.filter(m => m.type === 'studio-open').length === 2);
+          out.asked = said.filter(m => m.type === 'studio-open').map(m => [m.settings, m.find]);
+          return JSON.stringify(out);
+        })()""")
+        assert seen == {"older": [True, False], "now": [False, True, True], "asked": [["prompter", ""], ["sound", "Sound check"]]}

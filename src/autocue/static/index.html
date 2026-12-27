@@ -852,7 +852,12 @@
         #menu-body #about:empty { display: none; }
         #menu-nav button.on { background: var(--gg-accent); color: var(--gg-on-accent); }
         #menu-nav #settings-close-btn { display: block !important; width: auto !important; margin: 0 0 6px !important; background: var(--gg-raised); color: var(--gg-text); }
-        #settings-panel:not(.overlay) [data-menu="reading"], #settings-panel.overlay #scriptbox-section { display: none !important; }
+        #settings-panel.overlay #scriptbox-section { display: none !important; }
+        #menu-nav p { margin: 10px 12px 2px; font-size: 13px; color: var(--gg-muted); }
+        /* While reading: a short menu at the side, with the script still there. The whole list is behind All settings */
+        #settings-panel.overlay.reading { left: auto; right: 0; width: min(100vw / var(--ui, 1), 430px) !important; grid-template-columns: minmax(0, 1fr); }
+        #settings-panel.reading :is(#menu-nav, #menu-why) { display: none; }
+        .ov-size { display: flex; gap: 8px; }
         /* One column: every card the full width, one thing per row */
         #menu-body { overflow-y: auto; padding: 20px 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
         #menu-body { padding-bottom: 90px; scroll-padding-bottom: 90px; }
@@ -873,7 +878,7 @@
         #menu-body #overlay-actions { display: grid !important; gap: 10px; margin: 0; }
         #menu-body #overlay-actions .btn { font-size: 20px; padding: 16px; }
         /* The groups drawn from what the prompter says */
-        .mx-group { display: contents; }
+        .mx-group { display: contents; } .mx-group[hidden] { display: none; }
         .mx-say { font-size: 15px; font-weight: 600; color: var(--gg-muted); margin: 6px 0 10px; line-height: 1.35; }
         .fl-line { font-size: 21px; font-weight: 800; line-height: 1.3; margin: 4px 0 8px; } .fl-line.ok { color: var(--gg-ok); } .fl-line.ask { color: var(--gg-warn); }
         .fl { padding: 10px 0; border-top: 1px solid var(--gg-line); } .fl-top { display: flex; gap: 14px; font-size: 18px; font-weight: 700; }
@@ -1885,22 +1890,17 @@ Ready when you are."></textarea>
 
         <div id="settings-panel">
             <div id="menu-nav">
-                <button id="settings-close-btn" type="button" onclick="menuBack()">&#9664; Back</button>
-                <button type="button" data-menu="reading">Reading</button>
-                <button type="button" data-menu="text">Text</button>
-                <button type="button" data-menu="theme">Theme</button>
-                <button type="button" data-menu="glass">Glass</button>
-                <button type="button" data-menu="sound">Audio</button>
-                <button type="button" data-menu="cleaning">Sound cleaning</button>
-                <button type="button" data-menu="cameras">Cameras</button>
-                <button type="button" data-menu="devices">Devices</button>
-                <button type="button" data-menu="footage">Footage</button>
-                <button type="button" data-menu="delivery">Delivery</button>
+                <button id="settings-close-btn" type="button" onclick="menuBack()">&#9664; <span id="menu-back-to">Back</span></button>
+                <p>For everything</p>
+                <button type="button" data-menu="machine">This machine</button>
+                <button type="button" data-menu="devices">Wi-Fi and devices</button>
                 <button type="button" data-menu="storage">Storage</button>
-                <button type="button" class="pi-only" data-menu="network">Network</button>
-                <button type="button" data-menu="words">Transcripts</button>
-                <button type="button" data-menu="help">Buttons and keys</button>
-                <button type="button" data-menu="system">System</button>
+                <button type="button" data-menu="after">After filming</button>
+                <button type="button" data-menu="accounts">Accounts and AI</button>
+                <p>For each part</p>
+                <button type="button" data-menu="prompter">Prompter</button>
+                <button type="button" data-menu="sound">Sound</button>
+                <button type="button" data-menu="cameras">Cameras and lights</button>
             </div>
             <div id="phone-pop" hidden>
                 <div class="settings-title">Type it on a phone</div>
@@ -1921,17 +1921,23 @@ Ready when you are."></textarea>
             <div class="mx-group" id="mx-storage"></div>
             <div class="mx-group" id="mx-network"></div>
             <div class="mx-group" id="mx-words"></div>
+            <div class="mx-group" id="mx-accounts"></div>
             <div class="mx-group" id="mx-system"></div>
             <div class="settings-section" data-group="reading">
                 <div class="settings-title">While reading</div>
                 <div id="overlay-actions">
+                    <button class="btn btn-primary" id="overlay-on" onclick="toggleSettingsOverlay()">Carry on</button>
                     <button class="btn btn-secondary" id="overlay-pause" onclick="toggleSettingsOverlay(); RUN.record();">Pause / resume</button>
                     <button class="btn btn-secondary" id="overlay-edit" onclick="toggleSettingsOverlay(); lineEditOpen();">Edit the text</button>
                     <button class="btn btn-secondary" onclick="toggleSettingsOverlay(); toggleTakesPanel(); takesFromMenu = true;">Lines to read again</button>
                     <button class="btn btn-secondary" id="overlay-stop" onclick="toggleSettingsOverlay(); exitPrompter();">Stop, back to the ready screen</button>
+                    <div class="setting-row"><span class="setting-label">Text size</span><span class="ov-size">
+                        <button class="btn btn-secondary" id="overlay-smaller" aria-label="Smaller text" onclick="textStep(-2)">A−</button>
+                        <button class="btn btn-secondary" id="overlay-larger" aria-label="Larger text" onclick="textStep(2)">A+</button></span></div>
+                    <button class="btn btn-secondary" id="overlay-all" onclick="menuGroup('prompter'); if (padNav.el) padFocus(document.querySelector('#menu-nav .on'));">All settings</button>
                 </div>
             </div>
-            <div class="settings-section" data-group="system" id="scriptbox-section">
+            <div class="settings-section" data-group="keep" id="scriptbox-section">
                 <div class="settings-title">Script</div>
                 <button class="btn btn-secondary" type="button" style="width: 100%;" onclick="document.getElementById('editor-container').classList.add('scriptbox')">Paste or type a script here</button>
             </div>
@@ -2087,7 +2093,7 @@ Ready when you are."></textarea>
                     <option value="blue">Blue</option>
                     <option value="light">Light</option>
                 </select>
-                <div class="mx-say">Also sets the script's colours. They can then be changed one by one under Text. Through prompter glass a dark theme reads best; Light is for a desk screen.</div>
+                <div class="mx-say">Also sets the script's colours. They can then be changed one by one under Prompter. Through prompter glass a dark theme reads best; Light is for a desk screen.</div>
             </div>
             <div class="settings-section" data-group="text">
                 <div class="settings-title">Colours</div>
@@ -2109,7 +2115,7 @@ Ready when you are."></textarea>
                 </div>
             </div>
 
-            <div class="settings-section" data-group="system">
+            <div class="settings-section" data-group="keep">
                 <div class="settings-title">Edit the script from another device</div>
                 <div class="setting-row" style="flex-direction: column; align-items: flex-start; gap: 6px;">
                     <span class="setting-label">Edit the script while prompting, from this or another device on the network:</span>
@@ -2117,7 +2123,7 @@ Ready when you are."></textarea>
                 </div>
             </div>
 
-            <div class="settings-section" data-group="system">
+            <div class="settings-section" data-group="keep">
                 <button class="btn btn-secondary" id="save-config-btn" onclick="saveConfig()" style="width: 100%;">Save these settings as the default</button>
                 <div id="save-status" style="font-size: 11px; color: var(--gg-muted); margin-top: 12px; text-align: center;"></div>
             </div>
@@ -5063,6 +5069,7 @@ Ready when you are."></textarea>
         // the keyboard on the screen, or a real one) or on a phone ("On a phone" shows a code
         // to scan). Keys and secrets are only ever typed on the phone and are
         // never shown here.
+        let menuNow = [];       // the groups of settings that show
         const mx = { data: {}, html: {}, found: null, nets: null, armed: null, armTimer: null, typed: {}, tried: {}, busy: '', open: {} };
         // The prompter runs on the computer the edit is made on (Windows or Mac), not on a Pi beside it
         const onComputer = document.documentElement.dataset.on === 'computer';
@@ -5072,7 +5079,7 @@ Ready when you are."></textarea>
             linecheck: '/line-check', online: '/online', ups: '/ups', devices: '/devices', cleaning: '/cleaning', sound: '/sound', soundpage: '/sound-page', access: '/camera-access' };
         const MX_GROUPS = { cameras: ['recorder'], footage: ['footage', 'jobs'], delivery: ['delivery', 'handover'],
             recordings: ['recordings', 'jobs'], storage: ['media', 'storage'], network: ['wifi'],
-            words: ['linecheck', 'online'], system: ['ups'], devices: ['devices', 'access'], sound: ['soundpage', 'sound'], cleaning: ['cleaning', 'delivery'], help: [] };
+            words: ['linecheck'], accounts: ['delivery', 'linecheck', 'online'], system: ['ups'], devices: ['devices', 'access'], sound: ['soundpage', 'sound'], cleaning: ['cleaning', 'delivery'], help: [] };
         const mxGb = n => (n / 1e9).toFixed(n < 1e10 ? 1 : 0) + ' GB';
         const mxE = v => escapeHtml(String(v == null ? '' : v)).replace(/"/g, '&quot;');
 
@@ -5157,6 +5164,8 @@ Ready when you are."></textarea>
             return false;
         }
 
+        const driveWrong = v => v.problem || (!v.rclone ? 'rclone is not installed on the prompter yet'
+            : !v.clientSaved ? 'The Google client ID and secret are not saved yet' : '');
         const MX_DRAW = {
             cameras(d) {
                 const rec = d.recorder;
@@ -5234,15 +5243,10 @@ Ready when you are."></textarea>
                             [['all', 'All: raw, clean and enhanced'], ['processed', 'Clean and enhanced only'], ['raw', 'Raw only']]) +
                         mxSay('What goes in the edit, and so to ' + (!h || h.offer ? 'Google Drive and to a computer' : 'Google Drive') + '. It applies to the next edit made.'));
                     const on = v.destination === 'drive';
-                    const wrong = v.problem || (!v.rclone ? 'rclone is not installed on the prompter yet'
-                        : !v.clientSaved ? 'The Google client ID and secret are not saved yet' : '');
+                    const wrong = driveWrong(v);
                     let body = mxSwitch('dl-on', 'Upload finished sessions to Google Drive', on);
                     if (on) {
-                        body += mxSub('Account') +
-                            mxSay(wrong || (v.signedIn ? 'Signed in to Google Drive' : v.signin ? 'Waiting for the code to be typed in' : 'Not signed in'), !!wrong);
-                        if (v.signin) body += mxFact('On a phone, open ' + v.signin.url.replace(/^https?:[/][/]/, '') + ' and type', v.signin.code);
-                        body += mxBtns(v.signedIn ? mxBtn('dl-signout', 'Sign out') : (v.clientSaved ? mxBtn('dl-signin', 'Sign in') : ''),
-                            mxBtn('on-phone', v.clientSaved ? 'Change the Google client on a phone' : 'Save the Google client on a phone', 'dl-client-id'));
+                        body += mxFact('Google account', wrong ? 'Not set up yet' : v.signedIn ? 'Signed in' : 'Not signed in', !v.signedIn) + mxBtns(mxBtn('accounts-open', 'Open Accounts'));
                         body += mxSub('Where it goes') +
                             mxTyped('dl-folder', 'Folder in the Drive', v.folder, 'dl-folder') +
                             mxSwitch('dl-byscript', 'A folder for each script', v.by_script) +
@@ -5457,7 +5461,7 @@ Ready when you are."></textarea>
             network(d) {
                 const w = d.wifi;
                 if (!w) return '';
-                if (!w.available) return mxCard('network', 'Wi-Fi', mxSay('Only on the Pi'));
+                if (!w.available) return onComputer ? '' : mxCard('network', 'Wi-Fi', mxSay('Only on the Pi'));
                 let body = mxFact('Network', w.hotspot ? 'The Pi\'s own hotspot (' + w.hotspotSsid + ')' : (w.ssid || 'Not connected'), !w.ssid && !w.hotspot) +
                     mxFact('Address', w.address || 'None') + (w.standby ? mxFact('Standby', w.standby.address + ', slower') : '') + mxFact('Internet', w.internet ? 'Yes' : 'No', !w.internet) +
                     (w.link ? mxFact('Camera link', typeof w.link === 'string' ? w.link : (w.link.ssid || 'On')) : '') +
@@ -5482,7 +5486,7 @@ Ready when you are."></textarea>
                 return mxCard('network', 'Wi-Fi', body) + mxCard('network', 'Networks', nets);
             },
             words(d) {
-                const lc = d.linecheck, on = d.online;
+                const lc = d.linecheck;
                 let out = '';
                 if (lc) {
                     out += mxCard('words', 'What was said',
@@ -5490,13 +5494,28 @@ Ready when you are."></textarea>
                         mxSwitch('lc-audio', 'Keep the sound of each read', lc.keep_audio !== false) +
                         mxPick('lc-pause', 'Cut short a silence longer than', lc.shorten_pauses == null ? 0 : lc.shorten_pauses,
                             [[0, 'Never'], [1, '1 second'], [1.5, '1.5 seconds'], [2, '2 seconds'], [3, '3 seconds']]));
-                    out += mxCard('words', 'Tidy with Claude',
+                }
+                return out;
+            },
+            // Every account and key, once: what each is for is set with the part that uses it
+            accounts(d) {
+                const v = d.delivery, lc = d.linecheck, on = d.online;
+                let out = '';
+                if (v) {
+                    const wrong = driveWrong(v);
+                    let body = mxSay(wrong || (v.signedIn ? 'Signed in to Google Drive' : v.signin ? 'Waiting for the code to be typed in' : 'Not signed in'), !!wrong);
+                    if (v.signin) body += mxFact('On a phone, open ' + v.signin.url.replace(/^https?:[/][/]/, '') + ' and type', v.signin.code);
+                    out += mxCard('accounts', 'Google Drive', body + mxBtns(v.signedIn ? mxBtn('dl-signout', 'Sign out') : (v.clientSaved ? mxBtn('dl-signin', 'Sign in') : ''),
+                        mxBtn('on-phone', v.clientSaved ? 'Change the Google client on a phone' : 'Save the Google client on a phone', 'dl-client-id')));
+                }
+                if (lc) {
+                    out += mxCard('accounts', 'Tidy with Claude',
                         mxFact('Claude key', lc.keySaved ? 'Saved' : 'Not saved', !lc.keySaved) +
                         mxSwitch('lc-auto', 'Tidy each line by itself', lc.auto_tidy, !lc.keySaved) +
                         mxBtns(mxBtn('on-phone', lc.keySaved ? 'Change the key on a phone' : 'Save a key on a phone', 'lc-key')));
                 }
                 if (on) {
-                    out += mxCard('words', 'Accurate transcript online',
+                    out += mxCard('accounts', 'Transcripts online',
                         mxSwitch('on-enabled', 'Send each read to ' + (on.service || 'AssemblyAI'), on.enabled) +
                         mxSay(on.detail || (on.enabled ? (on.status === 'ready' ? 'Ready' : on.status) : ''), on.enabled && on.status !== 'ready') +
                         mxPick('on-region', 'Where the audio is processed', on.region || 'us', [['us', 'United States'], ['eu', 'European Union']]) +
@@ -5525,9 +5544,7 @@ Ready when you are."></textarea>
             if (html === mx.html[group]) return;
             mx.html[group] = html;
             box.innerHTML = html;
-            const shownNow = document.querySelector('#menu-nav [data-menu].on');
-            const current = shownNow ? shownNow.dataset.menu : '';
-            box.querySelectorAll('.settings-section').forEach(s => s.classList.toggle('shown', s.dataset.group === current));
+            box.querySelectorAll('.settings-section').forEach(s => s.classList.toggle('shown', menuNow.includes(s.dataset.group)));
         }
 
         // What each control does
@@ -5567,8 +5584,8 @@ Ready when you are."></textarea>
             'ho-clips': v => ['delivery', '/handover/settings', { clips: v }], 'ho-proxies': v => ['delivery', '/handover/settings', { proxies: v }],
             'media-drive': v => ['storage', '/media', { path: v }],
             'lc-enabled': v => ['words', '/line-check', { enabled: v }], 'lc-audio': v => ['words', '/line-check', { keep_audio: v }],
-            'lc-auto': v => ['words', '/line-check', { auto_tidy: v }], 'lc-pause': v => ['words', '/line-check', { shorten_pauses: parseFloat(v) }],
-            'on-enabled': v => ['words', '/online', { enabled: v }], 'on-region': v => ['words', '/online', { region: v }],
+            'lc-auto': v => ['accounts', '/line-check', { auto_tidy: v }], 'lc-pause': v => ['words', '/line-check', { shorten_pauses: parseFloat(v) }],
+            'on-enabled': v => ['accounts', '/online', { enabled: v }], 'on-region': v => ['accounts', '/online', { region: v }],
         };
         const MX_PRESS = {
             'cam-scan': async () => { const d = await mxPost('cameras', '/recorder/scan', {}, 'Looking for cameras (about 6 seconds)'); if (d) { mx.found = d.cameras || []; mxRender('cameras'); } },
@@ -5576,8 +5593,8 @@ Ready when you are."></textarea>
             'cam-forget': arg => { if (mxArmed('cam-forget:' + arg, 'cameras')) mxPost('cameras', '/recorder/forget', { address: arg }); },
             'ft-bring': arg => mxPost('footage', '/footage/clip', { do: 'bring', key: arg }),
             'ft-eject': arg => mxPost('footage', '/footage/eject', { dev: arg }),
-            'dl-signin': () => mxPost('delivery', '/delivery/signin'),
-            'dl-signout': () => { if (mxArmed('dl-signout:', 'delivery')) mxPost('delivery', '/delivery/signout'); },
+            'dl-signin': () => mxPost('accounts', '/delivery/signin'),
+            'dl-signout': () => { if (mxArmed('dl-signout:', 'accounts')) mxPost('accounts', '/delivery/signout'); },
             'fold': arg => { mx.open[arg] = !mx.open[arg]; mxRedraw(); },
             'key-add': arg => { keyCapture = keyCapture === arg ? null : arg; mx.html.help = undefined; mxRender('help'); },
             'key-clear': arg => { controls.keys[arg] = []; controlsSave(); },
@@ -5590,6 +5607,7 @@ Ready when you are."></textarea>
             },
             'dev-scan': async () => { const d = await mxPost('devices', '/devices/scan', {}, 'Looking for devices (about 8 seconds)'); mx.devFound = d ? (d.found || []) : null; mxRender('devices'); },
             'dev-pair': async arg => { if (await mxPost('devices', '/devices/pair', { address: arg }, 'Pairing (up to a minute)')) { mx.devFound = null; toast('Paired', 'ok'); mxRender('devices'); } },
+            'accounts-open': () => { menuGroup('accounts'); if (padNav.el) padFocus(document.querySelector('#menu-nav .on')); },
             'audio-open': () => { menuGroup('sound'); if (padNav.el) padFocus(document.querySelector('#menu-nav [data-menu="sound"]')); },
             'hs-connect': arg => mxPost('sound', '/sound-page', { do: 'connect', to: arg }),
             'hs-pair': arg => mxPost('sound', '/sound-page', { do: 'pair', to: arg }),
@@ -5681,9 +5699,7 @@ Ready when you are."></textarea>
 
         // Kept fresh while its group is the one showing
         setInterval(() => {
-            const on = document.querySelector('#menu-nav [data-menu].on');
-            const panel = document.getElementById('settings-panel');
-            if (on && MX_GROUPS[on.dataset.menu] && panel.getClientRects().length) mxLoad(on.dataset.menu);
+            if (document.getElementById('settings-panel').getClientRects().length) menuNow.forEach(mxLoad);
         }, 4000);
 
         // ---------------------------------------------------- the ready screen
@@ -5710,10 +5726,9 @@ Ready when you are."></textarea>
             }
             setTimeout(renderStandby, 0);
         }
-        // Audio mode has no footage to bring in: its group is not in the menu
+        // Audio mode has no footage to bring in: that is not in the menu
         function menuForMode() {
-            const audio = standby.mode === 'audio';
-            document.querySelector('#menu-nav [data-menu="footage"]').hidden = audio;
+            document.getElementById('mx-footage').hidden = standby.mode === 'audio';
         }
         // The Microphone tile's small level: five times a second while the ready screen is looked at, and
         // at rest once nobody has touched anything for two minutes, so the microphone is not kept open all day
@@ -5868,31 +5883,41 @@ Ready when you are."></textarea>
         function standbyPane(name) {
             ['main', 'review', 'footage', 'scripts', 'check', 'cams'].forEach(p => { document.getElementById('sb-' + p).hidden = p !== name; });
         }
-        // What each group of settings is for, in one line at its top
+        // The entries of the menu, by the same names and in the same order as Settings in GORILLAGEAR Studio and on the remote, and the
+        // groups of settings each one shows. The two of Studio's that have nothing on a prompter, Plug-ins and Sync, are not here
+        const MENU = {
+            reading: ['reading'],
+            machine: ['theme', 'system'], devices: ['network', 'devices'], storage: ['storage'], after: ['footage', 'delivery'], accounts: ['accounts'],
+            prompter: ['text', 'glass', 'words', 'help', 'keep'], sound: ['sound', 'cleaning'], cameras: ['cameras'],
+        };
+        // What each entry is for, in one line at its top
         const MENU_WHY = {
             reading: 'How the script moves while you read, and what the prompter does by itself.',
-            text: 'How big the words are and how many lines you see.',
-            theme: 'The colours of the menus. The script itself is not changed.',
-            glass: 'Turns the picture round for the mirror, and moves the words to where the lens is.',
-            sound: 'Your microphone and your headphones, and how well the prompter understands you.',
-            cleaning: 'Takes room noise out of your sessions. The original is always kept.',
-            cameras: 'The cameras that start and stop with the prompter.',
-            devices: 'Controllers, keyboards, clickers and pedals, by Bluetooth or cable. Headphones are under Audio.',
-            footage: 'Copies the clips off your cameras and makes the edit from them.',
-            delivery: 'Where finished sessions are sent' + (onComputer ? '.' : ': Google Drive, or your computer.'),
+            machine: 'The look and the version' + (onComputer ? '.' : ', the battery, and switching off safely.'),
+            devices: 'What this is connected to, and who may use it. Headphones are under Sound.',
             storage: 'Where sessions are kept, and how much room is left.',
-            network: 'The Wi-Fi the prompter is on, and how your phone finds it.',
-            words: 'What was heard, written down next to the script.',
-            help: 'What every button and key does. You can change them here.',
-            system: 'The version' + (onComputer ? ', and keeping these settings.' : ', the battery, and switching off safely.'),
+            after: 'What happens to the clips and the sound, and where finished sessions are sent.',
+            accounts: 'Each account is entered once. All of it is optional.',
+            prompter: 'How the script looks and moves, and what every button does.',
+            sound: 'Your microphone, your headphones and the clean copy.',
+            cameras: 'The cameras that start and stop with the prompter.',
         };
-        // The menu shows one group of settings at a time, chosen down its left side
+        // In the order they are shown
+        Object.values(MENU).flat().forEach(g => document.querySelectorAll(`#mx-${g}, #menu-body > .settings-section[data-group="${g}"]`)
+            .forEach(el => document.getElementById('menu-body').appendChild(el)));
+        // The menu shows one entry at a time, chosen down its left side. Asked for by one of its groups, it opens there
         function menuGroup(group) {
-            document.querySelectorAll('#menu-nav [data-menu]').forEach(b => b.classList.toggle('on', b.dataset.menu === group));
-            document.querySelectorAll('#menu-body .settings-section').forEach(s => s.classList.toggle('shown', s.dataset.group === group));
-            document.getElementById('menu-body').scrollTop = 0;
-            document.getElementById('menu-why').textContent = MENU_WHY[group] || '';
-            mxLoad(group);
+            const entry = MENU[group] ? group : Object.keys(MENU).find(e => MENU[e].includes(group)), body = document.getElementById('menu-body');
+            menuNow = MENU[entry];
+            document.getElementById('settings-panel').classList.toggle('reading', entry === 'reading');
+            document.querySelectorAll('#menu-nav [data-menu]').forEach(b => b.classList.toggle('on', b.dataset.menu === entry));
+            document.querySelectorAll('#menu-body .settings-section').forEach(s => s.classList.toggle('shown', menuNow.includes(s.dataset.group)));
+            body.scrollTop = 0;
+            document.getElementById('menu-why').textContent = MENU_WHY[entry] || '';
+            Promise.all(menuNow.map(mxLoad)).then(() => {
+                const at = entry !== group && menuNow[0] !== group && menuNow === MENU[entry] && body.scrollTop === 0 && body.querySelector(`.settings-section.shown[data-group="${group}"]`);
+                if (at) body.scrollTop = at.offsetTop - body.offsetTop - 20;
+            });
         }
         function menuBack() {
             if (document.getElementById('settings-panel').classList.contains('overlay')) toggleSettingsOverlay();
@@ -7392,7 +7417,7 @@ Ready when you are."></textarea>
             },
             // The highlight was on something that has gone, or can't be pressed now
             drawn: play => { if (padNav.el && document.getElementById('snd-pop').contains(padNav.el) && (padNav.el.disabled || !padShown(padNav.el))) padFocus(play.disabled || !padShown(play) ? document.getElementById('sn-close') : play); },
-            adjust: () => { standbyShow(false); menuGroup('cleaning'); if (padNav.el) padFocus(document.querySelector('#menu-nav [data-menu="cleaning"]')); },
+            adjust: () => { standbyShow(false); menuGroup('cleaning'); if (padNav.el) padFocus(document.querySelector('#menu-nav [data-menu="sound"]')); },
         });
         async function soundOpen(stamp) {
             sndBack = padNav.el && padNav.el.id;
@@ -8170,15 +8195,23 @@ Ready when you are."></textarea>
 
         // Settings over the prompter: move the panel to the top level while
         // open (its usual parent is hidden in prompter mode), and back after.
+        function textStep(by) {
+            const size = document.getElementById('setting-fontSize');
+            size.value = Math.max(+size.min, Math.min(+size.max, +size.value + by));
+            size.dispatchEvent(new Event('input', { bubbles: true }));
+            size.dispatchEvent(new Event('change', { bubbles: true }));
+        }
         function toggleSettingsOverlay() {
             const panel = document.getElementById('settings-panel');
             if (panel.classList.contains('overlay')) {
                 panel.classList.remove('overlay');
+                document.getElementById('menu-back-to').textContent = 'Back';
                 const home = document.getElementById('editor-container');
                 home.appendChild(panel);
                 menuGroup('text');
             } else {
                 panel.classList.add('overlay');
+                document.getElementById('menu-back-to').textContent = 'Back to the script';
                 document.body.appendChild(panel);
                 document.getElementById('overlay-pause').textContent = previewing ? 'Record' : isPaused ? 'Resume' : 'Pause';
                 document.getElementById('overlay-stop').textContent = previewing ? 'Back to the ready screen' : 'Stop, back to the ready screen';

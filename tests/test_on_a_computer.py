@@ -99,7 +99,7 @@ class TestThePromptersMenu:
 
     def test_wifi_and_power_are_the_pis(self):
         html = page()
-        assert '<button type="button" class="pi-only" data-menu="network">Network</button>' in html
+        assert "network(d) {" in html and "if (!w.available) return onComputer ? '' : mxCard('network'," in html
         assert re.search(r'<div class="settings-section pi-only" data-group="system">\s*<div class="settings-title">Power</div>', html)
 
 

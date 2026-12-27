@@ -205,11 +205,11 @@ class TestTheRemoteOnAPhone:
         return between(remote, "/* ======================================================== phone layout", "/* ======================================================= laptop layout")
 
     def test_the_small_buttons_are_big_enough_to_press(self):
-        """Said, Script, Plain text and Edit text were 25 px tall, and the settings tabs 36 px."""
+        """Said, Script, Plain text and Edit text were 25 px tall, and the settings' groups 36 px."""
         phone = self.phone()
         assert self.PHONE in phone
         assert re.search(r"#view-bar button \{[^}]*min-height: 44px;", phone)
-        assert re.search(r"#set-nav button \{[^}]*min-height: 44px;", phone)
+        assert re.search(r"#set-nav button \{[^}]*min-height: 46px;", page("remote.html"))
 
     def test_the_two_line_buttons_say_which_way_they_go(self):
         """Both were labelled Sentence."""

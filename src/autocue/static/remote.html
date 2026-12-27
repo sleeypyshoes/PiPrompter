@@ -553,9 +553,43 @@
     .fl-to select { flex: 0 1 auto; max-width: 60%; min-height: 40px; }
     .rec-row .rec-info { flex: 1; min-width: 0; }
     .rec-row .rec-name { font-size: 15px; overflow-wrap: anywhere; }
-    #set-nav { display: flex; padding: 4px; margin: 10px 12px; position: sticky; top: 10px; z-index: 3; border-radius: 999px; background: var(--gg-raised); box-shadow: 0 0 0 12px var(--gg-bg); clip-path: inset(-10px -12px); }
-    #set-nav button { flex: 1 1 auto; white-space: nowrap; padding: 9px 2px; border: 0; border-radius: 999px; background: none; color: var(--gg-text); font: 600 13px var(--gg-font); cursor: pointer; white-space: nowrap; }
-    #set-nav button.on { background: var(--gg-accent); color: var(--gg-on-accent); }
+    #set-nav { display: flex; flex-direction: column; padding: 4px 8px 16px; }
+    #set-nav button { min-height: 46px; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--gg-text); font: 600 15px var(--gg-font); text-align: left; cursor: pointer; }
+    #set-nav button:hover { background: var(--gg-raised); }
+    #set-nav button:not([data-over=""]) { margin-top: 34px; position: relative; }
+    #set-nav button:not([data-over=""])::before { content: attr(data-over); position: absolute; left: 12px; bottom: calc(100% + 6px); font-size: 13px; color: var(--gg-muted); }
+    .in-group :is(#set-nav, #film-box, #about) { display: none; }
+    .set-back { margin: 10px 12px 0; min-height: 44px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--gg-raised); font: 600 14px var(--gg-font); cursor: pointer; }
+    .set-name { margin: 12px 16px 6px; font: italic 800 24px/1.2 var(--gg-font-title); }
+    #film-box { margin: 12px; padding: 14px 0 12px; border-radius: 16px; background: var(--gg-panel); }
+    #film-box h2 { margin: 0 16px 4px; font: italic 800 19px/1.2 var(--gg-font-title); }
+    #film-box .row { border: 0; } #film-box .row > select { max-width: 60%; min-width: 0; }
+    #fb-less, #fb-more { min-width: 48px; min-height: 44px; } #fb-all { display: none; margin: 8px 16px 0; min-height: 46px; width: calc(100% - 32px); }
+    /* In GORILLAGEAR Studio, whose Settings is the one for everything: beside the script is only what is changed while filming */
+    .one-settings:not(.only-settings) #tab-settings :is(#set-nav, .set-group, #about) { display: none; }
+    .one-settings:not(.only-settings) #tab-settings .in-group #film-box, .one-settings #fb-all { display: block; }
+    /* ...and there this page is its own settings and nothing else (in-studio.js): as tall as they are, every section a card */
+    .only-settings, .only-settings body { height: auto; overflow: visible; background: var(--gg-bg); }
+    .only-settings body { display: block; padding: 0; }
+    .only-settings :is(header, nav, .side-tabs, .ph-back, #film-box, #set-nav, #about, .set-back, .set-name, #tab-live, #tab-scripts, #tab-cams, #batt-banner) { display: none !important; }
+    .only-settings :is(main, #tab-settings, .scroll) { display: block !important; position: static; height: auto; overflow: visible; border: 0; }
+    .only-settings .set-group:not([hidden]) { display: flex !important; flex-direction: column; gap: 16px; }
+    .only-settings .set-sec { border: 0; border-radius: 16px; background: var(--gg-panel); overflow: hidden; }
+    .only-settings .set-sec[hidden], .only-settings .set-sec[data-sec="Theme"], .only-settings .scroll:not([data-entry="clips"]) .set-sec[data-sec="Footage"], .only-settings [data-entry="clips"] .set-sec:not([data-sec="Footage"]) { display: none; }
+    .only-settings .sec-head { padding: 18px 24px 4px; cursor: default; pointer-events: none; } .only-settings .sec-head .switch { pointer-events: auto; } .only-settings .sec-head:hover { background: none; }
+    .only-settings .sec-head .sec-name { color: var(--gg-text) !important; font-size: 18px; font-weight: 700; } .only-settings .sec-head .sec-sum { font-size: 14px; } .only-settings .sec-head .sec-go { display: none; }
+    .only-settings .sec-body { padding: 0 8px 12px; background: none; } .only-settings .set-sec:has(> .sec-head .switch input:not(:checked)) > .sec-body { display: none; } .only-settings .set-sec:has(> .sec-head .switch input:not(:checked)) > .sec-head { padding-bottom: 18px; }
+    .only-settings .sec-body > .row:last-child, .only-settings .sec-body > div > .row:last-child { border-bottom: 0; }
+    .only-settings .row input[type=text], .only-settings .row input[type=password] { min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--gg-bg); color: var(--gg-text); font: 15px var(--gg-font); }
+    .only-settings .set-sec[data-sec="Google Drive"] .sec-sum { display: none; }
+    .only-settings #keep-look { padding: 6px 8px 14px; border-radius: 16px; background: var(--gg-panel); }
+    @media (min-width: 620px) {
+        .only-settings .row > select:not([style]) { flex: 0 1 340px; max-width: 340px; }
+        .only-settings .row.slider { flex-wrap: nowrap; gap: 14px; } .only-settings .row.slider input[type=range] { order: 1; flex: 0 1 300px; width: auto; } .only-settings .row.slider .val { order: 2; }
+        .only-settings .big-btn { width: auto; min-width: 220px; }
+    }
+    .only-settings #toasts { position: absolute; top: calc(var(--seen-top, 0px) + var(--seen-height, 100vh) - 12px); bottom: auto; transform: translateY(-100%); }
+    .only-settings :is(#rec-pop, #snd-pop, #clr-pop) { position: absolute; inset: var(--seen-top, 0px) 0 auto; height: min(620px, var(--seen-height, 620px)); }
     .set-group[hidden] { display: none; }
     #about { padding: 10px 16px; font-size: 14px; color: var(--gg-muted); border-bottom: 1px solid var(--gg-line-soft); user-select: text; }
     #about:empty { display: none; }
@@ -901,7 +935,6 @@
         /* Big enough to press: 44 px is the least a finger wants */
         #view-bar { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
         #view-bar button { min-height: 44px; padding: 0 14px; font-size: 13px; border-radius: 22px; }
-        #set-nav button { min-height: 44px; }
         /* A dropdown goes under its label at the full width, so a long choice is not cut off */
         .row { flex-wrap: wrap; }
         .row > select:not([style]) { flex: 1 1 100%; min-width: 0; max-width: 100%; }
@@ -1442,6 +1475,18 @@
         <button class="pho ph-bar ph-back" type="button"><span>‹</span><b>Settings</b></button>
         <div class="scroll">
             <div id="about"></div>
+            <!-- What is changed in the middle of a shoot. Each is the setting's own control again (filmTwins) -->
+            <div id="film-box">
+                <h2>While you film</h2>
+                <div class="row"><span class="lbl">Text size <span class="val" id="fb-size"></span></span>
+                    <span><button class="small-btn" id="fb-less" type="button" aria-label="Smaller text">A−</button>
+                    <button class="small-btn" id="fb-more" type="button" aria-label="Larger text">A+</button></span></div>
+                <div class="row"><span class="lbl">Mirror</span>
+                    <label class="switch"><input type="checkbox" id="fb-mirror" aria-label="Mirror left to right"><span></span></label></div>
+                <div class="row"><span class="lbl">Microphone</span><select id="fb-mic" aria-label="Microphone"></select></div>
+                <div class="row"><span class="lbl">Record</span><select id="fb-mode" aria-label="Record"></select></div>
+                <button class="small-btn" id="fb-all" type="button">All prompter settings</button>
+            </div>
             <!-- Everything here needs a section-title above it: that is what files it under one of the tabs (SET_GROUPS) -->
             <div class="section-title">Theme</div>
             <div id="theme-box">
@@ -1546,16 +1591,6 @@
             <div class="row"><span class="lbl">More settings</span>
                 <button class="small-btn" id="cl-more-btn" type="button" aria-expanded="false">Show</button></div>
             <div id="cl-more" hidden></div>
-            <div id="en-more">
-                <div class="wifi-form">
-                    <input type="password" id="en-key" placeholder="Auphonic API key" autocomplete="off" autocapitalize="none" spellcheck="false">
-                    <div class="btns"><button class="go-btn" id="en-key-save" type="button">Save key</button>
-                        <button class="small-btn" id="en-key-remove" type="button" hidden>Remove key</button></div>
-                    <div class="warn">The key is kept on the prompter and never shown again. Find it in your Auphonic account settings.</div>
-                </div>
-                <div class="status-line" id="en-status"></div>
-                <div class="note">Optional, and it needs the internet. A third version of each session's sound, cleaned by Auphonic, is made beside the raw and the clean ones, before the edit. Nothing is cut out of it, and Auphonic deletes its copy as soon as the file is back. It uses your Auphonic credit: at least 3 minutes a time, so short reads are sent together.</div>
-            </div>
 
             <div class="section-title">Delivery</div>
             <div class="row"><span class="lbl">Versions of the sound to send</span>
@@ -1565,12 +1600,8 @@
             <div class="row"><span class="lbl">Send finished sessions to</span>
                 <select id="dl-dest"><option value="none">Nowhere: keep them on the prompter</option><option value="drive">Google Drive</option></select></div>
             <div id="dl-drive">
-                <div class="status-line" id="dl-status"></div>
-                <div class="row" id="dl-code-row" hidden><span class="lbl">On your phone, open <b id="dl-url"></b> and type</span>
-                    <b id="dl-code" style="font-family: var(--gg-font); font-size: 20px; letter-spacing: 2px;"></b></div>
-                <div class="row"><span class="lbl">Google account</span>
-                    <button class="small-btn" id="dl-signin" type="button">Sign in</button>
-                    <button class="small-btn" id="dl-signout" type="button" hidden>Sign out</button></div>
+                <div class="row"><span class="lbl">Google Drive<small id="dl-now" style="display: block; opacity: .75;"></small></span>
+                    <button class="small-btn" id="dl-account" type="button">Account</button></div>
                 <div class="row"><span class="lbl">Folder in the Drive</span>
                     <input type="text" id="dl-folder" style="width: 11em;" maxlength="80"></div>
                 <div class="row"><span class="lbl">A folder for each script, its sessions inside</span>
@@ -1585,9 +1616,6 @@
                 <div class="note">While a remote is open, uploads drop to half speed by themselves so it stays quick, and go back to full speed after.</div>
                 <div class="row"><span class="lbl">Upload speed limit, MB a second (0: none)</span>
                     <input type="number" id="dl-limit" min="0" max="1000" step="0.5" style="width: 5em;"></div>
-                <div class="row"><input type="text" id="dl-client-id" placeholder="Google client ID" autocomplete="off" style="flex: 1; min-width: 0;">
-                    <input type="password" id="dl-client-secret" placeholder="Client secret" autocomplete="off" style="width: 9em;">
-                    <button class="small-btn" id="dl-client-save" type="button">Save</button></div>
                 <div class="note">Each folder is shared with the people listed as soon as its edit is up, and Google emails them its address. The edit goes first, then proxies, then the camera's clips, so the editor can begin while the big files are still on their way. Sending waits for the internet, and stops while the prompter is running. The prompter signs in with a Google client of your own (set up once: see the prompter's README), and is only allowed to see the files it puts in your Drive itself. The client's secret and the sign-in stay on the prompter.</div>
             </div>
 
@@ -1720,6 +1748,18 @@
                     <option value="1.5">1.5 seconds</option><option value="2">2 seconds</option>
                     <option value="3">3 seconds</option></select></div>
             <div class="note">Every read of a line is logged either way, and you say which are good (G and N on the keyboard, A and B on the controller). With this on, a second recogniser on the prompter writes down roughly what was said on each read, ad-libs included. It needs no internet, and it makes mistakes.</div>
+            <div class="section-title">Google Drive</div>
+            <div class="status-line" id="dl-status"></div>
+            <div class="row" id="dl-code-row" hidden><span class="lbl">On your phone, open <b id="dl-url"></b> and type</span>
+                <b id="dl-code" style="font-family: var(--gg-font); font-size: 20px; letter-spacing: 2px;"></b></div>
+            <div class="row"><span class="lbl">Google account</span>
+                <button class="small-btn" id="dl-signin" type="button">Sign in</button>
+                <button class="small-btn" id="dl-signout" type="button" hidden>Sign out</button></div>
+            <div class="row"><input type="text" id="dl-client-id" placeholder="Google client ID" autocomplete="off" style="flex: 1; min-width: 0;">
+                <input type="password" id="dl-client-secret" placeholder="Client secret" autocomplete="off" style="width: 9em;">
+                <button class="small-btn" id="dl-client-save" type="button">Save</button></div>
+
+            <div class="section-title">Transcripts online</div>
             <div class="row"><span class="lbl">Accurate transcript online (AssemblyAI)</span>
                 <label class="switch"><input type="checkbox" id="on-enabled"><span></span></label></div>
             <div id="on-more" hidden>
@@ -1735,6 +1775,19 @@
             </div>
             <div class="status-line" id="on-status"></div>
             <div class="note">Optional, and it needs the internet. With this on, the sound of each read is sent to AssemblyAI, and a few seconds later its accurate words replace the prompter's rough ones in the script, the cut list and the subtitles. The sound is deleted from their servers as soon as the words are back. Without the internet everything else carries on as normal.</div>
+
+            <div class="section-title">Enhanced sound online</div>
+            <div id="en-more">
+                <div class="wifi-form">
+                    <input type="password" id="en-key" placeholder="Auphonic API key" autocomplete="off" autocapitalize="none" spellcheck="false">
+                    <div class="btns"><button class="go-btn" id="en-key-save" type="button">Save key</button>
+                        <button class="small-btn" id="en-key-remove" type="button" hidden>Remove key</button></div>
+                    <div class="warn">The key is kept on the prompter and never shown again. Find it in your Auphonic account settings.</div>
+                </div>
+                <div class="status-line" id="en-status"></div>
+                <div class="note">Optional, and it needs the internet. A third version of each session's sound, cleaned by Auphonic, is made beside the raw and the clean ones, before the edit. Nothing is cut out of it, and Auphonic deletes its copy as soon as the file is back. It uses your Auphonic credit: at least 3 minutes a time, so short reads are sent together.</div>
+            </div>
+
             <div class="section-title">Tidy with Claude</div>
             <div class="wifi-form">
                 <input type="password" id="lc-key" placeholder="Claude (Anthropic) API key" autocomplete="off" autocapitalize="none" spellcheck="false">
@@ -1832,8 +1885,10 @@
             <div class="row"><span class="lbl">Model</span><select id="model-select"></select></div>
             <div class="status-line" id="model-status"></div>
 
-            <button class="big-btn" id="save-config-btn" type="button">Save as default</button>
-            <div class="note">Changes show on the prompter straight away. "Save as default" keeps them after a restart.</div>
+            <div id="keep-look">
+                <button class="big-btn" id="save-config-btn" type="button">Save as default</button>
+                <div class="note">Changes show on the prompter straight away. "Save as default" keeps them after a restart.</div>
+            </div>
         </div>
     </section>
 
@@ -4960,17 +5015,21 @@
     $('job-bar').addEventListener('click', e => { const l = e.target.closest('[data-pop]'); if (l) openPop(l.dataset.pop); });
 
     // ------------------------------------------------- settings, in groups
-    // The settings are many: they are sorted into a few groups, one shown
-    // at a time, what is needed on a shoot first. Each section (a title
-    // and what follows it) is filed by its title.
+    // The settings are many: they are sorted into the entries of GORILLAGEAR Studio's Settings, by the same names and in the
+    // same order, wherever they are shown: here, in Studio (in-studio.js) and in the prompter's own menu (index.html). Each
+    // section (a title and what follows it) is filed by its title.
     const PI_ONLY = ['USB Webcam', 'Battery', 'Wi-Fi'];         // what these do is done on the Pi only
     const SET_GROUPS = [
-        ['Capture', ['Audio', 'Sound check', 'Mode', 'Camera Control', 'USB Webcam']],
-        ['Voice', ['Voice tracking', 'Voice control', 'Speech model', 'What was said', 'Tidy with Claude']],
-        ['Post', ['Footage', 'After filming', 'Sound cleaning', 'Card reader', 'Camera Wi-Fi', 'Delivery', 'Send to computer', 'Storage']],
-        ['Display', ['Phone or tablet as prompter', 'Theme', 'Text', 'Layout', 'Glass', 'Colours']],
-        ['System', ['Battery', 'Devices', 'Wi-Fi', 'System']],
+        ['This machine', ['Theme', 'Battery', 'System']],
+        ['Wi-Fi and devices', ['Wi-Fi', 'Devices']],
+        ['Storage', ['Storage']],
+        ['After filming', ['Footage', 'After filming', 'Card reader', 'Camera Wi-Fi', 'Delivery', 'Send to computer']],
+        ['Accounts and AI', ['Google Drive', 'Tidy with Claude', 'Transcripts online', 'Enhanced sound online']],
+        ['Prompter', ['Text', 'Layout', 'Glass', 'Colours', 'Phone or tablet as prompter', 'Voice tracking', 'Voice control', 'What was said', 'Speech model']],
+        ['Sound', ['Audio', 'Sound check', 'Sound cleaning']],
+        ['Cameras and lights', ['Mode', 'Camera Control', 'USB Webcam']],
     ];
+    const SET_IDS = ['machine', 'devices', 'storage', 'after', 'accounts', 'prompter', 'sound', 'cameras'];      // what Studio calls them
     // What a section's line says while it is shut: a switch that is the section's own (sw, or sel for a
     // choice with an "off"), and where its standing is read from (sum: a status line; opt: a choice)
     const SEC_LINE = {
@@ -4980,11 +5039,21 @@
         'Footage': { sum: 'fl-line' },
         'Card reader': { sw: 'ft-card', sum: 'ft-status' }, 'Camera Wi-Fi': { sw: 'ft-ftp', sum: 'ft-wifi-status' },
         'After filming': { opt: 'ft-after' },
-        'Delivery': { sel: 'dl-dest', none: 'none', sum: 'dl-status', off: 'Kept on the prompter' },
+        'Delivery': { sel: 'dl-dest', none: 'none', sum: 'dl-now', off: 'Kept on the prompter' }, 'Google Drive': { sum: 'dl-status' },
+        'Transcripts online': { sw: 'on-enabled', sum: 'on-status' }, 'Enhanced sound online': { sum: 'en-status' },
         'Send to computer': { sw: 'ho-on', sum: 'ho-status' },
         'Storage': { sum: 'media-status' }, 'Wi-Fi': { sum: 'wifi-status' }, 'System': { sum: 'ups-line' },
         'Battery': { sum: 'bt-status' },
         'Sound cleaning': { sel: 'cl-processing', none: 'off', opt: 'cl-preset', off: 'Off: raw only' }, 'Devices': { sum: 'dv-status' },
+    };
+    // Other words someone may look for one by, in Studio's search
+    const SEC_WORDS = {
+        'Battery': 'v-lock power percent', 'System': 'restart reboot shut down switch off', 'Wi-Fi': 'network hotspot password internet', 'Devices': 'bluetooth controller clicker pedal keyboard headphones',
+        'Storage': 'space clear drive usb', 'After filming': 'automatic manual', 'Card reader': 'sd copy usb', 'Camera Wi-Fi': 'ftp', 'Delivery': 'upload google drive share email', 'Send to computer': 'laptop pc edit',
+        'Google Drive': 'account sign in', 'Tidy with Claude': 'ai key anthropic', 'Transcripts online': 'assemblyai key', 'Enhanced sound online': 'auphonic key',
+        'Text': 'font size spacing margin', 'Layout': 'eye-line lines', 'Glass': 'mirror flip', 'Colours': 'color words background', 'Phone or tablet as prompter': 'ipad screen',
+        'Voice tracking': 'follow speech scroll speed', 'Voice control': 'hey studio', 'What was said': 'transcript captions takes', 'Speech model': 'recogniser language',
+        'Audio': 'microphone headphones speaker level', 'Sound check': 'test microphone', 'Sound cleaning': 'noise loudness breaths clean', 'Mode': 'record sound only', 'Camera Control': 'sony roll bluetooth', 'USB Webcam': 'preview picture',
     };
     (function groupSettings() {
         const scroll = document.querySelector('#tab-settings .scroll');
@@ -5020,6 +5089,7 @@
             const flip = () => {
                 sec.classList.toggle('open');
                 shut[name] = sec.classList.contains('open');
+                if (window.ONLY_SETTINGS) return;       // there they are all open, which is not to be remembered
                 try { localStorage.setItem('autocue-settings-open', JSON.stringify(shut)); } catch (e) {}
             };
             head.addEventListener('click', e => { if (!e.target.closest('.switch')) flip(); });
@@ -5050,27 +5120,79 @@
         const nav = document.createElement('div');
         nav.id = 'set-nav';
         scroll.prepend(nav);
-        const filed = new Set();
+        const filed = new Set(), keep = $('keep-look');       // "Save as default" is for all of them under Prompter
         const groups = SET_GROUPS.map(([label, names], i) => {
             const box = document.createElement('div');
             box.className = 'set-group';
             const mine = i === SET_GROUPS.length - 1 ? names.concat(Object.keys(sections).filter(n => !SET_GROUPS.some(g => g[1].includes(n)))) : names;
             mine.forEach(n => { if (sections[n]) box.appendChild(section(n, sections[n])); filed.add(n); });
+            if (SET_IDS[i] === 'prompter') box.appendChild(keep);
             scroll.appendChild(box);
             const b = document.createElement('button');
             b.type = 'button'; b.textContent = label;
+            b.dataset.over = i === 0 ? 'For everything' : SET_IDS[i] === 'prompter' ? 'For each part' : '';
             b.addEventListener('click', () => show(i));
             nav.appendChild(b);
+            const back = document.createElement('button');
+            back.type = 'button'; back.className = 'set-back'; back.textContent = 'All settings';
+            back.addEventListener('click', () => show(-1));
+            const heading = document.createElement('h2');
+            heading.className = 'set-name'; heading.textContent = label;
+            box.prepend(back, heading);
             return box;
         });
         function show(i) {
             groups.forEach((box, n) => { box.hidden = n !== i; nav.children[n].classList.toggle('on', n === i); });
+            scroll.classList.toggle('in-group', i >= 0);
             scroll.scrollTop = 0;
-            try { localStorage.setItem('autocue-settings-group', String(i)); } catch (e) {}
+            try { localStorage.setItem('autocue-settings-entry', i < 0 ? '' : SET_IDS[i]); } catch (e) {}
         }
-        let first = 0;
-        try { first = parseInt(localStorage.getItem('autocue-settings-group') || '0', 10) || 0; } catch (e) {}
-        show(Math.min(Math.max(first, 0), groups.length - 1));
+        let first = -1;
+        try { first = SET_IDS.indexOf(localStorage.getItem('autocue-settings-entry')); } catch (e) {}
+        show(first);
+
+        // Studio's Settings, with this page's own in it: one entry at a time, every section open, and all of it in one length.
+        // The theme is Studio's, as is the list of clips, which has a page of its own there
+        window.giveStudioSettings?.({
+            root: scroll,
+            has: SET_GROUPS.flatMap(([, names], i) => names.filter(n => sections[n] && n !== 'Theme' && n !== 'Footage' && !(onComputer && PI_ONLY.includes(n))).flatMap(n => [
+                { entry: SET_IDS[i], name: n, words: (SEC_WORDS[n] || '') },
+                ...[...scroll.querySelectorAll(`.set-sec[data-sec="${n}"] .row > .lbl`)].map(l => (l.firstChild ? l.firstChild.textContent : '').trim()).filter(t => t && t !== n).map(t => ({ entry: SET_IDS[i], name: t, words: n })),
+            ])),
+            show: entry => {
+                groups.forEach((box, n) => { box.hidden = entry === 'clips' ? SET_IDS[n] !== 'after' : SET_IDS[n] !== entry; });
+                scroll.dataset.entry = entry;
+                scroll.querySelectorAll('.set-group:not([hidden]) .set-sec:not(.open) > .sec-head').forEach(h => h.click());
+                loadWifi();
+            },
+            find: name => [...scroll.querySelectorAll('.set-group:not([hidden]) :is(.sec-name, .row > .lbl)')].find(el => el.textContent.trim().startsWith(name)),
+            over: () => ['rec-pop', 'snd-pop', 'clr-pop'].some(id => !$(id).hidden),
+        });
+    })();
+
+    // While you film: the few that are changed in the middle of a shoot, beside the script. Each works the setting itself
+    (function filmTwins() {
+        const size = document.querySelector('[data-setting="fontSize"]'), mirror = document.querySelector('[data-setting="mirrorHorizontal"]');
+        const press = (el, type) => el.dispatchEvent(new Event(type, { bubbles: true }));
+        const step = by => { size.value = String(+size.value + by); press(size, 'input'); press(size, 'change'); same(); };
+        $('fb-less').addEventListener('click', () => step(-2));
+        $('fb-more').addEventListener('click', () => step(2));
+        $('fb-mirror').addEventListener('change', e => { mirror.checked = e.target.checked; press(mirror, 'input'); press(mirror, 'change'); });
+        const twins = [['fb-mic', 'audio-device'], ['fb-mode', 'set-mode']];
+        twins.forEach(([twin, own]) => $(twin).addEventListener('change', e => { $(own).value = e.target.value; press($(own), 'change'); }));
+        function same() {
+            $('fb-size').textContent = size.value;
+            $('fb-mirror').checked = mirror.checked;
+            twins.forEach(([twin, own]) => {
+                const a = $(twin), b = $(own);
+                if (document.activeElement === a) return;       // its list may be open
+                if (a.innerHTML !== b.innerHTML) a.innerHTML = b.innerHTML;
+                if (a.value !== b.value) a.value = b.value;
+                a.disabled = b.disabled;
+            });
+        }
+        setInterval(() => { if ($('film-box').getClientRects().length) same(); }, 700);
+        $('fb-all').addEventListener('click', () => { if (!window.toStudioSettings?.('prompter')) openSettingsSection('Text'); });
     })();
 
     // ------------------------------------------------------ voice control
@@ -5568,6 +5690,8 @@
             : !d.clientSaved ? 'Save your Google client ID and secret below, then sign in' : '');
         $('dl-status').textContent = wrong || (d.signedIn ? 'Signed in to Google Drive' : d.signin ? 'Waiting for the code to be typed in' : 'Not signed in');
         $('dl-status').classList.toggle('ng', !!wrong);
+        $('dl-now').textContent = wrong && !d.problem ? 'Not set up yet' : $('dl-status').textContent;
+        $('dl-account').textContent = d.signedIn ? 'Account' : 'Sign in';
     }
     async function deliveryPost(path, body) {
         try {
@@ -5587,6 +5711,7 @@
     $('dl-emails').addEventListener('change', e => deliveryPost('/delivery', { emails: e.target.value }));
     $('dl-role').addEventListener('change', e => deliveryPost('/delivery', { role: e.target.value }));
     $('dl-limit').addEventListener('change', e => deliveryPost('/delivery', { limit: parseFloat(e.target.value) || 0 }));
+    $('dl-account').addEventListener('click', () => openSettingsSection('Google Drive'));
     $('dl-signin').addEventListener('click', () => deliveryPost('/delivery/signin'));
     $('dl-signout').addEventListener('click', () => deliveryPost('/delivery/signout'));
     $('dl-client-save').addEventListener('click', async () => {
@@ -5652,7 +5777,7 @@
     const accessDay = t => new Date(t * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
     function renderAccess() {
         const d = accessNow;
-        if (!d) return;
+        if (!d || window.ONLY_SETTINGS) return;       // the PIN, and who is let in, are Studio's own rows there
         const turning = accessDoing ? ' disabled' : '', sureOff = armedKey === 'door';
         const door = d.turn ? dvHead('PIN for phones and computers') + dvRow({ name: d.on ? 'On' : 'Off' },
             d.on ? (d.pin ? `the PIN is <b>${escapeHtml(d.pin)}</b>. A new one needs it, or somebody to press Allow` : 'a new one needs somebody to press Allow') : 'anyone on this Wi-Fi can use the prompter and the cameras, and delete recordings',
@@ -5925,13 +6050,7 @@
     $('cl-more-btn').addEventListener('click', () => cleanMore($('cl-more').hidden));
     try { cleanMore(!!localStorage.getItem('autocue.cleanMore')); } catch (e) { cleanMore(false); }
     $('cl-soundcheck').addEventListener('click', () => {
-        const sec = document.querySelector('.set-sec[data-sec="Sound check"]');
-        if (sec) {
-            const box = sec.closest('.set-group'), nav = $('set-nav');
-            if (box && nav) { const i = [...box.parentElement.querySelectorAll('.set-group')].indexOf(box); if (nav.children[i]) nav.children[i].click(); }
-            sec.classList.add('open');
-            setTimeout(() => sec.scrollIntoView({ block: 'start' }), 50);
-        }
+        openSettingsSection('Sound check');
         scPost('start');
     });
 
@@ -6736,15 +6855,7 @@
         closed: () => { const b = document.querySelector('[data-act="sound"]'); if (b && b.offsetParent) b.focus({ preventScroll: true }); },
         adjust: () => {
             closePop();
-            if (PHONE.matches) phoneGo('settings');
-            const tab = document.querySelector('nav button[data-tab="settings"]');
-            if (tab) tab.click();
-            const sec = document.querySelector('.set-sec[data-sec="Sound cleaning"]');
-            if (!sec) return;
-            const box = sec.closest('.set-group'), nav = $('set-nav');
-            if (box && nav) { const i = [...box.parentElement.querySelectorAll('.set-group')].indexOf(box); if (nav.children[i]) nav.children[i].click(); }
-            sec.classList.add('open');
-            setTimeout(() => sec.scrollIntoView({ block: 'start' }), 50);
+            openSettingsSection('Sound cleaning');
         } });
     const soundSaid = SoundSaid($('toasts'), { reading: () => state.prompting || !!(free && free.on), listen: stamp => soundPick.open(stamp), changed: toastPlace });
 
@@ -6887,14 +6998,15 @@
     $('batt-banner-ok').addEventListener('click', () => { battDismissed = true; renderBattery(); });
     function openBatterySettings() { openSettingsSection('Battery'); }
     function openSettingsSection(name) {
+        const sec = document.querySelector('.set-sec[data-sec="' + name + '"]');
+        if (!sec) return;
+        const box = sec.closest('.set-group'), n = [...box.parentElement.querySelectorAll('.set-group')].indexOf(box);
+        if (window.ONLY_SETTINGS && !box.hidden) { window.studioAt(sec); return; }
+        if (window.toStudioSettings?.(SET_IDS[n], name)) return;      // Studio has the one Settings
         fullSide('right', true);
         const tab = document.querySelector('nav button[data-tab="settings"]');
         if (tab) tab.click();
-        const sec = document.querySelector('.set-sec[data-sec="' + name + '"]');
-        if (!sec) return;
-        const box = sec.closest('.set-group');
-        const nav = $('set-nav');
-        if (box && nav) { const i = [...box.parentElement.querySelectorAll('.set-group')].indexOf(box); if (nav.children[i]) nav.children[i].click(); }
+        $('set-nav').children[n].click();
         sec.classList.add('open');
         setTimeout(() => sec.scrollIntoView({ block: 'start' }), 50);
     }
@@ -7501,16 +7613,16 @@
         if (location.hash === '#tab=cams') { $(shown($('cams-wide')) ? 'cams-wide' : 'nav-cams').click(); return; }
         const m = /^#set=([a-z0-9-]{1,40})$/.exec(location.hash);
         if (!m) return;
-        const tab = document.querySelector('nav button[data-tab="settings"]');
-        if (tab) tab.click();
+        const el = document.getElementById(m[1]), sec = el && el.closest('.set-sec');
+        if (!sec) return;
+        openSettingsSection(sec.dataset.sec);
         setTimeout(() => {
-            const el = document.getElementById(m[1]);
-            if (!el) return;
             el.scrollIntoView({ block: 'center' });
             if (el.matches('input, select')) el.focus();
         }, 400);
     })();
     connect();
+    window.studioReady?.();
 </script>
 </body>
 </html>

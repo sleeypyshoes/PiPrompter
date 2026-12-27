@@ -241,7 +241,7 @@ class TestInThePrompter:
 class TestTheMenu:
     def test_there_is_a_devices_group(self):
         html = page()
-        assert '<button type="button" data-menu="devices">Devices</button>' in html
+        assert '<button type="button" data-menu="devices">Wi-Fi and devices</button>' in html
         assert '<div class="mx-group" id="mx-devices"></div>' in html
         assert "devices: '/devices'" in html and "devices: ['devices', 'access']" in html
 
