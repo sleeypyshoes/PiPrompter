@@ -195,6 +195,37 @@ def _mark(path: Path) -> list[int]:
     return [st.st_mtime_ns, st.st_size]
 
 
+def projects(media: Path) -> list[Path]:
+    """Each project's own folder under the media folder: the ones that say which project they are."""
+    return [f for f in _dirs(Path(media) / ROOT) if _read(f / PROJECT, "project").get("id")]
+
+
+def about(folder: Path) -> dict[str, str]:
+    """Which project a folder says it is: {"id", "name"}, empty strings if it says nothing."""
+    said = _read(Path(folder) / PROJECT, "project")
+    return {"id": str(said.get("id") or ""), "name": str(said.get("name") or "")}
+
+
+def fetched_scripts(folder: Path) -> list[Path]:
+    """The scripts in a project's folder that no script of this machine is known to have been copied from."""
+    there = Path(folder) / SCRIPTS
+    listed = _read(there / LISTED, "scripts").get("files")
+    ours = {str(v.get("name")) for v in listed.values() if isinstance(v, dict)} if isinstance(listed, dict) else set()
+    if not there.is_dir():
+        return []
+    return [p for p in sorted(there.iterdir()) if p.is_file() and p.name != LISTED and p.name not in ours
+            and not p.name.endswith(".part") and "(changed here)" not in p.name]
+
+
+def follows(folder: Path, key: str, copy: Path, source: Path) -> None:
+    """Note that a copy in a project's Scripts is the copy of one of this machine's scripts, so it isn't made twice."""
+    there = Path(folder) / SCRIPTS
+    listed = _read(there / LISTED, "scripts").get("files")
+    files: dict[str, Any] = dict(listed) if isinstance(listed, dict) else {}
+    files[key] = {"name": copy.name, "from": _mark(source), "copy": _mark(copy)}
+    write_safely(there / LISTED, json.dumps({"format": "scripts", "version": VERSION, "files": files}, indent=2, ensure_ascii=False))
+
+
 def keep_scripts(media: Path, project: str, name: str, scripts: list[tuple[str, Path]]) -> int:
     """
     Keep a copy of each of a project's scripts in its folder's Scripts,
