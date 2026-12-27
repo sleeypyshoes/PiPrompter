@@ -641,9 +641,20 @@ def device_name(index: int | None, devices: list[dict[str, Any]] | None = None) 
     return None
 
 
+_held = False
+
+
+def hold_devices(on: bool) -> None:
+    """A stream is open that the prompter's own loop doesn't know of (room.py): restarting PortAudio would end it."""
+    global _held
+    _held = on
+
+
 def rescan_devices() -> None:
     """Restart PortAudio so it sees mics plugged in since it started.
     Only call this with no audio stream open."""
+    if _held:
+        return
     sd._terminate()   # noqa: SLF001 - sounddevice has no public rescan
     sd._initialize()  # noqa: SLF001
 

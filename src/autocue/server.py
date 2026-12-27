@@ -34,6 +34,7 @@ from . import (
     debug_log,
     handover,
     multicam_link,
+    podmix,
     projectfolder,
     shoot,
     storage,
@@ -97,6 +98,8 @@ from .providers import download_model_with_progress, get_all_available_models, i
 from .qr import qr_svg
 from .remote_access import AT_HOME, AT_HOME_MESSAGES, PinGate, make_gate
 from .review_player import ReviewPlayer, pieces_from
+from .room import Refused as RoomRefused
+from .room import Room
 from .samples import KINDS as SAMPLE_KINDS
 from .samples import SECONDS, STRENGTHS, Samples
 from .script_diff import remap_index
@@ -709,6 +712,11 @@ class WebServer:
         self.footage.tests = self.cameras_page.tests
         self.sound_page = SoundPage(self)   # the page where all of it is set up (soundpage.py)
         self.pauses = Pauses()              # whether somebody is speaking, for multicam's Auto
+        self.room = Room()                  # a microphone for each of several people, for Studio's podcasts
+        self.room_wants = False             # it is about to open them: the prompter lets go of its own
+        self._room_task: asyncio.Task[None] | None = None
+        self.room_mix: dict[str, Any] = {}  # how the sound-only version is getting on: {folder, state, file?, problem?}
+        self._mix_task: asyncio.Task[None] | None = None
         self.ear = Ear()                    # what the mic sounds like, in words
         # The level meter in the remote: wanted while one has asked lately
         self.meter_until = 0.0
@@ -1217,6 +1225,8 @@ class WebServer:
         self.app.router.add_get('/api/quit', self._handle_quit)
         self.app.router.add_post('/api/quit', self._handle_quit)
         self.app.router.add_post('/api/lend-microphone', self._handle_lend)
+        self.app.router.add_get('/api/room', self._handle_room)
+        self.app.router.add_post('/api/room/{what}', self._handle_room_do)
         self.app.router.add_get('/remote-qr.svg', self._handle_remote_qr)
         self.app.router.add_get(OPENS_MULTICAM, self._handle_open_multicam)
         self.app.router.add_get('/handover/settings', self._handle_handover_settings)
@@ -1769,7 +1779,9 @@ class WebServer:
         rolling = False
         with contextlib.suppress(Exception):            # a camera that can't be asked is not rolling as far as we know
             rolling = bool(recorder is not None and recorder.state().get("rolling"))
-        return (["prompting"] if self.is_prompting else []) + (["recording"] if rolling or (free is not None and free.on) else [])
+        room = getattr(self, "room", None)
+        return (["prompting"] if self.is_prompting else []) + (
+            ["recording"] if rolling or (free is not None and free.on) or (room is not None and room.recording) else [])
 
     def _not_ready(self, job: dict[str, Any]) -> bool:
         """A freestyle whose lines are still being made waits for them, ten minutes at most: then it goes on with what it has."""
@@ -2029,7 +2041,7 @@ class WebServer:
         seconds = (await self._recorder_body(request) or {}).get("seconds")
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= 60:
             return web.json_response({"error": "seconds has to be from 0 to 60"}, status=400)
-        if seconds and (self.reading() or self.practice.screen):
+        if seconds and (self.reading() or self.practice.hearing):
             return web.json_response({"error": "The prompter is using the microphone"}, status=409)
         self.lent_until = time.monotonic() + seconds if seconds else 0.0
         self.loop_wake.set()
@@ -2038,6 +2050,110 @@ class WebServer:
                 break
             await asyncio.sleep(0.05)
         return web.json_response({"free": self.audio_idle()})
+
+    async def _handle_room(self, request: web.Request) -> web.Response:
+        """For Studio's podcast page: the devices with microphones, how loud each person is and who is talking. Asking keeps them on."""
+        if not self._from_studio(request):
+            return web.json_response({"error": "Only Studio on this computer can do that"}, status=403)
+        listing = "devices" in request.query
+        if listing and self.audio_idle():
+            rescan_devices()        # does nothing while the room's are open
+        devices = [{"name": d["name"], "label": base_name(d["name"]), "inputs": d["channels"]} for d in input_devices()] if listing else None
+        return web.json_response({**self.room.state(renew=True), "mix": self.room_mix, **({} if devices is None else {"devices": devices})}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_room_do(self, request: web.Request) -> web.Response:
+        """
+        open {device, people: [{name, channel, camera?}], wide?}, record {folder, take}, stop and close, from Studio on this
+        computer. Never during a read. What each does is in room.py.
+        """
+        if not self._from_studio(request):
+            return web.json_response({"error": "Only Studio on this computer can do that"}, status=403)
+        what, data = request.match_info["what"], await self._recorder_body(request) or {}
+        try:
+            if what == "open":
+                await self._room_open(data)
+            elif what == "record":
+                take = data.get("take")
+                self.room.record(str(data.get("folder") or ""), take if isinstance(take, int) and not isinstance(take, bool) else 1)
+            elif what == "stop":
+                return web.json_response({"files": self.room.stop(), **self.room.state()})
+            elif what == "close":
+                self.room.close()
+                self.loop_wake.set()
+            elif what == "mix":
+                self._mix(data)
+            else:
+                return web.json_response({"error": "That wasn't understood"}, status=404)
+        except RoomRefused as e:
+            return web.json_response({"error": str(e)}, status=409)
+        return web.json_response(self.room.state())
+
+    def _mix(self, data: dict[str, Any]) -> None:
+        """Begins the sound-only version of a podcast (podmix.py), in the background: GET /api/room says how it goes."""
+        root = Path(str(data.get("folder") or ""))
+        if self._mix_task is not None and not self._mix_task.done():
+            raise RoomRefused("The last one is still being made")
+        if not root.is_absolute() or not root.is_dir():
+            raise RoomRefused("The podcast's folder isn't there")
+        now = self.room_mix = {"folder": str(root), "state": "listening"}
+
+        async def work() -> None:
+            try:
+                now.update(await podmix.make(root, data, lambda state: now.update(state=state)), state="done")
+            except (podmix.MixProblem, OSError, ValueError) as e:
+                logger.warning("The podcast's sound: %s", e)
+                now.update(state="failed", problem=str(e) if isinstance(e, podmix.MixProblem) else "The sound couldn't be put together")
+        self._mix_task = asyncio.create_task(work())
+
+    async def _room_open(self, data: dict[str, Any]) -> None:
+        if not self.room.on:
+            if self.reading() or self.practice.hearing or self.sound_check.busy() or self.cameras_page.test.busy():
+                raise RoomRefused("The prompter is using the microphone. Stop it first")
+            self.room_wants = True
+            try:
+                self.loop_wake.set()
+                for _ in range(60):
+                    if self.audio_idle():
+                        break
+                    await asyncio.sleep(0.05)
+                else:
+                    raise RoomRefused("The prompter is still using the microphone. Try again in a moment")
+                rescan_devices()
+                self.room.open(str(data.get("device") or ""), data.get("people"), str(data.get("wide") or ""))
+            finally:
+                self.room_wants = False
+        else:
+            self.room.open(str(data.get("device") or ""), data.get("people"), str(data.get("wide") or ""))
+        if self._room_task is None or self._room_task.done():
+            self._room_task = asyncio.create_task(self._room_watch())
+
+    async def _room_watch(self) -> None:
+        teller = asyncio.create_task(self._room_tell())
+        while self.room.on:
+            try:
+                self.room.step()
+            except Exception:  # noqa: BLE001 - one bad moment must not end a recording's watch
+                logger.exception("The room's microphones")
+            await asyncio.sleep(0.1)
+        teller.cancel()
+        self.loop_wake.set()
+
+    async def _room_tell(self) -> None:
+        """Multicam's Auto hears whose camera to be on: at each change, and again every few seconds as it forgets it after ten."""
+        told, at = None, 0.0
+        while True:
+            await asyncio.sleep(0.1)
+            cameras, now = self.room.cameras(), time.monotonic()
+            said = (self.room.talker.speaking, cameras)
+            if cameras and (said != told or now - at > 4.0):
+                told, at = said, now
+                if not await multicam_link.speech(self.multicam_url, said[0], 0.0 if said[0] else max(0.0, now - self.room.talker.quiet_since), **cameras):
+                    told = None
+                    await asyncio.sleep(2.0)
+
+    def _heard(self) -> tuple[bool, float] | None:
+        """Whether somebody is speaking at the prompter's own microphone, for multicam's Auto. A room says so itself (_room_tell)."""
+        return None if self.room.on else self.pauses.says()
 
     def _multicam_here(self) -> bool:
         """Whether the multicam it uses is on this same computer: only that one shares its sign-in."""
@@ -3692,6 +3808,8 @@ class WebServer:
 
     def meter_wanted(self) -> bool:
         now = time.monotonic()
+        if self.room.on or self.room_wants:
+            return False
         return now >= self.lent_until and (now < self.meter_until or self.spoken.wants_mic())
 
     def note_speech(self, chunk: bytes) -> None:
@@ -4015,7 +4133,7 @@ class WebServer:
         if hasattr(self.recorder, "on_record"):
             self.recorder.on_record = self.free.cameras_recording     # REC ALL in multicam starts a freestyle shoot
         if hasattr(self.recorder, "on_mark"):
-            self.recorder.speech = self.pauses.says
+            self.recorder.speech = self._heard
             self.recorder.on_mark = self.free.mark_wall               # Mark pressed in multicam (a phone, its own pad)
         cameras = [{"name": c["name"], "address": c["address"]} for c in self.recorder.state()["cameras"]]
         self.line_check.recorder = {"recorder": self.recorder.name, "cameras": cameras} if cameras else {}
@@ -6364,6 +6482,9 @@ class WebServer:
             with contextlib.suppress(Exception):
                 await ws.close()
         self.websockets.clear()
+        self.room.close()           # what is recorded is finished, so its files open
+        if self._mix_task is not None:
+            self._mix_task.cancel()
         await self.camera_access.stop()
         await self.practice.close()
         await self.spoken.close()

@@ -215,11 +215,12 @@ async def record_all(url: str, on: bool, timeout: float = 15.0, source: str = SO
     return {str(k): (str(v) if v else None) for k, v in (errors or {}).items()}
 
 
-async def speech(url: str, speaking: bool, quiet_for: float, timeout: float = TIMEOUT) -> bool:
-    """Tell the engine whether somebody is speaking, so that its Auto cuts between sentences. False if it didn't take it. Never raises."""
+async def speech(url: str, speaking: bool, quiet_for: float, camera: str = "", wide: str = "", timeout: float = TIMEOUT) -> bool:
+    """Tell the engine whether somebody is speaking, so that its Auto cuts between sentences. False if it didn't take it. camera: the one
+    of whoever is talking, if that is known; wide: the one that shows everybody. Never raises."""
     try:
         async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session,
-                    session.post(f"{url}/api/speech", json={"speaking": speaking, "quiet_for": round(quiet_for, 2)},
+                    session.post(f"{url}/api/speech", json={"speaking": speaking, "quiet_for": round(quiet_for, 2), **{k: v for k, v in (("camera", camera), ("wide", wide)) if v}},
                                  headers=key_headers(url), allow_redirects=False) as r):
             return r.status == 200
     except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
