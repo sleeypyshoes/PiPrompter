@@ -683,13 +683,13 @@ class Assist:
                     change.back()
                     raise
                 if not changed:
-                    return {"changed": [], "says": "Every take has the whole of its line already"}
+                    return {"recording": check.stamp, "changed": [], "says": "Every take has the whole of its line already"}
                 out = {"changed": self._changed(check, changed), "undo": change.keep()}
         except correct.Wrong as e:
             raise Refused(str(e)) from e
         await s.broadcast({"type": "line_check_state", **check.state()})
         out["edit_behind"] = await s.edit_behind()
-        return out
+        return {"recording": check.stamp, **out}
 
     def _changed(self, check: LineCheck, lines: list[int]) -> list[dict[str, Any]]:
         where, shown = correct.played(check), [x for x in check.sentences if not x.header and x.slots]
@@ -830,7 +830,7 @@ class Assist:
                     raise Refused("That was the last line")
                 at = later[0] if what == "next" else sooner[-1] if sooner else 0.0
             await s.play_pieces(pieces, at)
-            return self.playing()
+            return await self._heard_playing()
         if what not in ("read", "line"):
             raise Refused("It can be read, line, pause, carry_on, next, back or stop")
         await self._open(str(data.get("recording") or ""))
@@ -854,9 +854,12 @@ class Assist:
                 pieces, at = [{**p, "at": round(p["at"] - at, 3)} for p in its], 0.0
         if not await s.play_pieces(pieces, at):
             raise Refused("No sound was kept of it")
+        return await self._heard_playing()
+
+    async def _heard_playing(self) -> dict[str, Any]:
         await asyncio.sleep(0.3)            # long enough for a player that can't start to say so
-        if player.problem:
-            raise Refused(player.problem)
+        if self.server.review_player.problem:
+            raise Refused(self.server.review_player.problem)
         return self.playing()
 
     def heard_on_page(self, data: dict[str, Any]) -> None:

@@ -15,11 +15,15 @@
 - A recording made for its sound alone is cleaned before its edit is made, unless you have turned cleaning off.
 - The microphone check says when you are a little quiet.
 
+**Add a device**
+- One button on the remote and on the prompter's front page shows the PIN in large figures, the address and a code to scan. It hides again after a minute.
+- When a device asks Studio to come in, the Allow card shows on the prompter's screen too. This needs the next Studio, 0.22.0.
+
 **Projects and recordings**
 - Recordings show in Studio again after its list of folders was lost.
 - A new project no longer takes over an old one with the same name.
 
-Tried with automatic tests, and against the words of two real recordings that had been cut wrong. Playing back is not tried yet on Windows, a Mac or a Raspberry Pi.
+Tried with automatic tests, and against the words of two real recordings that had been cut wrong. Correcting, playing back, cleaning and the edit were tried from Claude's side with the next Studio, on Linux with a computer's voice. Not tried yet on Windows, a Mac or a Raspberry Pi.
 
 **Installing**
 
