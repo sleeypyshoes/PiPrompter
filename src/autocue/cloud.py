@@ -188,16 +188,18 @@ class Orders:
     def _mark(shared: Any) -> str:
         return hashlib.sha256(json.dumps(shared, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
-    async def exchange(self, device: str, name: str, shared: dict[str, Any]) -> list[dict[str, Any]]:
+    async def exchange(self, device: str, name: str, shared: dict[str, Any],
+                       scripts: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         """
         Put up what this device knows, if it has changed, and give what each other device last put up:
-        [{"device", "name", "saved", "shared"}]. Raises CloudError, with the reason kept for the screens.
+        [{"device", "name", "saved", "shared", "scripts"}]. `scripts` are this device's own (scripts_to_give).
+        Raises CloudError, with the reason kept for the screens.
         """
         if not DEVICE.fullmatch(device):
             raise CloudError("This device has no name the cloud can file it under.")
         async with self._one:
             try:
-                others = await self._exchange(device, name, shared)
+                others = await self._exchange(device, name, shared, scripts or [])
             except CloudError as e:
                 self.problem = str(e)
                 self.drive.forget()
@@ -209,14 +211,15 @@ class Orders:
             self.problem, self.at = "", time.time()
             return others
 
-    async def _exchange(self, device: str, name: str, shared: dict[str, Any]) -> list[dict[str, Any]]:
+    async def _exchange(self, device: str, name: str, shared: dict[str, Any], scripts: list[dict[str, Any]]) -> list[dict[str, Any]]:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=40)) as http:
             folder = await self.drive.folder(http, f"{self.under()}/{STUDIO}/{ORDERS}")
             there = [f for f in await self.drive.listed(http, folder) if f.get("mimeType") != FOLDER and str(f["name"]).endswith(".json")]
             mine = [f for f in there if f["name"] == f"{device}.json"]
-            mark = self._mark(shared)
+            mark = self._mark([shared, scripts])
             if not mine or self._sent != (device, mark):
-                whole = {"format": "studio-device", "version": 1, "device": device, "name": name[:80], "saved": round(time.time() * 1000), "shared": shared}
+                whole = {"format": "studio-device", "version": 1, "device": device, "name": name[:80], "saved": round(time.time() * 1000), "shared": shared,
+                         "scripts": scripts}
                 await self.drive.write(http, folder, f"{device}.json", json.dumps(whole, ensure_ascii=False).encode("utf-8"),
                                        str(mine[0]["id"]) if mine else None)
                 self._sent = (device, mark)
@@ -242,7 +245,101 @@ class Orders:
                     kept = (str(f.get("md5Checksum") or f.get("modifiedTime") or ""), held)
                     self._read[key] = kept
                 held = kept[1]
-                others.append({"device": stem, "name": str(held.get("name") or "")[:80], "saved": held.get("saved"), "shared": held["shared"]})
+                others.append({"device": stem, "name": str(held.get("name") or "")[:80], "saved": held.get("saved"), "shared": held["shared"],
+                               "scripts": held["scripts"] if isinstance(held.get("scripts"), list) else []})
             for gone in set(self._read) - {str(f["id"]) for f in there}:
                 del self._read[gone]
             return others
+
+
+# The scripts of the projects, carried in each device's file beside its list.
+
+SCRIPT_MOST = 200_000           # bytes of one script: more than any script somebody reads aloud
+SCRIPTS_MOST = 2_000_000        # of all of one device's, so its file stays well under MOST
+KINDS = (".md", ".txt")
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def script_name(name: object) -> str | None:
+    """A script's name as it may be written under the saved scripts: no way out of that folder, and only a script."""
+    if not isinstance(name, str) or not name or len(name) > 240:
+        return None
+    parts = name.split("/")
+    if any(part in ("", ".", "..") or part != part.strip() or re.search(r'[\\:*?"<>|\x00-\x1f]', part) for part in parts):
+        return None
+    return name if Path(name).suffix.lower() in KINDS else None
+
+
+def scripts_to_give(listed: list[tuple[str, str, Path]], marks: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """
+    This device's scripts as its file carries them, from [(Studio's id of the project, the name under the saved
+    scripts, the file)]: [{"project", "name", "text", "changed", "base"}], in an order that doesn't change by itself.
+    "base" is the text this device and the cloud last agreed on (`marks`, see take_scripts), so that another device
+    can tell a change made on top of what it has from one made beside it. One too long, or that can't be read, is
+    left out, and so are the last ones once there are too many.
+    """
+    given, room = [], SCRIPTS_MOST
+    for project, name, path in sorted(listed, key=lambda e: (e[0], e[1])):
+        try:
+            text, changed = path.read_text(encoding="utf-8"), round(path.stat().st_mtime * 1000)
+        except (OSError, UnicodeDecodeError):
+            continue
+        size = len(text.encode("utf-8"))
+        if script_name(name) is None or size > SCRIPT_MOST or size > room:
+            continue
+        room -= size
+        given.append({"project": project, "name": name, "text": text, "changed": changed, "base": (marks or {}).get(name, "")})
+    return given
+
+
+def take_scripts(others: list[dict[str, Any]], saved: Path, marks: dict[str, str], known: Any) -> list[tuple[str, Path, bool]]:
+    """
+    Write the other devices' scripts under `saved`, the newest of each name first, and say what was written:
+    [(Studio's id of its project, the file, whether it is new here)]. `marks` ({name: the text as this device and the
+    cloud last agreed on it}) is brought up to date. `known(project)` says whether this prompter has the project.
+
+    A script that isn't here comes in. One that is here is brought up to date when the other device changed it on
+    top of the very words that are here (its "base"), or when it hasn't been changed here since both agreed and the
+    other device's is newer. One changed on both, or that was here before the cloud knew it and says something else,
+    is left as it is on each: nobody's words are replaced by a guess. One taken out here isn't put back until it
+    changes on the other device.
+    """
+    newest: dict[str, dict[str, Any]] = {}
+    for other in others:
+        for s in other.get("scripts") if isinstance(other.get("scripts"), list) else []:
+            if not isinstance(s, dict) or script_name(s.get("name")) is None or not isinstance(s.get("text"), str) \
+                    or not isinstance(s.get("project"), str) or len(s["text"].encode("utf-8")) > SCRIPT_MOST:
+                continue
+            changed = s["changed"] if isinstance(s.get("changed"), (int, float)) and not isinstance(s.get("changed"), bool) else 0
+            if s["name"] not in newest or changed > newest[s["name"]]["changed"]:
+                newest[s["name"]] = {**s, "changed": changed}
+    written: list[tuple[str, Path, bool]] = []
+    for name, s in sorted(newest.items()):
+        if not known(s["project"]):
+            continue                    # Studio hasn't told this prompter of the project yet: next time
+        target, theirs = saved.joinpath(*name.split("/")), _sha(s["text"])
+        try:
+            here = _sha(target.read_text(encoding="utf-8")) if target.is_file() else None
+        except (OSError, UnicodeDecodeError):
+            continue
+        if here == theirs:
+            marks[name] = theirs
+            continue
+        if here is None:
+            if marks.get(name) == theirs:
+                continue                # taken out here
+        elif s.get("base") != here and (marks.get(name) != here or s["changed"] <= round(target.stat().st_mtime * 1000)):
+            continue                    # changed here too, never agreed, or ours is the newer
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            part = target.with_name(target.name + ".part")
+            part.write_text(s["text"], encoding="utf-8")
+            part.replace(target)
+        except OSError:
+            continue
+        marks[name] = theirs
+        written.append((s["project"], target, here is None))
+    return written

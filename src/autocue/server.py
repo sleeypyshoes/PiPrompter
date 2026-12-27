@@ -56,7 +56,7 @@ from .cleancheck import KINDS, CleanCheck, run_sound
 from .cleancheck import used as sound_used
 from .cleaning import NOISE_LEVELS, NOISE_SAYS, Cleaner, is_clean, level_of, noise_level
 from .clearingpage import ClearingPage
-from .cloud import CloudError, Drive, Orders
+from .cloud import CloudError, Drive, Orders, scripts_to_give, take_scripts
 from .config import (
     DEFAULT_CONFIG,
     MODES,
@@ -3157,10 +3157,48 @@ class WebServer:
         if data is None or not isinstance(data.get("shared"), dict) or not isinstance(data.get("device"), str):
             return web.json_response({"error": "Bad request"}, status=400)
         try:
-            others = await self.cloud.exchange(data["device"], str(data.get("name") or ""), data["shared"])
+            mine = await asyncio.to_thread(self._cloud_scripts)
+            others = await self.cloud.exchange(data["device"], str(data.get("name") or ""), data["shared"], mine)
         except CloudError as e:
             return web.json_response({"error": str(e), **self.cloud.state()}, status=409)
-        return web.json_response({"others": others, **self.cloud.state()})
+        took = await self._take_cloud_scripts(others)
+        return web.json_response({"others": [{k: v for k, v in o.items() if k != "scripts"} for o in others], "scripts": took,
+                                  **self.cloud.state()})
+
+    def _cloud_scripts(self) -> list[dict[str, Any]]:
+        """The saved scripts of the projects Studio knows, as this device's file in the cloud carries them."""
+        saved, listed = self.saved_dir.resolve(), []
+        for project in self.projects.data["projects"]:
+            for _key, path in self.projects.scripts_in(project["id"]) if project.get("studio") else []:
+                with contextlib.suppress(ValueError):         # one that isn't a saved script stays on its own device
+                    listed.append((str(project["studio"]), path.resolve().relative_to(saved).as_posix(), path))
+        return scripts_to_give(listed, self._cloud_marks())
+
+    def _cloud_marks(self) -> dict[str, str]:
+        """Each script's words as this device and the cloud last agreed on them (cloud.take_scripts)."""
+        try:
+            marks = json.loads((Path(self.takes_dir) / "cloud-scripts.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {k: v for k, v in marks.items() if isinstance(v, str)} if isinstance(marks, dict) else {}
+
+    async def _take_cloud_scripts(self, others: list[dict[str, Any]]) -> int:
+        """The other devices' scripts become scripts of this prompter, in their projects (cloud.take_scripts). How many."""
+        file, marks = Path(self.takes_dir) / "cloud-scripts.json", self._cloud_marks()
+        was = dict(marks)
+        written = take_scripts(others, self.saved_dir, marks, lambda sid: self.projects.by_studio(sid) is not None)
+        for sid, path, new in written:
+            project = self.projects.by_studio(sid)
+            if new and project is not None:
+                self.projects.put_script(self._saved_ref(path), project["id"], by="cloud")
+            else:
+                self.projects.edited(self._saved_ref(path))
+        if marks != was:
+            with contextlib.suppress(OSError):
+                file.write_text(json.dumps(marks), encoding="utf-8")
+        if written:
+            await self._projects_changed()
+        return len(written)
 
     async def _studio_said(self, data: dict[str, Any]) -> None:
         was = json.dumps(self.projects.state())
