@@ -580,6 +580,7 @@
     .one-settings:not(.only-settings) #tab-settings .in-group #film-box, .one-settings #fb-all { display: block; }
     /* ...and there this page is its own settings and nothing else (in-studio.js): as tall as they are, every section a card */
     .only-settings, .only-settings body { height: auto; overflow: visible; background: var(--gg-bg); }
+    html.only-settings { overflow: hidden auto; scrollbar-width: none; }   /* its frame is as tall as it is: a scrollbar is never of use, and takes width */
     .only-settings body { display: block; padding: 0; }
     .only-settings :is(header, nav, .side-tabs, .ph-back, #film-box, #set-nav, #about, .set-back, .set-name, #tab-live, #tab-scripts, #tab-cams, #batt-banner) { display: none !important; }
     .only-settings :is(main, #tab-settings, .scroll) { display: block !important; position: static; height: auto; overflow: visible; border: 0; }
@@ -5157,9 +5158,10 @@
         try { shut = JSON.parse(localStorage.getItem('autocue-settings-open') || '{}') || {}; } catch (e) {}
         if (shut.Audio === undefined && (shut.Sound || shut.Microphone)) shut.Audio = true;       // the two it was made of
         const lines = [];
+        // In Studio's Settings all are open from the start. Opened later, Chrome can leave one's height at nothing, and the page cut short
         function section(name, parts) {
             const line = SEC_LINE[name] || {}, sec = document.createElement('div'), body = document.createElement('div');
-            sec.className = 'set-sec' + (shut[name] ? ' open' : '') + (PI_ONLY.includes(name) ? ' pi-only' : '') +
+            sec.className = 'set-sec' + (window.ONLY_SETTINGS || shut[name] ? ' open' : '') + (PI_ONLY.includes(name) ? ' pi-only' : '') +
                 (name === 'Send to computer' && onComputer ? ' not-offered' : '');       // until another computer asks
             sec.dataset.sec = name;
             body.className = 'sec-body';
@@ -5249,7 +5251,7 @@
             show: entry => {
                 groups.forEach((box, n) => { box.hidden = entry === 'clips' ? SET_IDS[n] !== 'after' : SET_IDS[n] !== entry; });
                 scroll.dataset.entry = entry;
-                scroll.querySelectorAll('.set-group:not([hidden]) .set-sec:not(.open) > .sec-head').forEach(h => h.click());
+                if (entry === 'devices') fetchDevices();
                 loadWifi();
             },
             find: name => [...scroll.querySelectorAll('.set-group:not([hidden]) :is(.sec-name, .row > .lbl)')].find(el => el.textContent.trim().startsWith(name)),
