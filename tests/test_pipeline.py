@@ -539,3 +539,19 @@ class TestWaitingForAClip:
         queue.come(A)
         await asyncio.sleep(0.1)
         assert ran == [] and queue.jobs[A]["stages"]["conform"]["state"] == "waiting"
+
+
+class TestWhatWentWrong:
+    """What a failed stage says is for the person, not for whoever wrote the program."""
+
+    def test_the_systems_own_words_are_put_plainly(self):
+        from autocue.pipeline import in_words
+        assert in_words(FileNotFoundError(2, "No such file or directory", "/private/var/Studio.app/Studio")) == "Studio couldn't be found"
+        assert in_words(OSError(28, "No space left on device")) == "There is no room left to work in"
+        assert in_words(PermissionError(13, "Permission denied", "/x/clip.mov")) == "clip.mov couldn't be opened: it isn't allowed"
+
+    def test_words_of_our_own_are_left_alone(self):
+        from autocue.pipeline import in_words
+        assert in_words(OSError("The drive has gone")) == "The drive has gone"
+        assert in_words(RuntimeError("No sound")) == "No sound"
+        assert in_words(ValueError()) == "ValueError"

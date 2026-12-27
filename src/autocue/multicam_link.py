@@ -80,6 +80,7 @@ def camera_of(cam: dict[str, Any]) -> dict[str, Any]:
         "cardMinutes": _minutes(storage.get("minutes")), "error": state.get("error") or "",
         "rotation": turned(cam), "enabled": cam.get("enabled") is not False,
         "driver": str(cam.get("driver") or ""),
+        "width": state.get("width"), "height": state.get("height"),
     }
 
 

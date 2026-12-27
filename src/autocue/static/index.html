@@ -640,21 +640,30 @@
         #mon-float[hidden] { display: none; }
         #mon-float .lvl { margin: 0.6vh 0 0; }
         /* The camera peek: one camera at a time, top right, mirrored like whatever is on screen */
-        #peek { position: fixed; top: 2vh; right: 1.5vw; z-index: 8000; width: 32vw; border-radius: 1vh; overflow: hidden;
-            background: var(--gg-picture); box-shadow: 0 0 0 0.25vw var(--gg-line); pointer-events: none; }
+        #peek { position: fixed; left: 0; top: 0; z-index: 8000; border-radius: 10px; overflow: hidden; cursor: move; touch-action: none;
+            -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+            background: var(--gg-picture); box-shadow: 0 0 0 2px var(--gg-line); }
         #peek[hidden] { display: none; }
         #peek.mh { transform: scaleX(-1); } #peek.mv { transform: scaleY(-1); } #peek.mh.mv { transform: scale(-1, -1); }
-        #peek { aspect-ratio: 16 / 9; }
-        #peek img { display: block; width: 100%; height: 100%; object-fit: contain; }
+        #peek img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+        /* Dragged by any part of it, made bigger by the corner or two fingers (peekHold) */
+        #peek button { position: absolute; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--gg-text); font: 700 24px/44px var(--ui-font); touch-action: none; }
+        #peek button::before { content: ''; position: absolute; inset: 6px; z-index: -1; border-radius: 50%; background: color-mix(in srgb, var(--gg-picture) 60%, transparent); }
+        #peek-close { top: 0; right: 0; cursor: pointer; }
+        #peek-size { bottom: 0; right: 0; cursor: nwse-resize; }
+        #peek-size svg { display: block; width: 18px; margin: auto; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
         /* Turned as multicam turns it (pictures come as the camera sees them). On its side it is laid out
            as wide as the box is high, and the other way about: turned, it fills the box and no more */
         img.turn-180 { transform: rotate(180deg); }
-        #peek img.turn-90, #peek img.turn-270, #sb-rcam img.turn-90, #sb-rcam img.turn-270 {
+        #sb-rcam img.turn-90, #sb-rcam img.turn-270 {
             position: absolute; width: 56.25%; height: 177.78%; left: 21.875%; top: -38.89%; }
+        /* The peek takes the picture's own shape (peekPut), so its height is the turned picture's width */
+        #peek img.turn-90, #peek img.turn-270 { position: absolute; left: 50%; top: 50%; width: var(--high); height: var(--wide); translate: -50% -50%; }
         img.turn-90 { transform: rotate(90deg); } img.turn-270 { transform: rotate(270deg); }
-        #peek-say { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between;
-            padding: 0.4vh 0.8vw; background: color-mix(in srgb, var(--gg-picture) 60%, transparent); font-family: var(--ui-font); font-size: 1.6vw; font-weight: 700; color: var(--gg-text); }
-        #peek-rec { background: var(--gg-rec); color: var(--gg-on-rec); padding: 0 0.6vw; border-radius: 0.3vw; } #peek-rec[hidden] { display: none; }
+        #peek-say { position: absolute; left: 6px; right: 44px; top: 8px; display: flex; gap: 6px; pointer-events: none;
+            font: 700 15px/1.4 var(--ui-font); color: var(--gg-text); }
+        #peek-say span { padding: 2px 8px; border-radius: 6px; background: color-mix(in srgb, var(--gg-picture) 60%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #peek-say #peek-rec { flex: none; background: var(--gg-rec); color: var(--gg-on-rec); } #peek-rec[hidden] { display: none; }
         /* The batteries: always in the bottom right corner, small, never taking a tap */
         #batt-float { position: fixed; right: 1.2vw; bottom: 1.6vh; z-index: 2900; display: flex; flex-direction: column;
             gap: 0.5vh; padding: 0.7vh 0.9vw; border-radius: 0.9vh; background: color-mix(in srgb, var(--gg-picture) 60%, transparent);
@@ -1468,7 +1477,7 @@
             font-family: var(--ui-font); font-size: 1.9vw; font-weight: 600; }
         .ft-step[hidden] { display: none; }
         .ft-name { color: var(--gg-muted); }
-        .ft-val { color: var(--gg-text); min-width: 0; line-height: 1.3; }
+        .ft-val { color: var(--gg-text); min-width: 0; line-height: 1.3; overflow-wrap: anywhere; }
         .ft-val.bad { color: var(--gg-error-text); }
         .ft-val .sb-bar { max-width: none; }
         #standby .sb-btn.ft-act { font-family: var(--ui-font); font-weight: 800; font-size: 1.7vw; letter-spacing: 0; padding: 0.45vw 1.3vw; white-space: nowrap; }
@@ -1714,7 +1723,9 @@
         <div class="bf-row" id="bf-pi" hidden><span class="bf-name">Pi</span><span class="bf-icon"><span class="bf-fill"></span></span><span class="bf-pct"></span></div>
         <div class="bf-row" id="bf-net" hidden><span class="bf-name">Wi-Fi</span><span class="bf-wifi"><i></i><i></i><i></i><i></i></span><span class="bf-pct"></span></div>
     </div>
-    <div id="peek" data-gg-theme="dark" hidden><img id="peek-img" alt=""><div id="peek-say"><span id="peek-name"></span><span id="peek-rec">● REC</span></div></div>
+    <div id="peek" data-gg-theme="dark" hidden><img id="peek-img" alt=""><div id="peek-say"><span id="peek-rec">● REC</span><span id="peek-name"></span></div>
+        <button id="peek-close" title="Close" aria-label="Close the camera" tabindex="-1">&times;</button>
+        <button id="peek-size" title="Drag to make it bigger or smaller" aria-label="Size" tabindex="-1"><svg viewBox="0 0 18 18"><path d="M16 6 6 16M16 12l-4 4"/></svg></button></div>
     <div id="mon-float" data-gg-theme="dark" class="lvl-box" hidden>&#127911; Mic, heard here<div class="lvl"><div class="lvl-bar"></div><div class="lvl-peak"></div></div></div>
     <!-- Editor Mode -->
     <div id="editor-container" class="standby">
@@ -5744,7 +5755,7 @@ Ready when you are."></textarea>
             if (data.samples) standby.samples = data.samples;
             if ('loadedScript' in data) standby.loaded = data.loadedScript || null;
             if (data.type === 'recorder_state') {
-                standby.cameras = data.cameras || []; standby.backend = data.backend || 'off';
+                standby.cameras = (data.cameras || []).filter(c => !c.off); standby.backend = data.backend || 'off';
                 standby.engineUp = data.engine ? !!data.engine.up : null;
             }
             if ((data.type === 'recorder_state' || data.type === 'init') && data.mode) { standby.mode = data.mode; menuForMode(); }
@@ -5872,7 +5883,7 @@ Ready when you are."></textarea>
                 main = mx.data.recordings.recordings && mx.data.recordings.recordings.length ? 'None open' : 'None yet';
                 more = first.state === 'off' ? '' : first.text; state = first.state || 'off';
             }
-            else if (conform.state === 'failed') { main = 'Edit failed'; more = edit.text; state = 'bad'; }
+            else if (conform.state === 'failed') { main = 'Edit failed'; more = 'The recording is safe. ' + edit.text; state = 'bad'; }
             else if (first.state === 'bad') { main = n.audio ? 'Cleaning failed' : ingest.state === 'failed' ? 'Copy failed' : 'Footage problem'; more = first.text; state = 'bad'; }
             else if (conform.state === 'running') { main = 'Making edit'; more = pct(conform).trim(); state = 'busy'; }
             else if (conform.state === 'done') {
@@ -6544,10 +6555,12 @@ Ready when you are."></textarea>
             document.getElementById('peek-rec').hidden = !cam.recording;
             box.hidden = false;
             peekMirror();
+            peekPut();
         }
         function peekOff() {
             const box = document.getElementById('peek');
             box.hidden = true;
+            peek.learnt = '';
             document.getElementById('peek-img').removeAttribute('src');
             peek.at = -1;
         }
@@ -6558,7 +6571,132 @@ Ready when you are."></textarea>
             box.classList.toggle('mh', !!s.mirrorHorizontal && (reading || !!s.mirrorMenus));
             box.classList.toggle('mv', !!s.mirrorVertical && (reading || !!s.mirrorMenus));
         }
-        setInterval(() => { if (!document.getElementById('peek').hidden) peekMirror(); }, 1000);
+        // Where it is: kept on this screen, apart for upright and on its side, as the middle of it (0 to 1 across and down). Its size is
+        // kept as its part of the screen, so an upright picture is as big as a wide one. It takes the shape of the picture, which
+        // is upright when the camera is
+        const PEEK_SIZE = 0.1, PEEK_LEAST = 0.02, PEEK_MOST = 0.6;
+        const peekKept = (() => { try { return JSON.parse(localStorage.getItem('autocue.peek')) || {}; } catch (e) { return {}; } })();
+        const peekWay = () => innerHeight > innerWidth ? 'upright' : 'wide';
+        function peekShape() {
+            const cam = peek.cams[peek.at] || {}, img = document.getElementById('peek-img');
+            const w = img.naturalWidth || cam.width || 16, h = img.naturalHeight || cam.height || 9;
+            return cam.rotation === 90 || cam.rotation === 270 ? h / w : w / h;
+        }
+        function peekSized(part, shape) {
+            const wide = Math.min(Math.sqrt(part * innerWidth * innerHeight * shape), innerWidth * 0.94, innerHeight * 0.94 * shape);
+            const least = 130 * Math.max(1, shape);         // the two buttons and a finger between them
+            return { w: Math.max(wide, least), h: Math.max(wide, least) / shape };
+        }
+        // What it must never lie on: the buttons and boxes on the screen now
+        function peekAvoids() {
+            const seen = [...(peek.bars || [])];
+            document.querySelectorAll('button, a[href], input, select, textarea, [role="button"], #status, #pad-hints').forEach(el => {
+                if (el.closest('#peek') || (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))) return;
+                const r = el.getBoundingClientRect();
+                if (r.width && r.height && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth) seen.push(r);
+            });
+            return seen;
+        }
+        // Over the script the buttons only come up when the screen is touched. Where they will be is looked up beforehand (all in
+        // one go, so none is seen), or it would jump out of their way at each touch
+        function peekLearn() {
+            peek.bars = [];
+            const body = document.body;
+            if (!(prompterActive() || previewing) || body.classList.contains('mouse')) return;
+            body.classList.add('mouse');
+            peek.bars = peekAvoids();
+            body.classList.remove('mouse');
+        }
+        // The nearest place to the one wanted with no button under it, a little smaller if need be
+        function peekPlace(x, y, part, shape, avoids) {
+            const W = innerWidth, H = innerHeight, gap = 8;
+            const within = (v, size, all) => Math.min(Math.max(v, gap), Math.max(gap, all - size - gap));
+            const free = (l, t, s) => avoids.every(r => l > r.right + 4 || l + s.w < r.left - 4 || t > r.bottom + 4 || t + s.h < r.top - 4);
+            let first = null;
+            for (let p = part; p >= Math.min(part, PEEK_LEAST); p *= 0.8) {
+                const s = peekSized(p, shape), l0 = within(x * W - s.w / 2, s.w, W), t0 = within(y * H - s.h / 2, s.h, H);
+                first = first || { ...s, l: l0, t: t0 };
+                if (free(l0, t0, s)) return { ...s, l: l0, t: t0 };
+                let best = null, near = Infinity;
+                // The nearest clear place is level with the one wanted, or right beside a button
+                const beside = (at, from, to, size, all) => [...new Set([at, ...avoids.flatMap(r => [r[to] + 5, r[from] - 5 - size])].map(v => Math.round(within(v, size, all))))];
+                const ts = beside(t0, 'top', 'bottom', s.h, H);
+                for (const l of beside(l0, 'left', 'right', s.w, W)) for (const t of ts) {
+                    const far = Math.hypot(l - l0, t - t0);
+                    if (far < near && free(l, t, s)) { near = far; best = { ...s, l, t }; }
+                }
+                if (best) return best;
+            }
+            return first;                   // buttons all over (a menu is open): it stays where it was put
+        }
+        function peekPut() {
+            const box = document.getElementById('peek'), now = [innerWidth, innerHeight, prompterActive(), previewing].join();
+            if (box.hidden || peek.held) return;
+            if (peek.learnt !== now) { peek.learnt = now; peekLearn(); }
+            const { x, y } = peekKept[peekWay()] || { x: 1, y: 0 };
+            peekShow(peekPlace(x, y, peekKept.size || PEEK_SIZE, peekShape(), peekAvoids()));
+        }
+        function peekShow(p) {
+            peek.box = p;
+            const s = document.getElementById('peek').style, px = v => v.toFixed(1) + 'px';
+            s.left = px(p.l); s.top = px(p.t); s.width = px(p.w); s.height = px(p.h);
+            s.setProperty('--wide', px(p.w)); s.setProperty('--high', px(p.h));
+        }
+        (function peekHold() {
+            const box = document.getElementById('peek'), fingers = new Map();
+            let from = null;
+            const middle = b => ({ x: b.l + b.w / 2, y: b.t + b.h / 2 });
+            // From here on: one finger moves it, or sizes it from the corner opposite the one held, and two fingers do both
+            function begin(corner) {
+                const at = [...fingers.values()], b = { ...peek.box }, m = middle(b);
+                from = { b, at, corner: corner && at.length === 1 ? { x: at[0].x < m.x ? b.l + b.w : b.l, y: at[0].y < m.y ? b.t + b.h : b.t } : null };
+            }
+            const apart = p => Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+            const between = p => ({ x: p.reduce((n, a) => n + a.x, 0) / p.length, y: p.reduce((n, a) => n + a.y, 0) / p.length });
+            box.addEventListener('pointerdown', e => {
+                e.stopPropagation();
+                if (e.target.closest('#peek-close') || e.button) return;
+                e.preventDefault();
+                box.setPointerCapture(e.pointerId);
+                fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                peek.held = true;
+                begin(!!e.target.closest('#peek-size'));
+            });
+            box.addEventListener('pointermove', e => {
+                if (!fingers.has(e.pointerId) || !from) return;
+                e.stopPropagation();
+                fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                const at = [...fingers.values()], b = from.b, shape = b.w / b.h, now = between(at), was = between(from.at), c = from.corner;
+                const grown = c ? Math.hypot(now.x - c.x, now.y - c.y) / Math.hypot(was.x - c.x, was.y - c.y)
+                    : at.length > 1 && from.at.length > 1 ? apart(at) / Math.max(20, apart(from.at)) : 1;
+                const part = Math.min(PEEK_MOST, Math.max(PEEK_LEAST, grown * grown * b.w * b.h / (innerWidth * innerHeight)));
+                const s = grown === 1 ? { w: b.w, h: b.h } : peekSized(part, shape), m = middle(b);
+                const l = c ? (c.x > m.x ? c.x - s.w : c.x) : m.x + now.x - was.x - s.w / 2;
+                const t = c ? (c.y > m.y ? c.y - s.h : c.y) : m.y + now.y - was.y - s.h / 2;
+                peekShow({ ...s, l: Math.min(Math.max(l, 0), innerWidth - s.w), t: Math.min(Math.max(t, 0), innerHeight - s.h) });
+            });
+            const up = e => {
+                if (!fingers.delete(e.pointerId)) return;
+                e.stopPropagation();
+                if (fingers.size) { begin(false); return; }
+                from = null;
+                peek.held = false;
+                const b = peek.box, m = middle(b);
+                peekKept[peekWay()] = { x: m.x / innerWidth, y: m.y / innerHeight };
+                peekKept.size = b.w * b.h / (innerWidth * innerHeight);
+                try { localStorage.setItem('autocue.peek', JSON.stringify(peekKept)); } catch (e) { /* no storage: until the page is closed */ }
+                peekPut();                  // off any button it was left on
+            };
+            box.addEventListener('pointerup', up);
+            box.addEventListener('pointercancel', up);
+            // Its touches are its own: the script behind doesn't scroll, stop or hide its buttons for them
+            ['click', 'dblclick', 'wheel', 'touchstart', 'touchmove', 'touchend', 'mousedown', 'mouseup'].forEach(kind =>
+                box.addEventListener(kind, e => e.stopPropagation(), { passive: true }));
+            document.getElementById('peek-close').addEventListener('click', () => peekOff());
+            window.addEventListener('resize', peekPut);
+        })();
+        // The buttons around it come and go, and the picture turns with the camera
+        setInterval(() => { if (!document.getElementById('peek').hidden) { peekMirror(); peekPut(); } }, 500);
         // Turned in multicam, or recording begun, while it is looked at
         setInterval(async () => {
             const cam = peek.cams[peek.at];
@@ -6567,6 +6705,7 @@ Ready when you are."></textarea>
             try { st = await (await fetch('/multicam', { cache: 'no-store' })).json(); } catch (e) { return; }
             const now = (st.cameras || []).find(c => c.id === cam.id);
             if (!now || peek.cams[peek.at] !== cam) return;
+            Object.assign(cam, now);
             turnPicture(document.getElementById('peek-img'), now.rotation);
             document.getElementById('peek-rec').hidden = !now.recording;
         }, 3000);
