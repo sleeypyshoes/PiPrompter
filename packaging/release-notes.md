@@ -22,6 +22,11 @@
 **After filming**
 - AnySync can switch between your cameras for you: in the pauses, or as your live mix in Multicam did. Any angle can be changed in the editor. It needs AnySync 0.22.0, and is on unless you turn it off in Settings.
 
+**Deleting**
+- Deleting a session, script or project only takes it out of the lists. No recording is moved or removed, and Undo brings it back. A project takes its sessions and scripts with it, and brings them back.
+- **Delete permanently** is the one thing that removes files. It takes only what PiPrompter made or copied in.
+- A script copied from another machine keeps the date it was last changed there.
+
 **With an AI, through Studio**
 - It can see nearly every setting, with what it does, and change it.
 - For a recording that is in no part, Studio can show how long it is, the first words said, and which script it was read from.
