@@ -770,6 +770,7 @@ class AutocueApp:
         self.server.spoken.begin()
         self.presence.opened(self.port)     # the suite's other apps on this computer can find it now
         await self._list_shoots()
+        self.server.tell_studio = self._list_shoots
         await self.server.restore_last()
         await self.server.practice.greet()
         self._start_drive_sync()
@@ -1183,16 +1184,19 @@ class AutocueApp:
 
     async def _list_shoots(self) -> None:
         """
-        Tell Studio where the sessions are, once for each place they are
-        kept: a folder the person has since taken off its list stays off.
+        Tell Studio where the sessions are, at each start and after each
+        recording, in case its list has lost them: with none on it Studio
+        shows no recordings at all, and can make no edit. A folder the
+        person has since taken off its list stays off (suite.list_shoots).
         """
         if self.media_problem:                  # not where they are kept, only where they go meanwhile
             return
+        lost = await asyncio.to_thread(suite.no_shoots)
         # The sessions, and the projects' own folders beside them (projectfolder.py)
         for folder in (os.path.abspath(Path(self.server.media_dir) / name) for name in ("sessions", projectfolder.ROOT)):
             config = load_config()
             told = (config.get("suite") or {}).get("shoots_listed") or []
-            if folder in told or not await asyncio.to_thread(suite.list_shoots, Path(folder)):
+            if not await asyncio.to_thread(suite.list_shoots, Path(folder), folder in told and not lost) or folder in told:
                 continue
             config = load_config()              # afresh: a page may have saved a setting meanwhile
             config["suite"] = {**(config.get("suite") or {}), "shoots_listed": [*told, folder]}

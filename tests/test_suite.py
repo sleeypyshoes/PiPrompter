@@ -218,9 +218,9 @@ class TestStudioKnowsWhereTheSessionsAre:
         assert suite._spelling("/Films") != suite._spelling("/films")
 
     @pytest.mark.parametrize("text", [
-        '{"version": 1, "folders": ["/one"', "", "[]", '{"version": 2, "folders": []}', '{"version": "1", "folders": []}',
+        "[]", '{"version": 2, "folders": []}', '{"version": "1", "folders": []}',
         '{"version": 1, "folders": "/one"}', '{"version": 1, "folders": [1]}'])
-    def test_one_that_is_damaged_or_newer_is_left_as_it_is(self, text, studio, tmp_path):
+    def test_one_of_another_shape_or_newer_is_left_as_it_is(self, text, studio, tmp_path):
         """Not a letter of it changes, and it isn't taken as added."""
         studio.mkdir()
         (studio / "shoots.json").write_text(text)
@@ -235,13 +235,40 @@ class TestStudioKnowsWhereTheSessionsAre:
             assert not suite.list_shoots(tmp_path / "sessions")
         assert not (studio / "shoots.json").exists()
 
+    @pytest.mark.parametrize("text", ['{"version": 1, "folders": ["/one"', "", "\x00\x00"])
+    def test_one_that_cant_be_read_is_set_aside(self, text, studio, tmp_path):
+        """With it there, no app sees any recording. What was in it is kept."""
+        studio.mkdir()
+        (studio / "shoots.json").write_text(text)
+        assert suite.list_shoots(tmp_path / "sessions")
+        assert self.folders(studio) == [str(tmp_path / "sessions")]
+        assert (studio / "shoots-damaged.json").read_text() == text
+
     async def test_taken_off_by_the_person_it_stays_off(self, app, studio, tmp_path):
-        """It is added at the first start only."""
+        """Studio notes what was taken off its list. It isn't put back at any start."""
         await app._list_shoots()
-        assert self.folders(studio) == self.kept(tmp_path / "media")
-        (studio / "shoots.json").write_text('{"version": 1, "folders": []}')
+        kept = self.kept(tmp_path / "media")
+        assert self.folders(studio) == kept
+        (studio / "shoots.json").write_text(json.dumps({"version": 1, "folders": [], "removed": kept}))
         await app._list_shoots()
         assert self.folders(studio) == []
+
+    async def test_one_taken_off_before_that_was_noted_stays_off_too(self, app, studio, tmp_path):
+        """There is another folder on the list, so it wasn't lost: somebody took this one off."""
+        await app._list_shoots()
+        (studio / "shoots.json").write_text('{"version": 1, "folders": ["/one"]}')
+        await app._list_shoots()
+        assert self.folders(studio) == ["/one"]
+
+    @pytest.mark.parametrize("text", [None, '{"version": 1, "folders": []}', "{"])
+    async def test_a_list_that_lost_them_gets_them_back(self, app, studio, tmp_path, text):
+        """27 Dec 2026: Studio showed no recordings at all, and the prompter never told it again."""
+        await app._list_shoots()
+        (studio / "shoots.json").unlink()
+        if text is not None:
+            (studio / "shoots.json").write_text(text)
+        await app._list_shoots()
+        assert self.folders(studio) == self.kept(tmp_path / "media")
 
     async def test_sessions_kept_somewhere_else_are_added_too(self, app, studio, tmp_path):
         """The old place stays: its shoots are still there. Moving back adds nothing."""

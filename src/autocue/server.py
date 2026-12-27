@@ -539,6 +539,7 @@ class WebServer:
         self.redo_pause = 0.8
         self._tidying = False
         self._redo_since = 0.0
+        self.tell_studio: Callable[[], Any] | None = None      # main.py: where the recordings are kept
         self._redo_task: asyncio.Future[None] | None = None
         self.end_pause = 1.5        # seconds on the script's last word before the read counts as finished
         self._end_task: asyncio.Future[None] | None = None
@@ -575,6 +576,7 @@ class WebServer:
         self.line_check: LineCheck = LineCheck(self.media_dir, self.broadcast, fps=tc_fps)
         # What is done with a recording afterwards (footage in, the edit made, sent on): a queue of jobs
         self.pipeline: Pipeline = Pipeline(self.media_dir, self._jobs_changed, self._recording_now)
+        self.pipeline.also = lambda stamp, stage: stage == "clean" and self._cleans_itself(stamp)
         self.pipeline.held = self._not_ready
         self._others_task: asyncio.Task[None] | None = None
         self._lines_since: float | None = None      # since when the open freestyle's lines have been waited for
@@ -3167,7 +3169,11 @@ class WebServer:
             return
         if (await suite.ask_studio("prompter/projects"))[1]:
             return                          # not open, or from before it told us of its projects (0.16.0)
-        said, _why = await suite.ask_studio("projects", {"name": project["name"]})
+        self.projects.going.add(pid)
+        try:
+            said, _why = await suite.ask_studio("projects", {"name": project["name"]})
+        finally:
+            self.projects.going.discard(pid)
         if said.get("id") and self.projects.by_studio(said["id"]) is None:      # Studio may have said so already
             self.projects.link(pid, str(said["id"]))
 
@@ -4064,6 +4070,14 @@ class WebServer:
                 found.append(path)
         return found
 
+    def _cleans_itself(self, stamp: str | None) -> bool:
+        """
+        Is a recording's sound cleaned without being asked? When that is chosen, and always for a voiceover, whose sound is all
+        there is of it: unless cleaning is switched off altogether.
+        """
+        how = self.cleaning.settings
+        return bool(how["auto"]) or (how.get("processing") != "off" and self.sound_only(stamp or ""))
+
     def _master_kept(self) -> None:
         """
         A run has finished and its recording is kept: it is cleaned by
@@ -4073,7 +4087,7 @@ class WebServer:
         stamp = self.line_check.stamp
         self.pipeline.sync(self._recordings_into())
         self._shoot_folder_soon(stamp)
-        changed = bool(self.cleaning.settings["auto"]) and not self.pipeline.ask(stamp, "clean")
+        changed = self._cleans_itself(stamp) and not self.pipeline.ask(stamp, "clean")
         changed = self._edit_out_of_date(stamp) or changed
         if not changed:
             return
@@ -4091,6 +4105,8 @@ class WebServer:
                 await self.line_check.settled()             # the session file is on the drive before it is copied
                 await asyncio.to_thread(self.shoots.ready, stamp)
                 self.pipeline.save()
+                if self.tell_studio is not None:
+                    await self.tell_studio()                # its folder is on Studio's list, or the recording shows nowhere there
             except OSError as e:
                 print(f"[SHOOT] couldn't make its folder: {e}")
         with contextlib.suppress(RuntimeError):             # no loop running: it is made when the clips come
@@ -4993,6 +5009,7 @@ class WebServer:
             "review_stop": self._on_review_stop_message,
             "delete_line": self._on_delete_line_message,
             "leave_out": self._on_leave_out_message,
+            "page_playing": self._on_page_playing_message,
             "showing": self.assist.seen,
         }
 
@@ -5842,7 +5859,36 @@ class WebServer:
             return
         if time.monotonic() - self._redo_since < self.redo_pause:
             return      # only just arrived (a one-word line is on its last word from the start)
+        if not self._redo_heard(sentences[line]):
+            return
         self._redo_task = asyncio.ensure_future(self._redo_next())
+
+    def _redo_heard(self, sentence: Any) -> bool:
+        """
+        Was a very short line said, since the prompter came to it? It is on its last word from the start, and anything heard
+        at all took the reader past it unread. Longer lines, and the old way of following, go by the place alone.
+        """
+        placed = self.line_check.placed
+        if placed is None or sentence.last_raw - sentence.first_raw >= 2:
+            return True
+        return any(w.line == sentence.index and w.on and w.hit and w.k == w.of - 1 for w in placed(self._redo_since))
+
+    async def redo_from(self, line: int) -> None:
+        """In a run of lines to read again: this one now, then those after it. One that wasn't among them joins them here."""
+        if self.redos is None:
+            return
+        if self._redo_task is not None:
+            self._redo_task.cancel()
+            await asyncio.gather(self._redo_task, return_exceptions=True)
+            if self.redos is None:
+                return
+        if line in self.redos:
+            self.redo_at = self.redos.index(line)
+        else:
+            self.redos = [*self.redos[:self.redo_at], line, *self.redos[self.redo_at:]]
+        await self._on_redo_message(None, {"wordIndex": self.line_check.sentences[line].first_raw})  # type: ignore[arg-type]
+        self._redo_since = time.monotonic()
+        await self.broadcast({"type": "redos", "lines": self.redos, "index": self.redo_at, "done": False})
 
     async def _redo_next(self) -> None:
         try:
@@ -5944,7 +5990,6 @@ class WebServer:
         """
         if self.is_prompting:
             return
-        self._review_loop = asyncio.get_running_loop()
         check = self.line_check
         pieces = await asyncio.to_thread(lambda: pieces_from(check.timeline(), check.audio_file))
         at: float = 0.0
@@ -5967,12 +6012,22 @@ class WebServer:
         else:
             with contextlib.suppress(TypeError, ValueError):
                 at = float(data.get("at") or 0)     # type: ignore[arg-type]
-        if not await asyncio.to_thread(self.review_player.play, pieces, at):
+        if not await self.play_pieces(pieces, at):
             await self.broadcast({"type": "review_player", **self.review_player.state(),
                                   "problem": "No sound was kept of this read"})
-            return
+
+    async def play_pieces(self, pieces: list[dict[str, Any]], at: float) -> bool:
+        """These, on the prompter's own speakers, with the screens told how far in it is. False: there is nothing to play."""
+        self._review_loop = asyncio.get_running_loop()
+        if not await asyncio.to_thread(self.review_player.play, pieces, at):
+            return False
         if self._review_task is None or self._review_task.done():
             self._review_task = asyncio.create_task(self._review_follow())
+        return True
+
+    async def _on_page_playing_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        """A page is playing some of a recording by itself: so that what is being heard can be told (assist.py)."""
+        self.assist.heard_on_page(data)
 
     async def _review_stop_for_read(self) -> None:
         if self.review_player.playing:
@@ -6016,14 +6071,19 @@ class WebServer:
         await asyncio.to_thread(self.review_player.stop)
         if not await self.line_check.leave_out(self._int_or_none(data.get("line")), out):
             return
-        job = self.pipeline.jobs.get(self.line_check.stamp or "")
-        behind = job is not None and job["stages"]["conform"]["state"] in ("done", "running")
-        if job is not None and behind:
-            sent = job["stages"]["deliver"]["state"] in ("done", "running")
-            job["stages"]["conform"]["behind"] = "Lines changed since: make the edit again" + (", then send it" if sent else "")
-            self.pipeline.save()
-            await self._jobs_changed()
+        behind = await self.edit_behind()
         await self.broadcast({"type": "left_out", "line": data.get("line"), "out": out, "behind": behind})
+
+    async def edit_behind(self) -> bool:
+        """The lines of the recording in hand were changed: an edit made of it says it is behind. Was there one?"""
+        job = self.pipeline.jobs.get(self.line_check.stamp or "")
+        if job is None or job["stages"]["conform"]["state"] not in ("done", "running"):
+            return False
+        sent = job["stages"]["deliver"]["state"] in ("done", "running")
+        job["stages"]["conform"]["behind"] = "Lines changed since: make the edit again" + (", then send it" if sent else "")
+        self.pipeline.save()
+        await self._jobs_changed()
+        return True
 
     async def _on_delete_line_message(self, ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
         """

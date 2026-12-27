@@ -2,7 +2,7 @@
  * Hearing a recording's sound: as recorded, cleaned, and enhanced online, at the same spot, and choosing the one the edit
  * uses. One player, drawn by the prompter and by the remote.
  *
- * SoundPick(box, { pre, button, toast(text, level), adjust(), closed(), busy(), sure })
+ * SoundPick(box, { pre, button, toast(text, level), adjust(), closed(), busy(), sure, send(message) })
  *   open(stamp)/close()   nothing is asked of the prompter, and nothing plays, while it is closed
  *   fresh()               the work on the recordings moved on: what is there may have changed
  *   isOpen(); back()      one step back: out of the comparing, else closed
@@ -140,6 +140,13 @@ function SoundPick(box, use) {
         [audio, coming].forEach(a => { if (a) { a.pause(); a.removeAttribute('src'); a.load(); } });
         audio = coming = null;
     }
+    // The prompter is told what plays here, so that an AI asked about "this bit" knows which
+    let toldAt = 0;
+    function tellPlaying(on) {
+        if (!use.send || on && Date.now() - toldAt < 2000) return;
+        toldAt = on ? Date.now() : 0;
+        use.send({ type: 'page_playing', on, recording: stamp, at: Math.round(spot * 100) / 100 });
+    }
     // The other version comes in where this one has got to, and this one only stops once it is ready: no gap to compare over
     function load(play) {
         const p = part();
@@ -162,7 +169,8 @@ function SoundPick(box, use) {
             if (coming !== a) return;
             if (spot > 0.05) { a.addEventListener('seeked', start, { once: true }); a.currentTime = Math.min(spot, Math.max(0, p.seconds - 0.05)); } else start();
         }, { once: true });
-        a.addEventListener('timeupdate', () => { if (audio === a && !a.seeking) { spot = a.currentTime; drawTime(); } });
+        a.addEventListener('timeupdate', () => { if (audio === a && !a.seeking) { spot = a.currentTime; drawTime(); tellPlaying(!a.paused && !a.ended); } });
+        a.addEventListener('pause', () => { if (audio === a) tellPlaying(false); });
         a.addEventListener('ended', () => { if (audio === a) { spot = 0; a.currentTime = 0; draw(); } });
         a.addEventListener('error', () => { if (coming === a || audio === a) { if (coming === a) coming = null; else audio = null; use.toast('Could not play the ' + NAMES[k].toLowerCase() + ' sound', 'error'); draw(); } });
         a.src = `/recording-sound/${encodeURIComponent(stamp)}/${p.n}/${kind}`;
