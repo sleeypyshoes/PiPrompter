@@ -80,13 +80,16 @@ def others() -> list[dict[str, str]]:
         return sorted((found for found in pool.map(ask, near_by) if found), key=lambda f: (f["name"].casefold(), f["address"]))
 
 
-def there(address: object) -> dict[str, Any]:
+CLOUD = "cloud"         # in place of an address: the person's own cloud, which this prompter answers for (server, /cloud/handover)
+
+
+def there(address: object, cloud: str | None = None) -> dict[str, Any]:
     """
     What the prompter at an address has to fetch, for the person to choose from before anything is copied:
     {"from", "projects": [{"id", "name", "finished", "unfinished"}], "loose": {"finished", "unfinished"}, "bytes"},
     or {"error"} with why not. Unfinished: recordings whose edit isn't made, which are taken over to carry on with here.
     """
-    pi = near(address)
+    pi = cloud if address == CLOUD else near(address)
     if pi is None:
         return {"error": "That isn't the address of a machine on this network"}
     try:
@@ -115,7 +118,7 @@ def there(address: object) -> dict[str, Any]:
         film = r.get("for") if isinstance(r.get("for"), dict) else {}
         (project(film.get("project"), film.get("project_name")) or loose)["unfinished"] += 1
     size = sum(int(x.get("bytes") or 0) for x in (*found, *raw))
-    out = {"from": pi, "projects": sorted(projects.values(), key=lambda p: p["name"].casefold()), "loose": loose, "bytes": size}
+    out = {"from": CLOUD if address == CLOUD else pi, "projects": sorted(projects.values(), key=lambda p: p["name"].casefold()), "loose": loose, "bytes": size}
     if said.get("why") and not found and not raw:
         out["error"] = str(said["why"])
     return out
@@ -145,12 +148,13 @@ class Fetching:
                 self._state["shown"] = True
             return new
 
-    def start(self, address: object, project: object, everything: bool = False, loop: asyncio.AbstractEventLoop | None = None) -> str | None:
+    def start(self, address: object, project: object, everything: bool = False, loop: asyncio.AbstractEventLoop | None = None,
+              cloud: str | None = None) -> str | None:
         """
         Begin fetching a project (by Studio's id for it, or its name), or with `everything` all that the other machine
         gives. Returns why not, if it can't begin. `loop`: the prompter's own, which is told of each recording taken over.
         """
-        pi, wanted = near(address), "" if everything else str(project or "").strip()[:200]
+        pi, wanted = cloud if address == CLOUD else near(address), "" if everything else str(project or "").strip()[:200]
         if pi is None:
             return "That isn't the address of a machine on this network"
         if not wanted and not everything:

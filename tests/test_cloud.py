@@ -32,6 +32,8 @@ class PretendDrive:
         self.app.router.add_get("/files/{id}", self.read)
         self.app.router.add_post("/upload", self.upload)
         self.app.router.add_patch("/upload/{id}", self.replace)
+        self.app.router.add_put("/whole/{token}", self.whole)
+        self.waiting: dict[str, dict] = {}
 
     def put(self, parent: str, name: str, data: bytes | None = None) -> str:
         key = f"f{len(self.files) + 1}"
@@ -71,11 +73,34 @@ class PretendDrive:
         self._allowed(request)
         self.seen["read"] += 1
         assert request.query.get("alt") == "media"
-        return web.Response(body=self.files[request.match_info["id"]]["data"])
+        data = self.files[request.match_info["id"]]["data"]
+        span = request.headers.get("Range")
+        if span:
+            start = int(span.split("=")[1].split("-")[0])
+            return web.Response(status=206, body=data[start:], headers={"Content-Range": f"bytes {start}-{len(data) - 1}/{len(data)}"})
+        return web.Response(body=data)
+
+    def _begin(self, request: web.Request, what: dict) -> web.Response:
+        token = f"t{len(self.waiting) + 1}"
+        self.waiting[token] = what
+        return web.Response(headers={"Location": f"{self.base}/whole/{token}"})
+
+    async def whole(self, request: web.Request) -> web.Response:
+        """The second half of a resumable upload: the file itself, sent to the place the first half answered with."""
+        what = self.waiting.pop(request.match_info["token"])
+        data = await request.read()
+        assert int(request.headers["Content-Length"]) == len(data)
+        self.seen["write"] += 1
+        if "id" in what:
+            self.files[what["id"]]["data"] = data
+            return web.json_response({"id": what["id"]})
+        return web.json_response({"id": self.put(what["parents"][0], what["name"], data)})
 
     async def upload(self, request: web.Request) -> web.Response:
         self._allowed(request)
         self.seen["write"] += 1
+        if request.query.get("uploadType") == "resumable":
+            return self._begin(request, await request.json())
         assert request.query.get("uploadType") == "multipart"
         reader = await request.multipart()
         about = json.loads(await (await reader.next()).text())
@@ -84,6 +109,8 @@ class PretendDrive:
 
     async def replace(self, request: web.Request) -> web.Response:
         self._allowed(request)
+        if request.query.get("uploadType") == "resumable":
+            return self._begin(request, {"id": request.match_info["id"]})
         self.seen["write"] += 1
         self.files[request.match_info["id"]]["data"] = await request.read()
         return web.json_response({"id": request.match_info["id"]})
@@ -111,6 +138,26 @@ def device(tmp_path: Path, pretend: PretendDrive, name: str = "laptop", signed_i
         (home / "client").write_text(json.dumps({"id": "c.apps.googleusercontent.com", "secret": "s" * 20}), encoding="utf-8")
     drive = cloud.Drive(home / "rclone.conf", home / "client", {"token": pretend.base + "/token", "files": pretend.base + "/files"}, pretend.base + "/upload")
     return cloud.Orders(drive, lambda: "Autocue")
+
+
+def shoots(tmp_path: Path, pretend: PretendDrive, name: str = "tablet") -> cloud.CloudShoots:
+    """One device's side of the recordings in the cloud."""
+    return cloud.CloudShoots(device(tmp_path, pretend, name).drive, lambda: "Autocue")
+
+
+STAMP = "2026-12-27_10-00-00"
+
+
+def recording(tmp_path: Path, stamp: str = STAMP, sound: bytes = b"RIFF" + b"\x01" * 3000) -> tuple[dict, dict[str, Path]]:
+    """A recording as the prompter lists one that isn't edited yet, with where its files are."""
+    folder = tmp_path / "recordings"
+    (folder / f"audio_{stamp}").mkdir(parents=True, exist_ok=True)
+    files = {f"lines_{stamp}.jsonl": b'{"line": 1}\n', f"audio_{stamp}/take_001.wav": sound, f"session_{stamp}.json": b'{"name": "Intro", "takes": 1}'}
+    for inside, data in files.items():
+        (folder / inside).write_bytes(data)
+    entry = {"stamp": stamp, "name": "Intro", "takes": 1, "for": {"project": "s1", "part": "p1", "project_name": "Potato history", "part_name": "Intro"},
+             "number": 1, "files": [{"path": inside, "size": len(data)} for inside, data in files.items()]}
+    return entry, {inside: folder / inside for inside in files}
 
 
 SHARED = {"version": 1, "projects": [{"id": "s1", "name": "Potato history"}], "windows": [], "recordings": {}, "changed": {"project/s1": 5}}
@@ -250,6 +297,7 @@ async def prompter(tmp_path, pretend):
     """The prompter's own server, with its cloud pointed at the stand-in Drive."""
     web_server = WebServer(takes_dir=str(tmp_path / "takes"), samples_dir=str(tmp_path / "samples"))
     web_server.cloud = device(tmp_path, pretend)
+    web_server.cloud_shoots = cloud.CloudShoots(web_server.cloud.drive, lambda: "Autocue")
     client = TestClient(TestServer(web_server.app, host="127.0.0.1"))
     await client.start_server()
     client.web = web_server
@@ -477,3 +525,151 @@ class TestScriptsBetweenTwoPrompters:
         back = (await tablet.exchange("tablet-1", "My iPad", SHARED, mine))[0]["scripts"]
         assert [(s["name"], s["text"]) for s in back] == [("Intro.md", "Hello potatoes")]
         assert cloud.take_scripts([{"scripts": back}], tmp_path / "saved", {}, lambda sid: True) == []
+
+
+class TestARecordingInTheCloud:
+    async def test_it_goes_up_whole_with_what_it_is_last(self, tmp_path, pretend):
+        """Verify a recording's files go into Shoots/<device>/<stamp>/ under their own places, and about.json says what it is."""
+        tablet = shoots(tmp_path, pretend)
+        entry, paths = recording(tmp_path)
+        assert await tablet.up("tablet-1", "My iPad", [(entry, paths)]) == {}
+        folder = pretend.named(STAMP)[0]
+        inside = {f["name"]: f["data"] for f in pretend.files.values() if f["parent"] == folder["id"]}
+        assert set(inside) == {*paths, "about.json"} and inside[f"audio_{STAMP}/take_001.wav"] == paths[f"audio_{STAMP}/take_001.wav"].read_bytes()
+        about = json.loads(inside["about.json"])
+        assert about["device"] == "tablet-1" and about["device_name"] == "My iPad" and about["for"]["part"] == "p1"
+        assert max(pretend.files.values(), key=lambda f: f["made"])["name"] == "about.json"
+
+    async def test_a_device_that_filmed_nothing_makes_no_folder(self, tmp_path, pretend):
+        """Verify a device with no recording to send asks nothing of the Drive and leaves no folder there."""
+        assert await shoots(tmp_path, pretend).up("tablet-1", "My iPad", []) == {} and not pretend.files and pretend.seen["token"] == 0
+
+    async def test_the_screens_can_say_what_is_going_up_and_when_it_is_all_there(self, tmp_path, pretend):
+        """Verify the state names the recording while it goes up, counts the ones in the cloud after, and keeps a failure's reason."""
+        tablet = shoots(tmp_path, pretend)
+        seen = []
+        real = tablet.drive.put_file
+
+        async def watched(*a, **k):
+            seen.append(dict(tablet.state()))
+            return await real(*a, **k)
+        tablet.drive.put_file = watched
+        assert tablet.state() == {"sending": "", "waiting": 0, "up": 0, "problem": ""}
+        await tablet.up("tablet-1", "My iPad", [recording(tmp_path), recording(tmp_path, "2026-12-27_11-00-00")])
+        assert seen[0]["sending"] == "Intro" and seen[0]["waiting"] == 1 and seen[-1]["waiting"] == 0
+        assert tablet.state() == {"sending": "", "waiting": 0, "up": 2, "problem": ""}
+        pretend.refuse, tablet.drive._access = True, None
+        with pytest.raises(cloud.CloudError):
+            await tablet.up("tablet-1", "My iPad", [recording(tmp_path, "2026-12-27_12-00-00")])
+        assert tablet.state()["sending"] == "" and "Sign in" in tablet.state()["problem"]
+
+    async def test_it_is_not_sent_twice(self, tmp_path, pretend):
+        """Verify a recording that is up as it is here is not sent again, by this run or after a restart."""
+        entry, paths = recording(tmp_path)
+        tablet = shoots(tmp_path, pretend)
+        await tablet.up("tablet-1", "My iPad", [(entry, paths)])
+        wrote = pretend.seen["write"]
+        await tablet.up("tablet-1", "My iPad", [(entry, paths)])
+        await shoots(tmp_path, pretend).up("tablet-1", "My iPad", [(entry, paths)])
+        assert pretend.seen["write"] == wrote + 1 and len(pretend.named("about.json")) == 1      # only what it is, again, after the restart
+
+    async def test_one_that_grew_is_brought_up_to_date_in_place(self, tmp_path, pretend):
+        """Verify a file that changed here replaces its own copy in the cloud, and no second one is made."""
+        tablet = shoots(tmp_path, pretend)
+        await tablet.up("tablet-1", "My iPad", [recording(tmp_path)])
+        entry, paths = recording(tmp_path, sound=b"RIFF" + b"\x02" * 5000)
+        await tablet.up("tablet-1", "My iPad", [(entry, paths)])
+        sound = pretend.named(f"audio_{STAMP}/take_001.wav")
+        assert len(sound) == 1 and len(sound[0]["data"]) == 5004
+
+    async def test_another_device_sees_it_only_once_it_is_whole(self, tmp_path, pretend):
+        """Verify the laptop lists the tablet's recording with its files once about.json is there, and not before."""
+        tablet, laptop = shoots(tmp_path, pretend), shoots(tmp_path, pretend, "laptop")
+        entry, paths = recording(tmp_path)
+        await tablet.up("tablet-1", "My iPad", [(entry, paths)])
+        seen = await laptop.there("laptop-1")
+        assert [(r["stamp"], r["name"], r["device_name"], r["bytes"]) for r in seen] == [(STAMP, "Intro", "My iPad", sum(f["size"] for f in entry["files"]))]
+        assert laptop.file(STAMP, f"session_{STAMP}.json") and laptop.file(STAMP, "about.json") is None and laptop.file(STAMP, "../x") is None
+        about = pretend.named("about.json")[0]
+        del pretend.files[about["id"]]
+        assert await laptop.there("laptop-1") == []
+
+    async def test_a_device_does_not_list_its_own(self, tmp_path, pretend):
+        """Verify the device that filmed a recording isn't offered it back."""
+        tablet = shoots(tmp_path, pretend)
+        await tablet.up("tablet-1", "My iPad", [recording(tmp_path)])
+        assert await tablet.there("tablet-1") == []
+
+    async def test_one_with_a_file_missing_or_cut_short_is_not_listed(self, tmp_path, pretend):
+        """Verify a recording whose file in the cloud isn't the size it should be is left until it is."""
+        tablet, laptop = shoots(tmp_path, pretend), shoots(tmp_path, pretend, "laptop")
+        await tablet.up("tablet-1", "My iPad", [recording(tmp_path)])
+        pretend.named(f"audio_{STAMP}/take_001.wav")[0]["data"] = b"RIFF"
+        assert await laptop.there("laptop-1") == []
+
+    async def test_taking_it_over_leaves_word_and_it_is_not_sent_again(self, tmp_path, pretend):
+        """Verify the device that takes a recording over leaves word, the one that filmed it is told, and nothing is deleted."""
+        tablet, laptop = shoots(tmp_path, pretend), shoots(tmp_path, pretend, "laptop")
+        entry, paths = recording(tmp_path)
+        await tablet.up("tablet-1", "My iPad", [(entry, paths)])
+        await laptop.there("laptop-1")
+        files = len(pretend.files)
+        assert await laptop.taken(STAMP, "My laptop") and await laptop.taken(STAMP, "My laptop")
+        assert len(pretend.files) == files + 1 and len(pretend.named(f"taken-{STAMP}.json")) == 1
+        assert await tablet.up("tablet-1", "My iPad", [(entry, paths)]) == {STAMP: "My laptop"}
+        assert (await laptop.there("laptop-1"))[0]["taken_by"] == {"name": "My laptop"}
+        assert not await laptop.taken("2020-01-01_00-00-00", "My laptop")
+
+    async def test_not_signed_in_says_so(self, tmp_path, pretend):
+        """Verify a device with no sign-in is told so when it lists or sends recordings."""
+        drive = device(tmp_path, pretend, "nobody", signed_in=False).drive
+        with pytest.raises(cloud.CloudError, match="Not signed in"):
+            await cloud.CloudShoots(drive, lambda: "Autocue").there("x")
+
+    async def test_folders_that_are_not_ours_are_passed_over(self, tmp_path, pretend):
+        """Verify folders in Shoots that aren't a device's or a recording's, and an about.json that isn't ours, are passed over."""
+        tablet, laptop = shoots(tmp_path, pretend), shoots(tmp_path, pretend, "laptop")
+        await tablet.up("tablet-1", "My iPad", [recording(tmp_path)])
+        top, mine = pretend.named("Shoots")[0]["id"], pretend.named("tablet-1")[0]["id"]
+        pretend.put(top, "has space")
+        odd = pretend.put(mine, "2026-12-27_11-00-00")
+        pretend.put(odd, "about.json", b"not json")
+        pretend.put(mine, "Holiday")
+        assert [r["stamp"] for r in await laptop.there("laptop-1")] == [STAMP]
+
+
+class TestTakingOverFromTheCloud:
+    async def test_the_prompter_answers_for_the_cloud_as_another_machine_would(self, prompter, tmp_path, pretend):
+        """Verify /cloud/handover lists the other device's recording, a file of it comes through whole, and a break is carried on from."""
+        entry, paths = recording(tmp_path)
+        await shoots(tmp_path, pretend).up("tablet-1", "My iPad", [(entry, paths)])
+        said = await (await prompter.get("/cloud/handover", headers=HERE)).json()
+        assert said["sessions"] == [] and [r["stamp"] for r in said["raw"]] == [STAMP]
+        wav = f"audio_{STAMP}/take_001.wav"
+        r = await prompter.get("/cloud/handover/file", params={"raw": STAMP, "path": wav}, headers=HERE)
+        assert r.status == 200 and await r.read() == paths[wav].read_bytes()
+        r = await prompter.get("/cloud/handover/file", params={"raw": STAMP, "path": wav}, headers={**HERE, "Range": "bytes=3000-"})
+        assert r.status == 206 and await r.read() == paths[wav].read_bytes()[3000:]
+        assert (await prompter.get("/cloud/handover/file", params={"raw": STAMP, "path": "about.json"}, headers=HERE)).status == 404
+        r = await prompter.post("/cloud/handover/taken", json={"stamp": STAMP}, headers=HERE)
+        assert r.status == 200 and len(pretend.named(f"taken-{STAMP}.json")) == 1
+
+    @pytest.mark.parametrize("path", ["/cloud/handover", "/cloud/handover/file?raw=x&path=y"])
+    async def test_a_web_page_cannot_ask(self, prompter, path):
+        """Verify only this computer itself reads the cloud through the prompter: a page in a browser is refused."""
+        assert (await prompter.get(path, headers={"Origin": "http://evil.example"})).status in (401, 403)
+        assert (await prompter.post("/cloud/handover/taken", json={"stamp": STAMP}, headers={"Host": "evil.example"})).status in (401, 403)
+
+    async def test_the_cloud_is_offered_to_fetch_from_only_while_it_is_on(self, prompter, monkeypatch):
+        """Verify "Your Google Drive" is among the places to fetch from once Studio keeps the projects in the cloud, and not before."""
+        monkeypatch.setattr("autocue.server.fetching_others", lambda: [])
+        assert (await (await prompter.get("/fetch/others", headers=HERE)).json())["others"] == []
+        await prompter.post("/cloud/orders", json={"device": "laptop-1", "name": "My laptop", "shared": SHARED}, headers=HERE)
+        assert (await (await prompter.get("/fetch/others", headers=HERE)).json())["others"] == [{"address": "cloud", "name": "Your Google Drive", "kind": "cloud"}]
+
+    async def test_what_is_there_names_the_project_and_counts_it(self, prompter, tmp_path, pretend):
+        """Verify asking what the cloud has to fetch gives the project the recording was filmed for, as for another machine."""
+        await shoots(tmp_path, pretend).up("tablet-1", "My iPad", [recording(tmp_path)])
+        said = await (await prompter.get("/fetch/there", params={"from": "cloud"}, headers=HERE)).json()
+        assert said.get("from") == "cloud", said
+        assert said["projects"] == [{"id": "s1", "name": "Potato history", "finished": 0, "unfinished": 1}]

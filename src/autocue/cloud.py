@@ -163,6 +163,35 @@ class Drive:
             done = await self._ask(http, "POST", self.upload, params={"uploadType": "multipart", "fields": "id"}, data=whole)
         return str(done["id"])
 
+    async def put_file(self, http: aiohttp.ClientSession, folder: str, name: str, path: Path, file: str | None = None) -> str:
+        """A file of any size from this device's disk, into a folder, or as the new content of the file it is already."""
+        headers = await self._headers(http)
+        if file:
+            begin = http.patch(f"{self.upload}/{file}", params={"uploadType": "resumable", "fields": "id"}, headers=headers, json={})
+        else:
+            begin = http.post(self.upload, params={"uploadType": "resumable", "fields": "id"}, headers=headers,
+                              json={"name": name, "parents": [folder]})
+        async with begin as r:
+            where = r.headers.get("Location")
+            if r.status >= 300 or not where:
+                raise CloudError(f"Google Drive answered {r.status}.")
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            async with http.put(where, data=f if size else b"", headers={"Content-Length": str(size), "Content-Type": "application/octet-stream"}) as r:
+                if r.status >= 300:
+                    raise CloudError(f"Google Drive answered {r.status}.")
+                done = await r.json(content_type=None)
+        return str(done["id"])
+
+    @contextlib.asynccontextmanager
+    async def stream(self, http: aiohttp.ClientSession, file: str, span: str | None = None) -> Any:
+        """A file's content as it comes, for one of any size. `span`: a Range header, to carry on from where it stopped."""
+        headers = {**(await self._headers(http)), **({"Range": span} if span else {})}
+        async with http.get(f"{self.urls['files']}/{file}", params={"alt": "media"}, headers=headers) as r:
+            if r.status >= 300:
+                raise CloudError(f"Google Drive answered {r.status}.")
+            yield r
+
 
 class Orders:
     """
@@ -343,3 +372,163 @@ def take_scripts(others: list[dict[str, Any]], saved: Path, marks: dict[str, str
         marks[name] = theirs
         written.append((s["project"], target, here is None))
     return written
+
+
+# Recordings whose edit isn't made, put in the cloud by the device that filmed them, for another to take over.
+
+SHOOTS = "Shoots"               # in Studio's folder: a folder for each device, in it one for each recording
+ABOUT = "about.json"            # in a recording's folder, written last: what it is, and every file of it
+TAKEN = re.compile(r"taken-(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})\.json")
+LONG = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=120)
+
+
+class CloudShoots:
+    """
+    The recordings a device filmed and hasn't edited, as they lie in the cloud: <Studio's folder>/Shoots/<device>/
+    <stamp>/ holds the files handover.raw lists, each under its place in the prompter's folder as its name, and
+    about.json, which comes last, so that a recording is there only once all of it is. The device that takes one over
+    leaves taken-<stamp>.json beside its folder. Nothing is ever deleted here.
+    """
+
+    def __init__(self, drive: Drive, under: Any) -> None:
+        self.drive, self.under = drive, under
+        self.problem = ""
+        self._up: dict[str, str] = {}                           # by stamp: the mark of what of it is up there
+        self.sending = ""                                       # the name of the recording that is going up just now
+        self.waiting = 0                                        # how many more are to follow it
+        self._where: dict[str, tuple[str, dict[str, str]]] = {}  # by stamp: its device's folder, and each file's id
+        self._read: dict[str, tuple[str, Any]] = {}
+        self._one = asyncio.Lock()
+
+    def state(self) -> dict[str, Any]:
+        """For the screens: what is going up, how many follow, how many are whole in the cloud, and why not if it failed."""
+        return {"sending": self.sending, "waiting": self.waiting, "up": len(self._up), "problem": self.problem}
+
+    async def _json(self, http: aiohttp.ClientSession, f: dict[str, Any]) -> Any:
+        key, mark = str(f["id"]), str(f.get("md5Checksum") or f.get("modifiedTime") or "")
+        if key not in self._read or self._read[key][0] != mark:
+            try:
+                self._read[key] = (mark, json.loads((await self.drive.read(http, key)).decode("utf-8")))
+            except (ValueError, UnicodeDecodeError):
+                self._read[key] = (mark, None)
+        return self._read[key][1]
+
+    async def _run(self, what: Any) -> Any:
+        async with self._one:
+            try:
+                async with aiohttp.ClientSession(timeout=LONG) as http:
+                    done = await what(http)
+            except CloudError as e:
+                self.problem = str(e)
+                self.drive.forget()
+                raise
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError, KeyError, TypeError) as e:
+                self.problem = f"Google Drive couldn't be reached: is this device on the internet? ({type(e).__name__})"
+                self.drive.forget()
+                raise CloudError(self.problem) from e
+            self.problem = ""
+            return done
+
+    async def up(self, device: str, name: str, recordings: list[tuple[dict[str, Any], dict[str, Path]]]) -> dict[str, str]:
+        """
+        Put up each recording that isn't there as it is here: [(what handover says of it, with "stamp" and "files",
+        each file's place on this device)]. Returns {stamp: the device that has taken it over}; one that was taken
+        over is not sent again.
+        """
+        if not DEVICE.fullmatch(device):
+            raise CloudError("This device has no name the cloud can file it under.")
+        if not recordings:
+            return {}                   # a device that filmed nothing has no folder there
+
+        async def go(http: aiohttp.ClientSession) -> dict[str, str]:
+            mine = await self.drive.folder(http, f"{self.under()}/{STUDIO}/{SHOOTS}/{device}")
+            there = await self.drive.listed(http, mine)
+            taken: dict[str, str] = {}
+            for f in there:
+                if (m := TAKEN.fullmatch(str(f["name"]))) and m.group(1) not in taken:
+                    said = await self._json(http, f)
+                    taken[m.group(1)] = str((said or {}).get("by") or "another device")[:80] if isinstance(said, dict) else "another device"
+            todo = []
+            for entry, paths in recordings:
+                about = {**entry, "format": "studio-shoot", "version": 1, "device": device, "device_name": name[:80]}
+                mark = hashlib.sha256(json.dumps(about, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+                if str(entry["stamp"]) not in taken and self._up.get(str(entry["stamp"])) != mark:
+                    todo.append((entry, paths, about, mark))
+            for n, (entry, paths, about, mark) in enumerate(todo):
+                stamp = str(entry["stamp"])
+                self.sending, self.waiting = str(entry.get("name") or stamp), len(todo) - n - 1
+                folder = next((str(f["id"]) for f in there if f.get("mimeType") == FOLDER and f["name"] == stamp), None) \
+                    or await self.drive.folder(http, f"{self.under()}/{STUDIO}/{SHOOTS}/{device}/{stamp}")
+                has: dict[str, dict[str, Any]] = {}
+                for f in await self.drive.listed(http, folder):
+                    has.setdefault(str(f["name"]), f)
+                for f in entry["files"]:
+                    inside, old = str(f["path"]), has.get(str(f["path"]))
+                    if old is None or str(old.get("size")) != str(f["size"]):
+                        await self.drive.put_file(http, folder, inside, paths[inside], str(old["id"]) if old else None)
+                data = json.dumps(about, ensure_ascii=False).encode("utf-8")
+                await self.drive.write(http, folder, ABOUT, data, str(has[ABOUT]["id"]) if ABOUT in has else None)
+                self._up[stamp] = mark
+            return taken
+        try:
+            done: dict[str, str] = await self._run(go)
+        finally:
+            self.sending, self.waiting = "", 0
+        return done
+
+    async def there(self, own: str = "") -> list[dict[str, Any]]:
+        """
+        The other devices' recordings that are whole in the cloud, newest first, as handover lists one ("stamp",
+        "name", "for", "files", ...), with "device_name" and, once one was taken over, "taken_by".
+        """
+        async def go(http: aiohttp.ClientSession) -> list[dict[str, Any]]:
+            top = await self.drive.folder(http, f"{self.under()}/{STUDIO}/{SHOOTS}")
+            found: dict[str, dict[str, Any]] = {}
+            where: dict[str, tuple[str, dict[str, str]]] = {}
+            for device in await self.drive.listed(http, top):
+                if device.get("mimeType") != FOLDER or device["name"] == own or not DEVICE.fullmatch(str(device["name"])):
+                    continue
+                inside = await self.drive.listed(http, str(device["id"]))
+                taken: dict[str, str] = {}
+                for f in inside:
+                    if (m := TAKEN.fullmatch(str(f["name"]))) and m.group(1) not in taken:
+                        said = await self._json(http, f)
+                        taken[m.group(1)] = str((said or {}).get("by") or "another device")[:80] if isinstance(said, dict) else "another device"
+                for folder in inside:
+                    stamp = str(folder["name"])
+                    if folder.get("mimeType") != FOLDER or not TAKEN.fullmatch(f"taken-{stamp}.json") or stamp in found:
+                        continue
+                    has: dict[str, dict[str, Any]] = {}
+                    for f in await self.drive.listed(http, str(folder["id"])):
+                        has.setdefault(str(f["name"]), f)
+                    about = await self._json(http, has[ABOUT]) if ABOUT in has else None
+                    if not isinstance(about, dict) or about.get("format") != "studio-shoot" or about.get("stamp") != stamp \
+                            or not isinstance(about.get("files"), list):
+                        continue        # not all of it is there yet
+                    files = [f for f in about["files"] if isinstance(f, dict) and isinstance(f.get("path"), str) and isinstance(f.get("size"), int)]
+                    if len(files) != len(about["files"]) or any(str(has.get(f["path"], {}).get("size")) != str(f["size"]) for f in files):
+                        continue
+                    found[stamp] = {**about, "files": files, "bytes": sum(f["size"] for f in files),
+                                    **({"taken_by": {"name": taken[stamp]}} if stamp in taken else {})}
+                    where[stamp] = (str(device["id"]), {f["path"]: str(has[f["path"]]["id"]) for f in files})
+            self._where = where
+            return [found[stamp] for stamp in sorted(found, reverse=True)]
+        done: list[dict[str, Any]] = await self._run(go)
+        return done
+
+    def file(self, stamp: str, inside: str) -> str | None:
+        """The id in the Drive of one file of a recording that `there` listed."""
+        return self._where.get(stamp, ("", {}))[1].get(inside)
+
+    async def taken(self, stamp: str, by: str) -> bool:
+        """Leave word that this device has the whole of a recording and carries on with it. False if it isn't one that was listed."""
+        if stamp not in self._where:
+            return False
+
+        async def go(http: aiohttp.ClientSession) -> bool:
+            folder, name = self._where[stamp][0], f"taken-{stamp}.json"
+            if not any(f["name"] == name for f in await self.drive.listed(http, folder)):
+                await self.drive.write(http, folder, name, json.dumps({"by": by[:80], "at": round(time.time())}).encode("utf-8"))
+            return True
+        done: bool = await self._run(go)
+        return done
