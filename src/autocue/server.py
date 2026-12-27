@@ -5000,7 +5000,7 @@ class WebServer:
         return web.json_response({"cameras": [{**c, "paired": c["address"] in known} for c in found]})
 
     async def _handle_recorder_pair(self, request: web.Request) -> web.Response:
-        """Pair a camera showing its pairing screen, and add it as the next of A to C."""
+        """Pair a camera showing its pairing screen, and add it under the first free letter."""
         data = await self._recorder_body(request)
         address = str((data or {}).get("address") or "").upper()
         cameras = [dict(c) for c in self.recorder_settings.get("cameras") or []]
@@ -5008,8 +5008,6 @@ class WebServer:
             return web.json_response({"error": "Bad request"}, status=400)
         if self.is_prompting or self.recorder_busy:
             return web.json_response({"error": "Stop the prompter first" if self.is_prompting else "Busy"}, status=409)
-        if len(cameras) >= recorders.MAX_CAMERAS and address not in {c.get("address") for c in cameras}:
-            return web.json_response({"error": "Three cameras at most: forget one first"}, status=400)
         self.recorder_busy = True
         try:
             ok, why = await self.recorder_pair(address)
@@ -5019,7 +5017,7 @@ class WebServer:
             return web.json_response({"error": why}, status=502)
         if address not in {c.get("address") for c in cameras}:
             taken = {c.get("name") for c in cameras}
-            cameras.append({"name": next(n for n in "ABC" if n not in taken) if set("ABC") - taken else "D",
+            cameras.append({"name": next(n for i in range(len(cameras) + 1) if (n := recorders.letter(i)) not in taken),
                             "address": address})
         backend = "both" if self.recorder_settings.get("backend") in ("usb", "both") else "sony_ble"
         return await self._recorder_save({**self.recorder_settings, "backend": backend, "cameras": cameras})

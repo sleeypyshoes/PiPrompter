@@ -218,7 +218,7 @@ DEFAULT_CONFIG: Config = {
 
     # Cameras rolled when prompting starts and cut when it stops (see
     # recorder.py). backend: off; sony_ble for Sony cameras over
-    # Bluetooth (up to three, paired from the remote's Settings), which
+    # Bluetooth (any number, paired from the remote's Settings), which
     # record to their own cards; usb for a camera plugged into the Pi as
     # a webcam, whose picture the Pi records itself (megabits: how much
     # it keeps a second); or both. press: "pair" (record pressed and released) or
