@@ -10,6 +10,11 @@ fetched again; a Premiere project already here is never replaced.
 
     python -m autocue.conform.pull                the newest finished session
     python -m autocue.conform.pull --watch        each one, as it is finished
+    python -m autocue.conform.pull --project "Potato history"     every finished session of one project
+
+A session filmed into a project's own folder (Projects/<project>/<part>/)
+is kept in the same folders here, known by the same ids, so GORILLAGEAR
+Studio on this computer lists it under the same project and part.
 """
 
 from __future__ import annotations
@@ -34,7 +39,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from .. import shoot
+from .. import projectfolder, shoot, suite
 from ..safefile import locked
 from . import launcher
 
@@ -203,7 +208,7 @@ def sessions(pi: str, timeout: float = 6.0) -> list[dict[str, Any]]:
 MARK = ".autocue-fetched.json"
 
 
-def place(session: dict[str, Any], edits: Path) -> Path:
+def place(session: dict[str, Any], edits: Path, make: bool = False) -> Path:
     """
     A session's folder on this computer: in its project's, if it has one. One that is here already stays where it is,
     whatever project it is in now: it may have been edited in, and nothing here is moved or fetched twice.
@@ -215,6 +220,10 @@ def place(session: dict[str, Any], edits: Path) -> Path:
         for folder in sorted(edits.iterdir()):
             if (folder / name / MARK).is_file():
                 return folder / name
+    # Filmed into a project's own folder: the same folders here, known by the same ids (made when it is fetched)
+    home = projectfolder.fetched(edits, session.get("home"), make) if session.get("home") else None
+    if home is not None:
+        return home / name
     project = re.sub(r" {2,}", " ", re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", str(session.get("project") or ""))).strip(" .")
     if re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", project):
         project = "_" + project             # names Windows keeps for itself
@@ -279,7 +288,10 @@ def pull(pi: str, edits: Path, stamp: str | None = None, say: Callable[[str], No
     session = next((s for s in found if stamp in (None, s["stamp"])), None)
     if session is None:
         raise NothingReady(why or "No finished edit on the prompter yet. It is listed once Footage and Edit are done.")
-    root = place(session, edits)
+    try:
+        root = place(session, edits, make=True)
+    except OSError:
+        root = place({**session, "home": None}, edits)      # its project's folder can't be made here: as before
     total = sum(f["size"] for f in session["files"])
     say(f"Fetching {session['name']} from the prompter: {len(session['files'])} files, {megabytes(total)}, into {root}")
     try:        # what was fetched last time, by its size on the prompter: a timeline changed here is not fetched again
@@ -331,7 +343,35 @@ def pull(pi: str, edits: Path, stamp: str | None = None, say: Callable[[str], No
         say("Not in the folder (named by a timeline): " + ", ".join(sorted(missing)))
     for name, where in sorted(unsure.items()):
         say(f"There is more than one {name} and nothing says which a timeline means, so none was chosen: " + ", ".join(where))
+    if session.get("home") and root.parent.parent.parent == edits:
+        suite.list_shoots(edits)        # GORILLAGEAR Studio on this computer then lists it under its project and part
     return root
+
+
+def of_project(found: list[dict[str, Any]], project: str) -> list[dict[str, Any]]:
+    """The finished sessions of one project, by its name (capitals apart) or its id, the oldest first."""
+    wanted = project.strip().casefold()
+
+    def its(session: dict[str, Any]) -> bool:
+        about = (session.get("home") or {}).get("project") or {}
+        return wanted in (str(about.get("id") or "").casefold(), str(about.get("name") or "").casefold(), str(session.get("project") or "").casefold())
+    return [s for s in reversed(found) if wanted and its(s)]
+
+
+def pull_project(pi: str, edits: Path, project: str, say: Callable[[str], None] = print,
+                 progress: Callable[[int, int, float], None] = lambda done, total, rate: None) -> list[Path]:
+    """
+    Every finished session of one project, each in its part's folder under `edits`: what is here already is not
+    fetched again. Returns the folders. A session whose edit isn't made yet on the prompter isn't listed by it.
+    """
+    said = asked(pi, ask=True)
+    found = said.get("sessions") or []
+    mine = of_project(found, project)
+    if not mine:
+        raise NothingReady(str(said.get("why") or "") or f"No finished session of {project} on the prompter yet. One is listed once Footage and Edit are done.")
+    called = str(((mine[0].get("home") or {}).get("project") or {}).get("name") or mine[0].get("project") or project)
+    say(f"{called}: {len(mine)} finished session{'s' if len(mine) != 1 else ''} on the prompter.")
+    return [pull(pi, edits, s["stamp"], say, found, progress) for s in mine]
 
 
 def megabytes(n: int) -> str:
@@ -361,11 +401,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pi", default="http://autocue.local:8000", help="where the prompter is")
     parser.add_argument("--edits", type=Path, default=Path.home() / "Videos" / "Autocue", help="where session folders go")
     parser.add_argument("--stamp", help="a session by its stamp, in place of the newest")
+    parser.add_argument("--project", help="every finished session of one project, by its name")
     parser.add_argument("--watch", action="store_true", help="keep fetching each session as it is finished")
     args = parser.parse_args(argv)
     try:
         if args.watch:
             watch(args.pi, args.edits)
+        elif args.project:
+            for folder in pull_project(args.pi, args.edits, args.project):
+                print(folder)
         else:
             print(pull(args.pi, args.edits, args.stamp))
     except NothingReady as e:
