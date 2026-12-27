@@ -186,7 +186,8 @@ class TestWhatIsSafe:
     async def test_the_same_name_and_size_with_other_contents_is_not_it(self, rig):
         """A file damaged on its way has its name and its size: only the sum tells."""
         there = in_the_drive(rig.tool, "C0001.MP4")
-        there.write_bytes(b"\0" + there.read_bytes()[1:])
+        was = there.read_bytes()        # random: one in 256 begins with any byte we might put there
+        there.write_bytes(bytes([was[0] ^ 1]) + was[1:])
         assert (await rig.check()).missing == ["Footage/Wide/C0001.MP4"]
 
     async def test_gone_from_the_drive_between_the_check_and_the_press(self, rig):
