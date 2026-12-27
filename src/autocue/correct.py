@@ -21,14 +21,17 @@ from typing import Any
 import numpy as np
 
 from . import follow
-from .judge import Heard, Sentence
+from .judge import Heard, Sentence, choose_words, same_word
 from .linecheck import LineCheck, public
 from .safefile import write_safely
+from .script_parser import normalize_word
 from .wavs import read_wav
 
 BEFORE, AFTER = 0.2, 0.3    # seconds of room kept either side of a line's words, where the words beside them leave it
 SHORTEST = 0.3              # seconds: no take is shorter
 SAME_BREATH = 0.5           # a pause under this is one stretch of talk, as the live recogniser hears it
+TWICE = 3                   # so many words said again are a second go at them. Two are, if they come straight after each other
+RESTED = 2.0                # seconds of quiet that end a line whose words can't be made out, once most of its length was spoken
 LOST = 0.5                  # so much of a word outside a take, and the take has lost it
 KEPT = "before_correction_"
 
@@ -118,8 +121,8 @@ def faults(check: LineCheck, found: list[Go], line: int, take: dict[str, Any] | 
         go = last_whole(found, line)
         return {"kept": False, "at": go.cut[0], "ends": go.cut[1], "run": go.run} if go else None
     place = where.get(take["id"])
-    if place is None or take.get("exact") or take.get("cut"):
-        return None                     # put there by hand, or words were cut from it on purpose
+    if place is None or take.get("exact") or take.get("cut") or take.get("madeGood"):
+        return None                     # put there by hand, words were cut from it on purpose, or somebody said it is good
     run, a, b = place
     go = last_whole(found, line, run, (a, b))
     if go is None or min(go.ends, b) <= max(go.begins, a):
@@ -129,6 +132,69 @@ def faults(check: LineCheck, found: list[Go], line: int, take: dict[str, Any] | 
     if not lost and not again:
         return None
     return {"kept": True, "lost": lost, "begun_again": len(again), "at": go.cut[0], "ends": go.cut[1], "run": run}
+
+
+def said_in(take: dict[str, Any], words: dict[str, list[Heard]], where: dict[int, tuple[str, float, float]]) -> list[Heard]:
+    """The words the edit plays of a take, in seconds into its run: those cut from it left out."""
+    if take["id"] not in where:
+        return []
+    run, a, b = where[take["id"]]
+    if take.get("cut"):
+        gone, zero = set(take["cut"]), float(take["masterAt"]) + float(take.get("audioLead") or 0.0)
+        return [Heard(str(w[0]), zero + w[1] / 1000, zero + w[2] / 1000, 1.0) for i, w in enumerate(take.get("words") or []) if i not in gone]
+    return [h for h in words.get(run, []) if a <= (h.start + h.end) / 2 <= b]
+
+
+def said_twice(line: Sentence, said: list[Heard]) -> list[dict[str, Any]]:
+    """
+    Words said again within a take, where the script has them once: [{words, at, until}], the first go at them, from where it begins
+    until the second does. What lies between the two goes with the first: it is the reader stopping, and finding the place again.
+    """
+    keys = [normalize_word(h.word) for h in said]
+    script = [w for w, _slot in choose_words(line, keys)]
+
+    def times(phrase: list[str]) -> int:
+        return sum(all(same_word(a, b) for a, b in zip(script[i:], phrase, strict=False)) for i in range(len(script) - len(phrase) + 1))
+
+    def again(i: int, j: int) -> tuple[int, int] | None:
+        """The words from i on are said again from j on: (where the first go begins, where the second does)."""
+        n = 0
+        while i + n < j and j + n < len(keys) and keys[i + n] and same_word(keys[i + n], keys[j + n]):
+            n += 1
+        if not n or times(keys[i:i + n]) > 1:
+            return None
+        a, b, same = i, j, n
+        while a > start and b - 1 >= i + n:         # back to where it began, over a word that was only heard in one of the two
+            step = next(((x, y) for x, y in ((1, 1), (1, 2), (2, 1)) if a - x >= start and b - y >= i + n and same_word(keys[a - x], keys[b - y])), None)
+            if step is None:
+                break
+            a, b, same = a - step[0], b - step[1], same + 1
+        near = b - i - n <= (1 if same > 1 else 0) and (same > 1 or min(said[a].conf, said[b].conf) >= 0.5)
+        return (a, b) if same >= TWICE or near or both(i, j) else None
+
+    def both(i: int, j: int) -> bool:
+        """Heard too badly to match word for word, two longer words the script has once are each in both goes, in the same order."""
+        mine = [k for k in range(i, j) if len(keys[k]) >= 4 and times([keys[k]]) == 1]
+        if not mine or mine[0] != i:
+            return False
+        at, found = j, 0
+        for k in mine:
+            there = next((m for m in range(at, len(keys)) if same_word(keys[k], keys[m])), None)
+            if there is not None:
+                at, found = there + 1, found + 1
+        return found >= 2
+
+    out: list[dict[str, Any]] = []
+    i = start = 0
+    while i < len(keys):
+        found = next((x for j in range(len(keys) - 1, i, -1) if (x := again(i, j)) is not None), None)
+        if found is None:
+            i += 1
+            continue
+        a, b = found
+        out.append({"words": " ".join(h.word for h in said[a:b]), "at": round(said[a].start, 2), "until": round(said[b].start, 2)})
+        i = start = b
+    return out
 
 
 # ------------------------------------------------------------------ changing
@@ -207,6 +273,70 @@ class Correction:
         self.made.append(record["id"])
         return record
 
+    def take_out(self, line: Sentence, take: dict[str, Any], stretches: list[tuple[float, float]]) -> list[str]:
+        """
+        Words left out of a take, between these seconds of its run. It is cut again from the run by the accurate words, so that each is
+        cut where it was said; what was left out of it before stays out. Returns the words that went.
+        """
+        where = played(self.check)
+        if take["id"] not in where:
+            raise Wrong("There's no recording kept to cut that read from")
+        run, a, b = where[take["id"]]
+        if not self.words.get(run):
+            raise Wrong("The words of the recording haven't been made out, so there's nothing to cut it by")
+        kept = [(h.start, h.end) for h in said_in(take, self.words, where)] if take.get("cut") else None
+        record = self.cut(line, run, a, b, by_hand=take.get("exact") == "set")
+        zero, gone = record["masterAt"] + record["audioLead"], set()
+        lost = []
+        for i, (word, begins, ends) in enumerate(record["words"]):
+            middle = zero + (begins + ends) / 2000
+            if any(x <= middle < y for x, y in stretches):
+                lost.append(str(word))
+            elif kept is None or any(x <= middle <= y for x, y in kept):
+                continue
+            gone.add(i)
+        if not lost:
+            raise Wrong(f"No words were heard there. The read runs from {a:.2f} to {b:.2f} seconds")
+        if len(gone) == len(record["words"]):
+            raise Wrong("That is all of the line. Leave it out of the edit instead, or read it again")
+        record["cut"] = record["cutByHand"] = sorted(gone)
+        return lost
+
+    def make_good(self, line: Sentence) -> None:
+        """
+        Somebody says a line is good as it was read, whatever the prompter made of it: a take that is flagged or was reworded since, a go
+        taken for unfinished, or one nothing was kept of (in words it couldn't make out), which is cut from the run between its neighbours.
+        """
+        check = self.check
+        entry = next((x for x in check.lines() if x["sentence"] == line.index), None)
+        best = entry and entry["best"]
+        if entry and not best:
+            best = next((t for t in reversed(entry["takes"]) if t.get("audio") and not t.get("out")), None)
+        if best is None:
+            self.cut(line, *self._between(line))["madeGood"] = {"cut": True}
+            return
+        best["madeGood"] = {k: best.get(k) for k in ("falseStart", "redo", "text", "rating", "ratedAt")}
+        best.pop("redo", None)
+        best.update(falseStart=False, text=line.text, rating="good", ratedAt=round(check.now(), 3))
+
+    def _between(self, line: Sentence) -> tuple[str, float, float]:
+        """Where a line with no take must be: what was said between the line before it and the line after it."""
+        check, where = self.check, played(self.check)
+        placed = [(x["sentence"], *where[x["best"]["id"]]) for x in check.lines() if x["best"] and x["best"]["id"] in where]
+        before = max((p for p in placed if p[0] < line.index), default=None)
+        after = min((p for p in placed if p[0] > line.index), default=None)
+        run = before[1] if before else after[1] if after else self.run()
+        low, high = before[3] if before else 0.0, after[2] if after and after[1] == run and (not before or after[2] > before[3]) else math.inf
+        said = [h for h in self.words.get(run, []) if h.start >= low - 0.05 and h.end <= high + 0.05]
+        if not said:
+            raise Wrong("Nothing was heard between the lines beside it. Read it again, or give the times it is at")
+        wanted, own = len(line.slots), said[:1]
+        for h in said[1:]:
+            if h.start - own[-1].end > RESTED and len(own) >= 0.6 * wanted:
+                break               # what comes after that is somebody talking
+            own.append(h)
+        return run, max(low, own[0].start - BEFORE), min(high, own[-1].end + AFTER)
+
     def back(self) -> None:
         """Nothing was changed after all."""
         self.check.results[:] = self.was["results"]
@@ -221,6 +351,24 @@ class Correction:
         write_safely(check.audio_dir / f"{KEPT}{number:04d}.json", json.dumps({**self.was, "made": self.made}, ensure_ascii=False), "utf-8", None)
         check._save()
         return f"{number:04d}"
+
+
+def not_good(check: LineCheck, line: int) -> bool:
+    """The line as it was before somebody said it is good (`make_good`). Was it?"""
+    take = next((r for r in reversed(check.results) if r["sentence"] == line and r.get("madeGood")), None)
+    if take is None:
+        return False
+    was = take.pop("madeGood")
+    if was.get("cut"):
+        check.results.remove(take)
+    else:
+        for key, value in was.items():
+            if value is None:
+                take.pop(key, None)
+            else:
+                take[key] = value
+    check._save()
+    return True
 
 
 def undo(check: LineCheck, code: str = "") -> None:

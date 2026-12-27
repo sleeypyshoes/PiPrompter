@@ -2720,6 +2720,9 @@ Ready when you are."></textarea>
                 case 'left_out':
                     toast((data.out ? 'Left out of the edit. Choose the line to put it back' : 'Back in the edit') + (data.behind ? '. An edit was already made: make it again' : ''), data.behind ? 'warning' : 'ok');
                     break;
+                case 'good_taken':
+                    toast(data.on ? 'Kept as a good take' : 'To be read again', 'ok');
+                    break;
                 case 'line_check_state':
                     // Sent with an empty list when a session starts
                     if (Array.isArray(data.results)) lineTakes = data.results;
@@ -6124,11 +6127,14 @@ Ready when you are."></textarea>
         function reviewActs(l, key) {
             const b = (id, label, act, cls) => `<button type="button" class="sb-btn${cls ? ' ' + cls : ''}" id="sb-la-${id}" data-act="${act}" data-line="${key}">${label}</button>`;
             let h = '';
+            // To be read again, and good as it is after all: also a line nothing was kept of
+            const keep = l.madeGood ? b('keep', 'Not good after all', 'unkeep') : l.state === 'retake' ? b('keep', 'Good take', 'keep', 'go') : '';
+            if (l.id == null) h += keep;
             if (l.id != null) {
                 h += b('play', '&#9654; Play from here', 'play', 'go');
                 h += b('redo', l.redo ? 'Don’t redo' : '↻ Redo', 'redo', l.redo ? '' : 'red');
 
-                h += b('good', l.rating === 'good' ? 'Good &#10003;' : 'Good', 'good');
+                h += keep || b('good', l.rating === 'good' ? 'Good &#10003;' : 'Good', 'good');
                 h += b('ng', l.rating === 'ng' ? 'No good &#10003;' : 'No good', 'ng');
                 if (l.takes > 1) h += b('takes', reviewTakesOpen === key ? 'Hide the reads' : `All reads (${l.takes})`, 'takes');
             }
@@ -6160,6 +6166,7 @@ Ready when you are."></textarea>
             if (act === 'play') { reviewPlay(key); return; }
             if (act === 'redo') sendWs({ type: 'flag_take', id: l.id, redo: !l.redo });
             else if (act === 'good' || act === 'ng') sendWs({ type: 'mark_take', rating: act, id: l.id });
+            else if (act === 'keep' || act === 'unkeep') sendWs({ type: 'good_take', line: key, on: act === 'keep' });
             else if (act === 'takes') {
                 reviewTakesOpen = reviewTakesOpen === key ? null : key;
                 renderReview();
