@@ -1,21 +1,34 @@
-## What's new in 0.27.0
+## What's new in 0.28.0
 
-**Your projects from Studio, on the prompter** (with GORILLAGEAR Studio 0.16.0 or newer)
-- The projects you make in Studio are on the prompter and its remote too, with their parts in order.
-- Press **Film this** in Studio for a part with no script, and the prompter opens in that project, ready to add one: write it there, import it from Google Drive, or choose one you have. The same script can be on more than one part.
-- Add a project or a part, film a part and finish filming from the prompter itself, with only the controller. They show in Studio as well.
-- **Film this** and **Film more** always start a new recording. Before, opening the same script again carried on the last one, so a second day's takes went in with the first day's.
-- The prompter says which part you are filming, and each recording keeps that with it, so Studio puts it in the right place.
+**A real folder for each project** (with GORILLAGEAR Studio 0.16.0 or newer)
+- A recording filmed for a part of a Studio project is saved in that project's own folder, part by part: `Projects/Potato history/2 The famine/`. One filmed in the project with no part chosen goes in its `Unsorted` folder. Google Drive gets the same folders.
+- A copy of the project's scripts is kept in its `Scripts` folder.
+- Nothing you already have is moved, and a recording never moves after it is made.
 
-On its own, PiPrompter works as it did in 0.26.0.
+**What is this footage for?**
+- Clips on a card that were filmed without the prompter can be put in a part by hand. Choose **For** a part under **What is it for?**, for one clip or for everything filmed in one go, and it is copied into that part's folder. Nothing on the card is changed.
+- When such clips turn up, the prompter opens Footage and asks, and the remote says where to choose.
+
+**An Archive for older projects**
+- The projects the prompter had before Studio's are put in an **Archive**, out of the main list, once. Any project can be put away or brought back: **More** on the prompter, or the project's page on the remote. Nothing in it is changed.
+
+**A project on another computer**
+- A project fetched to another computer arrives in the same folders, so Studio there shows each recording under the same part.
+
+**A new logo** that looks like the prompter itself.
+
+**Ready for Multicam's Auto switching**
+- When a coming Multicam has Auto on, the prompter tells it when somebody is speaking and when nobody is, so it can change camera between sentences. No sound and no words are sent, and nothing at all when Auto is off.
+
+On its own, PiPrompter works as it did in 0.27.0. None of this has been tried yet on a Raspberry Pi or with real cameras.
 
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
 
-**Windows:** download **PiPrompter-Setup-0.27.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
+**Windows:** download **PiPrompter-Setup-0.28.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
 
-**Mac** (macOS 11 or newer): open **PiPrompter-0.27.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.27.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
+**Mac** (macOS 11 or newer): open **PiPrompter-0.28.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.28.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
 
 It opens in a Google Chrome or Microsoft Edge window, so it needs one of them. Your settings, scripts and recordings are in a folder called PiPrompter in your own folder, and removing the app leaves them there. It doesn't update itself yet: install the new version over the old one.
 
