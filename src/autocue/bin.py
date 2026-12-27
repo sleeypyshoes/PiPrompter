@@ -392,6 +392,7 @@ class Bin:
     async def _handle_about(self, request: web.Request) -> web.Response:
         """{recordings: [ids], projects: [ids], parts: [{id, script}]}: each recording's size and so on, and the scripts that would go."""
         data = await self.server._recorder_body(request) or {}
+        self.server._jobs_state()               # one just made, or from before a restart, may not have its job yet
         stamps = {str(r): self.stamp_of(r) for r in data.get("recordings") or []}
         about = {r: await asyncio.to_thread(self._about, s) for r, s in stamps.items() if s}
         scripts: set[str] = set()
@@ -481,6 +482,7 @@ class Bin:
         data = await server._recorder_body(request) or {}
         do, kind, which = (str(data.get(k) or "") for k in ("do", "kind", "id"))
         out: dict[str, Any] = {}
+        server._jobs_state()
         try:
             async with self._busy:
                 if do in ("delete", "archive"):

@@ -312,6 +312,15 @@ class TestARecordingStudioDoesNotKnow:
             assert (await server.bin._handle_do(Asks(do="restore", kind="recording", id=A))).status == 200
             assert listed(server)[0] == [A] and server.bin.listed() == []
 
+    async def test_one_with_no_job_yet(self, server):
+        """Straight after filming, or after a restart, before any screen has asked for the list"""
+        recorded(server, A)
+        server.pipeline.jobs.clear()
+        said = json.loads((await server.bin._handle_about(Asks(recordings=[A]))).text)
+        assert said["recordings"][A]["bytes"] == 1000
+        server.pipeline.jobs.clear()
+        assert (await server.bin._handle_do(Asks(do="delete", kind="recording", id=A))).status == 200
+
     async def test_not_while_it_is_worked_on(self, server, monkeypatch):
         """One that is at work is refused, and stays in the list"""
         recorded(server, A)
