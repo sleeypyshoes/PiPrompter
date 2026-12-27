@@ -1,24 +1,21 @@
-## What's new in 0.31.0
+## What's new in 0.32.0
 
-**Your script can call a camera**
-- Put `[camera: Wide]` before some words, with the camera's name in Multicam, or its number: `[camera: 2]`. When you get to those words, Multicam cuts to that camera, then goes on choosing by itself. `[camera: auto]` hands back to it sooner.
-- It works when Multicam is choosing the camera (Live, then Auto), by voice and at a steady speed. A camera somebody chooses by hand still wins.
-- The mark is a small label in the script. It is never read out, counted or marked as a missed word.
-- When you edit a script on the remote there is a list of your cameras to put one in, and it tells you when a script names a camera that isn't there.
-- This needs Multicam 0.32.0 or newer.
+**Close a script on the remote**
+- **Close** on the script, in the list and in the phone's More puts the script away and leaves an empty pane, with **Choose a script** and **New script** on it.
+- What you typed last is saved first. The script and its recordings stay where they are.
 
-**A whole project can be fetched from another machine**
-- Studio's Fetch button brings it over, with its scripts and its edit. This needs the next Studio, 0.20.0. Tried with stand-in machines only.
+**Interviews on the prompter's own screen**
+- On a Raspberry Pi, the prompter lends its microphone to Studio while an interview's call is on its screen, and has it back when the call is over. Never during a read or a recording. This needs the next Studio, 0.21.0.
 
-The camera marks were tried with the real Multicam, pretend cameras and a made-up read on Linux. Not tried yet with real cameras, a real voice, or on a Raspberry Pi. Try it before you use it on a show.
+Tried with automatic tests and a stand-in for the prompter's screen. The interview part is not tried yet on a real Raspberry Pi with a real microphone.
 
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
 
-**Windows:** download **PiPrompter-Setup-0.31.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
+**Windows:** download **PiPrompter-Setup-0.32.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
 
-**Mac** (macOS 11 or newer): open **PiPrompter-0.31.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.31.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
+**Mac** (macOS 11 or newer): open **PiPrompter-0.32.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.32.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
 
 It opens in a Google Chrome or Microsoft Edge window, so it needs one of them. Your settings, scripts and recordings are in a folder called PiPrompter in your own folder, and removing the app leaves them there. It doesn't update itself yet: install the new version over the old one.
 
