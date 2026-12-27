@@ -3,6 +3,7 @@ What Studio's connector asks of the prompter for an AI (assist.py): what is real
 lines want reading again and why, and scripts changed or deleted with a copy kept.
 """
 
+import asyncio
 import json
 import re
 import time
@@ -34,9 +35,9 @@ def asked(stamp="", **query):
     return SimpleNamespace(match_info={"stamp": stamp}, query=query, headers={})
 
 
-async def do(server, what, **more):
+async def do(server, act, **more):
     """A press of /assist/do: (status, answer)."""
-    answer = await server.assist._handle_do(Request({"do": what, **more}))
+    answer = await server.assist._handle_do(Request({"do": act, **more}))
     return answer.status, body(answer)
 
 
@@ -146,6 +147,7 @@ class TestWhatIsGoingOn:
     async def test_start_answers_only_once_sound_is_kept(self, server):
         """What is asked for is a recording: its file, its length and the camera that isn't there come with the answer."""
         await server._handle_script_open(Request(await save(server)))
+        server.assist.view_in = 0.1
         server.line_check.master = SimpleNamespace(seconds=1.25, failed="", path=Path("run_01.wav"), rate=48000)
         said = body(await server.spoken._handle_control(Request({"do": "start"})))
         assert said["sound"]["on"] is True and said["sound"]["seconds"] == 1.2 and said["sound"]["file"] == "run_01.wav"
@@ -232,7 +234,7 @@ class TestARecording:
         assert got["words_state"] == "ready" and len(times) == 1 and got["runs"][0]["sound"]["seconds"] == 6.0
         assert got["lines"][0]["compared"]["exact"] is True
         second = got["lines"][1]
-        assert second["compared"]["changed"][0]["said"] == "italy" and "it is in the sound" in second["check"]
+        assert second["compared"]["changed"][0]["said"] == "italy" and "no take was kept" in second["check"] and second["read_again"] is False
 
     async def test_none_and_one_still_being_made(self, server):
         assert (await server.assist._handle_recording(asked("2001-01-01_00-00-00"))).status == 404
@@ -334,6 +336,26 @@ class TestScripts:
                 server.deleted_scripts.clear()
             status, back = await do(server, "restore_script", before=said["before"])
             assert status == 200 and back["filename"] == "Facts.md" and (server.saved_dir / "Facts.md").read_text(encoding="utf-8") == SCRIPT
+
+    async def test_a_project_deleted_and_put_back(self, server):
+        """Its script and its recording stay, counted, and come back into it, also after the prompter was closed in between."""
+        ref = await save(server)
+        pid = server.projects.make("Old one")
+        server.projects.put_script(ref, pid)
+        server.projects.put_recording("2026-01-01_10-00-00", pid)
+        status, said = await do(server, "delete_project", project=pid)
+        assert status == 200 and (said["deleted"], said["scripts"], said["recordings"]) == ("Old one", 1, 1)
+        assert server.projects.get(pid) is None and (server.saved_dir / "Facts.md").exists()
+        server.projects_undo.clear()
+        status, back = await do(server, "restore_project", undo=said["undo"])
+        assert status == 200 and back == {"project": pid, "name": "Old one"}
+        assert server.projects.of_script(ref) == pid and server.projects.of_recording("2026-01-01_10-00-00") == pid
+        assert (await do(server, "restore_project", undo=said["undo"]))[0] == 409      # it is there already
+
+    async def test_a_project_that_is_not_there(self, server):
+        """Nothing is deleted, and nothing outside the folder of copies is read."""
+        for act, ref in (("delete_project", {"project": "nope"}), ("delete_project", {}), ("restore_project", {"undo": "../x"}), ("restore_project", {})):
+            assert (await do(server, act, **ref))[0] == 409
 
     async def test_only_what_is_saved_here(self, server):
         """A Drive script or a sample is never written over, and nothing outside the folder is reached."""
@@ -500,3 +522,54 @@ class TestAQuestionFromAnAI:
         for page in ("index.html", "remote.html"):
             text = (Path(__file__).parent.parent / "src" / "autocue" / "static" / page).read_text(encoding="utf-8")
             assert "case 'studio_asks':" in text and "access.studio(data)" in text
+
+
+class TestReadingLinesAgain:
+    async def run(self, server, lines):
+        await server._handle_script_open(Request(await save(server, text="Pizza was first made in Naples.\n\nTax.\n\nThe world eats five billion a year.\n")))
+        await server.start_redos(lines)
+        server._redo_since -= 60        # it has been there a while
+
+    async def test_back_a_line(self, server):
+        """In the middle of them: that line is next, then the rest again. One that wasn't among them joins them there."""
+        await self.run(server, [0, 1, 2])
+        server.redo_at = 2
+        status, got = await do(server, "line", line=1)
+        assert status == 200 and server.redo_at == 0 and got["left"] == 3 and server.take_log.position == server.line_check.sentences[0].first_raw
+        server.redos, server.redo_at = [0, 2], 1
+        await do(server, "line", line=2)
+        assert server.redos == [0, 1, 2] and server.redo_at == 1
+        await server._on_stop_prompting_message(None, {})
+
+    async def test_a_line_of_one_word_waits_until_it_is_said(self, server):
+        """The prompter is on its last word from the start, so any sound at all took it past the line unread."""
+        await self.run(server, [1, 2])
+        said = []
+        server.line_check.placed = lambda _since: said
+        tax = server.line_check.sentences[1]
+        server._redo_moved(tax.last_raw)
+        assert server._redo_task is None
+        said.append(SimpleNamespace(line=1, on=True, hit=True, k=0, of=1))
+        server._redo_moved(tax.last_raw)
+        assert server._redo_task is not None
+        server._redo_task.cancel()
+        await server._on_stop_prompting_message(None, {})
+
+
+class TestTheScreenIsGivenAMoment:
+    async def test_it_is_only_said_to_be_out_of_view_if_it_stays_so(self, server):
+        """It opens a second or two after Start: that is no warning."""
+        await server._handle_script_open(Request(await save(server)))
+        server.line_check.master = SimpleNamespace(seconds=1.0, failed="", path=Path("run_01.wav"), rate=48000)
+        screen = Glass()
+        server.websockets.add(screen)
+
+        async def opens():
+            await asyncio.sleep(0.3)
+            await server.assist.seen(screen, {"key": key_of(server.script_html), "reading": True, "seen": True, "line": ""})
+        task = asyncio.ensure_future(opens())
+        said = body(await server.spoken._handle_control(Request({"do": "start"})))
+        await task
+        assert not any("in view" in p for p in said["problems"])
+        server.line_check.master = None
+        await server._on_stop_prompting_message(None, {})

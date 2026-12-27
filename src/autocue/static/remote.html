@@ -6316,6 +6316,16 @@
         markHead();
         if (going()) run();
     }
+    // The prompter is told what plays here, so that an AI asked about "this bit" knows which
+    let toldAt = 0;
+    function tellPlaying(on) {
+        const piece = tl.segments[head.seg];
+        if (!piece || on && Date.now() - toldAt < 2000) return;
+        toldAt = on ? Date.now() : 0;
+        send({ type: 'page_playing', on, id: piece.id, at: Math.round(((tlStart[head.seg] || 0) + head.off) * 100) / 100 });
+    }
+    deck.addEventListener('timeupdate', () => { if (going()) tellPlaying(true); });
+    deck.addEventListener('pause', () => tellPlaying(false));
     deck.addEventListener('play', () => { $('pl-play').textContent = '❚❚'; run(); });
     deck.addEventListener('pause', () => { $('pl-play').textContent = '▶'; drawWave(); markHead(); });
 
@@ -6951,7 +6961,7 @@
         $('batt-banner').classList.toggle('show', critical && !battDismissed);
     }
     // ---- A recording's sound (sound-pick.js): the message that it was cleaned, and the player to hear it and choose
-    const soundPick = SoundPick($('snd-pop'), { pre: 'sn', button: 'small-btn', own: true, busy: () => state.prompting || !!(free && free.on), toast: (t, level) => flash(t, level === 'error' ? 'ng' : ''),
+    const soundPick = SoundPick($('snd-pop'), { pre: 'sn', button: 'small-btn', own: true, send, busy: () => state.prompting || !!(free && free.on), toast: (t, level) => flash(t, level === 'error' ? 'ng' : ''),
         closed: () => { const b = document.querySelector('[data-act="sound"]'); if (b && b.offsetParent) b.focus({ preventScroll: true }); },
         adjust: () => {
             closePop();

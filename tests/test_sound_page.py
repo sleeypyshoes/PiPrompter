@@ -139,6 +139,20 @@ class TestTheLevelsOfACard:
         assert mixer.jack("Device") is False
 
 
+def test_a_level_under_the_mark_is_never_called_good():
+    """27 Dec 2026: peaks of -40 were called good, because of a loud moment twenty seconds before. The mark is -18 to -6."""
+    def says(*stretches):
+        ear, now = Ear(), 100.0
+        for seconds, peak in stretches:
+            for i in range(int(seconds * 10)):
+                now += 0.101
+                ear.note(now, 10 ** ((peak if i % 5 else -65) / 20))
+        return ear.says(now)["say"]
+    assert says((10, -10)) == "Your level is good"
+    assert "good" not in says((10, -10), (4, -41)) and "good" not in says((10, -20)) and "good" not in says((10, -41))
+
+
+
 def heard(*parts):
     """An Ear after (seconds, peak) of each part, and the moment it ended."""
     ear, now = Ear(), 100.0

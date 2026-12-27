@@ -56,6 +56,30 @@ class TestTheListFromStudio:
         labels.from_studio([project("s1", "bike review")])
         assert [p["id"] for p in labels.state()["projects"]] == [mine] and labels.by_studio("s1")["id"] == mine
 
+    def test_a_new_one_is_not_joined_to_an_old_one_of_its_name(self, labels):
+        """27 Dec 2026: a new "Pizza Facts" became the old "pizza facts", with its scripts and all."""
+        labels.from_studio([])
+        old = labels.make("pizza facts")
+        labels.from_studio([project("s1", "Pizza Facts")])
+        assert labels.by_studio("s1")["id"] != old and names(labels) == ["pizza facts", "Pizza Facts 2"]
+
+    def test_one_on_its_way_to_studio_is_itself(self, labels):
+        """Studio can tell of a project made here before it has answered that it was made."""
+        labels.from_studio([])
+        mine = labels.make("Bike review")
+        labels.going.add(mine)
+        labels.from_studio([project("s1", "Bike review")])
+        assert labels.by_studio("s1")["id"] == mine
+
+    def test_one_that_was_gone_from_studio_and_is_back_is_the_same(self, labels):
+        """By Studio's own id for it, whatever it is called by then."""
+        labels.from_studio([project("s1", "Vlog")])
+        mine = labels.by_studio("s1")["id"]
+        labels.put_recording("2026-01-01_10-00-00", mine)
+        labels.from_studio([])
+        labels.from_studio([project("s1", "Vlog, day two")])
+        assert labels.by_studio("s1")["id"] == mine
+
     def test_two_of_the_same_name_are_two(self, labels):
         """Studio allows it, and one never becomes the other."""
         labels.from_studio([project("s2", "Vlog"), project("s1", "Vlog")])
