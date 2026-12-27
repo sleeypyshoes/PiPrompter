@@ -3275,6 +3275,16 @@ class WebServer:
             check.start_session()
         await self.broadcast({"type": "line_check_state", **check.state()})
 
+    async def close_script(self) -> None:
+        """Take the script off every screen, with nothing in its place. Its file and its recordings stay."""
+        await self._open_script("", None, None)
+
+    async def _on_close_script_message(self, _ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
+        if self.is_prompting or self.free.on:
+            await self.broadcast({"type": "recorder_warning", "message": "Stop first, then close the script"})
+            return
+        await self.close_script()
+
     async def restore_last(self) -> None:
         """At start-up: back to the script and recording last worked on."""
         latest = None if self.script_text else next(iter(self.line_check.recordings()), None)
@@ -4876,6 +4886,7 @@ class WebServer:
             "trim_take": self._on_trim_take_message,
             "flag_take": self._on_flag_take_message,
             "use_take": self._on_use_take_message,
+            "close_script": self._on_close_script_message,
             "new_script": self._on_new_script_message,
             "new_folder": self._on_new_folder_message,
             "project": self._on_project_message,
