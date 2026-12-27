@@ -183,7 +183,7 @@ class TestOnTheScreens:
     def test_one_audio_section_and_devices_points_to_it(self):
         from .test_sound_page import text
         glass, remote = text("index.html"), text("remote.html")
-        assert 'data-menu="sound">Audio</button>' in glass and 'id="mx-sound"' in glass
+        assert 'data-menu="sound">Sound</button>' in glass and 'id="mx-sound"' in glass
         # The microphone first, then the headphones, in the one section
         assert glass.index('<div class="settings-title">Microphone</div>') < glass.index('id="mx-sound"') \
             < glass.index('<div class="settings-title">Following the voice</div>')

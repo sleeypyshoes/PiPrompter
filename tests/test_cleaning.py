@@ -815,9 +815,9 @@ class TestTheSettingsOnThePrompter:
     def page(self) -> str:
         return (STATIC / "index.html").read_text(encoding="utf-8")
 
-    def test_it_has_a_group_of_its_own_in_the_menu(self):
+    def test_it_is_under_sound_in_the_menu(self):
         page = self.page()
-        assert '<button type="button" data-menu="cleaning">Sound cleaning</button>' in page
+        assert "sound: ['sound', 'cleaning']" in page        # under Sound, after the microphone
         assert '<div class="mx-group" id="mx-cleaning"></div>' in page
         assert "cleaning: '/cleaning'" in page and "cleaning: ['cleaning', 'delivery']" in page
 

@@ -291,7 +291,8 @@ class TestTheReadyScreen:
         """No camera cards and no Footage group: there is nothing of theirs to set."""
         draw = between(page(), "            cameras(d) {", "            footage(d) {")
         assert "if (audio) return mode;" in draw
-        assert "document.querySelector('#menu-nav [data-menu=\"footage\"]').hidden = audio;" in page()
+        assert "document.getElementById('mx-footage').hidden = standby.mode === 'audio';" in page()
+        assert ".mx-group[hidden] { display: none; }" in page()
 
 
 class TestTheRemote:

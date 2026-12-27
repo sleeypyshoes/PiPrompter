@@ -715,9 +715,13 @@ class TestThePromptersMenu:
         groups = set(re.findall(r'class="settings-section" data-group="([a-z]+)"', panel))
         tabs = set(re.findall(r'data-menu="([a-z]+)"', panel))
         drawn = set(re.findall(r'class="mx-group" id="mx-([a-z]+)"', panel))
-        assert groups == {"reading", "text", "theme", "glass", "sound", "system"} and drawn >= {"sound"}         # its headphones are drawn
-        assert drawn == {"cameras", "devices", "sound", "cleaning", "footage", "help", "delivery", "storage", "network", "words", "system"}
-        assert tabs == groups | drawn
+        assert groups == {"reading", "text", "theme", "glass", "sound", "system", "keep"} and drawn >= {"sound"}         # its headphones are drawn
+        assert drawn == {"cameras", "devices", "sound", "cleaning", "footage", "help", "delivery", "storage", "network", "words", "accounts", "system"}
+        menu = {entry: re.findall(r"'(\w+)'", names) for entry, names in
+                re.findall(r"(\w+): \[([^\]]*)\]", page[page.index("        const MENU = {"):page.index("        const MENU_WHY = {")])}
+        assert tabs == set(menu) - {"reading"}      # that one is the short menu over the script
+        shown = [g for names in menu.values() for g in names]
+        assert set(shown) == groups | drawn and len(shown) == len(set(shown))
 
     def test_it_covers_the_whole_screen(self):
         """No script beside it: the menu is as wide and as tall as the screen."""
@@ -755,7 +759,7 @@ class TestThePromptersMenu:
         """the user found the hint bar in the way: it is never shown; the bindings are in the menu."""
         page = self.page()
         assert "<b>LB RB</b>" not in page and "PAD_HINT_SHOW_MS" not in page
-        assert 'data-menu="help"' in page
+        assert 'id="mx-help"' in page
 
     def test_the_toolbar_is_facts_unless_a_mouse_is_in_use(self):
         """While reading only the time and the count show; the buttons appear with a moving mouse."""

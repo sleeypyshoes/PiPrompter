@@ -44,7 +44,7 @@ class TestTheDevicesSection:
     def test_it_has_a_group_and_a_line(self):
         """Filed under System, and its line says how it stands while it is shut."""
         page = remote()
-        assert "['System', ['Battery', 'Devices', 'Wi-Fi', 'System']]," in page
+        assert "['Wi-Fi and devices', ['Wi-Fi', 'Devices']]," in page
         assert "'Devices': { sum: 'dv-status' }" in between(page, "const SEC_LINE", "(function groupSettings")
 
     def test_it_is_read_from_the_prompter(self):
@@ -182,9 +182,9 @@ class TestTheSoundCleaningSection:
         assert 'id="cl-status"' in markup and '<div id="cl-more" hidden></div>' in markup and 'id="cl-more-btn"' in markup
 
     def test_it_has_a_group_and_a_line(self):
-        """Filed under Post, with its own switch on its line and the preset beside it."""
+        """Filed under Sound, with its own switch on its line and the preset beside it."""
         page = remote()
-        assert "['Post', ['Footage', 'After filming', 'Sound cleaning', 'Card reader'," in page
+        assert "['Sound', ['Audio', 'Sound check', 'Sound cleaning']]" in page
         assert "'Sound cleaning': { sel: 'cl-processing', none: 'off', opt: 'cl-preset', off: 'Off: raw only' }" in between(page, "const SEC_LINE", "(function groupSettings")
 
     def test_it_starts_by_saying_what_cleaning_is(self):

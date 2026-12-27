@@ -46,7 +46,7 @@ class TestButtonsAndKeys:
     def test_the_controllers_buttons_are_in_the_menu_each_with_its_job(self):
         """The controller has its own card, a list to choose from for each button."""
         html = page()
-        assert '<button type="button" data-menu="help">Buttons and keys</button>' in html
+        assert "prompter: ['text', 'glass', 'words', 'help', 'keep']" in html
         draw = between(html, "            help() {", "            storage(d) {")
         assert "mxCard('help', 'Controller, with the script up', pad)" in draw
         assert "Object.keys(PAD_NAMES).forEach(b => { pad += mxPick('pad-' + b, PAD_NAMES[b], controls.pad[b], acts); });" in draw
@@ -134,15 +134,14 @@ class TestThemes:
             assert f'<option value="{value}">{name}</option>' in choose
             assert f"            {value}: {{ highlightColor: '#" in html
 
-    def test_theme_is_an_entry_of_its_own_with_a_press_for_each(self):
+    def test_theme_comes_first_with_a_press_for_each(self):
         """It was under Text, below the bottom of the screen, and was not found (22 Dec 2026)."""
         remote = page("remote.html")
         html = page()
-        nav = between(html, '<div id="menu-nav">', '<div id="phone-pop"')
-        assert nav.index('data-menu="text"') < nav.index('data-menu="theme">Theme<') < nav.index('data-menu="glass"')
+        assert "machine: ['theme', 'system']" in html        # the first thing under the first entry
         assert "Also sets the script's colours." in between(html, 'data-group="theme"', "</div>\n            </div>")
         settings = remote[remote.index('id="tab-settings"'):]
-        # On the remote it is the first section under Display (test_remote_tabs.py)
+        # On the remote it is the first section under This machine (test_remote_tabs.py)
         assert settings.index('id="about"') < settings.index('class="section-title">Theme<') < settings.index('id="theme-box"')
         for text in (html, remote):
             pick = between(text, 'id="theme-pick">', "</div>")
@@ -207,7 +206,7 @@ class TestTheDeliveryPage:
 
     def test_the_settings_sit_under_plain_headings(self):
         draw = self.draw()
-        for heading in ("Account", "Where it goes", "Who it is shared with", "Speed", "Which computer", "What is sent"):
+        for heading in ("Where it goes", "Who it is shared with", "Speed", "Which computer", "What is sent"):
             assert f"mxSub('{heading}')" in draw, heading
 
     def test_one_switch_turns_the_upload_on_and_the_rest_shows_only_then(self):
@@ -219,11 +218,15 @@ class TestTheDeliveryPage:
     def test_every_setting_it_had_is_still_there(self):
         draw = self.draw()
         for control in ("dl-folder", "dl-byscript", "dl-clips", "dl-proxies", "dl-emails", "dl-role", "dl-limit",
-                        "ho-on", "ho-to", "ho-clips", "ho-proxies", "dl-signin", "dl-signout"):
+                        "ho-on", "ho-to", "ho-clips", "ho-proxies", "accounts-open"):
             assert f"'{control}'" in draw, control
+        # The account itself is under Accounts and AI, with the others
+        accounts = between(page(), "            accounts(d) {", "            system(d) {")
+        for control in ("dl-signin", "dl-signout", "dl-client-id", "lc-key", "on-key"):
+            assert f"'{control}'" in accounts, control
 
     def test_no_key_is_asked_for_on_the_screen(self):
-        draw = self.draw()
+        draw = between(page(), "            accounts(d) {", "            system(d) {")
         assert "client-secret" not in draw and "mxBtn('on-phone'," in draw
 
 

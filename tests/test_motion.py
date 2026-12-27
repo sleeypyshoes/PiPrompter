@@ -56,7 +56,7 @@ REMOTE = "(async () => {" + START + """
   out.word = wordEls[2].classList.contains('current') && !wordEls[1].classList.contains('current');
   sent.length = 0; el('start-btn').click(); out.stopped = [...sent]; await until(() => !state.prompting); await wait(300);
   // A section of the settings, and a tab
-  phoneGo('settings'); see('tab'); const h = [...document.querySelectorAll('.sec-head')].find(x => x.checkVisibility()); h.click(); await new Promise(requestAnimationFrame); see('fold');
+  phoneGo('settings'); see('tab'); el('set-nav').children[5].click(); const h = [...document.querySelectorAll('.sec-head')].find(x => x.checkVisibility()); h.click(); await new Promise(requestAnimationFrame); see('fold');
   await wait(400); out.fold = h.nextElementSibling.offsetHeight === h.nextElementSibling.scrollHeight && h.nextElementSibling.offsetHeight > 40;
   h.click(); await wait(400); out.shut = getComputedStyle(h.nextElementSibling).display;
   await wait(200); out.left = moving().length; out.moved = moved;

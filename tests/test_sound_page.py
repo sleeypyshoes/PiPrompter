@@ -418,7 +418,7 @@ class TestOnTheScreens:
         for name, pre in (("index.html", "'sb-sc'"), ("remote.html", "'sp'")):
             page = text(name)
             assert '<script src="/sound-page.js"></script>' in page and f"pre: {pre}" in page and "case 'sound_page':" in page
-        assert "['Capture', ['Audio', 'Sound check'," in text("remote.html")
+        assert "['Sound', ['Audio', 'Sound check'," in text("remote.html")
 
     async def test_it_is_served_and_never_an_old_one(self, desk):
         r = await desk._handle_sound_page_script(None)
@@ -444,5 +444,5 @@ class TestOnTheScreens:
         page = text("index.html")
         assert page.count('<div class="sb-why') == 4
         groups = {g.split('"')[0] for g in page.split('data-menu="')[1:]}
-        said = page[page.index("const MENU_WHY = {"):page.index("// The menu shows one group")]
-        assert len(groups) > 10 and all(f"            {g}: '" in said for g in groups if g.isidentifier())
+        said = page[page.index("const MENU_WHY = {"):page.index("// In the order they are shown")]
+        assert len(groups) == 8 and all(f"            {g}: '" in said for g in groups if g.isidentifier())
