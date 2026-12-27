@@ -78,6 +78,7 @@ from .monitor import write_default as sound_default
 from .mover import STEADY, VOICE, Mover
 from .netwatch import NetWatch
 from .online import Online
+from .pauses import Pauses
 from .pipeline import Pipeline
 from .power import Power
 from .practice import Practice
@@ -664,6 +665,7 @@ class WebServer:
         self.cameras_page.tests.runs = lambda: [run for p in Path(self.media_dir).glob("session_*.json") for run in rolls(p)]
         self.footage.tests = self.cameras_page.tests
         self.sound_page = SoundPage(self)   # the page where all of it is set up (soundpage.py)
+        self.pauses = Pauses()              # whether somebody is speaking, for multicam's Auto
         self.ear = Ear()                    # what the mic sounds like, in words
         # The level meter in the remote: wanted while one has asked lately
         self.meter_until = 0.0
@@ -3373,6 +3375,11 @@ class WebServer:
     def meter_wanted(self) -> bool:
         return time.monotonic() < self.meter_until or self.spoken.wants_mic()
 
+    def note_speech(self, chunk: bytes) -> None:
+        """A chunk of the mic's sound (16-bit mono), while multicam's Auto wants to know when somebody speaks."""
+        if isinstance(self.recorder, recorders.Multicam) and self.recorder.auto():
+            self.pauses.note(chunk)
+
     def note_level(self, chunk: bytes) -> None:
         """A chunk of the mic's sound (16-bit mono), measured for the meter."""
         import numpy as np
@@ -3684,6 +3691,7 @@ class WebServer:
         if hasattr(self.recorder, "on_record"):
             self.recorder.on_record = self.free.cameras_recording     # REC ALL in multicam starts a freestyle shoot
         if hasattr(self.recorder, "on_mark"):
+            self.recorder.speech = self.pauses.says
             self.recorder.on_mark = self.free.mark_wall               # Mark pressed in multicam (a phone, its own pad)
         cameras = [{"name": c["name"], "address": c["address"]} for c in self.recorder.state()["cameras"]]
         self.line_check.recorder = {"recorder": self.recorder.name, "cameras": cameras} if cameras else {}
