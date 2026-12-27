@@ -28,6 +28,8 @@ else:
 
 PART = ".part"
 LOCK = ".lock"
+LOCK_TURN = 0.06      # seconds a program leaves a lock alone after letting it go: longer than the others wait between two tries
+_last_let_go: dict[Path, float] = {}
 
 
 def _take(fd: int) -> None:
@@ -58,6 +60,8 @@ def locked(path: Path | str, wait: float = 5.0) -> Iterator[None]:
     Not to be taken twice for one file: the second would wait for the first.
     """
     path = Path(path)
+    # Saving again and again on a slow disk, it would take the lock straight back each time and the others never got it
+    time.sleep(max(0.0, _last_let_go.get(path, 0.0) + LOCK_TURN - time.monotonic()))
     fd = os.open(path.with_name(path.name + LOCK), os.O_RDWR | os.O_CREAT, 0o666)
     try:
         until = time.monotonic() + wait
@@ -73,6 +77,7 @@ def locked(path: Path | str, wait: float = 5.0) -> Iterator[None]:
             yield
         finally:
             _let_go(fd)
+            _last_let_go[path] = time.monotonic()
     finally:
         os.close(fd)
 

@@ -920,7 +920,7 @@
     #cam-free { border-color: var(--gg-rec); color: var(--gg-text); }
     #cam-say { flex: 1; min-width: 0; font-size: 13px; color: var(--gg-text); overflow: hidden; text-overflow: ellipsis;
         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-variant-numeric: tabular-nums; }
-    :is(#cams-wide, #to-screen, #studio-home), .full-side { display: none; }
+    :is(#cams-wide, #to-screen, #studio-home, #add-device), .full-side { display: none; }
     body.from-glass #to-screen { display: inline-block; }
     header > .pill { min-width: 0; overflow: hidden; text-overflow: ellipsis; }     /* too many for the width: they give way, the button doesn't */
     /* A section of Studio's page (in-studio.js): its menu has the prompter, the cameras and full screen */
@@ -1196,7 +1196,8 @@
         }
         #tab-settings { display: flex; }
         /* The cameras take the whole page in turn: a button in the heading, as there are no tabs here */
-        :is(#cams-wide, #to-screen, #studio-home:not([hidden])) { display: inline-block; cursor: pointer; }
+        :is(#cams-wide, #to-screen, #studio-home:not([hidden]), #add-device) { display: inline-block; cursor: pointer; }
+        .in-studio #add-device { display: none; }      /* Studio's own menu has it */
         body.cams-open #cams-wide { color: var(--gg-on-accent); background: var(--gg-accent); border-color: var(--gg-accent); }
         body.cams-open :is(#tab-live, #tab-scripts, #tab-settings, .side-tabs) { display: none; }
         body.cams-open #tab-cams { display: flex; grid-column: 1 / -1; grid-row: 1 / span 2; }
@@ -1314,6 +1315,7 @@
     <button class="pill full-side" id="full-left" type="button" aria-pressed="false" title="Show or hide the scripts and sessions">Scripts</button>
     <button class="pill full-side" id="full-right" type="button" aria-pressed="false" title="Show or hide the settings">Settings</button>
     <button class="pill" id="studio-home" type="button" title="Back to GORILLAGEAR Studio" hidden>Home</button>
+    <button class="pill" id="add-device" type="button" title="Let another phone, tablet or computer in: the PIN, the address and a code to scan">Add a device</button>
     <button class="pill" id="to-screen" type="button" title="Show the script here, as the prompter">Prompter</button>
     <button class="pill" id="cams-wide" type="button">Cameras</button>
     <span class="pill" id="rec-pill" title="Cameras recording (as each camera itself reports)"></span>
@@ -1939,6 +1941,7 @@
 <script src="/sound-page.js"></script>
 <script src="/cameras-page.js"></script>
 <script src="/camera-access.js"></script>
+<script src="/add-device.js"></script>
 <script src="/prompter-screens.js"></script>
 <script src="/sound-pick.js"></script>
 <script src="/clearing.js"></script>
@@ -5858,6 +5861,17 @@
             if (r.ok) { accessNow = await r.json(); renderAccess(); }
         } catch (e) { /* the prompter is restarting */ }
     }
+    $('add-device').addEventListener('click', () => AddDevice.open({
+        look: async () => {
+            const [r, at] = await Promise.all([fetch('/camera-access', { cache: 'no-store' }), fetch('/remote-address', { cache: 'no-store' }).then(a => a.json())]);
+            if (!r.ok) throw new Error('The prompter isn’t answering. Try again.');
+            const d = await r.json();
+            // With the PIN on, only a device that was let in at home is told it: never one that comes over the internet
+            if (d.on !== false && !d.turn) return { note: 'This device can’t show the PIN. Press Add a device on the prompter, or on one that was let in on its own Wi-Fi.' };
+            return { asks: !!d.on, pin: d.pin || '', address: (at.door || '').replace('http://', '').replace(/\/$/, ''), qr: '/remote-qr.svg?t=' + Date.now() };
+        },
+        still: () => document.getElementById('cam-ask').hidden,
+    }));
     const accessDay = t => new Date(t * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
     function renderAccess() {
         const d = accessNow;
@@ -7656,7 +7670,7 @@
         scripts: () => phoneGo('scripts'), settings: () => phoneGo('settings'),
         edit: () => { phoneGo('read'); setPlain(false); startEditing(false); }, plain: () => { phoneGo('read'); setPlain(true); }, close: () => closeScript(),
         onscript: () => phoneOnScript(!document.body.classList.contains('on-script')),
-        screen: () => toScreen(), home: () => $('studio-home').click(),
+        screen: () => toScreen(), add: () => $('add-device').click(), home: () => $('studio-home').click(),
         showme: () => showMe.open(),
         check: () => openSettingsSection('Sound check'), vlock: () => openSettingsSection('Battery'), wifi: () => openSettingsSection('Wi-Fi'),
     };
@@ -7672,7 +7686,7 @@
             (phoneAt === 'review' ? row('onscript', document.body.classList.contains('on-script') ? 'Show as a list' : 'Show on the script, with the files') : '') +
             row('scripts', 'Scripts and sessions') +
             (wordEls.length ? row('edit', 'Edit this script') : '') + row('plain', 'Edit as plain text') + (wordEls.length && !state.prompting ? row('close', 'Close this script') : '') +
-            (state.prompting ? '' : row('check', 'Sound check') + row('screen', 'Use this device as the prompter') + row('showme', showMe.label())) + row('settings', 'Settings') + ($('studio-home').hidden ? '' : row('home', 'Back to Studio')) +
+            (state.prompting ? '' : row('check', 'Sound check') + row('screen', 'Use this device as the prompter') + (window.IN_STUDIO ? '' : row('add', 'Add a device')) + row('showme', showMe.label())) + row('settings', 'Settings') + ($('studio-home').hidden ? '' : row('home', 'Back to Studio')) +
             '<div class="sub">How things stand</div>' +
             (on1($('batt-pill')) ? row('vlock', 'V-lock battery', $('batt-pill').textContent.replace('V-lock ', ''), lit($('batt-pill'))) : '') +
             (on1($('ups-pill')) ? row('vlock', 'Pi battery', $('ups-pill').textContent, lit($('ups-pill'))) : '') +

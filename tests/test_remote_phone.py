@@ -80,12 +80,12 @@ class TestNothingIsLost:
         assert "remember(" not in between("function phoneOnScript(", "PHONE.addEventListener")
 
 
-def sheet(at="read", prompting=False, words=5):
+def sheet(at="read", prompting=False, words=5, studio=False):
     """The rows More opens with"""
     if not NODE:
         pytest.skip("needs node")
     js = r"""
-const els = {}; const make = id => ({ id, hidden: true, innerHTML: '', className: '', textContent: '', scrollTop: 0, classList: { contains: () => false }, focus() {} });
+const window = { IN_STUDIO: STUDIO }, els = {}; const make = id => ({ id, hidden: true, innerHTML: '', className: '', textContent: '', scrollTop: 0, classList: { contains: () => false }, focus() {} });
 const $ = id => els[id] = els[id] || make(id);
 const document = { body: { classList: { contains: () => false } } };
 const escapeHtml = t => t, showMe = { label: () => 'Show me how' }, state = { prompting: PROMPTING }, phoneAt = AT, wordEls = new Array(WORDS).fill({});
@@ -94,7 +94,7 @@ phoneSheet(true);
 const rows = [...$('ph-rows').innerHTML.matchAll(/data-more="(\w+)"/g)].map(m => m[1]);
 console.log(JSON.stringify([rows, rows.every(r => typeof PHONE_MORE[r] === 'function')]));
 """
-    for name, value in (("PROMPTING", json.dumps(prompting)), ("AT", json.dumps(at)), ("WORDS", str(words)), ("\nMORE\n", "\n" + MORE)):
+    for name, value in (("STUDIO }", json.dumps(studio) + " }"), ("PROMPTING", json.dumps(prompting)), ("AT", json.dumps(at)), ("WORDS", str(words)), ("\nMORE\n", "\n" + MORE)):
         js = js.replace(name, value, 1)
     done = subprocess.run([NODE, "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert done.returncode == 0, done.stderr
@@ -105,7 +105,7 @@ console.log(JSON.stringify([rows, rows.every(r => typeof PHONE_MORE[r] === 'func
 
 class TestMore:
     def test_before_a_read(self):
-        assert sheet() == ["prev", "next", "top", "scripts", "edit", "plain", "close", "check", "screen", "showme", "settings"]
+        assert sheet() == ["prev", "next", "top", "scripts", "edit", "plain", "close", "check", "screen", "add", "showme", "settings"]
 
     def test_while_reading(self):
         assert sheet(prompting=True) == ["good", "ng", "top", "scripts", "edit", "plain", "settings"]
@@ -114,4 +114,18 @@ class TestMore:
         assert "onscript" in sheet(at="review") and "onscript" not in sheet()
 
     def test_with_no_script(self):
-        assert sheet(words=0) == ["scripts", "plain", "check", "screen", "showme", "settings"]
+        assert sheet(words=0) == ["scripts", "plain", "check", "screen", "add", "showme", "settings"]
+
+
+class TestAddADevice:
+    """27 Dec 2026: the PIN had to be easy to see on the remote. One press, and it fills the screen."""
+
+    def test_the_button_is_on_every_size_but_not_twice_in_studio(self):
+        assert re.search(r'<button class="pill" id="add-device"[^>]*>Add a device</button>', PAGE)
+        assert "add" in sheet() and "add" not in sheet(prompting=True) and "add" not in sheet(studio=True)
+        assert ".in-studio #add-device { display: none; }" in PAGE
+
+    def test_the_code_to_scan_never_holds_the_pin(self):
+        look = between("$('add-device').addEventListener", "const accessDay")
+        assert "qr: '/remote-qr.svg?t=' + Date.now()" in look
+        assert "d.on !== false && !d.turn" in look, "over the internet, or not let in: it says where to look instead"

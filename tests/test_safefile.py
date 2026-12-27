@@ -247,6 +247,26 @@ class TestLocked:
         with safefile.locked(path, 5):
             pass
 
+    def test_one_that_saves_again_and_again_lets_the_others_have_a_turn(self, tmp_path):
+        """On a slow disk it took the lock straight back, and the other gave up and lost its change (Windows, 27 Dec 2026)."""
+        path, done, started = tmp_path / "a.json", threading.Event(), threading.Event()
+
+        def busy():
+            while not done.is_set():
+                with safefile.locked(path):
+                    started.set()
+                    time.sleep(0.1)
+        other = threading.Thread(target=busy)
+        other.start()
+        try:
+            assert started.wait(5)
+            for _ in range(3):
+                with safefile.locked(path, 1.5):
+                    pass
+        finally:
+            done.set()
+            other.join()
+
     def test_a_write_that_fails_lets_go(self, tmp_path):
         with pytest.raises(ValueError), safefile.locked(tmp_path / "a.json"):
             raise ValueError

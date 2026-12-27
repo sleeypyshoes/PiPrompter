@@ -672,6 +672,7 @@ class TestTheRemoteApp:
             page = await r.text()
         assert '<meta name="piprompter-app"' in page[:4096] and "PiPrompter" in re.search(r"<title>(.*?)</title>", page[:4096])[1]
         asks = (STATIC / "let-in.html").read_text(encoding="utf-8")
+        assert "press <b>Add a device</b> on the prompter" in asks                    # where the PIN is, in the words of the button
         assert "if (d.me === 'allowed' || d.shut === false) { location.reload(); return; }" in asks and "setInterval(look, 2000)" in asks
 
 

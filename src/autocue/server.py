@@ -1236,6 +1236,7 @@ class WebServer:
         self.app.router.add_post('/camera-access', self.camera_access.handle_post)
         self.app.router.add_post('/phone/join', self.camera_access.handle_join)
         self.app.router.add_get('/camera-access.js', self._handle_camera_access_script)
+        self.app.router.add_get('/add-device.js', self._handle_add_device_script)
         self.app.router.add_get('/review/cameras', self._handle_review_cameras)
         self.app.router.add_get('/clips/{name}', self._handle_clip)
         self.app.router.add_get('/preview.jpg', self._handle_preview)
@@ -3739,6 +3740,11 @@ class WebServer:
     async def _handle_camera_access_script(self, _request: web.Request) -> web.StreamResponse:
         """The card that lets a device in to the cameras: the prompter's own screen and the remote have the same."""
         return web.FileResponse(Path(__file__).parent / "static" / "camera-access.js",
+                                headers={"Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache"})
+
+    async def _handle_add_device_script(self, _request: web.Request) -> web.StreamResponse:
+        """What "Add a device" shows. Multicam has the same file. The PIN isn't in it: the page asks for that (camera_access.py)."""
+        return web.FileResponse(Path(__file__).parent / "static" / "add-device.js",
                                 headers={"Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache"})
 
     async def _handle_cameras_page_picture(self, request: web.Request) -> web.Response:
