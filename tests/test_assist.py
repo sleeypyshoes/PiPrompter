@@ -263,6 +263,13 @@ class TestARecording:
         assert (await do(server, "line", line=9))[1]["error"] == "The script has lines 1 to 3"
 
 
+    async def test_camera_marks_are_not_words_of_a_line(self, server):
+        """A line is told as it is read aloud, without the camera it cuts to."""
+        await server._on_script_message(None, {"text": SCRIPT.replace("Hawaiian", "[camera: Wide] Hawaiian")})
+        assert server.line_check.sentences[2].text == "Hawaiian pizza was invented in Canada."
+        assert "camera" not in json.dumps(server.assist.now()).lower().replace('"cameras"', "")
+
+
 class TestChoosingARead:
     async def test_the_one_chosen_goes_in_the_edit(self, server):
         """Each read of a line is told apart, and the one asked for is used and kept, also once another script was up."""
