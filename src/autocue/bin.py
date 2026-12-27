@@ -397,7 +397,12 @@ class Bin:
         scripts: set[str] = set()
         for pid in data.get("projects") or []:
             mine = self.server.projects.by_studio(pid) or self.server.projects.get(pid)
-            scripts |= set(self.goes_with(mine["id"])) if mine else set()
+            if mine is None:
+                continue
+            scripts |= set(self.goes_with(mine["id"]))
+            if not mine.get("studio"):          # Studio can't say which recordings are in it
+                its = [s for s, p in self.server.projects.data["recordings"].items() if p == mine["id"] and s in self.server.pipeline.jobs and not self.gone(s)]
+                about.update({s: await asyncio.to_thread(self._about, s) for s in its})
         for part in data.get("parts") or []:
             if isinstance(part, dict):
                 scripts |= set(self.goes_with(None, [part], str(part.get("id"))))
@@ -488,6 +493,12 @@ class Bin:
                             out = {"id": which}
                         else:
                             out = {"id": await server.put_script_away(which, state)}
+                    elif kind == "recording" and (stamp := self.stamp_of(which)):       # one that Studio doesn't know
+                        if server.pipeline.at_work(stamp) or (server._recording_now() and stamp == server.line_check.stamp):
+                            raise Refused("It is still being worked on: wait for it, then delete it")
+                        self.data["recordings"][stamp] = {"at": round(time.time() * 1000), "state": state}
+                        self._save()
+                        await self._put_away([stamp])
                     elif kind == "project" and which in self.data["projects"]:
                         self.data["projects"][which].update(state=state, at=round(time.time() * 1000))
                         self._save()

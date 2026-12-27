@@ -24,6 +24,11 @@ async def server(tmp_path, monkeypatch):
     async def broadcast(message):
         made.said.append(message)
     monkeypatch.setattr(made, "broadcast", broadcast)
+
+    async def body(request):
+        return request.data
+    monkeypatch.setattr(made, "_recorder_body", body)
+    monkeypatch.setattr(made, "_only_studio_here", lambda request: True)
     made.saved_dir.mkdir(parents=True, exist_ok=True)
     return made
 
@@ -57,6 +62,13 @@ def recorded(server, stamp, sid="", clips=("Footage/A Cam/C0001.MP4",)):
 
 def everything(server):
     return {p: p.stat().st_mtime_ns for p in Path(server.media_dir).rglob("*") if p.is_file() and p.name not in ("jobs.json", "bin.json", "projects.json", "projects.last.json")}
+
+
+class Asks:
+    """What Studio on this computer sends."""
+
+    def __init__(self, **data):
+        self.data = data
 
 
 def listed(server):
@@ -284,3 +296,35 @@ class TestAProjectThatIsOnlyHere:
         await server.bin.for_good("project", pid)
         assert not list(Path(server.media_dir).glob(f"*{A}*")) and listed(server)[0] == [B]
         assert server.bin.listed() == [] and not list((Path(server.takes_dir) / recycle.SCRIPTS).glob("*"))
+
+
+class TestARecordingStudioDoesNotKnow:
+    """Studio asks here for a recording that isn't in its own list."""
+
+    async def test_deleted_archived_and_restored(self, server):
+        """It is hidden, its files stay, and it comes back"""
+        recorded(server, A)
+        was = everything(server)
+        for do, state in ("delete", "deleted"), ("archive", "archived"):
+            answer = await server.bin._handle_do(Asks(do=do, kind="recording", id=A))
+            assert answer.status == 200 and listed(server)[0] == [] and server.bin.listed()[0]["state"] == state
+            assert set(was) <= set(everything(server))
+            assert (await server.bin._handle_do(Asks(do="restore", kind="recording", id=A))).status == 200
+            assert listed(server)[0] == [A] and server.bin.listed() == []
+
+    async def test_not_while_it_is_worked_on(self, server, monkeypatch):
+        """One that is at work is refused, and stays in the list"""
+        recorded(server, A)
+        monkeypatch.setattr(server.pipeline, "at_work", lambda stamp: True)
+        assert (await server.bin._handle_do(Asks(do="delete", kind="recording", id=A))).status == 409
+        assert server.bin.listed() == []
+
+    async def test_what_goes_with_a_project_that_is_only_here(self, server):
+        """Studio is told its recordings and its scripts"""
+        pid = server.projects.make("Old one")
+        recorded(server, A)
+        recorded(server, B)
+        server.projects.put_recording(A, pid)
+        script(server, "Old.md", pid)
+        said = json.loads((await server.bin._handle_about(Asks(projects=[pid]))).text)
+        assert list(said["recordings"]) == [A] and len(said["scripts"]) == 1
