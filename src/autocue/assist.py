@@ -311,6 +311,8 @@ class Assist:
                                      "read_again": sentence.index in wanted, "why": self.why(line, sentence.index in wanted)}
             if line and line["out"]:
                 entry["left_out"] = True
+            if line and len(whole := [t for t in line["takes"] if not t.get("falseStart")]) > 1:
+                entry["reads"] = [{"take": t["take"], "seconds": t.get("duration"), "heard": t.get("heard") or "", "in_use": t is best} for t in whole]
             false = sum(1 for t in line["takes"] if t.get("falseStart")) if line else 0
             goes = (best or {}).get("restarts") or 0
             if false or goes:
@@ -523,9 +525,9 @@ class Assist:
         return data if isinstance(data, dict) else {}
 
     async def _handle_do(self, request: web.Request) -> web.Response:
-        """{"do": clear, line, redo, edit_script, delete_script or restore_script, ...}: each a method below."""
+        """{"do": clear, line, redo, use_take, edit_script, delete_script or restore_script, ...}: each a method below."""
         data = await self._body(request)
-        act = {"clear": self.clear, "line": self.to_line, "redo": self.redo, "edit_script": self.edit_script, "delete_script": self.delete_script,
+        act = {"clear": self.clear, "line": self.to_line, "redo": self.redo, "use_take": self.use_take, "edit_script": self.edit_script, "delete_script": self.delete_script,
                "restore_script": self.restore_script}.get(str(data.get("do")))
         if act is None:
             return web.json_response({"error": "No such command"}, status=400)
@@ -585,6 +587,23 @@ class Assist:
         s._opened_by_hand = True        # these are takes of the recording in hand, whatever part is being filmed
         await s.start_redos(lines)
         return {"lines": len(lines), "first": check.sentences[lines[0]].text, **await self.begun()}
+
+    async def use_take(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Which read of a line goes in the edit, in place of the prompter's own choice, until the line is read again."""
+        self._free()
+        s = self.server
+        await self._open(str(data.get("recording") or ""))
+        check = s.line_check
+        if not check.results or check.stale:
+            raise Refused("Open the recording the line is in")
+        index = self._lines(data.get("line"))[0]
+        takes = [r for r in check.results if r["sentence"] == index and not r.get("falseStart")]
+        chosen = next((r for r in takes if r["take"] == data.get("take")), None)
+        if chosen is None:
+            there = ", ".join(str(r["take"]) for r in takes)
+            raise Refused(f"That line has these reads: {there}" if there else "That line wasn't read")
+        await s._on_use_take_message(None, {"id": chosen["id"]})
+        return {"line": data.get("line"), "take": chosen["take"], "says": check.sentences[index].text}
 
     # ---- scripts, never without a copy of how they were
 

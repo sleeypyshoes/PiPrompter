@@ -263,6 +263,40 @@ class TestARecording:
         assert (await do(server, "line", line=9))[1]["error"] == "The script has lines 1 to 3"
 
 
+class TestChoosingARead:
+    async def test_the_one_chosen_goes_in_the_edit(self, server):
+        """Each read of a line is told apart, and the one asked for is used and kept, also once another script was up."""
+        await server._handle_script_open(Request(await save(server)))
+        await read(server, (1, 2, 1, 3))
+        check = server.line_check
+        stamp = check.stamp
+        line = body(await server.assist._handle_recording(asked(stamp)))["lines"][0]
+        assert len(line["reads"]) == 2 and [r["in_use"] for r in line["reads"]].count(True) == 1
+        other = next(r["take"] for r in line["reads"] if not r["in_use"])
+        await do(server, "clear")
+        status, said = await do(server, "use_take", recording=stamp, line=1, take=other)
+        assert status == 200 and said["take"] == other and said["says"].startswith("Pizza")
+        got = body(await server.assist._handle_recording(asked(stamp)))["lines"]
+        assert got[0]["take"] == other and [r["take"] for r in got[0]["reads"] if r["in_use"]] == [other]
+        assert "reads" not in got[1]
+
+    async def test_one_that_is_not_there(self, server):
+        """It says which there are."""
+        await server._handle_script_open(Request(await save(server)))
+        assert (await do(server, "use_take", line=1, take=1))[0] == 409
+        await read(server, (1, 3))
+        assert (await do(server, "use_take", line=1, take=9))[1]["error"].startswith("That line has these reads: ")
+        assert (await do(server, "use_take", line=2, take=1))[1]["error"] == "That line wasn't read"
+
+    async def test_not_while_somebody_reads(self, server):
+        """What is being recorded is left alone."""
+        await server._handle_script_open(Request(await save(server)))
+        await read(server)
+        await server._on_start_prompting_message(None, {})
+        assert (await do(server, "use_take", line=1, take=1))[0] == 409
+        await server._on_stop_prompting_message(None, {})
+
+
 class TestScripts:
     async def test_changed_with_a_copy_of_how_it_was(self, server):
         ref = await save(server)
