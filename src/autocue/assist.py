@@ -927,7 +927,9 @@ class Assist:
         return target
 
     async def edit_script(self, data: dict[str, Any]) -> dict[str, Any]:
-        """New words ({text}) or another name ({name}) for a saved script. On screen, it changes there too."""
+        """New words ({text}) or another name ({name}) for a saved script. On screen, it changes there too.
+
+        With {edited} (seconds), new words keep the date they were last changed on the machine they were copied from."""
         s, target = self.server, self._mine(data)
         text, name = data.get("text"), str(data.get("name") or "").strip()
         was = s._saved_ref(target)
@@ -947,6 +949,7 @@ class Assist:
                 else:
                     target.write_text(text, encoding="utf-8", newline="\n")
                     s.projects.edited(was)
+                s.date_script(target, data.get("edited"))
             if name:
                 await s._on_rename_script_message(None, {"filename": was["filename"], "name": name})
                 there = target.with_name(f"{s.clean_name(name)}.md")
