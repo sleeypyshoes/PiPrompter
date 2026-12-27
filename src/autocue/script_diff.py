@@ -13,7 +13,7 @@ land on the nearest surviving word.
 from collections.abc import Sequence
 from difflib import SequenceMatcher
 
-from .script_parser import CAMERA_MARK
+from .script_parser import SCRIPT_MARK
 
 
 def _key(word: str) -> str:
@@ -55,7 +55,7 @@ def remap_index(old_words: Sequence[str], new_words: Sequence[str], index: int) 
     return min(index, len(new_words) - 1)
 
 
-_CAMERA = rf"(?i:{CAMERA_MARK.pattern})"       # goes with the line it stands before
+_CAMERA = rf"(?i:{SCRIPT_MARK.pattern})"       # goes with the line it stands before
 
 
 def insert_before_line(markdown: str, line: str, block: str, near: float = 0.5) -> str | None:

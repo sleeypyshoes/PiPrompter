@@ -133,6 +133,7 @@ function SoundPick(box, use) {
     const text = (node, words) => { if (node.textContent !== words) node.textContent = words; };
     const clock = s => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
     const part = () => (now && now.runs[run]) || null;
+    const lead = () => { const p = part(); return p ? Math.min(p.speech || 0, Math.max(0, p.seconds - 0.05)) : 0; };      // just before the first word
     const has = k => !!(part() && part().have[k]);
     const playing = () => !!(audio && !audio.paused && !audio.ended);
 
@@ -154,6 +155,7 @@ function SoundPick(box, use) {
         if (coming) { coming.pause(); coming.removeAttribute('src'); coming.load(); }
         const a = new Audio(), was = audio, k = kind;
         coming = a;
+        a.oneSound = 'sound-pick';              // the two are one sound, for the moment both play (one-sound.js)
         a.preload = 'auto';
         a.volume = p.have[kind].gain;
         const start = () => {
@@ -170,15 +172,15 @@ function SoundPick(box, use) {
             if (spot > 0.05) { a.addEventListener('seeked', start, { once: true }); a.currentTime = Math.min(spot, Math.max(0, p.seconds - 0.05)); } else start();
         }, { once: true });
         a.addEventListener('timeupdate', () => { if (audio === a && !a.seeking) { spot = a.currentTime; drawTime(); tellPlaying(!a.paused && !a.ended); } });
-        a.addEventListener('pause', () => { if (audio === a) tellPlaying(false); });
-        a.addEventListener('ended', () => { if (audio === a) { spot = 0; a.currentTime = 0; draw(); } });
+        a.addEventListener('pause', () => { if (audio === a) { tellPlaying(false); draw(); } });
+        a.addEventListener('ended', () => { if (audio === a) { spot = lead(); a.currentTime = spot; draw(); } });
         a.addEventListener('error', () => { if (coming === a || audio === a) { if (coming === a) coming = null; else audio = null; use.toast('Could not play the ' + NAMES[k].toLowerCase() + ' sound', 'error'); draw(); } });
         a.src = `/recording-sound/${encodeURIComponent(stamp)}/${p.n}/${kind}`;
     }
     function drawTime() {
         const p = part(), end = p ? p.seconds : 0;
         text(el.time, clock(spot) + ' / ' + clock(end));
-        if (el.at.value !== String(Math.round(spot))) el.at.value = String(Math.round(spot));
+        if (Math.abs(Number(el.at.value) - spot) > 0.05) el.at.value = spot.toFixed(1);
         el.at.setAttribute('aria-valuetext', clock(spot));
         const c = el.wave, w = c.clientWidth, h = c.clientHeight, look = getComputedStyle(c), bars = p && p.have[kind] ? p.have[kind].bars : [];
         if (!w || !h) return;
@@ -192,7 +194,11 @@ function SoundPick(box, use) {
             g.fillRect(i * each, (c.height - tall) / 2, Math.max(1, each * 0.62), tall);
         });
         g.fillStyle = look.color;
-        g.fillRect(Math.min(c.width - 2 * dpr, Math.max(0, gone - dpr)), 0, 2 * dpr, c.height);
+        const line = Math.min(c.width - 2 * dpr, Math.max(0, gone - dpr)), knob = 7 * dpr;
+        g.fillRect(line, 0, 2 * dpr, c.height);
+        g.beginPath();                          // something to take hold of
+        g.arc(Math.min(c.width - knob, Math.max(knob, line + dpr)), c.height / 2, knob, 0, 2 * Math.PI);
+        g.fill();
     }
     function going(stage) { const s = now && now.stages[stage]; return !!s && (s.state === 'running' || (s.asked && s.state === 'waiting')); }
     function stageSay(stage, doing) {
@@ -215,7 +221,7 @@ function SoundPick(box, use) {
         el['play-row'].hidden = !p || !has(kind);
         el.play.disabled = !!use.busy();
         text(el.play, playing() || (coming && audio) ? 'Pause' : 'Play');
-        if (p) { el.at.max = String(Math.max(1, Math.ceil(p.seconds))); el.at.step = String(Math.max(1, Math.round(p.seconds / 100))); }
+        if (p) { el.at.max = String(Math.max(1, Math.ceil(p.seconds))); el.at.step = '0.1'; }
         el.parts.hidden = now.runs.length < 2 || !any(kind);
         text(el.part, `Part ${run + 1} of ${now.runs.length}`);
         el.prev.disabled = run < 1; el.next.disabled = run >= now.runs.length - 1;
@@ -253,6 +259,7 @@ function SoundPick(box, use) {
         cmp.playing = false;
         cmp.sources.forEach(s => { try { s.stop(); } catch (e) { /* not begun */ } s.disconnect(); });
         cmp.sources = []; cmp.through = {};
+        OneSound.end('compare');
     }
     function cmpPlay() {
         cmpHush();
@@ -267,6 +274,7 @@ function SoundPick(box, use) {
             c.sources.push(s); c.through[k] = g;
         });
         c.playing = true;
+        OneSound.begin('compare', () => { cmpHush(); cmpDraw(); });
     }
     function cmpWay(k) {
         cmp.way = k;
@@ -407,7 +415,7 @@ function SoundPick(box, use) {
     }
     function turn(by) {
         const go = playing();
-        run += by; spot = 0;
+        run += by; spot = lead();
         hush();
         if (go && has(kind)) load(true);
         draw();
@@ -476,6 +484,7 @@ function SoundPick(box, use) {
             stamp = which; now = null; run = 0; spot = 0; armed = 0; asked = Date.now();
             try { if (!await get()) return; } catch (e) { stamp = null; use.toast(e.message === 'Failed to fetch' ? 'Could not reach the prompter' : e.message, 'error'); return; }
             kind = now.runs.some(r => r.have[now.used]) ? now.used : 'raw';
+            spot = lead();
             box.hidden = false;
             draw();
             el.play.focus({ preventScroll: true });

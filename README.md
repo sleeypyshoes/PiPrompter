@@ -55,6 +55,8 @@ Linux with appropriate audio dependencies installed.
 - **Multiple transcription providers** - choose between Vosk (en-US, en-GB) or Sherpa-ONNX
 - **Backtrack detection** - automatically rewinds when you restart a sentence
 - **Markdown support** - format your script for easy reading
+- **Other languages** - words in another language don't hold the prompter up. Most are spotted; `[language: Spanish]`
+  marks them by hand, up to the end of the paragraph or `[language: English]`
 - **Camera marks** - `[camera: Wide]` (or its number, `[camera: 2]`) before some words cuts multicam to that
   camera when you reach them, while its Auto chooses the camera; `[camera: auto]` hands back to it. Never read or counted
 - **Fully local & private** - no cloud services, all processing on your device
@@ -276,9 +278,13 @@ it on in the remote: Settings, Voice, Voice control.
 | "freestyle" | Records without a script |
 | "new project", "open a project", "open a script" | Asks for the name on the screen: say it |
 
-What it heard shows on the prompter. It works on the machine itself, with no internet and no AI, and needs the Vosk
+Say it all in one go, after a short pause. Each command is listened to twice, and one that sounds like the script is left
+alone. What it did shows on the prompter with the words it heard and an Undo, and the last ones are listed in Settings. The
+script follows your voice whether this is on or off. It works on the machine itself, with no internet and no AI, and needs the Vosk
 speech model. Nothing said can delete or upload anything. Other programs on the machine can send the same commands to
 `POST /control`, such as `{"do": "top"}`.
+
+`POST /sound/stop` stops anything being played back, on every screen.
 
 They can also ask how things are, which is how GORILLAGEAR Studio's connector works (`src/autocue/assist.py`): `GET /assist` for
 what is on the screen and whether the sound is being recorded, `GET /assist/sound` for the microphone and its level, `GET

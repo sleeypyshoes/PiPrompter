@@ -25,8 +25,9 @@
         font-size: 13px;
     }
     header .title { color: var(--gg-accent-text); font-weight: 700; flex: 1; }
-    /* [camera: Wide]: a small label before the words it belongs to, never read */
-    .camera-mark::before { content: attr(data-camera); font: 600 11px var(--gg-font); color: var(--gg-muted); border: 1px solid currentColor;
+    /* [camera: Wide] and [language: Spanish]: a small label before the words it belongs to, never read */
+    .language-mark::before { content: attr(data-language) !important; }
+    .camera-mark::before, .language-mark::before { content: attr(data-camera); font: 600 11px var(--gg-font); color: var(--gg-muted); border: 1px solid currentColor;
         border-radius: 6px; padding: 1px 6px; margin-right: 6px; vertical-align: middle; white-space: nowrap; }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--gg-rec); display: inline-block; }
     .dot.ok { background: var(--gg-ok); }

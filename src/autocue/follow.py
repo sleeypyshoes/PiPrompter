@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
@@ -19,6 +20,7 @@ from itertools import pairwise
 from typing import Any
 
 from .judge import Heard, Sentence, normalize_word, same_word, split_sentences
+from .other_language import other_words
 from .place import PlaceFinder, nodes_of
 
 HELD_SLACK = 0.15       # seconds: a word that began this little before a jump or resume is not from before it
@@ -40,6 +42,12 @@ BREATH = 0.35           # and this much ends it, once about half of what is miss
 OPENING = 6             # a line begun again is known by its first two words, or by a first one of this many letters
 GO = 6                  # and by so many words sounding something like it
 SHORT = 3               # a line of so few words is looked for word by word
+# When what is said can't be made out, the place would stand still for ever
+PAST = 0.8              # seconds of quiet, after which words in another language are over...
+SPOKEN = 0.6            # ...if they were spoken for so much of the time they should take
+WORD_TAKES = 0.36       # seconds each, about 165 words a minute
+END_NEAR, END_HEARD, END_QUIET = 3, 0.6, 1.0        # the last line is over: so few words from its end, so much of it heard, so long a quiet
+END_SPOKEN, END_LONG_QUIET = 0.7, 3.0               # or it was spoken for so much of its time, whatever was made of it, and a longer one
 SETTLED = 0.9           # seconds after a line ends before it is logged
 
 
@@ -63,6 +71,8 @@ class Word(Heard):
     text: str = ""          # the line, as it was then
     cut: bool = False       # the last word before a jump, a pause or an edit
     final: bool = False     # the recogniser will not change it
+    others: int = 0         # so many of the line's words are in another language, which anything matches,
+    loose: bool = False     # and this is on one of them, in a line that has English too
 
 
 @dataclass
@@ -92,6 +102,9 @@ class Visit:
         """The line was read out, as far as can be heard live."""
         if self.given_up:
             return False
+        if self.words[0].others and any(w.loose for w in self.words) and \
+                len({w.k for w in self.words if w.hit and not w.loose}) < STRAY * (self.words[0].of - self.words[0].others):
+            return False                # hardly any of its English: that was talk
         if self.guessed or self.share >= READ:
             return True
         a, b = self.words[0], self.words[-1]
@@ -120,11 +133,12 @@ class Visit:
 
 class Follower:
     def __init__(self, parsed: Any, headers: bool = True, at: int = 0, clock: Callable[[], float] = time.monotonic,
-                 before: Follower | None = None) -> None:
+                 before: Follower | None = None, knows: Callable[[str], bool] | None = None) -> None:
         self.clock = clock
         self._lock = threading.Lock()
         self.sentences: list[Sentence] = split_sentences(parsed, False)
-        self.nodes = nodes_of(self.sentences, headers)
+        self.nodes = nodes_of(self.sentences, headers, other_words(parsed, knows))
+        self._others = Counter(node.line for node in self.nodes if node.any)    # words in another language, in each line
         self.last_raw = self.sentences[-1].last_raw if self.sentences else 0
         self._offset: list[tuple[int, int]] = []        # node: (which word of its line, of how many)
         count: dict[int, int] = {}
@@ -174,6 +188,58 @@ class Follower:
                 self.place = self._new = Place(self._raw(place.node), place.on, place.away,
                                                place.moved or bool(self._new and self._new.moved), self.clock())
 
+    def quiet(self, line: int | None = None) -> None:
+        """
+        Asked again and again from the main loop: goes on where the words can't be made out. Past words in another language once
+        they were spoken for about long enough and the reader has stopped for breath; and to the end of the script (or of `line`,
+        when only that is being read again) when most of its last line was heard, or the reader spoke for about as long as it
+        takes, and has gone quiet.
+        """
+        with self._lock:
+            f, now = self._finder, self.clock()
+            if self.paused or not f.steps or f.settled < len(f.steps) or f.steps[-1].passed or now - f.steps[-1].end < PAST:
+                return
+            quiet, at = now - f.steps[-1].end, f.shown
+            to = self._past_others(at)
+            if to is None and quiet >= END_QUIET:
+                to = self._past_end(at, quiet, line)
+            if to is not None:
+                place = f.pass_to(to, f.steps[-1].end)
+                self.place = self._new = Place(self._raw(place.node), True, False, False, now)
+
+    def still_saying(self, within: float) -> bool:
+        """Is the script's end in another language, and was anything heard in the last `within` seconds?"""
+        with self._lock:
+            steps = self._finder.steps
+            return bool(self.nodes and self.nodes[-1].any and steps and self.clock() - steps[-1].end < within)
+
+    def _spoken(self, first: int, last: int) -> tuple[float, int]:
+        """For how long words `first` to `last` were being said, up to now and without a break, and how many were made out."""
+        said, hits = [], set()
+        for s in reversed(self._finder.path()):
+            if not first <= s.node <= last:
+                break
+            said.append(s)
+            if s.hit:
+                hits.add(s.node)
+        return (said[0].end - said[-1].start, len(hits)) if said else (0.0, 0)
+
+    def _past_others(self, at: int) -> int | None:
+        for a, b in self._finder.others:
+            if a <= at < b - 1:
+                return b - 1 if self._spoken(a, b - 1)[0] >= SPOKEN * WORD_TAKES * (b - a) else None
+        return None
+
+    def _past_end(self, at: int, quiet: float, line: int | None) -> int | None:
+        last = max((j for j, node in enumerate(self.nodes) if line is None or node.line == line), default=-1)
+        if at >= last or at < 0 or self.nodes[at].line != self.nodes[last].line:
+            return None
+        k, of = self._offset[at]
+        seconds, hits = self._spoken(at - k, last)
+        if of - 1 - k <= END_NEAR and hits >= END_HEARD * of:
+            return last
+        return last if quiet >= END_LONG_QUIET and hits >= 2 and seconds >= END_SPOKEN * WORD_TAKES * of else None
+
     # ----------------------------------------------------------- the main loop
 
     def news(self) -> Place | None:
@@ -215,8 +281,13 @@ class Follower:
         for i, s in enumerate(self._finder.path()):
             k, of = self._offset[s.node]
             line = self.nodes[s.node].line
+            if s.passed:
+                if out and out[-1].line == line:        # nothing was said there: the word before it was the end
+                    out[-1].k, out[-1].on, out[-1].hit = k, True, True
+                continue
             out.append(Word(s.word, s.start, s.end, 1.0 if i < settled else -1.0, line, k, of, s.on, s.hit,
-                            self.sentences[line].text, final=i < settled))
+                            self.sentences[line].text, final=i < settled,
+                            others=self._others[line], loose=self.nodes[s.node].any and self._others[line] < of))
         return out
 
     def pace(self) -> float | None:
@@ -272,7 +343,7 @@ def visits(words: list[Word], lines: dict[int, str] | None = None) -> list[Visit
             v.words.pop()           # a word that should have been the script's and wasn't: not an end
         while v.words and not v.words[0].hit:
             v.words.pop(0)
-        if not v.words or (v.hits < STRAY_HITS and v.share < STRAY):
+        if not v.words or (v.hits < STRAY_HITS and v.share < STRAY) or all(w.loose for w in v.words if w.hit):
             continue
         last = kept[-1] if kept else None
         if (last is not None and last.line == v.line and last.text == v.text and not last.again and not last.closed

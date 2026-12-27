@@ -17,7 +17,18 @@ from autocue.freestyle_run import FreestyleRun
 from autocue.judge import Heard
 from autocue.prompter_screens import for_a_screen
 from autocue.server import WebServer
-from autocue.spoken import HELP, PHRASES, TRIES, WHAT, WHILE_READING, closest, command_in, grammar
+from autocue.spoken import (
+    HELP,
+    PHRASES,
+    TRIES,
+    WHAT,
+    WHILE_READING,
+    Spoken,
+    agrees,
+    closest,
+    command_in,
+    grammar,
+)
 
 SCRIPT = "# Boots\n\nWelcome back to the channel. Today we look at boots.\n\nThey are warm and they are dry.\n"
 
@@ -125,12 +136,18 @@ class Desk:
             self.sent.append(message)
         self.server.broadcast = tell  # type: ignore[method-assign]
         self.spoken = self.server.spoken
+        self.sounded: str | None = None         # what the second hearing makes of it, when that isn't the same
+
+        async def sounds(_start, _end):
+            return self.last if self.sounded is None else self.sounded
+        self.spoken._sounds = sounds  # type: ignore[method-assign]
 
     @property
     def told(self):
         return [m["say"] for m in self.sent if m["type"] == "heard"]
 
     async def hear(self, text):
+        self.last = text
         await self.spoken.hear(said(text))
 
     async def script(self, text=SCRIPT):
@@ -159,7 +176,7 @@ class TestCommands:
         await desk.hear("hey studio fresh take")
         assert s.is_prompting and not s.is_paused and s.take_log.position == 0
         await desk.hear("hey studio stop")
-        assert not s.is_prompting and desk.told[-1] == "Stopped"
+        assert not s.is_prompting and desk.told[-1] == "Stopped: heard “Hey studio stop”"
 
     async def test_a_fresh_take_with_nothing_recording_starts_from_the_top(self, desk):
         """That is what is meant by it."""
@@ -219,6 +236,85 @@ class TestCommands:
         desk.server.practice.screen = "read"
         await desk.hear("hey studio start")
         assert not desk.server.is_prompting
+
+
+class TestHeardTwice:
+    """On 27 December 2026 "of course", in a script, was taken for "pause", with voice control sure of it."""
+
+    @pytest.mark.parametrize(("heard", "sounded", "awake"), [
+        ("pause", "of course", True), ("pause", "important", True), ("stop", "establishment", True),
+        ("hey studio stop reading", "face would get of the sea", False), ("hey studio stop", "", False)])
+    def test_reading_is_no_command(self, heard, sounded, awake):
+        """What the full vocabulary hears as something else is left alone, and so is what it can't hear."""
+        assert not agrees(said(heard), sounded, awake=awake)
+
+    @pytest.mark.parametrize(("heard", "sounded"), [
+        ("hey studio stop", "hey studio stop"), ("okay studio pause", "ok studio pause"), ("[unk] hey studio carry on", "hey studio carry on")])
+    def test_a_command_is_one(self, heard, sounded):
+        """Heard much the same both times, it counts, whatever was read before it."""
+        assert agrees(said(heard), sounded)
+
+    def test_no_more_like_the_script_than_the_command(self):
+        """Words that are in the script about here are being read."""
+        assert not agrees(said("hey studio stop"), "hey studio stop", "And then hey, studio stop, they said")
+
+    async def test_not_a_command_by_itself_in_a_read(self, desk):
+        """While reading, "Hey Studio" alone opens nothing: that is how "of course" got in."""
+        await desk.script()
+        await desk.hear("hey studio start")
+        await desk.hear("hey studio")
+        assert "in one go" in desk.told[-1] and not desk.spoken.asking
+        await desk.hear("pause")
+        assert not desk.server.is_paused
+
+    async def test_left_alone(self, desk):
+        """A command the second hearing doesn't bear out does nothing and shows nothing."""
+        await desk.script()
+        await desk.hear("hey studio start")
+        told, desk.sounded = list(desk.told), "face would get of the sea"
+        await desk.hear("hey studio stop reading")
+        assert desk.server.is_prompting and desk.told == told
+
+    async def test_what_was_heard_is_kept_and_shown(self, desk):
+        """The words, how sure, the time and the place, for finding out why later."""
+        await desk.script()
+        await desk.hear("hey studio start")
+        await desk.hear("hey studio pause")
+        done = desk.spoken.state()["done"][0]
+        assert (done["did"], done["heard"], done["sure"]) == ("pause", "hey studio pause", 1.0) and done["at"] > 0
+        assert desk.told[-1] == "Paused: heard “Hey studio pause”"
+
+    async def test_undo(self, desk):
+        """One press goes on from a pause, and back to where a line was started again. It works once, and not for ever."""
+        await desk.script()
+        s = desk.server
+        await desk.hear("hey studio start")
+        await desk.hear("hey studio pause")
+        assert desk.sent[-2].get("undo") or desk.sent[-1].get("undo")
+        assert await desk.spoken.undo() == (True, "Undone") and not s.is_paused
+        assert not (await desk.spoken.undo())[0]
+        s.take_log.position = 9
+        await desk.hear("hey studio take that again")
+        assert s.take_log.position == 6
+        assert (await desk.spoken.undo())[0] and s.take_log.position == 9
+
+    async def test_undo_a_stop(self, desk):
+        """The read goes on from where it was."""
+        await desk.script()
+        await desk.hear("hey studio start")
+        desk.server.take_log.position = 9
+        await desk.hear("hey studio stop")
+        desk.server.stop_prompting_requested = False        # the main loop has dealt with it
+        assert (await desk.spoken.undo())[0]
+        assert desk.server.is_prompting and desk.server.take_log.position == 9
+
+    async def test_the_sound_kept(self, desk):
+        """Only the last few seconds are held on to, and nothing is made of sound that isn't there."""
+        desk.spoken.listener, desk.server.is_prompting = Ear(), True
+        for i in range(100):
+            desk.spoken.feed(b"\0" * 32000, float(i))
+        assert len(desk.spoken._sound) <= spoken_mod.KEPT + 1
+        assert await Spoken._sounds(desk.spoken, 98.0, 99.0) == ""
 
 
 class TestQuestions:
@@ -306,14 +402,19 @@ class TestSwitch:
         desk.spoken.begin()
         assert not desk.spoken.on and not desk.server.meter_wanted() and desk.spoken.listener is None
 
+    async def test_off_once_after_the_update(self, tmp_path, monkeypatch):
+        """Switched on before 0.37.0, it is off until asked for again."""
+        monkeypatch.setattr(spoken_mod, "load_config", lambda: {"voice_control": {"on": True}})
+        assert not WebServer(takes_dir=str(tmp_path / "takes"), media_dir=str(tmp_path / "m")).spoken.on
+
     async def test_on_and_off(self, desk):
         """On, it is kept, and holds the microphone open between reads; off, all of it goes."""
         ear = await self.on(desk)
-        assert desk.config["voice_control"] == {"on": True} and desk.server.meter_wanted()
+        assert desk.config["voice_control"] == {"on": True, "wanted": True} and desk.server.meter_wanted()
         desk.spoken.feed(b"\0\0")
         assert ear.fed == 1
         await desk.spoken.switch(False)
-        assert ear.stopped and not desk.server.meter_wanted() and desk.config["voice_control"] == {"on": False}
+        assert ear.stopped and not desk.server.meter_wanted() and desk.config["voice_control"] == {"on": False, "wanted": False}
 
     async def test_gives_way(self, desk):
         """Not while the practice has the microphone, nor for a moment while microphones are looked for."""
@@ -336,6 +437,7 @@ class TestSwitch:
         """What the listener's thread hears is done on the server's."""
         await desk.script()
         ear = await self.on(desk)
+        desk.last = "hey studio start"
         await asyncio.to_thread(ear.on_words, said("hey studio start"), False)
         await asyncio.to_thread(ear.on_words, said("hey studio start"), True)
         await asyncio.sleep(0.05)
