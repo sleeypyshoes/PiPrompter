@@ -3,6 +3,7 @@ GORILLAGEAR Studio as the one front door (25 Dec 2026): with it running, the cod
 each page has a Home button back to it. Without it, everything is as it was.
 """
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,6 +21,17 @@ from autocue.remote_access import PinGate
 def ask(host="10.0.0.5:8000", remote="10.0.0.9", port=8000, method="GET", **query):
     return SimpleNamespace(transport=SimpleNamespace(get_extra_info=lambda what: ("127.0.0.1", port)), method=method,
                            url=URL(f"http://{host}/"), remote=remote, query=query)
+
+
+def studio_asks(method="POST", body=None):
+    """What Studio asks, from this same computer."""
+    made = ask(host="127.0.0.1:8000", remote="127.0.0.1", method=method)
+    made.headers = {}
+
+    async def sent():
+        return body or {}
+    made.json = sent
+    return made
 
 
 @pytest.fixture
@@ -119,18 +131,8 @@ class TestInStudio:
 
     async def test_it_closes_for_studio_but_never_in_the_middle_of_something(self, server):
         """Studio closes it for an update: refused while reading, and while a recording is being sent."""
-        import asyncio
         closed = []
         server.quit = lambda: closed.append(1)
-
-        def studio_asks(method="POST", **more):
-            made = ask(host="127.0.0.1:8000", remote="127.0.0.1", method=method)
-            made.headers = more.pop("headers", {})
-
-            async def body():
-                return more.get("body", {})
-            made.json = body
-            return made
         server.is_prompting = True
         said = await server._handle_quit(studio_asks())
         assert said.status == 409 and json.loads(said.text)["busy"] == "prompting"
@@ -152,6 +154,7 @@ class TestInStudio:
                               (ask(host="evil.example", remote="127.0.0.1", method="POST"), {})):
             made.headers = headers
             assert (await server._handle_quit(made)).status == 403
+            assert (await server._handle_lend(made)).status == 403
 
     def test_both_pages_know_when_they_are_in_studio(self):
         """The script that says so comes before every other, and what Studio's own menu has is hidden."""
@@ -182,3 +185,41 @@ class TestSettingsAreShownWhole:
     def test_the_page_has_no_scrollbar_of_its_own(self):
         """On Windows one takes width away, inside a page that scrolls already."""
         assert "html.only-settings { overflow: hidden auto; scrollbar-width: none; }" in self.PAGE
+
+
+class TestLendingTheMicrophone:
+    """Studio's interview on this machine's screen needs the microphone, which opens for one program only."""
+
+    @pytest.fixture(autouse=True)
+    def held(self, server, monkeypatch):
+        """Voice control has it all day, and main.py shuts it as soon as nothing wants it."""
+        monkeypatch.setattr(server.spoken, "wants_mic", lambda: True)
+        server.audio_idle = lambda: not server.meter_wanted()
+
+    async def test_lent_and_given_back(self, server):
+        """Free by the time it answers, and the prompter's again at 0."""
+        assert server.meter_wanted()
+        assert json.loads((await server._handle_lend(studio_asks(body={"seconds": 20}))).text) == {"free": True}
+        server._keep_mic_open()     # a meter being watched doesn't take it either
+        assert not server.meter_wanted()
+        assert json.loads((await server._handle_lend(studio_asks(body={"seconds": 0}))).text) == {"free": False}
+        assert server.meter_wanted()
+
+    async def test_it_comes_back_by_itself(self, server):
+        """Studio may stop without saying so."""
+        await server._handle_lend(studio_asks(body={"seconds": 0.05}))
+        assert not server.meter_wanted()
+        await asyncio.sleep(0.08)
+        assert server.meter_wanted()
+
+    async def test_never_in_a_read(self, server):
+        """The read keeps it."""
+        server.is_prompting = True
+        assert (await server._handle_lend(studio_asks(body={"seconds": 20}))).status == 409
+        assert server.meter_wanted()
+
+    @pytest.mark.parametrize("seconds", [None, True, "5", -1, 61])
+    async def test_a_time_that_makes_no_sense(self, server, seconds):
+        """Refused, and nothing changes."""
+        assert (await server._handle_lend(studio_asks(body={"seconds": seconds}))).status == 400
+        assert server.meter_wanted()
