@@ -134,7 +134,9 @@ def public(take: dict[str, Any]) -> dict[str, Any]:
     """
     out = {k: v for k, v in take.items() if k != "words"}
     out["wordCount"] = len(take.get("words") or [])
-    if take.get("audio"):
+    if take.get("audio") and take.get("exact"):
+        out["audioFrom"] = 0.0          # cut by hand (correct.py): all of it plays, and nothing else
+    elif take.get("audio"):
         first = take["words"][0][1] / 1000 if take.get("words") else 0.0
         out["audioFrom"] = round(max(0.0, take.get("audioLead", 0.0) + first - PLAY_LEAD), 2)
     return out
@@ -1078,14 +1080,14 @@ class LineCheck:
         self._next_look = now + 0.5
         words = self.placed(max(self._cursor, self._look_from))
         for visit in follow.visits(words, {s.index: s.text for s in self.sentences if not s.header and s.slots}):
-            if visit.start < self._logged_to:
+            if visit.begins < self._logged_to:
                 continue
-            if not flush and (not visit.closed or now < visit.end + follow.SETTLED or not all(w.final for w in visit.said)):
+            if not flush and (not visit.closed or now < visit.ends + follow.SETTLED or not all(w.final for w in visit.said)):
                 break
             if not flush and not visit.read and not visit.surely and not visit.words[-1].cut:
                 break               # half a line, left for words that may yet be taken back
-            self._logged_to = visit.end
-            self._look_from = visit.start
+            self._logged_to = visit.ends
+            self._look_from = visit.begins
             sentence = self._line_now(visit)
             if sentence is None or sentence.header:
                 continue
@@ -1093,9 +1095,9 @@ class LineCheck:
             if visit.share < follow.WHOLE and (visit.again or (
                     (visit.words[-1].cut or not visit.closed) and visit.words[-1].k < visit.words[-1].of - 3)):
                 read = False        # begun afresh, or left (a stop, a jump, a pause) before its end
-            if not read and visit.hits < follow.STRAY_HITS:
+            if not read and not visit.given_up and visit.hits < follow.STRAY_HITS:
                 continue
-            started, finished = visit.start, max(visit.end, visit.said[-1].end)
+            started, finished = visit.begins, max(visit.ends, visit.said[-1].end)
             begins = visit.said[0].start
             tape = self.tape if self.wants_audio else None
             gap = tape.quiet(begins - 0.6, begins + 0.05) if tape is not None else None
@@ -1413,6 +1415,13 @@ class LineCheck:
         del self.results[:-KEPT]
         return record
 
+    def made_by_hand(self, sentence: Sentence, began: float, ended: float, words: list[Heard]) -> dict[str, Any]:
+        """A take cut from a recording afterwards (correct.py): between two times of day, its words timed from its in-point."""
+        record = self._record(sentence, words, 0.0, max(0.0, ended - began))
+        record.update(at=round(ended, 3), time=datetime.fromtimestamp(ended).isoformat(timespec="milliseconds"),
+                      startTimecode=timecode(began, self.fps), timecode=timecode(ended, self.fps), byHand=True)
+        return record
+
     async def _publish(self, record: dict[str, Any]) -> None:
         kind = "false start" if record["falseStart"] else "take"
         # By number only: what is read is the presenter's, and a log is sent to whoever helps with a fault
@@ -1596,6 +1605,10 @@ class LineCheck:
             if take is None or line["retired"] or not take.get("audio"):
                 continue
             lead, length = take.get("audioLead", 0.0), take.get("audioLength", 0.0)
+            if take.get("exact") and not take.get("cut"):
+                count = len(take["words"])
+                out.append((take, 0.0, length, list(range(count)), 0, count))
+                continue
             spans = self._spans(take)
             if not take.get("cut") and len(spans) == 1:
                 # Whole: from just before the first word to the cut after the line
@@ -1712,6 +1725,8 @@ class LineCheck:
             return "another session"
         if piece["last"] <= before["last"] or piece["first"] < before["first"]:
             return "read at another time"
+        if "set" in (before["parts"][-1][0].get("exact"), piece["take"].get("exact")) and piece["from"] - before["to"] > 1 / self.fps:
+            return "cut there by hand"
         own = before["own"] | piece["own"]
         between = [(t, i) for a, b, t, i in said.get(piece["run"], ()) if (t, i) not in own and before["last"] < (a + b) / 2 < piece["first"]]
         if between:

@@ -134,6 +134,7 @@ class Pipeline:
         self.clock = clock
         self.workers: dict[str, Worker] = {}
         self.wanted: set[str] = set()       # optional stages to do whenever a later one is asked for
+        self.also: Callable[[str, str], bool] = lambda stamp, stage: False      # and those one recording wants, whatever the rest do
         self.auto: set[str] = set()     # stages that begin by themselves once the one before is done
         self.jobs: dict[str, dict[str, Any]] = {}
         self.held: Callable[[dict[str, Any]], bool] = lambda job: False     # a recording not to be begun on yet (the others go on)
@@ -329,7 +330,7 @@ class Pipeline:
         for name in STAGES[:STAGES.index(stage)]:
             earlier = job["stages"][name]
             if name in OPTIONAL:
-                if name in self.wanted and name in self.workers and earlier["state"] != "running":   # cheap when there is nothing new
+                if (name in self.wanted or self.also(stamp, name)) and name in self.workers and earlier["state"] != "running":   # cheap when there is nothing new
                     earlier.update(state="waiting", asked=True, progress=None, message="")
                 continue
             if name == BESIDE:

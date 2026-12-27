@@ -254,3 +254,49 @@ class TestBadlyHeard:
         assert half.closed and not half.surely
         f.hear(say("that is all", 3.0), True)
         assert next(v for v in visits(f.words()) if v.line == 1).surely
+
+
+def said(script, *stretches):
+    """The reads found in what was heard: each stretch is (when it began, its words), 0.4 s a word, 0.3 of it sound."""
+    follower = Follower(parse_script(script), clock=lambda: 0.0)
+    follower._from = -1.0
+    for at, text in stretches:
+        follower.hear([Heard(w, at + i * 0.4, at + i * 0.4 + 0.3) for i, w in enumerate(text.split())], True)
+    return visits(follower.words(), {s.index: s.text for s in follower.sentences if not s.header and s.slots})
+
+
+class TestWholeLines:
+    """27 Dec 2026: takes began after their line's first word, or ended before its last, where the recogniser had misheard them."""
+
+    TEXT = "\n\n".join(LINES[:4])
+
+    def test_a_first_word_badly_heard_is_in_the_take(self):
+        """"Nobody expected" came out as other words: the read still begins with them, not at the ones made out."""
+        found = said(self.TEXT, (1, LINES[0].lower().strip(".")), (8, "no buddy inspected the ferry to carry a piano"), (14, "engineers measured the bridge twice"))
+        ferry = next(v for v in found if v.line == 1)
+        assert ferry.read and ferry.begins == pytest.approx(8.0)
+
+    def test_a_last_word_badly_heard_is_in_the_take(self):
+        """And it ends with the last thing said for the line, however that was heard."""
+        found = said(self.TEXT, (1, "the harbour opened before sunrise and the boats were already wading"), (8, "nobody expected the ferry to carry a pie anna"),
+                     (14, "engineers measured the bridge twice because the first answer looked wrong"))
+        ferry = next(v for v in found if v.line == 1)
+        assert ferry.ends == pytest.approx(8 + 9 * 0.4 - 0.1)
+
+    def test_the_line_beside_it_keeps_its_own_words(self):
+        """Between two reads with badly heard ends, each has what was said on its own side of the pause."""
+        found = said(self.TEXT, (1, "the harbour opened before sunrise and the boats were already wading"), (7, "no buddy expected the ferry to carry a piano"))
+        assert found[0].ends < 6 and found[1].begins == pytest.approx(7.0)
+
+    def test_begun_again_is_a_go_left_and_a_read(self):
+        """The first go is not in the take."""
+        found = said(self.TEXT, (1, LINES[1].lower().strip(".")), (6, "engineers measured the bridge tw"),
+                     (9, "engineers measured the bridge twice because the first answer looked wrong"), (15, "every village along the river keeps its own calendar"))
+        goes = [v for v in found if v.line == 2]
+        assert [v.read for v in goes] == [False, True] and goes[-1].begins == pytest.approx(9.0)
+
+    def test_a_line_of_one_word_between_two_others_is_read(self):
+        """It has too few words to be told by how alike it sounds, so it is looked for as it is written."""
+        text = "\n\n".join([LINES[1], "Rain.", LINES[3]])
+        found = said(text, (1, "nobody expected the ferry to carry a piano"), (6, "rain"), (8, "every village along the river keeps its own calendar"))
+        assert [(v.line, v.read) for v in found] == [(0, True), (1, True), (2, True)] and found[1].begins == pytest.approx(6.0)

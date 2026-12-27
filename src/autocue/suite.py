@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .safefile import locked, write_safely
+from .safefile import free_path, locked, write_safely
 
 APP = "piprompter"
 API = 1                         # goes up when what this app's messages say changes
@@ -186,12 +186,22 @@ def _spelling(folder: str) -> str:
     return plain.casefold() if sys.platform == "darwin" else plain
 
 
-def list_shoots(folder: Path) -> bool:
+def no_shoots() -> bool:
+    """Is there nothing on the list Studio looks through, or no list that can be read?"""
+    found = read(shared_folder() / "shoots.json")
+    return not found.get("folders")
+
+
+def list_shoots(folder: Path, told: bool = False) -> bool:
     """
     Put the folder the shoots are kept in on the list Studio looks through
     (shoots.json), unless it is there already. True once it is on it. The
-    list is the whole suite's: one that is damaged, or made by a newer
-    version, is left exactly as it is, and so is all else that is in it.
+    list is the whole suite's: one made by a newer version is left exactly
+    as it is, and so is all else that is in it. One that can't be read at
+    all shows no recordings to anybody, so it is set aside and begun again.
+    A folder the person took off the list stays off: Studio notes those
+    under "removed" since 0.22.0. Before that nothing was noted, so one
+    that was there before and is gone (`told`) is taken for such a folder.
     """
     path, own = shared_folder() / "shoots.json", os.path.abspath(folder)
     try:
@@ -201,6 +211,11 @@ def list_shoots(folder: Path) -> bool:
                 there = json.loads(path.read_text(encoding="utf-8"))
             except FileNotFoundError:
                 there = {}
+            except ValueError:
+                aside = free_path(path.with_name("shoots-damaged.json"))
+                os.replace(path, aside)
+                print(f"[SUITE] {path.name} couldn't be read: it is kept as {aside.name}, and a new one is begun")
+                there = {}
             if not isinstance(there, dict):
                 raise ValueError("it isn't a list of folders")
             version, folders = there.get("version", 1), there.get("folders", [])
@@ -208,7 +223,9 @@ def list_shoots(folder: Path) -> bool:
                 raise ValueError("a newer version made it")
             if not isinstance(folders, list) or not all(isinstance(f, str) for f in folders):
                 raise ValueError("it isn't a list of folders")
-            if _spelling(own) not in map(_spelling, folders):
+            removed = there.get("removed", [])
+            off = isinstance(removed, list) and _spelling(own) in [_spelling(f) for f in removed if isinstance(f, str)]
+            if _spelling(own) not in map(_spelling, folders) and not off and not told:
                 write_safely(path, json.dumps({**there, "version": version, "folders": [*folders, own]}, indent=1))
     except (OSError, ValueError) as e:
         print(f"[SUITE] couldn't add the sessions to {path.name}, so it was left as it is: {e}")

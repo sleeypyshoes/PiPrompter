@@ -97,6 +97,7 @@ class Projects:
         self._missing: dict[str, float] = {}
         self._last = ""
         self.data = self._empty()
+        self.going: set[str] = set()        # made here, and being told to Studio at this moment
         self._load()
 
     # ------------------------------------------------------------ its file
@@ -235,9 +236,11 @@ class Projects:
 
     def from_studio(self, listed: object, filming: object = None) -> bool:
         """
-        Studio's projects as they are now, newest first, and the part being filmed. One made here under the same name is that
-        project. One deleted here stays away until a part of it is filmed. One that has gone from Studio is an ordinary project
-        again, or goes too if nothing is in it. True if another part is being filmed than before: its project is then in use.
+        Studio's projects as they are now, newest first, and the part being filmed. Only the first
+        time is one made here under the same name that project: after that they are two, or a new one would be given the
+        old one's scripts and recordings (and one on its way to Studio just now is itself: `going`). One deleted here stays away
+        until a part of it is filmed. One that has gone from Studio is an ordinary project again, which is joined to it
+        should it come back, or goes too if nothing is in it. True if another part is being filmed than before: its project is then in use.
         """
         if self.read_only or not isinstance(listed, list):
             return False
@@ -248,10 +251,13 @@ class Projects:
             film = None
         d["let_go"] = [sid for sid in d["let_go"] if sid in there and not (film and film["project"] == sid)]
         for old in [p for p in d["projects"] if p.get("studio") and p["studio"] not in there]:
+            old["studio_was"] = old["studio"]
             for key in ("studio", "parts", "studio_archived"):
                 old.pop(key, None)
             if not any(e.get("project") == old["id"] for e in d["scripts"].values()) and old["id"] not in d["recordings"].values():
                 d["projects"].remove(old)
+        first = not (d.get("studio_met") or d.get("put_away"))
+        d["studio_met"] = True
         for sid, told in reversed(there.items()):       # those made last come last, as here
             if sid in d["let_go"]:
                 continue
@@ -259,7 +265,10 @@ class Projects:
             mine = self.by_studio(sid)
             if mine is None:
                 same = self.named(name)
-                mine = same if same is not None and not same.get("studio") else self._add(self._free_name(name))
+                known = same is not None and not same.get("studio") and (first or same["id"] in self.going)
+                mine = next((p for p in d["projects"] if p.get("studio_was") == sid and not p.get("studio")), None) \
+                    or (same if known and same is not None else self._add(self._free_name(name)))
+                mine.pop("studio_was", None)
             elif mine["name"] != name:
                 mine["name"] = self._free_name(name, mine)
             mine["studio"], mine["parts"] = sid, _parts(told.get("parts"))

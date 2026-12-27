@@ -9,6 +9,7 @@ heard before it: that is kept, with the lines as they were then.
 """
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -17,7 +18,7 @@ from difflib import SequenceMatcher
 from itertools import pairwise
 from typing import Any
 
-from .judge import Heard, Sentence, normalize_word, split_sentences
+from .judge import Heard, Sentence, normalize_word, same_word, split_sentences
 from .place import PlaceFinder, nodes_of
 
 HELD_SLACK = 0.15       # seconds: a word that began this little before a jump or resume is not from before it
@@ -33,6 +34,12 @@ REST_LIKE = 0.5         # and the part of a line that was not made out, this muc
 AFRESH = 2              # going back to within so many words of a line's start begins it afresh
 AFRESH_FROM = 3         # when it was at least this many words in
 ASIDE_WORDS, ASIDE_GAP = 30, 1.5    # an ad lib that runs on into a line, at most so long, is kept with its take
+SPREAD = 1.4            # so many words may be heard for each of a line's that was not made out ("wants to have" for "once the ham")
+APART = 0.8             # a pause this long is not inside what was badly heard
+BREATH = 0.35           # and this much ends it, once about half of what is missing has been said
+OPENING = 6             # a line begun again is known by its first two words, or by a first one of this many letters
+GO = 6                  # and by so many words sounding something like it
+SHORT = 3               # a line of so few words is looked for word by word
 SETTLED = 0.9           # seconds after a line ends before it is logged
 
 
@@ -69,6 +76,8 @@ class Visit:
     closed: bool = False    # the reader has gone on
     surely: bool = False    # and the recogniser will not take that back
     guessed: bool = False   # read between two others, and badly heard
+    own: list[Word] = field(default_factory=list)       # what was said of the line itself, its badly heard ends too
+    given_up: bool = False  # a go at the line that was left for the next one
 
     @property
     def hits(self) -> int:
@@ -81,6 +90,8 @@ class Visit:
     @property
     def read(self) -> bool:
         """The line was read out, as far as can be heard live."""
+        if self.given_up:
+            return False
         if self.guessed or self.share >= READ:
             return True
         a, b = self.words[0], self.words[-1]
@@ -95,6 +106,16 @@ class Visit:
     @property
     def end(self) -> float:
         return self.words[-1].end
+
+    @property
+    def begins(self) -> float:
+        """Where the line's own first word was said, made out or not."""
+        return min(self.start, self.own[0].start) if self.own else self.start
+
+    @property
+    def ends(self) -> float:
+        """And where its last one had been."""
+        return max(self.end, self.own[-1].end) if self.own else self.end
 
 
 class Follower:
@@ -232,7 +253,9 @@ def visits(words: list[Word], lines: dict[int, str] | None = None) -> list[Visit
             if last is None or last.line != w.line or last.text != w.text:
                 runs.append(Visit(w.line, w.text))
                 at.append(i)
-            elif w.k <= AFRESH and w.k < last.words[-1].k and max(x.k for x in last.words) >= AFRESH_FROM:
+            elif w.k <= AFRESH and w.k < last.words[-1].k and (
+                    max(x.k for x in last.words) >= AFRESH_FROM or w.k == 0 and w.hit and last.words[-1] is not words[i - 1]) \
+                    or w.k == last.words[-1].k == 0 and w.hit and w.start - words[i - 1].end >= BREATH:     # its first word, and again
                 last.again = True
                 runs.append(Visit(w.line, w.text))
                 at.append(i)
@@ -258,10 +281,12 @@ def visits(words: list[Word], lines: dict[int, str] | None = None) -> list[Visit
             last.closed, last.again = v.closed, v.again
         else:
             kept.append(v)
+    place = {id(w): i for i, w in enumerate(words)}
+    kept = _goes(words, kept, place)
     for v, after in pairwise(kept):
         v.surely = v.words[-1].cut or after.words[0].final
         v.closed = True
-    place = {id(w): i for i, w in enumerate(words)}
+    owned = _owned(words, kept, place)
     out: list[Visit] = []
     upto = 0                        # words before this are spoken for
     for n, v in enumerate(kept):
@@ -275,7 +300,11 @@ def visits(words: list[Word], lines: dict[int, str] | None = None) -> list[Visit
         b = _tail(words, b, ending)
         if not v.read and not v.again:
             a, b = _misheard(v, words, upto, a, b, ending)
-        v.said = words[a:b]
+            if v.guessed:
+                owned[n] = max(owned[n][0], a), max(owned[n][1], b)
+        first, last = max(owned[n][0], upto), owned[n][1]
+        a, b = min(a, first), max(b, last)
+        v.own, v.said = words[first:last], words[a:b]
         out.append(v)
         upto = b
     return out
@@ -343,6 +372,9 @@ def _between(words: list[Word], low: int, high: int, before: int, after: int, li
     missed = [n for n in range(before + 1, after) if n in lines]
     if not talk or not missed or len(missed) > 3 or any(w.cut for w in talk[:-1]):
         return []
+    short = _short(talk, missed, lines)
+    if short:
+        return short
     whole = " ".join(lines[n] for n in missed)
     if _like(whole, talk) < MISHEARD:
         return []
@@ -355,3 +387,119 @@ def _between(words: list[Word], low: int, high: int, before: int, after: int, li
             out.append(Visit(n, lines[n], part, part, closed=True, guessed=True))
         i += count
     return out
+
+
+def _short(talk: list[Word], missed: list[int], lines: dict[int, str]) -> list[Visit]:
+    """Lines of a word or two that were said as they are written, among whatever else was said there."""
+    out, i = [], 0
+    for n in missed:
+        want = [w for w in (normalize_word(x) for x in lines[n].split()) if w]
+        if not want or len(want) > SHORT:
+            continue
+        for at in range(i, len(talk) - len(want) + 1):
+            part = talk[at:at + len(want)]
+            if all(normalize_word(w.word) == x for w, x in zip(part, want, strict=True)):
+                out.append(Visit(n, lines[n], part, part, closed=True, guessed=True, own=part))
+                i = at + len(want)
+                break
+    return out
+
+
+def _opens(words: list[Word], i: int, text: str) -> bool:
+    """Is a line begun at this word?"""
+    want = [w for w in (normalize_word(x) for x in text.split()) if w]
+    said = [normalize_word(w.word) for w in words[i:i + 2]]
+    if len(want) < 4 or not said or not same_word(want[0], said[0]):
+        return False
+    return len(want[0]) >= OPENING or len(said) > 1 and not words[i].cut and same_word(want[1], said[1])
+
+
+def _goes(words: list[Word], kept: list[Visit], place: dict[int, int]) -> list[Visit]:
+    """
+    A line begun again is lost to the place finder, which waits where it was for the words that come next. It is found by
+    its opening words: a go that was left for another is a visit of its own, and the last one is the read.
+    """
+    out: list[Visit] = []
+    for n, v in enumerate(kept):
+        first, last = place[id(v.words[0])], place[id(v.words[-1])] + 1
+        low = place[id(kept[n - 1].words[-1])] + 1 if n else 0
+        high = place[id(kept[n + 1].words[0])] if n + 1 < len(kept) else len(words)
+
+        def go(a: int, b: int, v: Visit = v) -> Visit:
+            of = v.words[0].of
+            part = [replace(w, line=v.line, text=v.text, k=min(k, of - 1), of=of, on=True, hit=False) for k, w in enumerate(words[a:b])]
+            for w, w_was in zip(part, words[a:b], strict=True):
+                place[id(w)] = place[id(w_was)]
+            return Visit(v.line, v.text, part, closed=True)
+        # Gone at before the read that was made out: the same opening words, just before it
+        if v.words[0].k == 0:
+            starts = [i for i in range(low, first) if _opens(words, i, v.text)
+                      and _like(" ".join(v.text.split()[:min(GO, first - i)]), words[i:min(first, i + GO)]) >= REST_LIKE]
+            if starts and not (out and out[-1].line == v.line):
+                for a, b in zip(starts, [*starts[1:], first], strict=True):
+                    given = go(a, b)
+                    given.given_up = given.again = True
+                    out.append(given)
+        out.append(v)
+        if v.again and v.share >= WHOLE or v.words[-1].cut:
+            continue
+        # And after it: the read that was made out is then the go that was left
+        of, again = v.words[0].of, None
+        for i in range(last, high):
+            if words[i - 1].cut:
+                break
+            if _opens(words, i, v.text):
+                b = i + 1
+                while b < high and b - i < SPREAD * of and not words[b - 1].cut and words[b].start - words[b - 1].end < APART:
+                    b += 1
+                if _like(v.text, words[i:b]) >= MISHEARD:
+                    again = (i, b)
+        if again is not None:
+            if v.share < WHOLE:
+                out[-1] = v = go(first, again[0])
+                v.given_up = v.surely = True
+            v.again = v.closed = True
+            fresh = go(*again)
+            fresh.guessed = True
+            fresh.closed = n + 1 < len(kept)
+            out.append(fresh)
+    return out
+
+
+def _owned(words: list[Word], kept: list[Visit], place: dict[int, int]) -> list[tuple[int, int]]:
+    """
+    Which words are each read's own: from its first that was made out to its last, with the ones beside them that stand for
+    those of the line that were not. Without these a take began or ended in the middle of its line.
+    """
+    ranges = [[place[id(v.words[0])], place[id(v.words[-1])] + 1] for v in kept]
+
+    def gap(i: int) -> float:
+        """The pause before word i; as good as endless at a jump, a stop or either end."""
+        return words[i].start - words[i - 1].end if 0 < i < len(words) and not words[i - 1].cut else math.inf
+
+    def reach(i: int, step: int, missing: int, stop: int) -> int:
+        """From i on (or back), over what may stand for so many missing words."""
+        n = 0
+        while i != stop and n < math.ceil(SPREAD * missing):
+            pause = gap(i)
+            if pause >= APART or (pause >= BREATH and n >= missing / 2):
+                break
+            i, n = i + step, n + 1
+        return i
+    for n in range(len(kept) + 1):
+        before, after = kept[n - 1] if n else None, kept[n] if n < len(kept) else None
+        low, high = ranges[n - 1][1] if n else 0, ranges[n][0] if after is not None else len(words)
+        left = before.words[-1].of - 1 - before.words[-1].k if before is not None and not before.again else 0
+        missing = after.words[0].k if after is not None else 0
+        if low >= high:
+            continue
+        middle = max(range(low, high + 1), key=gap) if left and missing else high if left else low
+        if left:
+            to = reach(low, 1, left, middle)
+            if to > low and gap(to) >= gap(low):      # else they lead into what comes next
+                ranges[n - 1][1] = to
+        if missing:
+            to = reach(high, -1, missing, middle)
+            if to < high and gap(to) >= gap(high):
+                ranges[n][0] = to
+    return [(a, b) for a, b in ranges]
