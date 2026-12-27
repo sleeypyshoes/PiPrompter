@@ -695,7 +695,7 @@ class TestTheReadyScreen:
         assert "window.innerWidth / 960" in page
         rule = page[page.index("#exit-btn, #transcript-btn, #fullscreen-btn, #timer-display, #take-display"):]
         rule = rule[:rule.index("}")]
-        for part in ("#settings-panel", "#takes-panel", "#status", "#pad-hints", "zoom: var(--ui, 1)"):
+        for part in ("#settings-panel", "#takes-panel", "#topline", "#pad-hints", "zoom: var(--ui, 1)"):
             assert part in rule, part
 
 

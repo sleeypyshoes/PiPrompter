@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import projectfolder, shoot, suite
-from ..safefile import locked
+from ..safefile import locked, write_safely
 from . import launcher
 
 CHUNK = 1 << 20
@@ -438,6 +438,111 @@ def pull_project(pi: str, edits: Path, project: str, say: Callable[[str], None] 
         folders.append(pull(pi, edits, s["stamp"], say, found, lambda here, total, rate, before=done: progress(before + here, whole, rate)))
         done += size
     return folders
+
+
+# ---- a recording whose edit isn't made, taken over whole (handover.raw on the prompter)
+
+STAMP = re.compile(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
+RAW_CLIPS = "Footage/"
+_PIECE = re.compile(r"[^\\/:*?\"<>|\x00-\x1f]+")
+
+
+def raw_place(stamp: str, inside: object) -> tuple[str, str] | None:
+    """
+    Where one file of an unfinished recording goes here: ("folder", its place in the prompter's own folder) or
+    ("clips", its place among the recording's clips). None for anything else, whatever the other machine lists.
+    """
+    path = str(inside or "")
+    parts = path.split("/")
+    if not STAMP.fullmatch(stamp) or not all(_PIECE.fullmatch(x) and x not in (".", "..") and not x.endswith((".part", ".lock")) for x in parts):
+        return None
+    if path in (f"session_{stamp}.json", f"lines_{stamp}.jsonl", f"cutlist_{stamp}.csv"):
+        return "folder", path
+    if parts[0] == f"audio_{stamp}" and len(parts) > 1:
+        return "folder", path
+    if len(parts) == 2 and parts[0] == "multicam_takes" and parts[1].endswith(".json") and parts[1] != "clocks.json":
+        return "folder", path
+    if path.startswith(RAW_CLIPS) and len(parts) > 1:
+        return "clips", path[len(RAW_CLIPS):]
+    return None
+
+
+def raw_of(said: dict[str, Any], project: str | None = None) -> list[dict[str, Any]]:
+    """
+    The unfinished recordings the prompter lists, the oldest first: all of them, or one project's (by Studio's id
+    for it, or its name, capitals apart).
+    """
+    listed = [r for r in said.get("raw") or [] if isinstance(r, dict) and STAMP.fullmatch(str(r.get("stamp") or "")) and isinstance(r.get("files"), list)]
+    if project is None:
+        return listed[::-1]
+    wanted = project.strip().casefold()
+
+    def its(r: dict[str, Any]) -> bool:
+        film = r.get("for") if isinstance(r.get("for"), dict) else {}
+        return wanted in (str(film.get("project") or "").casefold(), str(film.get("project_name") or "").casefold(), str(r.get("project") or "").casefold())
+    return [r for r in listed[::-1] if wanted and its(r)]
+
+
+def here_already(folder: Path, stamp: str) -> bool:
+    """Whether this prompter has that recording: its session file is the last to come, so with it the rest is here."""
+    return (folder / f"session_{stamp}.json").is_file()
+
+
+def pull_raw(pi: str, folder: Path, entry: dict[str, Any], clips: Callable[[str], Path | None] = lambda stamp: None,
+             say: Callable[[str], None] = print, moved: Callable[[int], None] = lambda n: None) -> bool:
+    """
+    One unfinished recording, into this prompter's own folder, to carry on with here: the cards go in here, and the
+    sync, the subtitles and the edit are made here. Its session file comes last, so the prompter here knows of it
+    only once it is whole; what came before a break is kept and carried on from. `clips`: given the stamp once the
+    recording is here, the folder its clips go in (None: there is nowhere yet, and they are left). One that is here
+    already is left as it is, but for clips that are missing. True if it came (or its clips did). Raises OSError.
+    """
+    stamp, pi = str(entry["stamp"]), pi.rstrip("/")
+    name = urllib.parse.quote(NAME)
+    wanted = [(place, f) for f in entry["files"] if isinstance(f, dict) and isinstance(f.get("size"), int) and (place := raw_place(stamp, f.get("path")))]
+    if not any(place == ("folder", f"session_{stamp}.json") for place, _ in wanted):
+        raise OSError(f"{stamp} is listed without its session file")
+    had, came = here_already(folder, stamp), False
+
+    def fetch(f: dict[str, Any], target: Path) -> None:
+        nonlocal came
+        if target.is_file() and target.stat().st_size == f["size"]:
+            moved(f["size"])
+            return
+        query = urllib.parse.urlencode({"raw": stamp, "path": f["path"]})
+        fetch_file(f"{pi}/handover/file?{query}&name={name}", target, f["size"], moved)
+        came = True
+
+    if not had:
+        for (kind, inside), f in wanted:
+            if kind == "folder" and inside != f"session_{stamp}.json":
+                fetch(f, folder / inside)
+        clocks = entry.get("clocks")
+        if isinstance(clocks, dict) and clocks:
+            book = folder / "multicam_takes" / "clocks.json"
+            book.parent.mkdir(parents=True, exist_ok=True)
+            kept = suite.read(book)
+            write_safely(book, json.dumps({**{str(t): v for t, v in clocks.items() if isinstance(v, dict)}, **kept}))
+        for (kind, inside), f in wanted:
+            if (kind, inside) == ("folder", f"session_{stamp}.json"):
+                fetch(f, folder / inside)
+    else:
+        for (kind, _), f in wanted:
+            if kind == "folder":
+                moved(f["size"])
+    into = clips(stamp) if any(kind == "clips" for (kind, _), _ in wanted) else None
+    for (kind, inside), f in wanted:
+        if kind == "clips":
+            if into is None:
+                moved(f["size"])
+            else:
+                fetch(f, into / inside)
+    if came:
+        say(f"{entry.get('name') or stamp}: taken over, to carry on with here.")
+        # told, so that it isn't worked on in two places
+        with contextlib.suppress(OSError, ValueError), opened(f"{pi}/handover/taken?name={name}", 10, body={"stamp": stamp}) as r:
+            r.read()
+    return came
 
 
 def megabytes(n: int) -> str:

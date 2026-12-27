@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+import aiohttp
 from aiohttp import web
 from yarl import URL
 
@@ -34,6 +35,7 @@ from . import (
     debug_log,
     handover,
     multicam_link,
+    podmix,
     projectfolder,
     shoot,
     storage,
@@ -55,6 +57,7 @@ from .cleancheck import KINDS, CleanCheck, run_sound
 from .cleancheck import used as sound_used
 from .cleaning import NOISE_LEVELS, NOISE_SAYS, Cleaner, is_clean, level_of, noise_level
 from .clearingpage import ClearingPage
+from .cloud import CloudError, CloudShoots, Drive, Orders, scripts_to_give, take_scripts
 from .config import (
     DEFAULT_CONFIG,
     MODES,
@@ -71,6 +74,8 @@ from .drive_imports import DriveImports, mark
 from .drive_sync import MANIFEST_NAME, DriveSync, load_manifest
 from .enhance import Enhancing, credit_needed, enhanced_path
 from .fetching import Fetching
+from .fetching import others as fetching_others
+from .fetching import there as fetching_there
 from .freestyle_run import TWICE, FreestyleRun
 from .ftpin import Inbox, addresses, main_address
 from .ingest import Footage, rolls
@@ -94,6 +99,8 @@ from .providers import download_model_with_progress, get_all_available_models, i
 from .qr import qr_svg
 from .remote_access import AT_HOME, AT_HOME_MESSAGES, PinGate, make_gate
 from .review_player import ReviewPlayer, pieces_from
+from .room import Refused as RoomRefused
+from .room import Room
 from .samples import KINDS as SAMPLE_KINDS
 from .samples import SECONDS, STRENGTHS, Samples
 from .script_diff import remap_index
@@ -608,6 +615,10 @@ class WebServer:
         self.remote_seen = 0.0      # when a remote last said it was open and in view
         self.delivery.eased = lambda: time.monotonic() - self.remote_seen < 25
         self.delivery.configure(load_config().get("delivery"))
+        self.cloud = Orders(Drive(), lambda: self.delivery.settings["folder"])    # the projects, among this person's devices
+        self.cloud_shoots = CloudShoots(self.cloud.drive, lambda: self.delivery.settings["folder"])   # and the recordings not yet edited
+        self._cloud_device: tuple[str, str, float] | None = None       # as Studio last named this device, and when
+        self._cloud_up: asyncio.Task[None] | None = None
         self.line_check.configure(load_config().get("line_check"))
         # Video (the cameras roll with the read) or audio (sound only): each recording notes which
         self.mode: str = mode_of(load_config().get("mode"))
@@ -705,6 +716,11 @@ class WebServer:
         self.footage.tests = self.cameras_page.tests
         self.sound_page = SoundPage(self)   # the page where all of it is set up (soundpage.py)
         self.pauses = Pauses()              # whether somebody is speaking, for multicam's Auto
+        self.room = Room()                  # a microphone for each of several people, for Studio's podcasts
+        self.room_wants = False             # it is about to open them: the prompter lets go of its own
+        self._room_task: asyncio.Task[None] | None = None
+        self.room_mix: dict[str, Any] = {}  # how the sound-only version is getting on: {folder, state, file?, problem?}
+        self._mix_task: asyncio.Task[None] | None = None
         self.ear = Ear()                    # what the mic sounds like, in words
         # The level meter in the remote: wanted while one has asked lately
         self.meter_until = 0.0
@@ -1213,13 +1229,23 @@ class WebServer:
         self.app.router.add_get('/api/quit', self._handle_quit)
         self.app.router.add_post('/api/quit', self._handle_quit)
         self.app.router.add_post('/api/lend-microphone', self._handle_lend)
+        self.app.router.add_get('/api/room', self._handle_room)
+        self.app.router.add_post('/api/room/{what}', self._handle_room_do)
         self.app.router.add_get('/remote-qr.svg', self._handle_remote_qr)
         self.app.router.add_get(OPENS_MULTICAM, self._handle_open_multicam)
         self.app.router.add_get('/handover/settings', self._handle_handover_settings)
         self.app.router.add_post('/handover/settings', self._handle_handover_save)
         self.app.router.add_get('/handover/file', self._handle_handover_file)
+        self.app.router.add_post('/handover/taken', self._handle_handover_taken)
         self.app.router.add_get('/fetch', self._handle_fetch)
         self.app.router.add_post('/fetch', self._handle_fetch)
+        self.app.router.add_get('/fetch/others', self._handle_fetch_others)
+        self.app.router.add_get('/cloud', self._handle_cloud)
+        self.app.router.add_post('/cloud/orders', self._handle_cloud_orders)
+        self.app.router.add_get('/cloud/handover', self._handle_cloud_handover)
+        self.app.router.add_get('/cloud/handover/file', self._handle_cloud_file)
+        self.app.router.add_post('/cloud/handover/taken', self._handle_cloud_taken)
+        self.app.router.add_get('/fetch/there', self._handle_fetch_there)
         self.app.router.add_get('/storage', self._handle_storage)
         self.app.router.add_post('/storage/clear', self._handle_storage_clear)
         self.app.router.add_get('/storage/browse', self._handle_storage_browse)
@@ -1760,7 +1786,9 @@ class WebServer:
         rolling = False
         with contextlib.suppress(Exception):            # a camera that can't be asked is not rolling as far as we know
             rolling = bool(recorder is not None and recorder.state().get("rolling"))
-        return (["prompting"] if self.is_prompting else []) + (["recording"] if rolling or (free is not None and free.on) else [])
+        room = getattr(self, "room", None)
+        return (["prompting"] if self.is_prompting else []) + (
+            ["recording"] if rolling or (free is not None and free.on) or (room is not None and room.recording) else [])
 
     def _not_ready(self, job: dict[str, Any]) -> bool:
         """A freestyle whose lines are still being made waits for them, ten minutes at most: then it goes on with what it has."""
@@ -2020,7 +2048,7 @@ class WebServer:
         seconds = (await self._recorder_body(request) or {}).get("seconds")
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= 60:
             return web.json_response({"error": "seconds has to be from 0 to 60"}, status=400)
-        if seconds and (self.reading() or self.practice.screen):
+        if seconds and (self.reading() or self.practice.hearing):
             return web.json_response({"error": "The prompter is using the microphone"}, status=409)
         self.lent_until = time.monotonic() + seconds if seconds else 0.0
         self.loop_wake.set()
@@ -2029,6 +2057,110 @@ class WebServer:
                 break
             await asyncio.sleep(0.05)
         return web.json_response({"free": self.audio_idle()})
+
+    async def _handle_room(self, request: web.Request) -> web.Response:
+        """For Studio's podcast page: the devices with microphones, how loud each person is and who is talking. Asking keeps them on."""
+        if not self._from_studio(request):
+            return web.json_response({"error": "Only Studio on this computer can do that"}, status=403)
+        listing = "devices" in request.query
+        if listing and self.audio_idle():
+            rescan_devices()        # does nothing while the room's are open
+        devices = [{"name": d["name"], "label": base_name(d["name"]), "inputs": d["channels"]} for d in input_devices()] if listing else None
+        return web.json_response({**self.room.state(renew=True), "mix": self.room_mix, **({} if devices is None else {"devices": devices})}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_room_do(self, request: web.Request) -> web.Response:
+        """
+        open {device, people: [{name, channel, camera?}], wide?}, record {folder, take}, stop and close, from Studio on this
+        computer. Never during a read. What each does is in room.py.
+        """
+        if not self._from_studio(request):
+            return web.json_response({"error": "Only Studio on this computer can do that"}, status=403)
+        what, data = request.match_info["what"], await self._recorder_body(request) or {}
+        try:
+            if what == "open":
+                await self._room_open(data)
+            elif what == "record":
+                take = data.get("take")
+                self.room.record(str(data.get("folder") or ""), take if isinstance(take, int) and not isinstance(take, bool) else 1)
+            elif what == "stop":
+                return web.json_response({"files": self.room.stop(), **self.room.state()})
+            elif what == "close":
+                self.room.close()
+                self.loop_wake.set()
+            elif what == "mix":
+                self._mix(data)
+            else:
+                return web.json_response({"error": "That wasn't understood"}, status=404)
+        except RoomRefused as e:
+            return web.json_response({"error": str(e)}, status=409)
+        return web.json_response(self.room.state())
+
+    def _mix(self, data: dict[str, Any]) -> None:
+        """Begins the sound-only version of a podcast (podmix.py), in the background: GET /api/room says how it goes."""
+        root = Path(str(data.get("folder") or ""))
+        if self._mix_task is not None and not self._mix_task.done():
+            raise RoomRefused("The last one is still being made")
+        if not root.is_absolute() or not root.is_dir():
+            raise RoomRefused("The podcast's folder isn't there")
+        now = self.room_mix = {"folder": str(root), "state": "listening"}
+
+        async def work() -> None:
+            try:
+                now.update(await podmix.make(root, data, lambda state: now.update(state=state)), state="done")
+            except (podmix.MixProblem, OSError, ValueError) as e:
+                logger.warning("The podcast's sound: %s", e)
+                now.update(state="failed", problem=str(e) if isinstance(e, podmix.MixProblem) else "The sound couldn't be put together")
+        self._mix_task = asyncio.create_task(work())
+
+    async def _room_open(self, data: dict[str, Any]) -> None:
+        if not self.room.on:
+            if self.reading() or self.practice.hearing or self.sound_check.busy() or self.cameras_page.test.busy():
+                raise RoomRefused("The prompter is using the microphone. Stop it first")
+            self.room_wants = True
+            try:
+                self.loop_wake.set()
+                for _ in range(60):
+                    if self.audio_idle():
+                        break
+                    await asyncio.sleep(0.05)
+                else:
+                    raise RoomRefused("The prompter is still using the microphone. Try again in a moment")
+                rescan_devices()
+                self.room.open(str(data.get("device") or ""), data.get("people"), str(data.get("wide") or ""))
+            finally:
+                self.room_wants = False
+        else:
+            self.room.open(str(data.get("device") or ""), data.get("people"), str(data.get("wide") or ""))
+        if self._room_task is None or self._room_task.done():
+            self._room_task = asyncio.create_task(self._room_watch())
+
+    async def _room_watch(self) -> None:
+        teller = asyncio.create_task(self._room_tell())
+        while self.room.on:
+            try:
+                self.room.step()
+            except Exception:  # noqa: BLE001 - one bad moment must not end a recording's watch
+                logger.exception("The room's microphones")
+            await asyncio.sleep(0.1)
+        teller.cancel()
+        self.loop_wake.set()
+
+    async def _room_tell(self) -> None:
+        """Multicam's Auto hears whose camera to be on: at each change, and again every few seconds as it forgets it after ten."""
+        told, at = None, 0.0
+        while True:
+            await asyncio.sleep(0.1)
+            cameras, now = self.room.cameras(), time.monotonic()
+            said = (self.room.talker.speaking, cameras)
+            if cameras and (said != told or now - at > 4.0):
+                told, at = said, now
+                if not await multicam_link.speech(self.multicam_url, said[0], 0.0 if said[0] else max(0.0, now - self.room.talker.quiet_since), **cameras):
+                    told = None
+                    await asyncio.sleep(2.0)
+
+    def _heard(self) -> tuple[bool, float] | None:
+        """Whether somebody is speaking at the prompter's own microphone, for multicam's Auto. A room says so itself (_room_tell)."""
+        return None if self.room.on else self.pauses.says()
 
     def _multicam_here(self) -> bool:
         """Whether the multicam it uses is on this same computer: only that one shares its sign-in."""
@@ -2608,9 +2740,64 @@ class WebServer:
             # Each project's scripts and edit, for a computer that fetches the whole project (fetching.py)
             return [{**e, "files": [{"path": inside, "size": path.stat().st_size} for inside, path in e["files"]]}
                     for e in handover.extras(Path(self.media_dir))]
+        await self.line_check.settled()         # an unfinished one is listed as its files are on the drive now
         sessions = await asyncio.get_event_loop().run_in_executor(None, look)
         projects = await asyncio.get_event_loop().run_in_executor(None, beside)
-        return web.json_response({"sessions": sessions, "projects": projects}, headers={"Cache-Control": "no-store"})
+        raw = await asyncio.get_event_loop().run_in_executor(None, self._handover_raw)
+        return web.json_response({"sessions": sessions, "projects": projects, "raw": raw}, headers={"Cache-Control": "no-store"})
+
+    def _raw_folders(self, stamp: str) -> tuple[Path, Path | None] | None:
+        """
+        The prompter's folder and a recording's clips, for one whose edit isn't made: a computer may take it over as it
+        is and do the rest (handover.raw). Not one that is being read or copied into now, nor one that was cleared.
+        """
+        job = self.pipeline.jobs.get(stamp)
+        if job is None or self._handover_folders(stamp) is not None or job["facts"].get("cleared"):
+            return None
+        if any(job["stages"][stage]["state"] == "running" for stage in ("ingest", "conform")):
+            return None
+        if stamp == self.line_check.stamp and self.is_prompting and self.line_check.in_session:
+            return None
+        clips = self.shoots.clips(stamp)
+        return Path(self.line_check.out_dir), clips if clips.is_dir() else None
+
+    def _handover_raw(self) -> list[dict[str, Any]]:
+        """The recordings whose edit isn't made, newest first, each with its files and what it was filmed for."""
+        found = []
+        for stamp in sorted(self.pipeline.jobs, reverse=True):
+            folders = self._raw_folders(stamp)
+            listed = [{"path": inside, "size": path.stat().st_size} for inside, path in handover.raw(folders[0], stamp, folders[1])] if folders else []
+            if not listed:
+                continue
+            about = handover.raw_about(folders[0], stamp)
+            film = about.get("for") or {}
+            part = film.get("part")
+            order = [x["id"] for x in (self.projects.by_studio(film.get("project")) or {}).get("parts") or []]
+            taken = self.pipeline.jobs[stamp]["facts"].get("taken_by")
+            found.append({"stamp": stamp, **about, "project": self.projects.folder_of(self.projects.of_recording(stamp)),
+                          "bytes": sum(f["size"] for f in listed), "files": listed,
+                          **({"number": order.index(part) + 1} if part in order else {}), **({"taken_by": taken} if taken else {})})
+        return found
+
+    async def _handle_handover_taken(self, request: web.Request) -> web.Response:
+        """
+        A computer says it has the whole of an unfinished recording and carries on with it: POST {"stamp"}. It is
+        noted with the recording here, so that nobody does the same work twice. Nothing here is removed.
+        """
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        stamp = str(data.get("stamp") or "") if isinstance(data, dict) else ""
+        name = str(request.query.get("name") or "").strip()[:80] or "another computer"
+        job = self.pipeline.jobs.get(stamp)
+        if job is None or self._handover_refused(request) is not None or self._raw_folders(stamp) is None:
+            return web.json_response({"error": "That recording isn't one to take over"}, status=404)
+        job["facts"]["taken_by"] = {"name": name, "at": round(time.time())}
+        self.pipeline.note(job, "ingest", f"Taken over by {name}, which does the rest")
+        self.pipeline.save()
+        await self._jobs_changed()
+        return web.json_response({"ok": True})
 
     async def _handle_handover_file(self, request: web.Request) -> web.StreamResponse:
         """One file of a finished session: ?stamp=&path= (a path the list gave, and nothing else). Or of a project's scripts and edit: ?project=&path="""
@@ -2622,6 +2809,17 @@ class WebServer:
                 return web.json_response({"error": "That file is not part of a project here"}, status=404)
             self._computer(request)
             return web.FileResponse(extra, chunk_size=1 << 20)
+        if request.query.get("raw"):
+            stamp, wanted = request.query["raw"], request.query.get("path", "")
+            folders = self._raw_folders(stamp) if self._handover_refused(request) is None else None
+            path = await asyncio.get_event_loop().run_in_executor(
+                None, lambda: handover.find_raw(folders[0], stamp, folders[1], wanted)) if folders else None
+            if path is None:
+                return web.json_response({"error": "That file is not part of a recording to take over"}, status=404)
+            computer = self._computer(request)
+            if computer is not None:
+                computer["busy"] = time.time()
+            return _Sending(path, stamp, self.copying_out)
         stamp = request.query.get("stamp", "")
         folders = self._handover_folders(stamp) if self._handover_refused(request) is None else None
         wanted, what = request.query.get("path", ""), self.handover_settings
@@ -2661,13 +2859,26 @@ class WebServer:
                 data = None
             if not isinstance(data, dict):
                 return web.json_response({"error": "Bad request"}, status=400)
-            refused = self.fetching.start(data.get("from"), data.get("project"))
+            refused = self.fetching.start(data.get("from"), data.get("project"), data.get("all") is True, asyncio.get_running_loop(),
+                                          self._cloud_gateway(request))
             if refused:
                 return web.json_response({"error": refused}, status=409)
         state = self.fetching.state()
         if self.fetching.new_scripts():         # the scripts that came with it are shown on every screen, once
             await self._scripts_changed()
         return web.json_response(state, headers={"Cache-Control": "no-store"})
+
+    async def _handle_fetch_others(self, _request: web.Request) -> web.Response:
+        """The prompters on this network that a shoot could be fetched from (fetching.others)."""
+        found = await asyncio.get_event_loop().run_in_executor(None, fetching_others)
+        if self._cloud_on():        # the person's own cloud, where their other devices put what they filmed
+            found = [{"address": "cloud", "name": "Your Google Drive", "kind": "cloud"}, *found]
+        return web.json_response({"others": found}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_fetch_there(self, request: web.Request) -> web.Response:
+        """What the prompter at ?from= has to fetch, before anything is copied (fetching.there)."""
+        said = await asyncio.get_event_loop().run_in_executor(None, fetching_there, request.query.get("from", ""), self._cloud_gateway(request))
+        return web.json_response(said, status=409 if said.get("error") and "from" not in said else 200, headers={"Cache-Control": "no-store"})
 
     async def _handle_storage_browse(self, request: web.Request) -> web.Response:
         """What is in a folder on the card's recordings or on a plugged-in drive: ?path="""
@@ -2934,6 +3145,179 @@ class WebServer:
             return web.json_response({"error": "Bad request"}, status=400)
         await self._studio_said(data)
         return web.json_response({"only_here": [{"id": p["id"], "name": p["name"]} for p in self.projects.listed() if not p.get("studio")]})
+
+    def _only_studio_here(self, request: web.Request) -> bool:
+        """Whether this is Studio on this same computer asking, and no web page."""
+        return request.remote in ("127.0.0.1", "::1") and request.url.host in HERE and "Origin" not in request.headers and not (
+            self.gate is not None and self.gate.is_public(request))
+
+    async def _handle_cloud(self, request: web.Request) -> web.Response:
+        """Whether the projects are kept in the cloud from here, and how the last look went."""
+        return web.json_response({**self.cloud.state(), "shoots": self.cloud_shoots.state()}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_cloud_orders(self, request: web.Request) -> web.Response:
+        """
+        Studio, on this same computer, gives what it knows of the projects (as it shares them with a linked machine) to
+        be kept in the cloud under this device's name: POST {"device", "name", "shared"}. It is answered with what each
+        other device of this person last put there, which Studio joins with its own. See cloud.py.
+        """
+        if not self._only_studio_here(request):
+            return web.json_response({"error": "Only Studio on this computer can do that"}, status=403)
+        data = await self._recorder_body(request)
+        if data is None or not isinstance(data.get("shared"), dict) or not isinstance(data.get("device"), str):
+            return web.json_response({"error": "Bad request"}, status=400)
+        try:
+            mine = await asyncio.to_thread(self._cloud_scripts)
+            others = await self.cloud.exchange(data["device"], str(data.get("name") or ""), data["shared"], mine)
+        except CloudError as e:
+            return web.json_response({"error": str(e), **self.cloud.state()}, status=409)
+        self._cloud_device = (data["device"], str(data.get("name") or ""), time.time())
+        if self._cloud_up is None or self._cloud_up.done():         # the recordings follow, without holding Studio up
+            self._cloud_up = asyncio.get_running_loop().create_task(self._cloud_shoots_up())
+        took = await self._take_cloud_scripts(others)
+        return web.json_response({"others": [{k: v for k, v in o.items() if k != "scripts"} for o in others], "scripts": took,
+                                  **self.cloud.state(), "shoots": self.cloud_shoots.state()})
+
+    def _cloud_on(self) -> bool:
+        """Whether Studio here keeps the projects in the cloud: it asked within the last few minutes."""
+        return self._cloud_device is not None and time.time() - self._cloud_device[2] < 300
+
+    def _cloud_raw(self) -> list[tuple[dict[str, Any], dict[str, Path]]]:
+        """
+        The recordings whose edit isn't made, as another device is told of them (_handover_raw), each with where its
+        files are here. Without the cameras' clips, which are too big to go by themselves, and not one that another
+        device has taken over.
+        """
+        found = []
+        for stamp in sorted(self.pipeline.jobs):
+            folders = self._raw_folders(stamp)
+            if folders is None or self.pipeline.jobs[stamp]["facts"].get("taken_by"):
+                continue
+            paths = dict(handover.raw(folders[0], stamp, None))
+            if not paths:
+                continue
+            about = handover.raw_about(folders[0], stamp)
+            film = about.get("for") or {}
+            part = film.get("part")
+            order = [x["id"] for x in (self.projects.by_studio(film.get("project")) or {}).get("parts") or []]
+            listed = [{"path": inside, "size": path.stat().st_size} for inside, path in paths.items()]
+            found.append(({"stamp": stamp, **about, "project": self.projects.folder_of(self.projects.of_recording(stamp)),
+                           "files": listed, **({"number": order.index(part) + 1} if part in order else {})}, paths))
+        return found
+
+    async def _cloud_shoots_up(self) -> None:
+        """Put the recordings that aren't edited yet in the cloud, and note the ones another device has taken over."""
+        if self._cloud_device is None:
+            return
+        try:
+            await self.line_check.settled()
+            self.pipeline.sync(self._recordings_into())         # one read just now is a recording like the others
+            raw = await asyncio.to_thread(self._cloud_raw)
+            taken = await self.cloud_shoots.up(self._cloud_device[0], self._cloud_device[1], raw)
+        except CloudError as e:
+            logger.info("The recordings couldn't be put in the cloud: %s", e)
+            return
+        except Exception:
+            logger.exception("The recordings couldn't be put in the cloud")
+            return
+        changed = False
+        for stamp, by in taken.items():
+            job = self.pipeline.jobs.get(stamp)
+            if job is not None and not job["facts"].get("taken_by"):
+                job["facts"]["taken_by"] = {"name": by, "at": round(time.time())}
+                self.pipeline.note(job, "ingest", f"Taken over by {by}, which does the rest")
+                changed = True
+        if changed:
+            self.pipeline.save()
+            await self._jobs_changed()
+
+    def _cloud_gateway(self, request: web.Request) -> str:
+        """This prompter's own address for the cloud, which it answers for as another machine's prompter answers for itself."""
+        at = request.transport.get_extra_info("sockname") if request.transport is not None else None     # the port it is really on
+        return f"http://127.0.0.1:{at[1] if at else self.port}/cloud"
+
+    async def _handle_cloud_handover(self, request: web.Request) -> web.Response:
+        """
+        The recordings the person's other devices put in the cloud, as /handover lists a machine's own, for the fetch
+        that runs here (fetching.py). Only this computer may ask.
+        """
+        if not self._only_studio_here(request):
+            return web.json_response({"error": "Only this computer can ask that"}, status=403)
+        try:
+            raw = await self.cloud_shoots.there(self._cloud_device[0] if self._cloud_device else "")
+        except CloudError as e:
+            return web.json_response({"sessions": [], "projects": [], "raw": [], "why": str(e)}, headers={"Cache-Control": "no-store"})
+        return web.json_response({"sessions": [], "projects": [], "raw": raw}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_cloud_file(self, request: web.Request) -> web.StreamResponse:
+        """One file of a recording in the cloud: ?raw=<stamp>&path= (a path the list gave, and nothing else)."""
+        if not self._only_studio_here(request):
+            return web.json_response({"error": "Only this computer can ask that"}, status=403)
+        file = self.cloud_shoots.file(request.query.get("raw", ""), request.query.get("path", ""))
+        if file is None:
+            return web.json_response({"error": "No such file"}, status=404)
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=120)) as http, \
+                    self.cloud.drive.stream(http, file, request.headers.get("Range")) as r:
+                out = web.StreamResponse(status=r.status, headers={k: r.headers[k] for k in ("Content-Length", "Content-Range") if k in r.headers})
+                await out.prepare(request)
+                async for block in r.content.iter_chunked(1 << 16):
+                    await out.write(block)
+                await out.write_eof()
+                return out
+        except (CloudError, aiohttp.ClientError, asyncio.TimeoutError) as e:
+            return web.json_response({"error": str(e) or "Google Drive couldn't be reached"}, status=502)
+
+    async def _handle_cloud_taken(self, request: web.Request) -> web.Response:
+        """This computer has the whole of a recording from the cloud: POST {"stamp"}. Word of it is left there."""
+        if not self._only_studio_here(request):
+            return web.json_response({"error": "Only this computer can ask that"}, status=403)
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        stamp = str(data.get("stamp") or "") if isinstance(data, dict) else ""
+        by = (self._cloud_device[1] if self._cloud_device else "") or str(request.query.get("name") or "") or "another device"
+        try:
+            done = await self.cloud_shoots.taken(stamp, by)
+        except CloudError as e:
+            return web.json_response({"error": str(e)}, status=502)
+        return web.json_response({"ok": True}) if done else web.json_response({"error": "That recording isn't one to take over"}, status=404)
+
+    def _cloud_scripts(self) -> list[dict[str, Any]]:
+        """The saved scripts of the projects Studio knows, as this device's file in the cloud carries them."""
+        saved, listed = self.saved_dir.resolve(), []
+        for project in self.projects.data["projects"]:
+            for _key, path in self.projects.scripts_in(project["id"]) if project.get("studio") else []:
+                with contextlib.suppress(ValueError):         # one that isn't a saved script stays on its own device
+                    listed.append((str(project["studio"]), path.resolve().relative_to(saved).as_posix(), path))
+        return scripts_to_give(listed, self._cloud_marks())
+
+    def _cloud_marks(self) -> dict[str, str]:
+        """Each script's words as this device and the cloud last agreed on them (cloud.take_scripts)."""
+        try:
+            marks = json.loads((Path(self.takes_dir) / "cloud-scripts.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {k: v for k, v in marks.items() if isinstance(v, str)} if isinstance(marks, dict) else {}
+
+    async def _take_cloud_scripts(self, others: list[dict[str, Any]]) -> int:
+        """The other devices' scripts become scripts of this prompter, in their projects (cloud.take_scripts). How many."""
+        file, marks = Path(self.takes_dir) / "cloud-scripts.json", self._cloud_marks()
+        was = dict(marks)
+        written = take_scripts(others, self.saved_dir, marks, lambda sid: self.projects.by_studio(sid) is not None)
+        for sid, path, new in written:
+            project = self.projects.by_studio(sid)
+            if new and project is not None:
+                self.projects.put_script(self._saved_ref(path), project["id"], by="cloud")
+            else:
+                self.projects.edited(self._saved_ref(path))
+        if marks != was:
+            with contextlib.suppress(OSError):
+                file.write_text(json.dumps(marks), encoding="utf-8")
+        if written:
+            await self._projects_changed()
+        return len(written)
 
     async def _studio_said(self, data: dict[str, Any]) -> None:
         was = json.dumps(self.projects.state())
@@ -3543,6 +3927,8 @@ class WebServer:
 
     def meter_wanted(self) -> bool:
         now = time.monotonic()
+        if self.room.on or self.room_wants:
+            return False
         return now >= self.lent_until and (now < self.meter_until or self.spoken.wants_mic())
 
     def note_speech(self, chunk: bytes) -> None:
@@ -3866,7 +4252,7 @@ class WebServer:
         if hasattr(self.recorder, "on_record"):
             self.recorder.on_record = self.free.cameras_recording     # REC ALL in multicam starts a freestyle shoot
         if hasattr(self.recorder, "on_mark"):
-            self.recorder.speech = self.pauses.says
+            self.recorder.speech = self._heard
             self.recorder.on_mark = self.free.mark_wall               # Mark pressed in multicam (a phone, its own pad)
         cameras = [{"name": c["name"], "address": c["address"]} for c in self.recorder.state()["cameras"]]
         self.line_check.recorder = {"recorder": self.recorder.name, "cameras": cameras} if cameras else {}
@@ -6215,6 +6601,9 @@ class WebServer:
             with contextlib.suppress(Exception):
                 await ws.close()
         self.websockets.clear()
+        self.room.close()           # what is recorded is finished, so its files open
+        if self._mix_task is not None:
+            self._mix_task.cancel()
         await self.camera_access.stop()
         await self.practice.close()
         await self.spoken.close()

@@ -790,6 +790,28 @@ class TestApp:
         window.close()
 
 
+class TestFilmedUpright:
+    """A phone held upright films on its side, with a note to show it turned."""
+
+    @pytest.mark.parametrize("version", [0, 1])
+    def test_the_picture_is_taller_than_it_is_wide(self, tmp_path, version):
+        make_mp4(tmp_path / "a.mov", np.zeros(RATE))
+        whole = (tmp_path / "a.mov").read_bytes()
+        assert (media.probe(tmp_path / "a.mov").width, media.probe(tmp_path / "a.mov").height) == (3840, 2160)
+        one = 1 << 16
+        for turn, shape in (((0, one, 0, -one, 0, 0), (2160, 3840)), ((0, -one, 0, one, 0, 0), (2160, 3840)),
+                            ((-one, 0, 0, 0, -one, 0), (3840, 2160)), ((one, 0, 0, 0, one, 0), (3840, 2160))):
+            tkhd = box(b"tkhd", bytes([version]) + bytes(51 if version else 39) + struct.pack(">6i", *turn) + bytes(20))
+            at = whole.index(b"trak") + 4       # the picture's track is the first
+            grown = bytearray(whole[:at] + tkhd + whole[at:])
+            for name in (b"moov", b"trak"):
+                where = grown.index(name) - 4
+                grown[where:where + 4] = struct.pack(">I", struct.unpack(">I", grown[where:where + 4])[0] + len(tkhd))
+            (tmp_path / "b.mov").write_bytes(grown)
+            clip = media.probe(tmp_path / "b.mov")
+            assert (clip.width, clip.height) == shape
+
+
 class TestMadeApart:
     """On the prompter the edit is made in a process of its own, so the prompter is never held up by it."""
 
@@ -805,6 +827,38 @@ class TestMadeApart:
         from autocue.conform import apart
         with pytest.raises(RuntimeError, match="not found"):
             await apart.make(tmp_path / "nothing.zip", edits=tmp_path / "edits", say=lambda line: None)
+
+    async def test_on_an_ipad_it_is_made_inside_the_app(self, session, tmp_path, monkeypatch):
+        """No other program can be started there: nothing is, and the edit is the same."""
+        from autocue.conform import apart
+
+        async def refused(*_a, **_k):
+            raise FileNotFoundError(2, "No such file or directory", "Studio")
+        monkeypatch.setenv("GORILLAGEAR_ONE_PROGRAM", "1")
+        monkeypatch.setattr(apart.asyncio, "create_subprocess_exec", refused)
+        folder, _, _ = session
+        said: list[str] = []
+        assert await apart.make(folder, edits=tmp_path / "edits", say=said.append) == folder
+        assert (folder / "Show - Synced.xml").is_file() and any("takes found by sound" in line for line in said)
+        with pytest.raises(RuntimeError, match="not found"):
+            await apart.make(tmp_path / "nothing.zip", edits=tmp_path / "edits", say=said.append)
+
+    async def test_inside_the_app_it_rests_while_recording_and_stops_when_told(self, session, tmp_path, monkeypatch):
+        """A thread can't be held still from outside: it waits where it next says something."""
+        import asyncio
+
+        from autocue.conform import apart
+        monkeypatch.setenv("GORILLAGEAR_ONE_PROGRAM", "1")
+        folder, _, _ = session
+        said: list[str] = []
+        making = asyncio.ensure_future(apart.make(folder, edits=tmp_path / "edits", say=said.append, busy=lambda: True))
+        await asyncio.sleep(1)
+        assert not making.done() and not said
+        making.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await making
+        await asyncio.sleep(0.5)
+        assert not (folder / "Show - Synced.xml").exists()
 
     def test_the_prompter_makes_its_edits_this_way(self):
         from pathlib import Path

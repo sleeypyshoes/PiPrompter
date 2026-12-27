@@ -10,10 +10,12 @@ in. Nothing here needs the internet.
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 from typing import Any
 
-from . import projectfolder
+from . import projectfolder, suite, takelogs
 from .safefile import LOCK
 
 HERE_ONLY = ("jobs.json",)      # how far the work here is: nothing to the computer it is sent to
@@ -71,6 +73,62 @@ def files(session: Path, footage: Path | None = None, clips: bool = True, proxie
 def find(session: Path, footage: Path | None, wanted: str, clips: bool = True, proxies: bool = True) -> Path | None:
     """The file a computer asked for by its place in the folder: only ever one that is listed."""
     return next((path for inside, path in files(session, footage, clips, proxies) if inside == wanted), None)
+
+
+STAMP = re.compile(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
+RAW_CLIPS = "Footage"       # where the clips it has already are listed, whatever their folder is called here
+
+
+def raw(folder: Path, stamp: str, footage: Path | None = None) -> list[tuple[str, Path]]:
+    """
+    A recording whose edit isn't made, as it lies in the prompter's own folder, for a computer that takes it over
+    and does the rest: its lines, its sound, multicam's logs of its takes (which camera rolled when, and every live
+    cut), any clips it has already, and its session file last. A recording is one once its session file is there, so
+    one that came across in part is no recording yet, and is carried on with. [] if it isn't one here.
+    """
+    session = folder / f"session_{stamp}.json"
+    if not STAMP.fullmatch(stamp) or not session.is_file():
+        return []
+    found: list[tuple[str, Path]] = []
+    for name in (f"lines_{stamp}.jsonl", f"cutlist_{stamp}.csv"):
+        if (folder / name).is_file():
+            found.append((name, folder / name))
+    sound = folder / f"audio_{stamp}"
+    if sound.is_dir():
+        found += [(f"{sound.name}/{p.relative_to(sound).as_posix()}", p) for p in sorted(sound.rglob("*"))
+                  if p.is_file() and not p.name.endswith((".part", LOCK))]
+    found += [(f"{takelogs.FOLDER}/{p.name}", p) for p in takelogs.held(folder / takelogs.FOLDER, _takes(session))]
+    if footage is not None and footage.is_dir():
+        found += [(f"{RAW_CLIPS}/{p.relative_to(footage).as_posix()}", p) for p in sorted(footage.rglob("*"))
+                  if p.is_file() and not p.name.endswith((".part", LOCK))]
+    return [*found, (session.name, session)]
+
+
+def _takes(session: Path) -> list[str]:
+    try:
+        about = json.loads(session.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return takelogs.ids(about.get("events") or []) if isinstance(about, dict) else []
+
+
+def raw_about(folder: Path, stamp: str) -> dict[str, Any]:
+    """What goes with an unfinished recording's files: what it was filmed for, and how far apart the clocks were at its takes."""
+    session = folder / f"session_{stamp}.json"
+    try:
+        about = json.loads(session.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        about = {}
+    about = about if isinstance(about, dict) else {}
+    said = suite.read(folder / takelogs.FOLDER / takelogs.CLOCKS)
+    clocks = {t: said[t] for t in _takes(session) if isinstance(said.get(t), dict)}
+    return {"name": str(about.get("name") or "Untitled"), "takes": about.get("takes") or 0,
+            **({"for": about["for"]} if isinstance(about.get("for"), dict) else {}), **({"clocks": clocks} if clocks else {})}
+
+
+def find_raw(folder: Path, stamp: str, footage: Path | None, wanted: str) -> Path | None:
+    """A file of an unfinished recording that a computer asked for by its place: only ever one that is listed."""
+    return next((path for inside, path in raw(folder, stamp, footage) if inside == wanted), None)
 
 
 def extras(media: Path) -> list[dict[str, Any]]:

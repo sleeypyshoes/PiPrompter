@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import json
 import logging
 import os
@@ -47,6 +48,18 @@ OVER = ("done", "skipped")          # a stage that the next one need not wait fo
 # (for progress and for waiting while the prompter runs), and returns a
 # few words on what it did. Raising Skip says there was nothing to do.
 Worker = Callable[[dict[str, Any], "Pipeline"], Awaitable[str | None]]
+
+
+def in_words(e: Exception) -> str:
+    """What went wrong, for the person. The system's own words ("[Errno 2] No such file…") say nothing to them: the log has those."""
+    if not isinstance(e, OSError) or e.errno is None or not str(e).startswith("["):
+        return str(e) or type(e).__name__
+    if e.errno == errno.ENOSPC:
+        return "There is no room left to work in"
+    name = Path(os.fsdecode(e.filename)).name if isinstance(e.filename, (str, bytes)) else ""
+    what = {errno.ENOENT: "couldn't be found", errno.EACCES: "couldn't be opened: it isn't allowed",
+            errno.EPERM: "couldn't be opened: it isn't allowed"}.get(e.errno, "couldn't be read or written")
+    return f"{name or 'Something it needs'} {what}"
 
 
 class NotYet(Exception):
@@ -539,7 +552,7 @@ class Pipeline:
                 raise
             except Exception as e:                              # a worker's failure is the job's, not the queue's
                 logger.exception("The %s stage failed for %s", name, job["stamp"])
-                stage.update(state="failed", message=str(e) or type(e).__name__)
+                stage.update(state="failed", message=in_words(e))
             self._work = None
             if stage["state"] != "waiting":
                 self._follow(job, name)

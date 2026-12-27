@@ -63,8 +63,24 @@ class Wrong(Exception):
     """Said to whoever asked, as it is."""
 
 
+_told = threading.local()        # who hears it, where it is done on a thread of the prompter (within)
+
+
 def say(**what: Any) -> None:
-    print(json.dumps(what), flush=True)
+    tell = getattr(_told, "tell", None)
+    if tell is not None:
+        tell(what)
+    else:
+        print(json.dumps(what), flush=True)
+
+
+def within(path: Path, tell: Callable[[dict[str, Any]], None]) -> None:
+    """The same on this thread, telling `tell`: for an iPhone or iPad, where no other program can be started."""
+    _told.tell = tell
+    try:
+        main([str(path)])
+    finally:
+        del _told.tell
 
 
 def best_model() -> Path | None:
