@@ -1,0 +1,408 @@
+"""
+What Studio's connector asks of the prompter for an AI (assist.py): what is really on the screen and being recorded, which
+lines want reading again and why, and scripts changed or deleted with a copy kept.
+"""
+
+import json
+import re
+import time
+import wave
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from autocue.assist import compare, key_of, sound_of
+from autocue.judge import Heard
+from autocue.linecheck import LineCheck
+from autocue.pipeline import Skip
+from autocue.server import render_script_with_word_indices
+from tests.test_recorder import Request, body
+from tests.test_recorder import server as server  # noqa: F401 - the fixture
+
+SCRIPT = "# Facts\n\nPizza was first made in Naples.\n\nHawaiian pizza was invented in Canada.\n\nThe world eats five billion a year.\n"
+PAGE = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "index.html").read_text(encoding="utf-8")
+
+
+def heard(text, start=0.0, conf=1.0):
+    """Words 0.3 s each, one straight after the other."""
+    return [Heard(w, start + i * 0.3, start + i * 0.3 + 0.3, conf) for i, w in enumerate(text.split())]
+
+
+def asked(stamp="", **query):
+    return SimpleNamespace(match_info={"stamp": stamp}, query=query, headers={})
+
+
+async def do(server, what, **more):
+    """A press of /assist/do: (status, answer)."""
+    answer = await server.assist._handle_do(Request({"do": what, **more}))
+    return answer.status, body(answer)
+
+
+@pytest.fixture
+def check(tmp_path):
+    """The script's lines, as the comparing needs them."""
+    made = LineCheck(tmp_path, lambda _m: None)
+    made.set_script(render_script_with_word_indices(SCRIPT)[2], SCRIPT)
+    return made
+
+
+async def save(server, name="Facts", text=SCRIPT):
+    return body(await server._handle_script_add(Request({"name": name, "text": text})))
+
+
+async def read(server, lines=(1, 2, 3)):
+    """Reads lines of the script on screen, by their numbers, and stops."""
+    check = server.line_check
+    await server._on_start_prompting_message(None, {})
+    for n in lines:
+        check.on_manual_jump()
+        check._jump_until = 0.0
+        check.on_position(check.sentences[n].first_raw)
+        check.on_position(check.sentences[n].last_raw + 1)
+        await check.tick(None, flush=True)
+    await server._on_stop_prompting_message(None, {})
+    check.settle()
+
+
+class TestBesideTheScript:
+    def test_a_line_said_as_written(self, check):
+        """Other words before and after it are the lines beside it, and count for nothing."""
+        found = compare(check, 2, heard("made in naples hawaiian pizza was invented in canada the world"))
+        assert found["exact"] and found["right"] == 1.0
+        assert found["said"] == "hawaiian pizza was invented in canada" and found["at"] == pytest.approx(0.9)
+
+    def test_a_word_changed(self, check):
+        """Which word, what was said for it, and when."""
+        found = compare(check, 2, heard("hawaiian pizza was invented in italy"))
+        assert [(c["script"], c["said"], c["at"]) for c in found["changed"]] == [("canada", "italy", 1.5)] and not found["exact"]
+
+    def test_a_word_missed_and_one_added(self, check):
+        assert [m["word"] for m in compare(check, 2, heard("hawaiian pizza invented in canada"))["missed"]] == ["was"]
+        assert [a["word"] for a in compare(check, 2, heard("hawaiian pizza was really invented in canada"))["added"]] == ["really"]
+
+    def test_a_word_it_was_not_sure_of_says_so(self, check):
+        """A difference that may be the recogniser's own mistake is not passed off as the reader's."""
+        assert compare(check, 2, heard("hawaiian pizza was invented in italy", conf=0.3))["changed"][0]["sure"] is False
+
+    def test_nothing_heard(self, check):
+        found = compare(check, 2, [])
+        assert found["right"] == 0 and found["at"] is None and len(found["missed"]) == 6
+
+
+class TestTheSound:
+    @staticmethod
+    def tone(path, pieces, rate=16000):
+        """A WAV of (seconds, loudness) one after the other."""
+        rng = np.random.default_rng(1)
+        x = np.concatenate([rng.uniform(-1, 1, int(rate * s)) * a for s, a in pieces])
+        with wave.open(str(path), "wb") as f:
+            f.setnchannels(1)
+            f.setsampwidth(2)
+            f.setframerate(rate)
+            f.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
+        return path
+
+    def test_a_good_one_has_nothing_wrong(self, tmp_path):
+        found = sound_of(self.tone(tmp_path / "a.wav", [(1, 0.0005), (2, 0.3), (1, 0.0005)]))
+        assert found["problems"] == [] and found["seconds"] == 4.0 and found["clipped_at"] == [] and found["long_pauses"] == []
+
+    def test_a_long_pause_is_told_with_its_place_but_not_the_ends(self, tmp_path):
+        found = sound_of(self.tone(tmp_path / "a.wav", [(3, 0.0005), (2, 0.3), (4, 0.0005), (2, 0.3), (3, 0.0005)]))
+        assert [(p["at"], p["seconds"]) for p in found["long_pauses"]] == [(5.0, 4.0)]
+
+    def test_clipping(self, tmp_path):
+        found = sound_of(self.tone(tmp_path / "a.wav", [(1, 0.0005), (0.1, 1.5), (1, 0.2)]))
+        assert found["clipped_at"] and "clips" in found["problems"][0]
+
+    def test_a_microphone_that_was_off(self, tmp_path):
+        found = sound_of(self.tone(tmp_path / "a.wav", [(2, 0.0)]))
+        assert found["problems"] == ["No speech was heard. Was the microphone on?"]
+
+
+class TestWhatIsGoingOn:
+    async def test_nothing(self, server):
+        """No script and no read: said so, with no false alarms."""
+        now = server.assist.now()
+        assert now["doing"] == "stopped" and now["script"] is None and now["sound"] == {"on": False} and now["problems"] == []
+
+    async def test_the_script_and_the_line(self, server):
+        """Its lines are counted as people do, without its headings."""
+        ref = await save(server)
+        now = body(await server._handle_script_open(Request(ref)))["now"]
+        assert now["script"]["lines"] == 3 and now["script"]["title"] == "Facts"
+        await do(server, "line", line=2)
+        script = server.assist.now()["script"]
+        assert script["line"] == 2 and script["line_says"].startswith("Hawaiian")
+
+    async def test_a_read_with_no_sound_is_a_problem(self, server):
+        await server._handle_script_open(Request(await save(server)))
+        await server._on_start_prompting_message(None, {})
+        server.is_listening = True
+        assert "The read is on, but no sound is being recorded" in server.assist.now()["problems"]
+        await server._on_stop_prompting_message(None, {})
+
+    async def test_start_answers_only_once_sound_is_kept(self, server):
+        """What is asked for is a recording: its file, its length and the camera that isn't there come with the answer."""
+        await server._handle_script_open(Request(await save(server)))
+        server.line_check.master = SimpleNamespace(seconds=1.25, failed="", path=Path("run_01.wav"), rate=48000)
+        said = body(await server.spoken._handle_control(Request({"do": "start"})))
+        assert said["sound"]["on"] is True and said["sound"]["seconds"] == 1.2 and said["sound"]["file"] == "run_01.wav"
+        assert said["warnings"] == ["No camera is connected, so this is sound only"]
+        server.line_check.master = None
+        assert "recording" in body(await server.spoken._handle_control(Request({"do": "stop"})))
+
+    async def test_a_microphone_that_fails_is_said_at_once(self, server):
+        """In the words the screens are given, without waiting for the time to run out."""
+        await server._handle_script_open(Request(await save(server)))
+        server.assist.told({"type": "audio_status", "ok": False, "message": "Rode isn't connected"})
+        server.is_listening = True
+        began = time.monotonic()
+        said = body(await server.spoken._handle_control(Request({"do": "start"})))
+        assert said["sound"]["on"] is False and "Rode isn't connected" in said["problems"] and time.monotonic() - began < 2
+        await server._on_stop_prompting_message(None, {})
+
+
+class Glass:
+    """A screen's socket, as far as this goes."""
+    closed, showing, mended = False, None, ""
+
+    def __init__(self):
+        self.got = []
+
+    async def send_json(self, data):
+        self.got.append(data)
+
+
+class TestWhatIsOnTheScreen:
+    async def test_one_with_an_old_script_is_put_right_once(self, server):
+        """A real voiceover, 27 Dec 2026: the pickups were on the prompter and the whole old script on the glass."""
+        await server._handle_script_open(Request(await save(server)))
+        glass = Glass()
+        server.websockets.add(glass)
+        await server.assist.seen(glass, {"key": "old", "reading": True, "seen": True, "line": "the old one"})
+        assert [m["type"] for m in glass.got] == ["script_updated"] and "Naples" in glass.got[0]["scriptHtml"]
+        assert "A screen still shows another script" in server.assist.now()["problems"]
+        await server.assist.seen(glass, {"key": "old", "reading": True, "seen": True})
+        assert len(glass.got) == 1
+        await server.assist.seen(glass, {"key": key_of(server.script_html), "reading": True, "seen": True, "line": "Pizza  was"})
+        now = server.assist.now()
+        assert now["problems"] == [] and now["screens"][0]["line"] == "Pizza was" and now["screens"][0]["right_script"]
+        server.websockets.clear()
+
+    def test_the_page_shows_the_script_it_is_given_when_the_connection_comes_back(self):
+        """With a script up, the first message after a lost connection only changed what would be shown next."""
+        init = PAGE[PAGE.index("case 'init':"):PAGE.index("case 'practice':")]
+        assert "prompterView.renderedHtml !== scriptHtml" in init and "prompterView.build(true)" in init
+
+    def test_the_page_says_what_was_drawn_not_what_came(self):
+        assert re.search(r"this\.renderedHtml = scriptHtml;\s+this\.key = htmlKey;", PAGE) and "type: 'showing'" in PAGE
+
+
+class TestARecording:
+    async def test_which_lines_want_reading_again_and_why(self, server):
+        """A line passed over, and one that was flagged."""
+        await server._handle_script_open(Request(await save(server)))
+        await read(server, (1, 3))
+        check = server.line_check
+        await check.flag(check.results[0]["id"], True)
+        got = body(await server.assist._handle_recording(asked(check.stamp)))
+        assert got["read_again"] == [1, 2]
+        assert [x["why"] for x in got["lines"]] == ["Flagged to read again", "It wasn't read, though lines after it were", ""]
+
+    async def test_the_words_come_from_the_sound(self, server, monkeypatch):
+        """Made out once, kept beside the run, and set beside each line; a line with no take is found in the sound."""
+        await server._handle_script_open(Request(await save(server)))
+        await read(server, (1, 3))
+        check = server.line_check
+        run = check.audio_dir / "run_01.wav"
+        TestTheSound.tone(run, [(6, 0.1)])
+        check.masters = [{"file": f"{run.parent.name}/{run.name}", "seconds": 6.0, "started": 1.0}]
+        check._save()
+        check.settle()
+        times = []
+
+        async def hear(path):
+            times.append(path)
+            return [[h.word, h.start, h.end, h.conf] for h in heard("pizza was first made in naples hawaiian pizza was invented in italy the world eats five billion a year")]
+        monkeypatch.setattr(server.assist, "hear", hear)
+        for _ in range(2):
+            got = body(await server.assist._handle_recording(asked(check.stamp, words="1", sound="1")))
+        assert got["words_state"] == "ready" and len(times) == 1 and got["runs"][0]["sound"]["seconds"] == 6.0
+        assert got["lines"][0]["compared"]["exact"] is True
+        second = got["lines"][1]
+        assert second["compared"]["changed"][0]["said"] == "italy" and "it is in the sound" in second["check"]
+
+    async def test_none_and_one_still_being_made(self, server):
+        assert (await server.assist._handle_recording(asked("2001-01-01_00-00-00"))).status == 404
+        await server._handle_script_open(Request(await save(server)))
+        await read(server)
+        await server._on_start_prompting_message(None, {})
+        assert (await server.assist._handle_recording(asked(server.line_check.stamp))).status == 409
+        await server._on_stop_prompting_message(None, {})
+
+    async def test_reading_lines_again_keeps_them_with_the_recording(self, server):
+        """The lines asked for, one after the other, as takes of the same recording."""
+        server.assist.starts_in = 0.1
+        await server._handle_script_open(Request(await save(server)))
+        await read(server)
+        stamp = server.line_check.stamp
+        await do(server, "clear")
+        status, said = await do(server, "redo", recording=stamp, lines=[3, 2])
+        assert status == 200 and said["lines"] == 2 and said["first"].startswith("Hawaiian")
+        assert server.line_check.stamp == stamp and server.redos == [2, 3] and server.is_prompting
+        assert (await do(server, "redo", recording=stamp))[0] == 409
+        await server._on_stop_prompting_message(None, {})
+
+    async def test_nothing_to_read_again(self, server):
+        await server._handle_script_open(Request(await save(server)))
+        assert (await do(server, "redo"))[0] == 409
+        await read(server)
+        assert await do(server, "redo") == (409, {"error": "No line wants reading again"})
+        assert (await do(server, "line", line=9))[1]["error"] == "The script has lines 1 to 3"
+
+
+class TestScripts:
+    async def test_changed_with_a_copy_of_how_it_was(self, server):
+        ref = await save(server)
+        _, said = await do(server, "edit_script", filename=ref["filename"], text="New words.")
+        assert (server.saved_dir / "Facts.md").read_text(encoding="utf-8") == "New words."
+        _, back = await do(server, "restore_script", filename="Facts.md", before=said["before"])
+        assert (server.saved_dir / "Facts.md").read_text(encoding="utf-8") == SCRIPT
+        assert (server.assist._before() / back["before"]).read_text(encoding="utf-8") == "New words."
+
+    async def test_the_one_on_screen_changes_there_too(self, server):
+        ref = await save(server)
+        await server._handle_script_open(Request(ref))
+        await do(server, "edit_script", filename=ref["filename"], text="New words.")
+        assert server.script_text == "New words." and server.assist.now()["script"]["lines"] == 1
+
+    async def test_another_name(self, server):
+        await save(server)
+        assert (await do(server, "edit_script", filename="Facts.md", name="Pickups"))[1]["filename"] == "Pickups.md"
+        assert not (server.saved_dir / "Facts.md").exists()
+
+    async def test_deleted_and_put_back(self, server):
+        """At once, and long after the page's own Undo has gone."""
+        await save(server)
+        for wait in (False, True):
+            _, said = await do(server, "delete_script", filename="Facts.md")
+            assert not (server.saved_dir / "Facts.md").exists()
+            if wait:
+                server.deleted_scripts.clear()
+            status, back = await do(server, "restore_script", before=said["before"])
+            assert status == 200 and back["filename"] == "Facts.md" and (server.saved_dir / "Facts.md").read_text(encoding="utf-8") == SCRIPT
+
+    async def test_only_what_is_saved_here(self, server):
+        """A Drive script or a sample is never written over, and nothing outside the folder is reached."""
+        for ref in ({"filename": "a.md", "source": "extras"}, {"filename": "../../x.md"}, {}):
+            assert (await do(server, "edit_script", text="x", **ref))[0] == 409
+            assert (await do(server, "delete_script", **ref))[0] == 409
+        assert (await do(server, "restore_script", before="../scripts/Facts.md"))[0] == 409
+
+    async def test_not_the_one_being_read(self, server):
+        ref = await save(server)
+        await server._handle_script_open(Request(ref))
+        await server._on_start_prompting_message(None, {})
+        for what in ("edit_script", "delete_script", "clear"):
+            assert (await do(server, what, filename="Facts.md", text="x"))[0] == 409
+        await server._on_stop_prompting_message(None, {})
+
+    async def test_clearing_the_prompter_leaves_the_file(self, server):
+        await server._handle_script_open(Request(await save(server)))
+        assert await do(server, "clear") == (200, {"cleared": True})
+        assert server.assist.now()["script"] is None and (server.saved_dir / "Facts.md").exists()
+
+    async def test_no_such_command(self, server):
+        assert (await do(server, "format_the_disk"))[0] == 400
+
+
+class TestHowItLooks:
+    async def test_set_and_told(self, server):
+        got = body(await server.assist._handle_look_save(Request({"text_size": 70, "mirror": True, "moves": "steady", "words_a_minute": 150})))
+        assert (got["text_size"], got["mirror"], got["moves"], got["words_a_minute"]) == (70, True, "steady", 150)
+        assert server.settings["fontSize"] == 70
+
+    @pytest.mark.parametrize("bad", [{"text_size": 900}, {"text_size": True}, {"mirror": 1}, {"theme": "x"}, {"moves": "sideways"}, {"words_a_minute": "fast"}])
+    async def test_nonsense_is_refused(self, server, bad):
+        assert (await server.assist._handle_look_save(Request(bad))).status == 400
+
+
+class TestSoundOnly:
+    @staticmethod
+    def film(server, kind):
+        """A part of that kind is being filmed."""
+        now = server.projects.wall() * 1000
+        server.projects.from_studio([{"id": "s1", "name": "Pizza", "parts": [{"id": "p1", "name": "One", "kind": kind}]}],
+                                    {"project": "s1", "part": "p1", "from": now, "until": now + 9e6})
+
+    async def test_a_voiceover_part_is_sound_only_whatever_the_mode(self, server):
+        """Its recording says so, and stays so when it is opened again."""
+        self.film(server, "voiceover")
+        assert server.mode == "video" and server.mode_now() == "audio"
+        await server._handle_script_open(Request(await save(server)))
+        await read(server)
+        stamp = server.line_check.stamp
+        assert server.sound_only(stamp) and server.assist.now()["cameras"] == {"wanted": False}
+        server.line_check.close()
+        server.line_check.mode = "video"
+        await server._on_open_recording_message(None, {"stamp": stamp})
+        server.line_check._save()
+        server.line_check.settle()
+        assert server.sound_only(stamp)
+        self.film(server, "camera")
+        assert server.mode_now() == "video"
+
+    @staticmethod
+    def job(server, **about):
+        """A recording in video mode, whose edit somebody asked for."""
+        stamp = "2026-12-27_10-00-00"
+        Path(server.media_dir).mkdir(parents=True, exist_ok=True)
+        (Path(server.media_dir) / f"lines_{stamp}.jsonl").write_text("", encoding="utf-8")
+        (Path(server.media_dir) / f"session_{stamp}.json").write_text(json.dumps({"mode": "video", "masters": [{"file": "a"}], "events": [], **about}), encoding="utf-8")
+        job = {"stamp": stamp, "facts": {}, "stages": {"ingest": {"state": "waiting", "asked": True}, "conform": {"state": "waiting", "asked": True}}}
+        server.pipeline.jobs[stamp] = job
+        return job
+
+    async def none(self):
+        """No card is plugged in."""
+
+    async def test_an_edit_with_no_camera_and_no_card_is_made_of_the_sound(self, server, monkeypatch):
+        """It used to fail with "Plug in the camera", with no way on."""
+        monkeypatch.setattr(server.footage, "scan", self.none)
+        job = self.job(server)
+        with pytest.raises(Skip, match="sound alone"):
+            await server.footage.work(job, server.pipeline)
+        assert server.sound_only(job["stamp"])
+
+    @pytest.mark.parametrize("why", ["a camera rolled", "nobody asked", "only the clips were asked for", "clips are in"])
+    async def test_but_not_when_there_may_be_clips(self, server, monkeypatch, why):
+        """Then the card is asked for, as before."""
+        monkeypatch.setattr(server.footage, "scan", self.none)
+        job = self.job(server, events=[{"camera": "A", "event": "start"}] if why == "a camera rolled" else [])
+        if why == "nobody asked":
+            job["stages"]["conform"]["by_itself"] = True
+        if why == "only the clips were asked for":
+            job["stages"]["conform"]["asked"] = False
+        if why == "clips are in":
+            job["facts"]["footage"] = {"a": {}}
+        with pytest.raises(RuntimeError, match="Plug in the camera"):
+            await server.footage.work(job, server.pipeline)
+        assert not server.sound_only(job["stamp"])
+
+
+class TestProjects:
+    async def test_one_made_from_elsewhere_reaches_studio_and_both_ids_come_back(self, server, monkeypatch):
+        """/control made it on the prompter alone, so an AI could never add a part to it."""
+        async def ask(path, send=None):
+            return ({"id": "st1"} if path == "projects" else {}), ""
+        monkeypatch.setattr("autocue.suite.ask_studio", ask)
+        said = body(await server.spoken._handle_control(Request({"do": "new_project", "name": "Pizza"})))
+        assert said["studio"] == "st1" and server.projects.get(said["id"])["studio"] == "st1"
+
+    async def test_the_list_says_which_are_put_away(self, server):
+        pid = server.projects.make("Old one")
+        server.projects.put_in_group(pid, "archive")
+        assert body(await server._handle_scripts(None))["projects"] == [{"id": pid, "name": "Old one", "studio": "", "archived": True}]
+

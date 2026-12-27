@@ -2251,6 +2251,7 @@ Ready when you are."></textarea>
         let settings = {};
         let isPaused = false;
         let scriptHtml = '';  // Pre-indexed HTML from server
+        let htmlKey = '';     // which script that is, as the server knows it
         let isRecordingTranscript = false;  // Transcript recording state
         let audioDevices = [];  // Available audio devices
         let currentAudioDevice = null;  // Currently selected audio device index
@@ -2313,6 +2314,7 @@ Ready when you are."></textarea>
                     if (!isNaN(i)) this.wordEls[i] = el;
                 });
                 this.renderedHtml = scriptHtml;
+                this.key = htmlKey;       // what is really on the screen, whatever has come since
                 this.current = -1;
                 paintRetakes();
             },
@@ -2615,7 +2617,20 @@ Ready when you are."></textarea>
             if (began && !microphone && prompterActive()) toast('No microphone: scroll with the triggers, or from the remote', 'warning');
         }
 
+        // What is really on this screen, said to the prompter: an AI helping with a read is told that, not what was meant to be
+        // there. Said when it may have changed, and now and then while it stays the same.
+        function showing() {
+            if (!ws || ws.readyState !== WebSocket.OPEN) return;
+            const reading = prompterActive(), at = prompterView.current, words = prompterView.wordEls;
+            const near = words.slice(Math.max(0, at), Math.max(0, at) + 14).filter(Boolean).map(el => el.textContent.trim()).join(' ');
+            ws.send(JSON.stringify({ type: 'showing', key: reading ? prompterView.key || '' : htmlKey, reading, line: reading ? near : '',
+                                     seen: !document.hidden && document.documentElement.getClientRects().length > 0 }));
+        }
+        setInterval(showing, 2500);
+        document.addEventListener('visibilitychange', showing);
+
         function handleMessage(data) {
+            if (['script_updated', 'prompting_state', 'init', 'reset', 'jump_to'].includes(data.type)) setTimeout(showing, 150);
             standbySee(data);
             switch (data.type) {
                 case 'init':
@@ -2628,9 +2643,16 @@ Ready when you are."></textarea>
                     if (data.practice) showMe.arrived(data.practice);
                     document.getElementById('script-input').value = data.script || '';
                     scriptHtml = data.scriptHtml || '';
+                    htmlKey = data.key || '';
                     totalWords = data.totalWords || 0;
                     settings = data.settings || {};
                     applySettings(settings);
+                    // The connection was lost with a script up, and another was put on the prompter meanwhile
+                    if (prompterActive() && prompterView.renderedHtml !== scriptHtml) {
+                        currentWordIndex = data.wordIndex || 0;
+                        prompterView.build(true);
+                        renderScriptByWordIndex(currentWordIndex, true);
+                    }
                     applyRetakes(data.retakes);
                     if (data.projects) pjArrived(data.projects);
                     if (data.freestyle) freeRender(data.freestyle);
@@ -2699,6 +2721,7 @@ Ready when you are."></textarea>
                 case 'script_updated':
                     document.getElementById('script-input').value = data.script;
                     scriptHtml = data.scriptHtml || '';
+                    htmlKey = data.key || '';
                     totalWords = data.totalWords || 0;
                     // Script edited while prompting: rebuild the view in place,
                     // at the reader's word as mapped by the server
@@ -6919,7 +6942,8 @@ Ready when you are."></textarea>
         const ptOf = id => (pjGet(id) || {}).parts || [], ptGet = (id, part) => ptOf(id).find(x => x.id === part);
         const ptNow = () => { const f = pj.filming; return f && (!f.until || Date.now() < f.until) ? ptGet(f.in, f.part) : null; };
         const ptIs = x => !!ptNow() && pj.filming.in === pj.current && pj.filming.part === x.id;
-        const ptBare = x => x.kind === 'camera' && !x.script;
+        const ptReads = x => x.kind === 'camera' || x.kind === 'voiceover';      // read from a script
+        const ptBare = x => ptReads(x) && !x.script;
         // Where the list opens: the part being filmed, else the first not filmed yet. On its script if it has none, else on Film this
         function ptNext(part) {
             const its = ptOf(pj.current), x = part ? its.find(i => i.id === part) : its.find(ptIs) || its.find(i => !i.recordings) || its[0];
@@ -6928,11 +6952,11 @@ Ready when you are."></textarea>
         function ptRows() {
             const its = ptOf(pj.current), day = d => (d ? new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : '');
             return its.map((x, i) => {
-                const say = [ptIs(x) ? '<em>Filming now</em>' : '', x.kind === 'freestyle' ? 'Freestyle' : x.kind === 'interview' ? 'Interview' : x.script ? escapeHtml(x.script.title) : 'No script yet',
+                const say = [ptIs(x) ? '<em>Filming now</em>' : '', x.kind === 'freestyle' ? 'Freestyle' : x.kind === 'interview' ? 'Interview' : x.kind === 'voiceover' && !x.script ? 'Voiceover, no script yet' : x.script ? escapeHtml(x.script.title) : 'No script yet',
                     x.recordings ? `${x.recordings} recording${x.recordings === 1 ? '' : 's'}` : escapeHtml(day(x.day))].filter(Boolean).join(' · ');
                 return `<div class="sb-part${ptIs(x) ? ' filming' : ''}"><div class="sb-part-words"><b>${i + 1}. ${escapeHtml(x.name)}</b><small>${say}</small></div>` +
-                    (x.kind === 'camera' ? `<button type="button" class="sb-btn" id="pt-script-${escapeHtml(x.id)}" data-ptscript="${escapeHtml(x.id)}">${x.script ? 'Change script' : 'Add a script'}</button>` : '') +
-                    `<button type="button" class="sb-btn" id="pt-film-${escapeHtml(x.id)}" data-ptfilm="${escapeHtml(x.id)}">${x.recordings ? 'Film more' : 'Film this'}</button></div>`;
+                    (ptReads(x) ? `<button type="button" class="sb-btn" id="pt-script-${escapeHtml(x.id)}" data-ptscript="${escapeHtml(x.id)}">${x.script ? 'Change script' : 'Add a script'}</button>` : '') +
+                    `<button type="button" class="sb-btn" id="pt-film-${escapeHtml(x.id)}" data-ptfilm="${escapeHtml(x.id)}">${x.kind === 'voiceover' ? (x.recordings ? 'Record more' : 'Record this') : x.recordings ? 'Film more' : 'Film this'}</button></div>`;
             }).join('') + `<div class="sb-part-foot"><button type="button" class="sb-btn" id="pt-new">+ Add a part</button>${its.some(ptIs) ? '<button type="button" class="sb-btn" id="pt-finish">Finish filming</button>' : ''}</div>`;
         }
         // Film this was pressed, here or in Studio: once for each press, the way on from it. With no script yet, that is adding one

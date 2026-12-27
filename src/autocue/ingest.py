@@ -1215,11 +1215,25 @@ class Footage:
 
     # ------------------------------------------------------------- the stage
 
+    def no_camera(self, job: dict[str, Any]) -> bool:
+        """Whether an edit somebody asked for can be made with no clips: none came in, and no camera was heard of in the recording."""
+        edit = job.get("stages", {}).get("conform", {})
+        if not edit.get("asked") or edit.get("by_itself") or (job.get("facts") or {}).get("footage"):
+            return False
+        try:
+            about = json.loads((self.folder / f"session_{job['stamp']}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(about, dict) and bool(about.get("masters")) and not about.get("events")
+
     async def work(self, job: dict[str, Any], queue: Pipeline) -> str:
         """The ingest stage: this recording's clips, from every card plugged in."""
         if self.sound_only(job["stamp"]):
             raise Skip("Sound only: no footage to copy")
         await self.scan()
+        if not self.cards and self.no_camera(job):
+            job.setdefault("facts", {})["no_camera"] = True
+            raise Skip("No camera was used and no card is in, so the edit is made of the sound alone. Filmed it? Put the card in and make the edit again")
         if not self.cards:
             raise RuntimeError("Plug in the camera (USB, Mass Storage) or its card, then try again")
         if all(card.get("inbox") and not card["clips"] for card in self.cards.values()) and not job.get("facts", {}).get("footage"):

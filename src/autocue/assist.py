@@ -1,0 +1,636 @@
+"""
+What GORILLAGEAR Studio's connector asks of the prompter, for an AI that
+runs a read with somebody: what is on the screen and whether sound is
+really being recorded (`GET /assist`), the microphone (`/assist/sound`),
+what is right and wrong with a recording (`/assist/recording/<stamp>`),
+and the few things that had a button and no address (`POST /assist/do`).
+
+Everything done here is done as its button does it. Nothing is ever
+written over or deleted without a copy: a script changed or deleted from
+here is kept as it was in `scripts_before`, beside the takes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+from aiohttp import web
+
+from . import soundcheck
+from .conform.apart import _lower
+from .judge import Heard, align, choose_words, same_word, sentence_at
+from .linecheck import LineCheck
+from .soundpage import Refused
+from .wavs import read_wav
+
+if TYPE_CHECKING:
+    from .server import WebServer
+
+BEFORE = "scripts_before"
+BEFORE_KEPT = 300           # copies of scripts as they were: the oldest go first
+HEARD = "heard.json"        # what was made out in each run, kept beside the run
+STARTS_IN = 25.0            # seconds a read is given to begin: a Pi takes its time over the speech model
+CLIPPED = 0.999
+PAUSE = 2.5                 # seconds with nobody speaking that are worth a mention, in the middle of a line
+UNSURE = 0.5                # the recogniser's own confidence in a word, under which a difference is only a maybe
+FITS = 0.6                  # how much of a line has to be heard in one place for that to be the line
+SHOWN_FOR = 6.0             # seconds since a screen last said what it shows, after which it isn't believed
+
+# What may be set of how the script looks: the name here, the setting's own, and what it may be
+LOOK: dict[str, tuple[str, Any]] = {
+    "text_size": ("fontSize", (20, 160)), "line_height": ("lineHeight", (1.0, 3.0)), "eye_line": ("eyeLine", (5, 80)),
+    "side_margin": ("sideMargin", (0, 40)), "mirror": ("mirrorHorizontal", bool), "upside_down": ("mirrorVertical", bool)}
+
+
+def key_of(html: str) -> str:
+    """Which script a screen shows: what it is given with the script, and says again once that is what is on it."""
+    return hashlib.sha1((html or "").encode("utf-8")).hexdigest()[:12]
+
+
+def _plain(word: str) -> str:
+    return word.lower().strip(".,?!;:\"“”")
+
+
+def compare(check: LineCheck, line: int, heard: list[Heard]) -> dict[str, Any]:
+    """
+    A line of the script beside what was heard about there: {missed, changed, added, exact, right (how much of it was said, 0 to 1),
+    said, at, ends}. Of words that go on before and after the line, only its own stretch counts.
+    """
+    said = [_plain(h.word) for h in heard]
+    script = [w for w, _slot in choose_words(check.sentences[line], said)]
+    pairs, _cost = align(script, said)
+    missed: list[dict[str, Any]] = []
+    added: list[dict[str, Any]] = []
+    changed: list[dict[str, Any]] = []
+    right = 0
+    for s, h in pairs:
+        where = {} if h is None else {"at": round(heard[h].start, 2), "sure": heard[h].conf >= UNSURE}
+        if h is None:
+            missed.append({"word": script[s or 0]})
+        elif s is None:
+            added.append({"word": heard[h].word, **where})
+        elif same_word(script[s], said[h]):
+            right += 1
+        else:
+            changed.append({"script": script[s], "said": heard[h].word, **where})
+    its = [h for _s, h in pairs if h is not None]
+    stretch = heard[min(its):max(its) + 1] if its else []
+    return {"missed": missed, "changed": changed, "added": added, "exact": not (missed or changed or added), "right": round(right / max(1, len(script)), 2),
+            "said": " ".join(h.word for h in stretch), "at": round(stretch[0].start, 2) if stretch else None, "ends": round(stretch[-1].end, 2) if stretch else None}
+
+
+def sound_of(path: Path, start: float = 0.0, seconds: float | None = None) -> dict[str, Any]:
+    """How a stretch of a recording sounds: levels in dB below full scale, clipping, and long silences, with times in seconds."""
+    rate, x = read_wav(path, max(0.0, start), seconds)
+    if not rate or not len(x):
+        return {"problems": ["There is no sound in it"]}
+    step = max(1, rate // 10)
+    whole = len(x) // step * step
+    tenths = np.abs(x[:whole]).reshape(-1, step).max(axis=1) if whole else np.zeros(0)
+    power = (x[:whole].astype(np.float64).reshape(-1, step) ** 2).mean(axis=1) if whole else np.zeros(0)
+    found = {"seconds": round(len(x) / rate, 2), "peak": round(float(20 * np.log10(max(1e-6, np.abs(x).max()))), 1)}
+    heard = power[power > 1e-12]
+    floor = speech = None
+    if len(heard):
+        db = 10 * np.log10(heard)
+        floor, speech = round(float(np.percentile(db, 10)), 1), round(float(np.percentile(db, 95)), 1)
+        found.update(room=floor, voice=speech)
+    clipped = [round(start + i / 10, 1) for i in np.flatnonzero(tenths >= CLIPPED)]
+    silences: list[dict[str, float]] = []
+    if floor is not None and speech is not None and speech - floor > soundcheck.NO_SPEECH:
+        quiet = 10 * np.log10(np.maximum(power, 1e-12)) < max(floor + 6.0, speech - 30.0)
+        began = None
+        for i, q in enumerate([*quiet, False]):
+            if q and began is None:
+                began = i
+            elif not q and began is not None:
+                if began > 0 and i < len(quiet) and (i - began) / 10 >= PAUSE:
+                    silences.append({"at": round(start + began / 10, 1), "seconds": round((i - began) / 10, 1)})
+                began = None
+    problems = soundcheck.warnings(None, {"speech": speech, "peak": found["peak"], "floor": floor}, [])
+    if speech is not None and floor is not None and speech - floor < soundcheck.NO_SPEECH or speech is None:
+        problems = ["No speech was heard. Was the microphone on?"]
+    if clipped:
+        problems.insert(0, f"It clips {len(clipped)} time{'' if len(clipped) == 1 else 's'}: the loudest sound is cut off")
+    return {**found, "clipped_at": clipped[:40], "long_pauses": silences[:40], "problems": problems}
+
+
+class Assist:
+    def __init__(self, server: WebServer) -> None:
+        self.server = server
+        self.trouble = ""               # what is wrong with the microphone, in the words the screens were given
+        self.starts_in = STARTS_IN
+        self._listening: dict[str, asyncio.Task[Any]] = {}      # recordings being made out, by stamp
+        self._ear = asyncio.Lock()      # one at a time: it is heavy work
+
+    def mount(self, routes: web.UrlDispatcher) -> None:
+        routes.add_get("/assist", self._handle_now)
+        routes.add_get("/assist/sound", self._handle_sound)
+        routes.add_post("/assist/sound", self._handle_sound_save)
+        routes.add_get("/assist/recording/{stamp}", self._handle_recording)
+        routes.add_get("/assist/look", self._handle_look)
+        routes.add_post("/assist/look", self._handle_look_save)
+        routes.add_post("/assist/do", self._handle_do)
+
+    def told(self, message: dict[str, Any]) -> None:
+        """Everything the screens are told passes here: of it, only how the microphone is."""
+        if message.get("type") == "audio_status":
+            self.trouble = "" if message.get("ok") else str(message.get("message") or "The microphone isn't working")
+
+    # ------------------------------------------------------- what is going on
+
+    def screens(self) -> list[dict[str, Any]]:
+        """What each open screen of the prompter says is on it."""
+        out, now = [], time.monotonic()
+        for ws in list(self.server.websockets):
+            said = getattr(ws, "showing", None)
+            if said is not None and not ws.closed:
+                fresh = now - said["heard"] < SHOWN_FOR
+                out.append({"in_view": said["seen"], "reading_view": said["reading"], "right_script": said["key"] == key_of(self.server.script_html),
+                            "line": said["line"], "answering": fresh})
+        return out
+
+    async def seen(self, ws: Any, data: dict[str, Any]) -> None:
+        """A screen says what is on it. One with another script than it should have is given the right one again."""
+        s, key = self.server, str(data.get("key") or "")
+        ws.showing = {"key": key, "line": " ".join(str(data.get("line") or "").split())[:300], "reading": data.get("reading") is True,
+                      "seen": data.get("seen") is True, "heard": time.monotonic()}
+        right = key_of(s.script_html)
+        if data.get("reading") is True and key != right and getattr(ws, "mended", "") != right:
+            ws.mended = right           # once for each script: a screen that can't show it isn't sent it for ever
+            print("[SCREEN] It showed another script than the one on the prompter: sent again")
+            await ws.send_json({"type": "script_updated", "script": s.script_text, "scriptHtml": s.script_html, "totalWords": s.total_words,
+                                "wordIndex": s.take_log.position, "loadedScript": s._loaded_script_info()})
+
+    def _script(self) -> dict[str, Any] | None:
+        s = self.server
+        if not s.script_text.strip():
+            return None
+        at = sentence_at(s.line_check.sentences, s.take_log.position)
+        lines = [x for x in s.line_check.sentences if not x.header and x.slots]
+        return {"title": s._script_display() or "Untitled", **(s._loaded_script_info() or {}), "lines": len(lines),
+                "line": lines.index(at) + 1 if at in lines else 0, "line_says": at.text if at is not None else ""}
+
+    def recording(self) -> dict[str, Any]:
+        """Whether sound is being kept at this moment, and in what."""
+        s, tape = self.server, self.server.line_check.master
+        if tape is None:
+            return {"on": False}
+        return {"on": tape.seconds > 0 and not tape.failed, "seconds": round(tape.seconds, 1), "file": str(tape.path), "recording": s.line_check.stamp,
+                "run": len(s.line_check.masters) + 1, "rate": tape.rate, **({"problem": tape.failed} if tape.failed else {})}
+
+    def now(self) -> dict[str, Any]:
+        s = self.server
+        screens = self.screens()
+        doing = "recording without a script" if s.free.on else "stopped" if not s.is_prompting else "paused" if s.is_paused \
+            else "reading" if s.is_listening else "starting"
+        problems = []
+        sound = self.recording()
+        if self.trouble and (s.reading() or not sound["on"]):
+            problems.append(self.trouble)
+        if s.reading() and s.is_listening and not sound["on"]:
+            problems.append("The read is on, but no sound is being recorded")
+        looked = [x for x in screens if x["reading_view"] and x["answering"]]
+        if looked and not all(x["right_script"] for x in looked):
+            problems.append("A screen still shows another script")
+        if s.is_prompting and not any(x["reading_view"] and x["in_view"] for x in screens):
+            problems.append("The prompter isn't in view on any screen: open it in Studio, or on the tablet that shows the script")
+        return {"doing": doing, "sound": sound, "script": self._script(), "screens": screens, "sound_only": s.mode_now() == "audio",
+                "cameras": self._cameras(), "filming": s.projects.filmed_for(), "problems": problems}
+
+    def _cameras(self) -> dict[str, Any]:
+        s = self.server
+        if s.mode_now() == "audio":
+            return {"wanted": False}
+        found = s._recorder_state()
+        return {"wanted": True, "connected": sum(1 for c in found.get("cameras") or [] if c.get("connected"))}
+
+    async def _handle_now(self, _request: web.Request) -> web.Response:
+        return web.json_response(self.now(), headers={"Cache-Control": "no-store"})
+
+    async def begun(self) -> dict[str, Any]:
+        """After Start: waits until sound is being kept, or it is plain that none will be, and says which."""
+        s, until = self.server, time.monotonic() + self.starts_in
+        while time.monotonic() < until and s.reading():
+            if self.recording()["on"] or (s.is_listening and self.trouble):
+                break
+            await asyncio.sleep(0.1)
+        now = self.now()
+        cameras = now["cameras"]
+        warn = [] if not cameras["wanted"] or cameras["connected"] else ["No camera is connected, so this is sound only"]
+        return {"sound": now["sound"], "script": now["script"], "problems": now["problems"], "warnings": warn, "doing": now["doing"]}
+
+    # ------------------------------------------------------------- the microphone
+
+    async def _sound(self, listen: float = 0.0) -> dict[str, Any]:
+        s = self.server
+        level, until = s.level(), time.monotonic() + listen
+        while listen and time.monotonic() < until:
+            s._keep_mic_open()
+            await asyncio.sleep(0.1)
+            level = s.level()
+            if level["missing"] or level.get("state") not in ("", "Listening") and time.monotonic() > until - listen / 2:
+                break
+        page = await s.sound_page.state()
+        told = {"now": level["now"], "peak": level["peak"], "average": level["average"], "clipping": level["clipping"], "says": level.get("state", ""),
+                "advice": level.get("say", ""), "heard": level["open"]}
+        return {"microphone": page["mic"], "microphones": [{"id": m["index"], "name": m["name"], "chosen": m["on"]} for m in page["mics"]],
+                "level": told, "locked": page["locked"], "problem": self.trouble if not level["open"] else ""}
+
+    async def _handle_sound(self, _request: web.Request) -> web.Response:
+        return web.json_response(await self._sound(3.0), headers={"Cache-Control": "no-store"})
+
+    async def _handle_sound_save(self, request: web.Request) -> web.Response:
+        """Another microphone ({mic: its id}), its input level ({level: per cent}) or the prompter's own gain ({gain: decibels})."""
+        data = await self._body(request)
+        try:
+            for name, do in (("mic", "mic"), ("level", "input"), ("gain", "gain")):
+                if data.get(name) is not None:
+                    await self.server.sound_page.do({"do": do, "to": data[name]})
+        except Refused as e:
+            return web.json_response({"error": str(e)}, status=409)
+        await self.server.broadcast({"type": "sound_page", **await self.server.sound_page.state()})
+        return web.json_response(await self._sound(3.0))
+
+    # ---------------------------------------------------------- one recording
+
+    async def _handle_recording(self, request: web.Request) -> web.Response:
+        """A recording, line by line: ?words=1 also has what was said made out and set beside the script, ?sound=1 how it sounds."""
+        stamp = request.match_info["stamp"]
+        if self.server.line_check.read_recording(stamp) is None:
+            return web.json_response({"error": "There's no recording with that id"}, status=404)
+        if stamp == self.server.line_check.stamp and self.server.reading():
+            return web.json_response({"error": "It's still being recorded. Stop first"}, status=409)
+        try:
+            check = await self.server._check_of(stamp)
+        except RuntimeError as e:
+            return web.json_response({"error": str(e)}, status=409)
+        words: dict[str, list[Heard]] | None = None
+        said: dict[str, Any] = {}
+        if request.query.get("words"):
+            words, why = await self.words(stamp, check)
+            said = {"words_state": why or "ready"}
+        out = await asyncio.to_thread(self.report, check, stamp, words, bool(request.query.get("sound")))
+        return web.json_response({**out, **said}, headers={"Cache-Control": "no-store"})
+
+    def report(self, check: LineCheck, stamp: str, words: dict[str, list[Heard]] | None, sound: bool) -> dict[str, Any]:
+        about = check.read_recording(stamp) or {}
+        runs, files = [], {}
+        for m in check.masters:
+            path = check.out_dir / str(m["file"])
+            files[str(m["file"])] = path
+            run = {"file": str(path), "there": path.is_file(), "seconds": m.get("seconds"), "started": m.get("started")}
+            if path.is_file() and sound:
+                with contextlib.suppress(OSError, ValueError):
+                    run["sound"] = sound_of(path)
+            if words is not None:
+                run["words"] = [[h.word, round(h.start, 2), round(h.end, 2), round(h.conf, 2)] for h in words.get(str(m["file"]), [])]
+            runs.append(run)
+        wanted, lines, shown = set(check.redo_lines()), [], [x for x in check.sentences if not x.header and x.slots]
+        read = {line["sentence"]: line for line in check.lines()}
+        for n, sentence in enumerate(shown, start=1):
+            line = read.get(sentence.index)
+            best = line["best"] if line else None
+            entry: dict[str, Any] = {"line": n, "script": sentence.text, "takes": len(line["takes"]) if line else 0,
+                                     "read_again": sentence.index in wanted, "why": self.why(line, sentence.index in wanted)}
+            if line and line["out"]:
+                entry["left_out"] = True
+            false = sum(1 for t in line["takes"] if t.get("falseStart")) if line else 0
+            goes = (best or {}).get("restarts") or 0
+            if false or goes:
+                entry["false_starts"] = false + goes
+            if best is not None:
+                begins, seconds = float(best.get("masterAt") or 0.0), float(best.get("duration") or 0.0)
+                run = files.get(str(best.get("master") or ""))
+                entry.update(take=best["take"], seconds=seconds, file=str(run) if run else "", at=round(begins, 2), ends=round(begins + seconds, 2),
+                             own_file=str(check.out_dir / best["audio"]) if best.get("audio") else "")
+                if best.get("heard"):
+                    entry["heard"] = best["heard"]
+                if sound and run is not None and run.is_file():
+                    with contextlib.suppress(OSError, ValueError):
+                        entry["sound"] = {k: v for k, v in sound_of(run, begins, seconds).items() if k != "seconds"}
+            if words is not None:
+                self._beside(check, sentence.index, best, words, entry)
+            lines.append(entry)
+        return {"recording": stamp, "name": check.script_name if about.get("named") is None else about.get("name") or check.script_name,
+                "sound_only": self.server.sound_only(stamp), "script": about.get("script"), "for": about.get("for"), "runs": runs, "lines": lines,
+                "read_again": [x["line"] for x in lines if x["read_again"]], "seconds": round(sum(float(r["seconds"] or 0) for r in runs), 1)}
+
+    @staticmethod
+    def _beside(check: LineCheck, line: int, best: dict[str, Any] | None, words: dict[str, list[Heard]], entry: dict[str, Any]) -> None:
+        """What was heard of a line, beside its script: where its take is, or where in the sound it fits far better."""
+        name, found = str((best or {}).get("master") or ""), None
+        if best is not None:
+            begins, seconds = float(best.get("masterAt") or 0.0), float(best.get("duration") or 0.0)
+            found = compare(check, line, [h for h in words.get(name, []) if h.end > begins - 0.3 and h.start < begins + seconds + 0.3])
+        if found is None or not found["exact"]:
+            # The prompter can be a line out about where a take lies. The sound itself says
+            for other, said in words.items():
+                there = compare(check, line, said)
+                if there["right"] >= FITS and there["right"] > (found["right"] if found else 0.0) + 0.2:
+                    found, name = there, other
+        if found is None:
+            return
+        entry["heard"], entry["compared"] = found.pop("said"), found
+        found["run_file"] = str(check.out_dir / name)
+        if best is None:
+            entry["check"] = "No take was kept of it, but it is in the sound"
+        elif not found["exact"] and not entry["why"]:
+            entry["check"] = "The words heard aren't all the script's. The recogniser makes mistakes too, so listen before reading it again"
+
+    @staticmethod
+    def why(line: dict[str, Any] | None, wanted: bool) -> str:
+        """Why a line wants reading again, plainly, or ""."""
+        if not wanted:
+            return ""
+        if line is None or not line["takes"]:
+            return "It wasn't read, though lines after it were"
+        if line["best"] is None:
+            return "Marked no good" if any(t.get("rating") == "ng" for t in line["takes"]) else "It was begun and never finished"
+        if line["redo"]:
+            return "Flagged to read again"
+        return "The script has changed since it was read" if line["retake"] else "It wants another go"
+
+    async def words(self, stamp: str, check: LineCheck) -> tuple[dict[str, list[Heard]] | None, str]:
+        """
+        What was said in each run of a recording, with how sure the recogniser is of each word. Made out once and kept.
+        It is given a while; if that isn't enough it goes on by itself, and is there the next time it is asked for.
+        """
+        if check.audio_dir is None or not check.masters:
+            return None, "There is no sound kept of this recording"
+        if self.server.reading():
+            return None, "Somebody is reading: it is made out after that"
+        kept = check.audio_dir / HEARD
+        runs = {str(m["file"]): check.out_dir / str(m["file"]) for m in check.masters}
+        runs = {name: path for name, path in runs.items() if path.is_file()}
+        have = await asyncio.to_thread(self._kept, kept, runs)
+        if have is not None:
+            return have, ""
+        task = self._listening.get(stamp)
+        if task is None or task.done():
+            task = self._listening[stamp] = asyncio.ensure_future(self._make_out(kept, runs))
+        try:
+            await asyncio.wait_for(asyncio.shield(task), 30.0)
+        except asyncio.TimeoutError:
+            return None, "Still being made out. Ask again in a minute"
+        except RuntimeError as e:
+            return None, str(e)
+        return await asyncio.to_thread(self._kept, kept, runs), ""
+
+    @staticmethod
+    def _kept(kept: Path, runs: dict[str, Path]) -> dict[str, list[Heard]] | None:
+        try:
+            found = json.loads(kept.read_text(encoding="utf-8"))
+            if set(found) != set(runs) or any(found[n]["size"] != p.stat().st_size for n, p in runs.items()):
+                return None
+            return {name: [Heard(str(w), float(a), float(b), float(c)) for w, a, b, c in x["words"]] for name, x in found.items()}
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    async def _make_out(self, kept: Path, runs: dict[str, Path]) -> None:
+        async with self._ear:
+            found = {name: {"size": path.stat().st_size, "words": await self.hear(path)} for name, path in runs.items()}
+            await asyncio.to_thread(kept.write_text, json.dumps(found, ensure_ascii=False), "utf-8")
+
+    @staticmethod
+    async def hear(path: Path) -> list[list[Any]]:
+        """hear.py, in a process of its own and out of the prompter's way."""
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[1]), os.environ.get("PYTHONPATH", "")]))}
+        child = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "autocue.hear", str(path), env=env, limit=1 << 22, stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, **({"preexec_fn": _lower} if os.name == "posix" else {}))
+        words: list[list[Any]] = []
+        wrong = "The words couldn't be made out"
+        try:
+            assert child.stdout is not None
+            async for raw in child.stdout:
+                with contextlib.suppress(ValueError):
+                    said = json.loads(raw)
+                    words += said.get("words") or []
+                    if said.get("error"):
+                        wrong = f"The words couldn't be made out: {said['error']}"
+                    if said.get("done"):
+                        wrong = ""
+            await child.wait()
+        finally:
+            if child.returncode is None:
+                child.kill()
+        if wrong:
+            raise RuntimeError(wrong)
+        return words
+
+    # ------------------------------------------------------ how the script looks
+
+    def look(self) -> dict[str, Any]:
+        s = self.server
+        return {**{name: s.settings.get(key) for name, (key, _) in LOOK.items()},
+                "moves": "steady" if s.mover.steady else "voice", "words_a_minute": s.mover.speed}
+
+    async def _handle_look(self, _request: web.Request) -> web.Response:
+        return web.json_response(self.look(), headers={"Cache-Control": "no-store"})
+
+    async def _handle_look_save(self, request: web.Request) -> web.Response:
+        """Any of LOOK, `moves` (voice or steady) and `words_a_minute`. Kept, as from the settings."""
+        data, new = await self._body(request), {}
+        for name, value in data.items():
+            if name in ("moves", "words_a_minute") or value is None:
+                continue
+            key, may = LOOK.get(name, ("", None))
+            if isinstance(value, bool) if may is bool else isinstance(may, tuple) and isinstance(value, (int, float)) and not isinstance(value, bool) \
+                    and may[0] <= value <= may[1]:
+                new[key] = value
+            else:
+                return web.json_response({"error": f"{name.replace('_', ' ')}: " + (f"from {may[0]} to {may[1]}" if isinstance(may, tuple) else "that can't be set")}, status=400)
+        s, wpm, moves = self.server, data.get("words_a_minute"), data.get("moves")
+        if moves not in (None, "voice", "steady") or wpm is not None and (isinstance(wpm, bool) or not isinstance(wpm, (int, float))):
+            return web.json_response({"error": "It moves by voice, or steady at so many words a minute"}, status=400)
+        if new:
+            await s._on_settings_message(None, {"settings": new})  # type: ignore[arg-type]
+            await s._handle_save_config(request)
+        if moves or wpm is not None:
+            await s._on_mover_message(None, {"how": moves or "", "wpm": wpm})
+        return web.json_response(self.look())
+
+    # ------------------------------------------------------------------- doing
+
+    @staticmethod
+    async def _body(request: web.Request) -> dict[str, Any]:
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        return data if isinstance(data, dict) else {}
+
+    async def _handle_do(self, request: web.Request) -> web.Response:
+        """{"do": clear, line, redo, edit_script, delete_script or restore_script, ...}: each a method below."""
+        data = await self._body(request)
+        act = {"clear": self.clear, "line": self.to_line, "redo": self.redo, "edit_script": self.edit_script, "delete_script": self.delete_script,
+               "restore_script": self.restore_script}.get(str(data.get("do")))
+        if act is None:
+            return web.json_response({"error": "No such command"}, status=400)
+        try:
+            return web.json_response(await act(data))
+        except Refused as e:
+            return web.json_response({"error": str(e)}, status=409)
+
+    def _free(self) -> None:
+        if self.server.reading():
+            raise Refused("Somebody is reading. Stop first")
+
+    async def clear(self, _data: dict[str, Any]) -> dict[str, Any]:
+        """Take the script off the prompter. Its file stays."""
+        self._free()
+        await self.server._open_script("", None, None)
+        return {"cleared": True}
+
+    async def _open(self, stamp: str) -> None:
+        """The recording is the one in hand, with its script up."""
+        s = self.server
+        if stamp and (stamp != s.line_check.stamp or not s.line_check.results):
+            if s.line_check.read_recording(stamp) is None:
+                raise Refused("There's no recording with that id")
+            await s._on_open_recording_message(None, {"stamp": stamp})
+
+    def _lines(self, numbers: Any) -> list[int]:
+        """Lines as people count them, by their places among the script's sentences."""
+        shown = [x for x in self.server.line_check.sentences if not x.header and x.slots]
+        numbers = numbers if isinstance(numbers, list) else [numbers]
+        if not numbers or any(isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= len(shown) for n in numbers):
+            raise Refused(f"The script has lines 1 to {len(shown)}" if shown else "There's no script on the prompter")
+        return sorted({shown[n - 1].index for n in numbers})
+
+    async def to_line(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Go to a line of the script on screen, in a read or before one: what is read next is another take of it."""
+        s = self.server
+        if s.free.on or s.redos is not None:
+            raise Refused("Finish what is being recorded first")
+        await self._open(str(data.get("recording") or "")) if not s.is_prompting else None
+        sentence = s.line_check.sentences[self._lines(data.get("line"))[0]]
+        s._opened_by_hand = s._opened_by_hand or bool(data.get("recording"))
+        await s._on_redo_message(None, {"wordIndex": sentence.first_raw})  # type: ignore[arg-type]
+        return {"line": data.get("line"), "says": sentence.text}
+
+    async def redo(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Read lines again, one after the other: those given, or every one that wants it. Each new take is the line's own."""
+        self._free()
+        s = self.server
+        await self._open(str(data.get("recording") or ""))
+        check = s.line_check
+        if not check.results or check.stale:
+            raise Refused("Open the recording whose lines are to be read again")
+        lines = self._lines(data["lines"]) if data.get("lines") else check.redo_lines()
+        if not lines:
+            raise Refused("No line wants reading again")
+        s._opened_by_hand = True        # these are takes of the recording in hand, whatever part is being filmed
+        await s.start_redos(lines)
+        return {"lines": len(lines), "first": check.sentences[lines[0]].text, **await self.begun()}
+
+    # ---- scripts, never without a copy of how they were
+
+    def _before(self) -> Path:
+        return Path(self.server.saved_dir).parent / BEFORE
+
+    def _keep(self, target: Path) -> str:
+        """A copy of a script as it is now. Returns what to ask for to have it back."""
+        folder = self._before()
+        folder.mkdir(parents=True, exist_ok=True)
+        stem, n = f"{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')} {target.stem}", 1
+        path = folder / f"{stem}.md"
+        while path.exists():
+            n += 1
+            path = folder / f"{stem} ({n}).md"
+        path.write_bytes(target.read_bytes())
+        for old in sorted(folder.glob("*.md"))[:-BEFORE_KEPT]:
+            old.unlink(missing_ok=True)
+        return path.name
+
+    def _mine(self, data: dict[str, Any]) -> Path:
+        target = self.server._saved_file(data.get("filename")) if data.get("source", "saved") == "saved" else None
+        if target is None:
+            raise Refused("Only a script saved in PiPrompter can be changed or deleted. One from Google Drive is changed there")
+        return target
+
+    async def edit_script(self, data: dict[str, Any]) -> dict[str, Any]:
+        """New words ({text}) or another name ({name}) for a saved script. On screen, it changes there too."""
+        s, target = self.server, self._mine(data)
+        text, name = data.get("text"), str(data.get("name") or "").strip()
+        was = s._saved_ref(target)
+        loaded = (s._loaded_script_info() or {}) == was
+        if not (isinstance(text, str) and text.strip()) and not name:
+            raise Refused("Give the new words, or a new name")
+        if isinstance(text, str) and len(text) > 200_000:
+            raise Refused("That script is too long")
+        if loaded:
+            self._free()
+        out: dict[str, Any] = {}
+        try:
+            if isinstance(text, str) and text.strip():
+                out["before"] = await asyncio.to_thread(self._keep, target)
+                if loaded:
+                    await s._on_script_message(None, {"text": text})  # type: ignore[arg-type]
+                else:
+                    target.write_text(text, encoding="utf-8", newline="\n")
+                    s.projects.edited(was)
+            if name:
+                await s._on_rename_script_message(None, {"filename": was["filename"], "name": name})
+                there = target.with_name(f"{s.clean_name(name)}.md")
+                target = target if target.is_file() else there if there.is_file() else self._newest(target.parent)
+        except OSError as e:
+            raise Refused("The script couldn't be saved") from e
+        await s._scripts_changed()
+        return {**s._saved_ref(target), "title": target.stem, **out}
+
+    @staticmethod
+    def _newest(folder: Path) -> Path:
+        return max(folder.glob("*.md"), key=lambda p: p.stat().st_ctime)
+
+    async def delete_script(self, data: dict[str, Any]) -> dict[str, Any]:
+        s, target = self.server, self._mine(data)
+        was = s._saved_ref(target)
+        project = s.projects.of_script(was)
+        if (s._loaded_script_info() or {}) == was:
+            self._free()
+        try:
+            before = await asyncio.to_thread(self._keep, target)
+        except OSError as e:
+            raise Refused("The script couldn't be kept a copy of, so it wasn't deleted") from e
+        await s._on_delete_script_message(None, {"filename": was["filename"]})
+        if target.exists():
+            raise Refused("The script couldn't be deleted")
+        return {"deleted": was["filename"], "before": before, "project": project}
+
+    async def restore_script(self, data: dict[str, Any]) -> dict[str, Any]:
+        """
+        A script as it was: {before} from edit_script or delete_script. Deleted, it is there again. Changed ({filename}), its
+        old words are back in it, and the words they take the place of are kept in turn.
+        """
+        s, name = self.server, str(data.get("before") or "")
+        kept = self._before() / name
+        if not re.fullmatch(r"[^/\\]+\.md", name) or not kept.is_file():
+            raise Refused("There's no copy with that name")
+        text = kept.read_text(encoding="utf-8")
+        if data.get("filename"):
+            return await self.edit_script({"filename": data["filename"], "text": text})
+        stem = re.sub(r" \(\d+\)$", "", kept.stem[20:]) or "Script"
+        if s.deleted_scripts.get(f"{stem}.md") and not (s.saved_dir / f"{stem}.md").exists():
+            await s._on_restore_script_message(None, {"filename": f"{stem}.md"})      # a moment ago: its project and all
+            target = s.saved_dir / f"{stem}.md"
+            if target.is_file():
+                return {**s._saved_ref(target), "title": target.stem}
+        s.saved_dir.mkdir(parents=True, exist_ok=True)
+        target = s._new_saved_file(stem)
+        target.write_text(text, encoding="utf-8", newline="\n")
+        s.projects.put_script(s._saved_ref(target), str(data.get("project") or ""))
+        await s._scripts_changed()
+        return {**s._saved_ref(target), "title": target.stem}
