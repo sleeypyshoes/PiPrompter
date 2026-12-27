@@ -3,6 +3,8 @@ Scripts for the suite's other apps, over HTTP: listing them, adding one and putt
 script must never write over one, or change what somebody is reading.
 """
 
+import time
+
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -46,6 +48,20 @@ class TestScriptsApi:
         saved = prompter.web.saved_dir
         assert (saved / "Intro.md").read_text(encoding="utf-8") == "First"
         assert (saved / "Intro 2.md").read_text(encoding="utf-8") == "Second"
+
+    async def test_a_copy_keeps_the_date_its_words_were_changed(self, prompter):
+        """A script copied from another machine says when it was last edited there, in the file and in the list."""
+        await prompter.post("/scripts", json={"name": "Copied", "text": "Words", "edited": 1_700_000_000})
+        assert round((prompter.web.saved_dir / "Copied.md").stat().st_mtime) == 1_700_000_000
+        told = await (await prompter.get("/scripts")).json()
+        assert {s["title"]: s["edited"] for s in told["scripts"]}["Copied"] == 1_700_000_000
+
+    @pytest.mark.parametrize("edited", [None, "yesterday", True, -5, 0, 9e12, [1]])
+    async def test_a_date_that_is_no_past_time_is_left_out(self, prompter, edited):
+        """Without a real time that has been, a new script is dated now and still saved."""
+        before = time.time() - 5
+        assert (await prompter.post("/scripts", json={"name": "Now", "text": "Words", "edited": edited})).status == 200
+        assert (prompter.web.saved_dir / "Now.md").stat().st_mtime >= before
 
     async def test_a_name_cannot_leave_the_folder(self, prompter):
         """A name with a path in it stays in the saved scripts."""
