@@ -270,7 +270,7 @@ class TestInTheServer:
         assert self.saved["media"]["folder"] is None
 
     async def test_jobs_follow_the_recordings_and_are_asked_for_over_the_web(self, server, monkeypatch):
-        monkeypatch.setattr(server.line_check, "recordings", lambda: RECS)
+        monkeypatch.setattr(server.line_check, "recordings", lambda every=False: RECS)
         state = json.loads((await server._handle_jobs(None)).body)
         assert [j["name"] for j in state["jobs"]] == ["Second", "First"]
         r = await server._handle_jobs_ask(self.Asked({"stamp": A, "stage": "polish"}))

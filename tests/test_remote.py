@@ -521,10 +521,13 @@ class TestRecordings:
         assert check.stamp == first and len(check.results) == 1
         assert server.loaded_script_filename == "show.md"
         assert [r["current"] for r in check.recordings()] == [False, True]
-        # Delete it: gone from the disk and from the screen
+        # Delete it: gone from the screen, and in the recycle bin with every file
         await server._on_delete_recording_message(None, {"stamp": first})
         assert check.results == [] and [r["stamp"] for r in check.recordings()] == [second]
-        assert not list(check.out_dir.glob(f"*{first}*"))
+        assert list(check.out_dir.glob(f"lines_{first}*"))
+        await server._on_restore_recording_message(None, {"stamp": first})          # Undo
+        assert [r["stamp"] for r in check.recordings()] == [second, first]
+        await server._on_delete_recording_message(None, {"stamp": first})
         await server._on_delete_recording_message(None, {"stamp": "../../etc"})     # nonsense is ignored
         await server._on_open_recording_message(None, {"stamp": "2020-01-01_00-00-00"})
         assert len(check.recordings()) == 1

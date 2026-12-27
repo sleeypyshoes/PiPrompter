@@ -477,6 +477,7 @@ class LineCheck:
         self.events: list[dict[str, Any]] = []      # {"t": wall-clock seconds, "camera": name, "event": ...}
         self.held: Callable[[], Iterable[str]] = tuple       # recordings whose sound must not be cleared away yet
         self.cleared: Callable[[str], bool] = lambda stamp: False      # one whose files are only on Google Drive now: never carried on with
+        self.hidden: Callable[[str], bool] = lambda stamp: False       # one that is archived or deleted: out of the lists (bin.py)
         self.clips_dir = self.out_dir / "clips"     # what the Pi itself records from a camera on USB
         # The mic, whole, from Start to Stop (audio.MasterTape): the takes are places in these
         self.master: Any = None
@@ -2198,8 +2199,8 @@ class LineCheck:
             return False
         return True
 
-    def recordings(self) -> list[dict[str, Any]]:
-        """Every recording that can be opened, the latest first."""
+    def recordings(self, every: bool = False) -> list[dict[str, Any]]:
+        """Every recording that can be opened, the latest first. `every`: those in the bin or the Archive as well (bin.py)."""
         self.settle()
         # What a write cut off by the power left behind: the file it was replacing is whole. Looked for once in a
         # folder: done at every look, it took a save away from under itself, and the save was lost (22 Dec 2026)
@@ -2215,7 +2216,7 @@ class LineCheck:
         for path in self.out_dir.glob("session_*.json"):
             stamp = path.stem[len("session_"):]
             about = self.read_recording(stamp)
-            if about is None:
+            if about is None or (not every and self.hidden(stamp)):
                 continue
             out.append({"stamp": stamp, "name": str(about.get("name") or "Untitled"),
                         "script": about.get("script"), "updated": about.get("updated") or 0,

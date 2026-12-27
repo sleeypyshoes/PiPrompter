@@ -6319,7 +6319,7 @@ Ready when you are."></textarea>
                 ? 'Plug the camera or its card into the prompter: the rest follows by itself'
                 : 'Asked for: it shows here as it goes');
         }
-        // Not wanted: the recording just made is deleted (pressed twice, as it cannot be undone)
+        // Not wanted: the recording just made is deleted (pressed twice; it goes in the recycle bin)
         let discardArmed = 0;
         function reviewDiscard() {
             const n = footageNow(), b = document.getElementById('sb-review-discard');
@@ -6333,7 +6333,7 @@ Ready when you are."></textarea>
             discardArmed = 0;
             b.textContent = 'Discard';
             sendWs({ type: 'delete_recording', stamp: n.open.stamp, force: true });
-            toast('Session discarded', 'ok');
+            toast('Session discarded. It is in the recycle bin', 'ok');
             standbyReview(false);
             setTimeout(footageLoad, 800);
         }
@@ -7256,7 +7256,7 @@ Ready when you are."></textarea>
             if (pjPop.move || pjPop.open !== key) return '';
             const act = (what, words, more) => `<button type="button" class="sb-btn${more || ''}" id="pj-${what}-${key}" data-pjact="${what}" data-id="${id}"${what === 'backup' && b.state === 'working' ? ' disabled' : ''}>${words}</button>`;
             const b = backups[id] || {};
-            if (pjPop.sure) return `<div class="pj-acts" role="alertdialog"><p><b>No script or session is deleted.</b> ${count === 'Empty' ? 'It is empty.' : `What is in it (${count}) goes to Unsorted.`}</p>${act('keep', 'Keep it')}${act('remove', 'Delete the project only', ' red')}</div>`;
+            if (pjPop.sure) return `<div class="pj-acts" role="alertdialog"><p>${count === 'Empty' ? 'It is empty.' : `<b>What is in it goes with it: ${count}.</b> A script that another project uses stays.`} You can restore it from the recycle bin.</p>${act('keep', 'Keep it')}${act('remove', 'Delete the project', ' red')}</div>`;
             return `<div class="pj-acts">${id ? act('rename', 'Rename…') : ''}${act('backup', b.state === 'working' ? 'Backing up' : 'Back up to Google Drive')}${id && pjGet(id) ? act('archive', pjGet(id).archived ? 'Bring back from the Archive' : 'Put in the Archive') : ''}${id ? act('sure', 'Delete this project…', ' red') : ''}${b.said ? `<p>${escapeHtml(b.said)}</p>` : ''}</div>`;
         }
         async function pjAct(what, id) {
@@ -7283,7 +7283,7 @@ Ready when you are."></textarea>
                 // The Archive is one row until it is opened: what is put away stays out of the way
                 pj.groups.map(g => { const h = its(g.id); return !h ? '' : g.archive ? `<button type="button" class="sb-btn" id="pj-arch" data-arch="1" aria-expanded="${!!pjPop.arch}"><span class="n">Archive</span><span class="c">${(n => n + (n === 1 ? ' project' : ' projects'))(pj.projects.filter(p => p.archived).length)} put away</span></button>` + (pjPop.arch ? h : '') : `<div class="f">${escapeHtml(g.name)}</div>` + h; }).join('') +
                 (!move && lib && pj.projects.length ? `<button type="button" class="sb-btn${pjAll ? ' now' : ''}" id="pj-every"><span class="n">Every project</span><span class="c">To look through, all together</span></button>` : '') + '</div>' +
-                `${pjPop.undo ? `<div class="pj-undo"><span>${escapeHtml(pjPop.undo.name)} deleted. What was in it is in Unsorted.</span><button type="button" class="sb-btn" id="pj-undo">Undo</button></div>` : ''}<div class="why">${escapeHtml(pj.problem || (move ? 'Only its label changes. The files stay where they are.' : prompterActive() || free.on ? 'For the next session. The one being made stays where it is.' : 'What you record next goes into it. You don’t have to use projects.'))}</div>`;
+                `${pjPop.undo ? `<div class="pj-undo"><span>${escapeHtml(pjPop.undo.name)} is in the recycle bin.</span><button type="button" class="sb-btn" id="pj-undo">Undo</button></div>` : ''}<div class="why">${escapeHtml(pj.problem || (move ? 'Only its label changes. The files stay where they are.' : prompterActive() || free.on ? 'For the next session. The one being made stays where it is.' : 'What you record next goes into it. You don’t have to use projects.'))}</div>`;
             if (box._html === html) return;
             const at = padNav.el && box.contains(padNav.el) ? padNav.el.id : '', top = box._html && document.getElementById('pj-list') ? document.getElementById('pj-list').scrollTop : 0;
             box._html = html;
@@ -7626,10 +7626,10 @@ Ready when you are."></textarea>
             facts += `<span>Computer</span><span>${escapeHtml(r.computer ? 'Fetched by ' + r.computer
                 : r.fetching ? 'Partly fetched by ' + r.fetching : 'Not fetched')}</span>`;
             if (r.drive && !r.cleared) acts.push(`<button type="button" class="sb-btn" id="sb-rec-clear-${r.stamp}" data-act="clear" data-stamp="${r.stamp}">Clear space…</button>`);
-            // Last, and red: pressed once it asks to be pressed again, as it cannot be undone
+            // Last, and red: pressed once it asks to be pressed again. It goes in the recycle bin (bin.py)
             const sure = recDelete.stamp === r.stamp && Date.now() - recDelete.at < 4000;
             acts.push(`<button type="button" class="sb-btn red" id="sb-rec-delete-${r.stamp}" data-act="delete" data-stamp="${r.stamp}">` +
-                `${sure ? 'Press again to delete it, footage and edit too' : 'Delete'}</button>`);
+                `${sure ? 'Press again: it goes in the recycle bin, footage and edit too' : 'Delete'}</button>`);
             return out + `<div class="sb-rec-more"><div class="sb-rec-facts">${facts}</div><div class="sb-rec-acts">${acts.join('')}</div></div>`;
         }
         // A recording's sound (sound-pick.js): the message that it was cleaned, and the player to hear it and choose
@@ -7828,7 +7828,7 @@ Ready when you are."></textarea>
                     recDelete = { stamp: '', at: 0 };
                     // What is queued for it is called off with it; refused (and said) in the middle of a read
                     sendWs({ type: 'delete_recording', stamp, force: true });
-                    toast('Session deleted', 'ok');
+                    toast('Session deleted. It is in the recycle bin', 'ok');
                     recOpen = null;
                     setTimeout(async () => { await mxLoad('recordings'); await mxLoad('jobs'); libraryDraw(); footageLoad(); }, 800);
                 } else {

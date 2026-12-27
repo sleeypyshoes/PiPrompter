@@ -529,9 +529,15 @@ class TestInThePrompter:
         assert server.line_check.stamp == stamp
         assert (await client.post("/clearing", json={"do": "clear", "shoots": [{"place": "/etc", "stamp": stamp}]})).status == 404
         done = await (await client.post("/clearing", json={"do": "clear", "shoots": [{"place": row["place"], "stamp": stamp}]})).json()
-        assert (done["cleared"], done["kept"]) == (1, []) and done["freed"] == row["bytes"], done
-        assert not [s for s in done["shoots"] if s["stamp"] == stamp]
-        assert server.line_check.stamp is None and files_in(server.tool / "drive") == drive
+        # It goes in the recycle bin: out of every list, and not a file is touched
+        assert (done["cleared"], done["binned"], done["freed"], done["kept"]) == (1, 1, 0, []), done
+        assert not [s for s in done["shoots"] if s["stamp"] == stamp] and list((tmp_path / "ssd").rglob("C00*.MP4"))
+        assert server.line_check.stamp is None and files_in(server.tool / "drive") == drive and server.bin.gone(stamp)
+        await server.bin.restore_recording(stamp)
+        # What makes the room itself looks at the Drive once more, and removes only what is there
+        server.clearing_page.here.ask("check", [stamp])
+        await server.clearing_page.here.settled()
+        assert await server.clearing_page.here.clear(stamp) == (row["bytes"], "")
         assert not list((tmp_path / "ssd").rglob("C00*.MP4"))
         for _ in range(3):
             await server.footage.scan()
@@ -656,7 +662,7 @@ class TestTheScreens:
     async def test_the_list_and_the_question(self):
         """What is safe is ticked and nothing else can be; nothing is cleared but by a press; the question keeps out of a read."""
         seen = await look(1000, 700, html=BARE, script="JSON.stringify(seen)")
-        assert seen["go"] == "Clear 2 sessions, 4.0 GB" and seen["one"] == "Clear 1 session, 2.0 GB"
+        assert seen["go"] == "Delete 2 sessions, 4.0 GB" and seen["one"] == "Delete 1 session, 2.0 GB"
         assert seen["ticks"] == ["truefalse", "truefalse", "falsetrue", "falsetrue"]
         assert seen["name"] in ("Milk", "<b>Bread</b>") and "<b>Bread</b>" in seen["text"]        # a name is only ever words
         assert "Not there: Footage/C1.MP4" in seen["text"] and "Not uploaded yet" in seen["text"]
@@ -671,6 +677,6 @@ class TestTheScreens:
         """The list, the question and a project's own actions, on the prompter's full screen and on the remote."""
         pages = [(STATIC / name).read_text(encoding="utf-8") for name in ("index.html", "remote.html")]
         for words in ('<script src="/clearing.js"></script>', 'id="clr-pop"', "ClearPick(", "ClearOffer(", "clearArrived(data.clearing)", "Clear space…",
-                      "Back up to Google Drive", "Delete this project…", "<b>No script or session is deleted.</b>", "Delete the project only", "goes to Unsorted",
+                      "Back up to Google Drive", "Delete this project…", "<b>What is in it goes with it: ", "Delete the project", "You can restore it from the recycle bin.",
                       "On Google Drive, cleared from here"):
             assert all(words in page for page in pages), words

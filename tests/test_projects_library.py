@@ -99,8 +99,9 @@ class TestWhatThePageAsks:
         await desk.ask(do="choose", id=made)
         before = desk.files()
         gone = await desk.ask(do="remove", id=made)
-        assert gone["ok"] and desk.of(one) == desk.of(two) == "" and desk.web.projects.current == "" and desk.files() == before
+        assert gone["ok"] and desk.of(one) == desk.of(two) == "" and desk.web.projects.current == "" and set(before) - set(desk.files()) == {str(desk.web.saved_dir / "One.md")}      # its words are in the bin
         assert (await desk.ask(do="undo", undo=gone["undo"]))["ok"] and desk.of(one) == desk.of(two) == made
+        assert {k: v[0] for k, v in before.items()}.items() <= {k: v[0] for k, v in desk.files().items()}.items()
 
     async def test_folders_of_projects_are_one_deep(self, desk):
         shed = (await desk.ask(do="make", name="Shed"))["id"]
@@ -155,7 +156,7 @@ class TestThePage:
             assert piece in PAGE
 
     def test_it_says_that_files_stay_and_nothing_is_deleted(self):
-        assert "The files stay where they are." in PAGE and "No script or session is deleted." in PAGE and "You don’t have to use them." in PAGE
+        assert "The files stay where they are." in PAGE and "You can restore it from the recycle bin." in PAGE and "You don’t have to use them." in PAGE
 
     def test_search_covers_every_project(self):
         assert "libNewest(true).filter" in PAGE and "'My scripts', libMine().filter(s => libIn(s, q))" in PAGE
