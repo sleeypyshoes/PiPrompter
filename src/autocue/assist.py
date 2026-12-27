@@ -344,6 +344,10 @@ class Assist:
             if words is not None:
                 self._beside(check, sentence.index, best, words, entry, where)
                 self._cut_wrong(entry, correct.faults(check, found, sentence.index, best, where), found, sentence.index)
+                self._said_twice(entry, correct.said_twice(sentence, correct.said_in(best, words, where)) if best else [])
+            if best is not None and best.get("madeGood"):
+                entry["marked_good"] = True         # a person has settled it: what the recogniser made of it is no matter
+                entry.pop("check", None)
             lines.append(entry)
         return {"recording": stamp, "name": check.script_name if about.get("named") is None else about.get("name") or check.script_name,
                 "sound_only": self.server.sound_only(stamp), "script": about.get("script"), "for": about.get("for"), "runs": runs, "lines": lines,
@@ -374,6 +378,14 @@ class Assist:
         else:
             entry["check"] = "It was begun again, and the take has the first go in it too. Correct it to fit the words"
 
+    @staticmethod
+    def _said_twice(entry: dict[str, Any], twice: list[dict[str, Any]]) -> None:
+        """Words said again in the take the edit uses: which, and where the go to cut out begins and ends."""
+        if twice:
+            entry["said_twice"] = twice
+            if "cut_wrong" not in entry:
+                entry["check"] = " ".join(f"“{x['words']}” is said, and then begun again." for x in twice) + " Cut the first go out, or read the line again"
+
     @classmethod
     def _beside(cls, check: LineCheck, line: int, best: dict[str, Any] | None, words: dict[str, list[Heard]], entry: dict[str, Any],
                 where: dict[int, tuple[str, float, float]]) -> None:
@@ -381,7 +393,8 @@ class Assist:
         name, found = str((best or {}).get("master") or ""), None
         if best is not None:
             begins, ends = cls._place(best, where)
-            found = compare(check, line, [h for h in words.get(name, []) if begins <= (h.start + h.end) / 2 <= ends])
+            found = compare(check, line, correct.said_in(best, words, where) if best.get("cut")
+                            else [h for h in words.get(name, []) if begins <= (h.start + h.end) / 2 <= ends])
         if found is None or not found["exact"]:
             # The prompter can be a line out about where a take lies. The sound itself says
             for other, said in words.items():
@@ -665,8 +678,9 @@ class Assist:
     async def correct(self, data: dict[str, Any]) -> dict[str, Any]:
         """
         Put takes right ({how}): "fit" to the words heard ({lines}, or all that were cut wrong), "times" ({line, start, end}, and
-        {run} where there are several), "split" ({line, at, to: the line the rest belongs to}), "join" ({line, takes}), "flag"
-        ({lines, again}), or "undo" ({undo: the code}). The recording and the takes there were are kept.
+        {run} where there are several), "split" ({line, at, to: the line the rest belongs to}), "join" ({line, takes}), "cut" ({line, from,
+        until}: what is said between them goes), "repeats" ({lines, or all}: the first go at words said twice goes), "flag" ({lines, again:
+        false for good as it is, whatever is thought wrong with it}), or "undo" ({undo: the code}). The recording and the takes there were are kept.
         """
         self._free()
         s, how = self.server, str(data.get("how") or "")
@@ -675,25 +689,26 @@ class Assist:
         if not check.results or check.stale:
             raise Refused("Open the recording the line is in")
         await asyncio.to_thread(s.review_player.stop)
-        act = {"fit": self._fit, "times": self._times, "split": self._split, "join": self._join, "flag": self._flag}.get(how)
+        act = {"fit": self._fit, "times": self._times, "split": self._split, "join": self._join, "flag": self._flag,
+               "cut": self._cut, "repeats": self._repeats}.get(how)
         try:
             if how == "undo":
                 correct.undo(check, str(data.get("undo") or ""))
                 out: dict[str, Any] = {"undone": True}
             elif act is None:
-                raise Refused("It can be fit, times, split, join, flag or undo")
+                raise Refused("It can be fit, times, split, join, cut, repeats, flag or undo")
             else:
                 words, why = await self.words(check.stamp or "", check)
                 change = correct.Correction(check, words)
                 try:
-                    if words is None and how == "fit":
+                    if words is None and how in ("fit", "cut", "repeats"):
                         raise Refused(why)
                     changed = act(change, data)
                 except (Refused, correct.Wrong):
                     change.back()
                     raise
                 if not changed:
-                    return {"recording": check.stamp, "changed": [], "says": "Every take has the whole of its line already"}
+                    return {"recording": check.stamp, "changed": [], "says": "No words are said twice" if how == "repeats" else "Every take has the whole of its line already"}
                 out = {"changed": self._changed(check, changed), "undo": change.keep()}
         except correct.Wrong as e:
             raise Refused(str(e)) from e
@@ -710,7 +725,8 @@ class Assist:
                 a, b = self._place(best, where)
                 number = next((n for n, x in enumerate(shown, start=1) if x.index == line["sentence"]), 0)
                 out.append({"line": number, "take": best["take"], "at": round(a, 2), "ends": round(b, 2), "heard": best.get("heard") or "",
-                            "read_again": bool(line["redo"] or line["retake"])})
+                            "read_again": bool(line["redo"] or line["retake"]), **({"left_out": " ".join(str(best["words"][i][0]) for i in best["cut"])}
+                                                                                   if best.get("cut") else {})})
         return out
 
     @staticmethod
@@ -798,18 +814,63 @@ class Assist:
         wants = set(check.redo_lines())
         for line in lines:
             best = next((x["best"] for x in check.lines() if x["sentence"] == line), None)
-            if best is None and not again:
-                raise Refused("That line has no whole read, so there is nothing to use in its place. Give the times it is at, or leave it out")
+            if not again:
+                change.make_good(check.sentences[line])
+                continue
             if best is None and line not in wants:
                 raise Refused("That line hasn't been read yet")
             if best is None:
                 continue
-            if again:
-                best["redo"] = True
-            else:
-                best.pop("redo", None)
-                best["text"] = check.sentences[line].text       # reworded since: this read will do
+            best["redo"] = True
         return lines
+
+    def _cut(self, change: correct.Correction, data: dict[str, Any]) -> list[int]:
+        """A stumble out of the middle of a take, or off its ends."""
+        line = self._lines(data.get("line"))[0]
+        a, b = self._seconds(data, "from", "until")
+        if b <= a:
+            raise Refused("It has to end after it begins")
+        change.take_out(change.check.sentences[line], self._take(line), [(a, b)])
+        return [line]
+
+    def _repeats(self, change: correct.Correction, data: dict[str, Any]) -> list[int]:
+        check, where, done = change.check, correct.played(change.check), []
+        asked = self._lines(data["lines"]) if data.get("lines") else None
+        for line in check.lines():
+            if line["best"] is None or line["out"] or line["retired"] or line["sentence"] not in (asked or [line["sentence"]]):
+                continue
+            sentence = check.sentences[line["sentence"]]
+            twice = correct.said_twice(sentence, correct.said_in(line["best"], change.words, where))
+            if twice:
+                change.take_out(sentence, line["best"], [(x["at"], x["until"]) for x in twice])
+                done.append(sentence.index)
+        return done
+
+    async def good(self, sentence: int, on: bool) -> str:
+        """Good take, pressed on a page for a line that is to be read again, or taken back. Returns why it can't be, or ""."""
+        s, check = self.server, self.server.line_check
+        if s.reading():
+            return "Stop first, then change the lines"
+        if check.stale or not any(x.index == sentence and not x.header and x.slots for x in check.sentences):
+            return "That line isn't in this recording"
+        if not on:
+            correct.not_good(check, sentence)
+        else:
+            has = next((x for x in check.lines() if x["sentence"] == sentence), None)
+            words = None
+            if has is None:
+                words, why = await self.words(check.stamp or "", check)
+                if words is None:
+                    return why
+            try:
+                change = correct.Correction(check, words)
+                change.make_good(check.sentences[sentence])
+            except correct.Wrong as e:
+                return str(e)
+            check._save()
+        await s.broadcast({"type": "line_check_state", **check.state()})
+        await s.edit_behind()
+        return ""
 
     # ---- hearing it back, on the prompter's own speakers
 

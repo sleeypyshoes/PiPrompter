@@ -2400,6 +2400,8 @@
         if (editing) return;
         const use = e.target.closest('.said-use');
         if (use) { useSaid(parseInt(use.dataset.id, 10)); return; }
+        const keep = e.target.closest('[data-act="keep"]');
+        if (keep) { keepTake(keep); return; }
         const bin = e.target.closest('.bin'), put = e.target.closest('.put-back');
         if (bin) { binPress(bin.dataset.line); return; }
         if (put) { leaveOut(put.dataset.line, false); return; }
@@ -3327,6 +3329,13 @@
         renderSaid(); phoneReview();
         setTimeout(() => { renderSaid(); phoneReview(); }, 4100);
     }
+    // A line that wants reading again is good as it is after all, also one nothing was kept of; and that taken back
+    function keepButton(line, cls) {
+        const made = !!(line.best && line.best.madeGood);
+        if (state.prompting || lineCheck.stale || line.gone || line.out || !made && !(line.unread || wantsRedo(line))) return '';
+        return `<button class="${cls}" type="button" data-act="keep" data-id="${line.sentence}" data-on="${made ? 0 : 1}">${made ? 'Not good after all' : 'Good take'}</button>`;
+    }
+    function keepTake(b) { send({ type: 'good_take', line: Number(b.dataset.id), on: b.dataset.on === '1' }); }
     function leaveOut(key, out) { send({ type: 'leave_out', line: Number(key), out }); }
     // The script's words for a take's line, as they are on the page
     function lineWords(take) {
@@ -4881,6 +4890,7 @@
             if (line.best && !line.retake) {
                 tags += `<button class="flag${line.redo ? ' on' : ''}" type="button" data-id="${line.best.id}" data-on="${line.redo ? 1 : 0}" title="${line.redo ? 'To be redone. Click to leave it as it is' : 'Redo this line: it is read again with the others in red'}">↻</button>`;
             }
+            tags += keepButton(line, 'put-back');
             if (!line.out && !state.prompting) tags += binButton(line.sentence);
             // More than one take of the line: which is in use; a click lists them all, each heard and one chosen
             const every = line.takes.filter(t => !t.falseStart);
@@ -4917,7 +4927,7 @@
             const chip = document.createElement('span');
             chip.className = 'said chip';
             chip.contentEditable = 'false';
-            chip.innerHTML = '<span class="tag retake" title="This line has not been read. Redo reads it with the others in red">Not read</span>' + (state.prompting ? '' : binButton(line.sentence));
+            chip.innerHTML = '<span class="tag retake" title="This line has not been read. Redo reads it with the others in red">Not read</span>' + keepButton({ ...line, unread: true }, 'put-back') + (state.prompting ? '' : binButton(line.sentence));
             spans[spans.length - 1].after(chip);
         }
         if (view === 'said') for (const line of lineCheck.passed || []) {
@@ -7389,6 +7399,9 @@
             case 'left_out':
                 flash((data.out ? 'Left out of the edit' : 'Back in the edit') + (data.behind ? '. An edit was already made: make it again' : ''), data.behind ? 'warning' : 'good');
                 break;
+            case 'good_taken':
+                flash(data.on ? 'Kept as a good take' : 'To be read again', 'good');
+                break;
             case 'line_verdict':
                 upsertLine(data.line);
                 renderLines(); renderSaid(); scheduleTimeline();
@@ -7612,6 +7625,7 @@
             return `<div class="rv${open ? ' open' : ''}${l.out ? ' out' : ''}" data-key="${l.key}" data-take="${l.best ? l.best.id : ''}"><button type="button" aria-expanded="${open}"><span class="t">${escapeHtml(text)}</span><span class="s ${cls}">${word}</span></button>` +
                 (!open ? '' : '<div class="rv-acts">' + (heard && heard.audio ? act(l.best ? 'play' : 'hear', '▶ Play', heard.id) : '') +
                     (flag ? act('flag', l.redo ? 'Don’t redo' : '↻ Redo', l.best.id) : '') +
+                    keepButton(l, 'ctl') +
                     (l.gone || lineCheck.stale ? '' : l.out ? act('back', 'Put back', l.sentence) : act('bin', binIs(l.sentence) ? 'Delete it?' : 'Delete', l.sentence)) +
                     (every.length > 1 ? act('takes', rvTakes ? 'Hide the reads' : 'Reads') : '') +
                     (l.gone || l.out || lineCheck.stale ? '' : act('edit', 'Edit words', l.firstWord) + act('here', 'Prompter here', l.firstWord)) +
@@ -7645,6 +7659,7 @@
             const piece = what === 'play' ? tl.segments.findIndex(x => x.id === id) : -1;
             if (piece >= 0) playLine(piece); else playTake(id);
         } else if (what === 'flag') send({ type: 'flag_take', id, redo: b.textContent !== 'Don’t redo' });
+        else if (what === 'keep') keepTake(b);
         else if (what === 'bin') binPress(id);
         else if (what === 'back') leaveOut(id, false);
         else if (what === 'takes') { rvTakes = !rvTakes; phoneReview(); }

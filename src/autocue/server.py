@@ -5314,6 +5314,7 @@ class WebServer:
             "review_stop": self._on_review_stop_message,
             "delete_line": self._on_delete_line_message,
             "leave_out": self._on_leave_out_message,
+            "good_take": self._on_good_take_message,
             "page_playing": self._on_page_playing_message,
             "showing": self.assist.seen,
         }
@@ -6379,6 +6380,15 @@ class WebServer:
         behind = await self.edit_behind()
         await self.broadcast({"type": "left_out", "line": data.get("line"), "out": out, "behind": behind})
 
+    async def _on_good_take_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        """A line the prompter wants read again is good as it was read, or isn't after all (Assist.good)."""
+        line, on = self._int_or_none(data.get("line")), data.get("on") is not False
+        if line is None:
+            return
+        await asyncio.to_thread(self.review_player.stop)
+        why = await self.assist.good(line, on)
+        await self.broadcast({"type": "error", "message": why} if why else {"type": "good_taken", "line": line, "on": on})
+
     async def edit_behind(self) -> bool:
         """The lines of the recording in hand were changed: an edit made of it says it is behind. Was there one?"""
         job = self.pipeline.jobs.get(self.line_check.stamp or "")
@@ -6436,6 +6446,7 @@ class WebServer:
                 lines.append({"text": sentence.text, "said": said, "state": state, "line": sentence.index,
                               "free": bool(line and all(t.get("freestyle") for t in line["takes"])),
                               "id": best["id"] if best else None, "redo": bool(best and best.get("redo")),
+                              "madeGood": bool(best and best.get("madeGood")),
                               "rating": (best or {}).get("rating") or "",
                               "take": takes.index(best) + 1 if best in takes else 0, "takes": len(takes),
                               "ids": [t["id"] for t in takes],
