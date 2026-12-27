@@ -429,22 +429,28 @@ class TestThisDevicesOwnCamera:
         note = ingest.cameras.notes(footage.target(STAMP))["iPad"]
         assert (note["id"], note["name"], note["multicam"]) == ("own", "iPad", "cam-7")
 
-    async def test_where_a_file_cannot_have_two_places_it_is_copied(self, tmp_path, own, monkeypatch):
-        """Android's shared storage refuses links: the checked copy is made instead, and the first one goes."""
+    @pytest.mark.parametrize("another_drive", [False, True])
+    async def test_where_a_file_cannot_have_two_places_it_is_moved_or_copied(self, tmp_path, own, monkeypatch, another_drive):
+        """Android refuses links, so it is moved. From another drive the checked copy is made, and the first one goes."""
         def no(*_args):
             raise PermissionError(1, "Operation not permitted")
         monkeypatch.setattr(os, "link", no)
+        if another_drive:
+            monkeypatch.setattr(os, "rename", no)
+        monkeypatch.setenv("GORILLAGEAR_DEVICE", "phone")
         folder = tmp_path / "recordings"
         make_recording(folder, STAMP, SHOT)
-        clip = self._filmed(own[0], "iPad-1.mov", SHOT + 125)
-        content = clip.read_bytes()
+        clip = self._filmed(own[0], "phone-1.mp4", SHOT + 125)
+        content, inode = clip.read_bytes(), clip.stat().st_ino
         jobs, footage = self._footage(folder)
         try:
             await footage.scan()
             await settle(lambda: jobs.jobs[STAMP]["stages"]["ingest"]["state"] == "done")
         finally:
             await jobs.stop()
-        assert (footage.target(STAMP) / "iPad" / "iPad-1.mov").read_bytes() == content and not clip.exists()
+        there = footage.target(STAMP) / "Phone" / "phone-1.mp4"
+        assert there.read_bytes() == content and not clip.exists()
+        assert (there.stat().st_ino == inode) is not another_drive
 
     def test_one_cut_short_is_still_the_sessions(self, tmp_path, own):
         """Leaving the app ends the clip long before the prompter stops: the stop says nothing, the takes do."""

@@ -157,6 +157,12 @@ def fits(run: tuple[float | None, float], seconds: float | None) -> bool:
     return length < 10 or abs(seconds - length) <= max(3.0, 0.1 * length)
 
 
+def own_name() -> str:
+    """What this device's own camera is called: "iPad", "Phone"."""
+    name = os.environ.get("GORILLAGEAR_DEVICE", "").strip() or "This device"
+    return name.capitalize() if name.islower() else name
+
+
 def of_this_clock(parts: list[Path], session: Path, lines: Path) -> bool:
     """
     Whether a clip filmed by this device's own camera is a recording's: its times need no working out, as they are by the
@@ -321,14 +327,20 @@ async def linked(source: Path, target: Path, between: Callable[[int], Awaitable[
     """
     copy_checked for a file that is on this drive already, and is to be filed and not kept twice: read through once for its
     checksum, then given its new place beside its old one, with nothing copied. A long film would not fit twice on a phone.
-    Raises OSError where the drive can't do that.
+    Android gives a file no second place: there it leaves the old one at once. Raises OSError if it is on another drive.
     """
     digest = _hasher()
     with open(source, "rb") as src:
         while n := await asyncio.to_thread(_read_block, src, digest):
             await between(2 * n)
     target.parent.mkdir(parents=True, exist_ok=True)
-    await asyncio.to_thread(os.link, source, target)
+    try:
+        await asyncio.to_thread(os.link, source, target)
+    except OSError as e:
+        if target.exists():
+            raise
+        logger.debug("No link to %s (%s): it is moved", source.name, e)
+        await asyncio.to_thread(os.rename, source, target)
     return str(digest.hexdigest())
 
 
@@ -579,7 +591,7 @@ class Footage:
         if clips is None:
             self.cards.pop(OWN, None)
             return
-        card = self.cards.setdefault(OWN, {"dev": OWN, "mount": str(self.own), "name": os.environ.get("GORILLAGEAR_DEVICE", "").strip() or "This device",
+        card = self.cards.setdefault(OWN, {"dev": OWN, "mount": str(self.own), "name": own_name(),
                                            "ours": False, "state": "found", "inbox": True, "own": True, "clips": 0})
         card["clips"] = len(sorted_out(clips)[0])
 
@@ -1385,9 +1397,10 @@ class Footage:
                     "size": before.st_size, CHECK: check, "from": card["name"], "folder": sub, "proxy": sub == "Proxy",
                     "in": folder, "camera": camera, "at": round(time.time())}
                 if card.get("inbox"):
-                    now = path.stat()
-                    if (now.st_size, now.st_mtime_ns) == (before.st_size, before.st_mtime_ns):
-                        path.unlink(missing_ok=True)    # checked and filed: it need not lie in the inbox too
+                    with contextlib.suppress(FileNotFoundError):        # moved already (linked)
+                        now = path.stat()
+                        if (now.st_size, now.st_mtime_ns) == (before.st_size, before.st_mtime_ns):
+                            path.unlink(missing_ok=True)    # checked and filed: it need not lie in the inbox too
                 queue.save()
                 if name == line["name"]:
                     line["key"] = f"{folder}/{name}" if folder else name        # in, but its proxy or sidecar still to come
