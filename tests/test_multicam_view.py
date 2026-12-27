@@ -5,6 +5,9 @@ The engine is a program of its own; the prompter asks it how it stands (``multic
 ready screen's Camera row and the menu, closed with B, View or the Prompter button.
 """
 
+import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -49,7 +52,8 @@ class TestACamera:
             "battery_time": {"minutes": 95, "state": "native"}}}
         assert multicam_link.camera_of(cam) == {
             "id": "relay1", "name": "A7 III", "connected": True, "recording": False,
-            "battery": 62, "batteryMinutes": 95, "cardMinutes": 48, "error": "", "rotation": 0, "enabled": True, "driver": ""}
+            "battery": 62, "batteryMinutes": 95, "cardMinutes": 48, "error": "", "rotation": 0, "enabled": True, "driver": "",
+            "width": None, "height": None}
         assert multicam_link.camera_of({**cam, "enabled": False})["enabled"] is False
 
     def test_a_camera_with_little_to_say(self):
@@ -230,3 +234,62 @@ class TestFreestyleOnTheScreens:
         assert 'id="free-btn"' in remote and 'id="free-mark"' in remote and 'id="free-captions"' in remote
         assert "send({ type: 'freestyle_mark', at: Number(ph.dataset.end) });" in remote
 
+
+def places(js):
+    """What the page's own code for the camera window answers, on an iPad mini held upright unless told otherwise."""
+    if shutil.which("node") is None:
+        pytest.skip("needs node")
+    code = between(page(), "const PEEK_SIZE =", "function peekPut() {").replace("localStorage", "({ getItem: () => null })")
+    start = "let innerWidth = 744, innerHeight = 1133, prompterActive = () => true, previewing = false, bars = [], peek = { cams: [{}], at: 0, img: {} };" \
+        "const box = (left, top, w, h) => ({ left, top, width: w, height: h, right: left + w, bottom: top + h });" \
+        "const shown = new Set(), document = { getElementById: () => peek.img, body: { classList: { contains: c => shown.has(c), add: c => shown.add(c), remove: c => shown.delete(c) } }," \
+        "querySelectorAll: () => shown.has('mouse') ? bars.map(b => ({ closest: () => null, getBoundingClientRect: () => b })) : [] };"
+    r = subprocess.run(["node", "-e", start + code + js + ";console.log(JSON.stringify(out))"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+class TestTheCameraWindow:
+    """The camera beside the script (Suhail, 27 Dec): the shape of its picture, moved and sized by hand, never on a button."""
+
+    RECORD = "bars = [box(24, 24, 700, 50), box(24, 88, 430, 48)];"
+
+    def test_it_takes_the_shape_of_the_picture(self):
+        """Upright for an upright camera, and for a camera turned on its side in Multicam."""
+        out = places("""const out = [];
+            peek.img = { naturalWidth: 720, naturalHeight: 1280 }; out.push(peekShape());
+            peek.img = {}; peek.cams = [{ width: 1080, height: 1920 }]; out.push(peekShape());
+            peek.img = { naturalWidth: 1920, naturalHeight: 1080 }; peek.cams = [{ rotation: 90 }]; out.push(peekShape());
+            peek.cams = [{ rotation: 0 }]; out.push(peekShape());""")
+        assert out == pytest.approx([9 / 16, 9 / 16, 9 / 16, 16 / 9])
+
+    def test_upright_is_as_big_as_wide(self):
+        """An upright picture isn't a sliver in a wide frame."""
+        tall, wide = places("const out = [peekSized(0.1, 9/16), peekSized(0.1, 16/9)];")
+        assert tall["w"] * tall["h"] == pytest.approx(wide["w"] * wide["h"]) and tall["h"] > 380
+
+    def test_it_never_lies_on_record(self):
+        """Asked for on top of the buttons, it goes to the nearest place that is clear of them."""
+        got = places(self.RECORD + "const out = peekPlace(0.2, 0.05, 0.1, 9/16, bars);")
+        assert got["t"] >= 74 and got["l"] >= 8 and (got["t"] >= 136 or got["l"] >= 454)
+
+    def test_it_is_smaller_where_there_is_little_room(self):
+        """Buttons above and below: it shrinks to fit between them."""
+        got = places("bars = [box(0, 0, 744, 400), box(0, 650, 744, 483)]; const out = peekPlace(0.5, 0.5, 0.1, 9/16, bars);")
+        assert got["t"] > 400 and got["t"] + got["h"] < 650
+
+    def test_it_keeps_clear_of_buttons_that_are_hidden_while_reading(self):
+        """They come up when the screen is touched, and are hidden again once looked up."""
+        out = places(self.RECORD + "peekLearn(); const out = [peek.bars.length, peekAvoids().length, shown.size];")
+        assert out == [2, 2, 0]
+
+    def test_all_buttons_it_stays_where_it_was_put(self):
+        """A menu covers the screen: nowhere is clear, and it doesn't vanish."""
+        got = places("const out = peekPlace(0.5, 0.5, 0.1, 9/16, [box(0, 0, 744, 1133)]);")
+        assert got["l"] + got["w"] / 2 == pytest.approx(372)
+
+    def test_its_touches_are_its_own(self):
+        """Moving it doesn't scroll the script or stop the read, and where it was left is kept."""
+        hold = between(page(), "(function peekHold() {", "// The buttons around it come and go")
+        assert "'touchstart', 'touchmove', 'touchend'" in hold and "e.stopPropagation()" in hold
+        assert "localStorage.setItem('autocue.peek'" in hold

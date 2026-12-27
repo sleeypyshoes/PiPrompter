@@ -524,6 +524,22 @@ class TestAQuestionFromAnAI:
             assert "case 'studio_asks':" in text and "access.studio(data)" in text
 
 
+class TestHeardInsideTheApp:
+    """On an iPad no other program can be started, so a recording is listened to on a thread."""
+
+    async def test_the_words_come_back_and_so_does_what_went_wrong(self, tmp_path, monkeypatch):
+        from autocue import hear
+        from autocue.assist import Assist
+        monkeypatch.setenv("GORILLAGEAR_ONE_PROGRAM", "1")
+        monkeypatch.setattr(hear.shutil, "which", lambda name: name)
+        monkeypatch.setattr(hear, "length", lambda ffmpeg, path: 2.0)
+        monkeypatch.setitem(hear.ENGINES, "quick", lambda pieces: hear.say(words=[["hello", 0.1, 0.4, 1.0]]))
+        (tmp_path / "a.wav").write_bytes(b"x")
+        assert await Assist.hear(tmp_path / "a.wav") == [["hello", 0.1, 0.4, 1.0]]
+        with pytest.raises(RuntimeError, match="the file isn't there"):
+            await Assist.hear(tmp_path / "gone.wav")
+
+
 class TestReadingLinesAgain:
     async def run(self, server, lines):
         await server._handle_script_open(Request(await save(server, text="Pizza was first made in Naples.\n\nTax.\n\nThe world eats five billion a year.\n")))

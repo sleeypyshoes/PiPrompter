@@ -34,6 +34,7 @@ from .judge import Heard, align, choose_words, same_word, sentence_at
 from .linecheck import LineCheck
 from .review_player import pieces_from
 from .soundpage import Refused
+from .suite import one_program
 from .wavs import read_wav
 
 if TYPE_CHECKING:
@@ -452,29 +453,38 @@ class Assist:
 
     @staticmethod
     async def hear(path: Path) -> list[list[Any]]:
-        """hear.py, in a process of its own and out of the prompter's way."""
+        """hear.py, in a process of its own and out of the prompter's way (on a thread where that can't be)."""
+        words: list[list[Any]] = []
+        wrong = ["The words couldn't be made out"]
+
+        def heard(said: dict[str, Any]) -> None:
+            words.extend(said.get("words") or [])
+            if said.get("error"):
+                wrong[0] = f"The words couldn't be made out: {said['error']}"
+            if said.get("done"):
+                wrong[0] = ""
+
+        if one_program():
+            from . import hear
+            await asyncio.to_thread(hear.within, path, heard)
+            if wrong[0]:
+                raise RuntimeError(wrong[0])
+            return words
         env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[1]), os.environ.get("PYTHONPATH", "")]))}
         child = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "autocue.hear", str(path), env=env, limit=1 << 22, stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, **({"preexec_fn": _lower} if os.name == "posix" else {}))
-        words: list[list[Any]] = []
-        wrong = "The words couldn't be made out"
         try:
             assert child.stdout is not None
             async for raw in child.stdout:
                 with contextlib.suppress(ValueError):
-                    said = json.loads(raw)
-                    words += said.get("words") or []
-                    if said.get("error"):
-                        wrong = f"The words couldn't be made out: {said['error']}"
-                    if said.get("done"):
-                        wrong = ""
+                    heard(json.loads(raw))
             await child.wait()
         finally:
             if child.returncode is None:
                 child.kill()
-        if wrong:
-            raise RuntimeError(wrong)
+        if wrong[0]:
+            raise RuntimeError(wrong[0])
         return words
 
     # ------------------------------------------------------ how the script looks

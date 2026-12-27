@@ -137,7 +137,7 @@ class TestWhatTheySay:
     def test_a_failure_comes_before_lines_to_read_again(self):
         said = ready("retakes.of = 2; rec({ ingest: { state: 'failed', message: 'The card came out' } });")
         assert said["last"] == ["Copy failed", "The card came out", "bad"]
-        assert ready("rec({ conform: { state: 'failed', message: 'No room' } });")["last"] == ["Edit failed", "No room", "bad"]
+        assert ready("rec({ conform: { state: 'failed', message: 'No room' } });")["last"] == ["Edit failed", "The recording is safe. No room", "bad"]
 
 
 def test_a_long_name_does_not_move_the_tiles_or_hide_what_is_being_done():

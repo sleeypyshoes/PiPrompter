@@ -66,6 +66,11 @@ def machine_kind() -> str:
     return "linux"
 
 
+def one_program() -> bool:
+    """Whether nothing may start another Python here: on an iPhone or iPad an app is one program (GORILLAGEAR Studio's app says so)."""
+    return os.environ.get("GORILLAGEAR_ONE_PROGRAM", "") == "1"
+
+
 def on_computer() -> bool:
     """Whether this is a Windows PC or a Mac: a computer a session can be edited on, not a Pi that sends it to one."""
     return machine_kind() in ("windows", "mac")
