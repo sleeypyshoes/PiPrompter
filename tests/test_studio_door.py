@@ -5,6 +5,7 @@ each page has a Home button back to it. Without it, everything is as it was.
 
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -169,6 +170,21 @@ class TestInStudio:
         from pathlib import Path
         root = Path(__file__).parent.parent
         assert json.loads((root / "suite-app.json").read_text(encoding="utf-8"))["window"]["none"] is True
+
+
+class TestSettingsAreShownWhole:
+    """In Studio's Settings, this page's own are in a frame exactly as tall as they are."""
+
+    PAGE = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
+
+    def test_every_section_is_open_from_the_start(self):
+        """Opened when an entry is shown, Chrome could leave a section's height at nothing, and Studio then cut the page short."""
+        assert "(window.ONLY_SETTINGS || shut[name] ? ' open' : '')" in self.PAGE
+        assert ".set-sec:not(.open) > .sec-head').forEach" not in self.PAGE
+
+    def test_the_page_has_no_scrollbar_of_its_own(self):
+        """On Windows one takes width away, inside a page that scrolls already."""
+        assert "html.only-settings { overflow: hidden auto; scrollbar-width: none; }" in self.PAGE
 
 
 class TestLendingTheMicrophone:
