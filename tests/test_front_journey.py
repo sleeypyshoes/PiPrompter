@@ -86,27 +86,30 @@ class TestFromTheTileToStart:
           }""" + END)
         assert got == []
 
+    ACCESS = """const own = window.fetch, asked = [], json = d => Promise.resolve(new Response(JSON.stringify(d)));
+          window.fetch = (u, o) => { if (u === '/remote-address') return json({ url: 'http://192.168.1.5:8000/remote', door: 'http://192.168.1.5:8070/' }); if (u !== '/camera-access') return own(u, o);
+            if (o && o.method === 'POST') { asked.push(JSON.parse(o.body)); access = { turn: 'x', on: false, others: true }; } return json(access); };
+          const pin = document.getElementById('sb-pin'), box = () => document.querySelector('.addd'), words = () => box() ? box().innerText.replace(/\\s+/g, ' ') : ''; document.getElementById('sb-qr').hidden = false;
+          """
+
     async def test_the_controller_gets_to_the_pin_and_shows_it(self, tmp_path, monkeypatch):
-        """The PIN couldn't be found without going into Multicam's settings (25 Dec 2026): right from Start, and one press."""
-        got = await self.look(tmp_path, monkeypatch, """const own = window.fetch; let access = { turn: 'x', on: true, pin: '481207' };
-          window.fetch = (u, o) => u === '/camera-access' ? Promise.resolve(new Response(JSON.stringify(access))) : own(u, o);
-          const pin = document.getElementById('sb-pin'), size = () => [pin.offsetWidth, pin.offsetHeight].join('x'); document.getElementById('sb-qr').hidden = false;
-          await pinButton(); out.push(pin.textContent); const was = size(); for (let i = 0; i < 6 && at() !== 'sb-pin'; i++) padMove(menuScope(), 'right');
-          out.push(at()); padActivate(); await wait(300); out.push(pin.textContent, pin.scrollWidth <= pin.clientWidth, size() === was);
-          access.pin = '48120736'; await pinButton(); out.push(pin.textContent, pin.scrollWidth <= pin.clientWidth);
-          padActivate(); await wait(300); out.push(pin.textContent);
-          access = { turn: 'x', on: false }; await pinButton(); out.push(pin.textContent, size() === was);""")
-        assert got == ["Show PIN", "sb-pin", "481207", True, True, "48120736", True, "Show PIN", "No PIN needed", True]
+        """The PIN couldn't be found without going into Multicam's settings (25 Dec 2026), and had to be easier to see (27 Dec): right from
+        Start, one press, and it fills the screen. It makes way for a device that asks to come in, and for a read."""
+        got = await self.look(tmp_path, monkeypatch, "let access = { turn: 'x', on: true, pin: '481207' };" + self.ACCESS + """
+          await pinButton(); out.push(pin.textContent, !!box()); for (let i = 0; i < 6 && at() !== 'sb-pin'; i++) padMove(menuScope(), 'right');
+          out.push(at()); padActivate(); await wait(400); const big = box().querySelector('output'), r = big.getBoundingClientRect();
+          out.push(big.textContent, r.height > innerHeight * 0.18 && r.right <= innerWidth, /192.168.1.5:8070/.test(words()));
+          box().querySelector('[data-add=close]').click(); await wait(100); out.push(!!box());
+          access.pin = '48120736'; await pinButton(true); await wait(400); const wide = box().querySelector('output').getBoundingClientRect(); out.push(wide.right <= innerWidth && wide.left > 0);
+          document.getElementById('cam-ask').hidden = false; await wait(500); out.push(!!box()); document.getElementById('cam-ask').hidden = true;
+          access = { turn: 'x', on: false }; await pinButton(true); await wait(400); out.push(/No PIN needed/.test(words()));""")
+        assert got == ["Add a device", False, "sb-pin", "481207", True, True, False, True, False, True]
 
     async def test_a_computer_on_its_own_offers_to_let_phones_connect(self, tmp_path, monkeypatch):
-        """A new Windows or Mac copy answers itself alone: no code to scan until the button beside it is pressed, then the code is back."""
-        got = await self.look(tmp_path, monkeypatch, """const own = window.fetch, asked = []; let access = { turn: 'x', on: false, others: false };
-          window.fetch = (u, o) => { if (u !== '/camera-access') return own(u, o);
-            if (o && o.method === 'POST') { asked.push(JSON.parse(o.body)); access = { turn: 'x', on: false, others: true }; }
-            return Promise.resolve(new Response(JSON.stringify(access))); };
-          const pin = document.getElementById('sb-pin'), code = document.querySelector('#sb-remote .sb-code'), address = document.getElementById('sb-address');
-          const there = el => el.style.display !== 'none'; document.getElementById('sb-qr').hidden = false;
-          await pinButton(); out.push(pin.textContent, pin.hidden, pin.disabled, there(code), there(address), pin.scrollWidth <= pin.clientWidth);
-          await pinButton(true); out.push(JSON.stringify(asked), pin.textContent, there(code), there(address));""")
-        assert got == ["Let phones connect", False, False, False, False, True,
-                       '[{"do":"others","on":true}]', "No PIN needed", True, True]
+        """A new Windows or Mac copy answers itself alone: no code to scan until phones are let in, then the code is back."""
+        got = await self.look(tmp_path, monkeypatch, "let access = { turn: 'x', on: false, others: false };" + self.ACCESS + """
+          const code = document.querySelector('#sb-remote .sb-code'), address = document.getElementById('sb-address'), there = el => el.style.display !== 'none';
+          await pinButton(); out.push(pin.textContent, pin.hidden, there(code), there(address), pin.scrollWidth <= pin.clientWidth);
+          await pinButton(true); await wait(400); out.push(JSON.stringify(asked)); box().querySelector('[data-add=can]').click(); await wait(500);
+          out.push(JSON.stringify(asked), /No PIN needed/.test(words()), there(code), there(address));""")
+        assert got == ["Add a device", False, False, False, True, "[]", '[{"do":"others","on":true}]', True, True, True]

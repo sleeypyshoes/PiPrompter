@@ -110,6 +110,7 @@ async def look(width: int, height: int, agent: str = "", html: str = PAGE, scrip
     app.router.add_get("/sound-page.js", lambda _r: web.FileResponse(STATIC / "sound-page.js"))
     app.router.add_get("/cameras-page.js", lambda _r: web.FileResponse(STATIC / "cameras-page.js"))
     app.router.add_get("/camera-access.js", lambda _r: web.FileResponse(STATIC / "camera-access.js"))
+    app.router.add_get("/add-device.js", lambda _r: web.FileResponse(STATIC / "add-device.js"))
     app.router.add_get("/sound-pick.js", lambda _r: web.FileResponse(STATIC / "sound-pick.js"))
     app.router.add_get("/clearing.js", lambda _r: web.FileResponse(STATIC / "clearing.js"))
     app.router.add_get("/show-me.js", lambda _r: web.FileResponse(STATIC / "show-me.js"))
