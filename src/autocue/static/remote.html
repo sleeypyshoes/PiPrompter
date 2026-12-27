@@ -4078,11 +4078,12 @@
             if (!move && !f) html += `<div class="r${lib.all ? ' now' : ''}"><button class="m" type="button" data-pj="all">${libIcon('find', 'kind')}<span class="n"><span>Everything</span><small>All projects together</small></span></button></div>`;
             if (!f) html += `<div class="r${!move && !lib.all && !pj.current ? ' now' : ''}" data-to=""><button class="m" type="button" data-pj="to" data-id="">${libIcon('in', 'kind')}<span class="n"><span>Unsorted</span><small>${pjCount('')}</small></span></button>${more ? `<button class="ib" type="button" data-pj="form" data-kind="loose" data-id="" aria-label="Back up Unsorted">${libIcon('pen')}</button>` : ''}</div>`;
             html += pj.projects.filter(p => !p.group && hit(p)).map(p => one(p)).join('');
-            pj.groups.slice().sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true, sensitivity: 'base' })).forEach(g => {
-                const its = pj.projects.filter(p => p.group === g.id && hit(p)), key = 'group:' + g.id, shut = !f && !sheet.drag && libFolded(key, false);
-                if (f && !its.length) return;
+            // The Archive comes last and is shut until it is opened: what is put away stays out of the way
+            pj.groups.slice().sort((a, b) => !!a.archive - !!b.archive || a.name.localeCompare(b.name, 'en', { numeric: true, sensitivity: 'base' })).forEach(g => {
+                const its = pj.projects.filter(p => p.group === g.id && hit(p)), key = 'group:' + g.id, shut = !f && !sheet.drag && libFolded(key, !!g.archive);
+                if ((f || g.archive) && !its.length) return;
                 html += `<div class="r f${shut ? ' shut' : ''}"><button class="m" type="button" data-pj="fold" data-id="${key}" data-shut="${shut ? 1 : ''}" aria-expanded="${!shut}">${libIcon('ch', 'ch')}${libIcon('folder', 'kind')}<span class="n"><span>${escapeHtml(g.name)}</span></span><span class="c">${its.length}</span></button>` +
-                    (more ? `<button class="ib" type="button" data-pj="form" data-kind="group" data-id="${g.id}" aria-label="Rename or remove the folder ${libAttr(g.name)}">${libIcon('pen')}</button>` : '') + '</div>' + (shut ? '' : its.map(p => one(p, true)).join('') || '<p class="none in">Empty</p>');
+                    (more && !g.archive ? `<button class="ib" type="button" data-pj="form" data-kind="group" data-id="${g.id}" aria-label="Rename or remove the folder ${libAttr(g.name)}">${libIcon('pen')}</button>` : '') + '</div>' + (shut ? '' : its.map(p => one(p, true)).join('') || '<p class="none in">Empty</p>');
             });
             if (!pj.projects.length) html += '<p class="none">A project holds everything for one video: its scripts, freestyles and sessions. You don’t have to use them.</p>';
             else if (f && !pj.projects.some(hit)) html += '<p class="none">No project by that name.</p>';
@@ -4129,6 +4130,8 @@
         pj = { ...pj, ...d };
         if (pj.current !== was) lib.open = null;
         renderLib();
+        // A project's own page says which folder it is in: the answer to a press there arrives before the new list does
+        if (sheet && sheet.form && sheet.form.kind === 'project') { const typed = $('pj-name') ? $('pj-name').value : null; pjSheet(); if (typed !== null && $('pj-name')) $('pj-name').value = typed; }
         ptFilming();
         renderFree();
         scheduleRecordings();

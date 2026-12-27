@@ -42,6 +42,7 @@ SPARE = "projects.last.json"            # as it was one change ago: used if the 
 BEFORE = "projects.before-folders.json" # which script was in which folder when folders became projects
 VERSION = 1
 UNSORTED = ""
+ARCHIVE = "archive"          # the folder of projects that are put away: not one of data["groups"]
 NOT_A_PROJECT = "freestyle"             # the folder freestyles are kept in: they are Unsorted
 UNSAVED = "The projects couldn't be saved"
 BLINK_S = 60.0                          # a program that saves by replacing a file leaves it gone for a moment
@@ -378,25 +379,52 @@ class Projects:
         return True
 
     def put_in_group(self, pid: str, gid: str) -> bool:
+        """Into a folder of projects, or out of them all (""). The Archive is one: a project keeps its own folder while it is there."""
         project = self.get(pid)
-        if self.read_only or project is None or (gid and self.group(gid) is None):
+        if self.read_only or project is None or (gid and gid != ARCHIVE and self.group(gid) is None):
             return False
-        if gid:
+        if gid == ARCHIVE:
+            project["archived"] = True
+        elif project.pop("archived", None) and not gid:
+            pass                            # brought back: to the folder it was in
+        elif gid:
             project["group"] = gid
         else:
             project.pop("group", None)
         self._save()
         return True
 
+    def put_away(self) -> int:
+        """
+        Once, when Studio's projects first arrive: the projects made
+        here before, which Studio doesn't have, go into the Archive
+        (Suhail, 26 Dec 2026). Not the one in use. Nothing in them
+        changes, and each can be brought back. How many went.
+        """
+        d = self.data
+        if self.read_only or d.get("put_away") or not any(p.get("studio") for p in d["projects"]):
+            return 0
+        old = [p for p in d["projects"] if not p.get("studio") and not p.get("archived") and p["id"] != d["current"]]
+        for project in old:
+            project["archived"] = True
+        d["put_away"] = True
+        self._save()
+        return len(old)
+
     def state(self) -> dict[str, Any]:
         """What the screens show."""
         film = self.filming
         return {"filming": {**film, "in": (self.by_studio(film["project"]) or {}).get("id")} if film else None,
                 "current": self.current, "problem": self.problem, "readOnly": self.read_only,
-                "projects": [{"id": p["id"], "name": p["name"], "group": p.get("group", "") if self.group(p.get("group")) else "",
+                "projects": [{"id": p["id"], "name": p["name"],
+                              "group": ARCHIVE if p.get("archived") else p.get("group", "") if self.group(p.get("group")) else "",
+                              **({"archived": True} if p.get("archived") else {}),
                               **({"studio": p["studio"], "parts": p.get("parts") or []} if p.get("studio") else {})}
                              for p in self.data["projects"]],
-                "groups": [dict(g) for g in self.data["groups"]], "unmatched": self.unmatched()}
+                # The Archive is shown as a folder of projects, last, that can't be renamed or removed
+                "groups": [*(dict(g) for g in self.data["groups"]),
+                           *([{"id": ARCHIVE, "name": "Archive", "archive": True}] if self.data["projects"] else [])],
+                "unmatched": self.unmatched()}
 
     def rename(self, pid: str, name: object) -> bool:
         """Its id and its folder stay as they are."""
@@ -537,6 +565,15 @@ class Projects:
             del self.data["scripts"][old]
         self._save()
         return True
+
+    def scripts_in(self, pid: object) -> list[tuple[str, Path]]:
+        """A project's scripts: [(its label, which a new name doesn't change, its file as it is now)]."""
+        found = []
+        for key, entry in self.data["scripts"].items():
+            path = None if entry.get("lost") or entry.get("project") != pid else self._file(self._place(entry))
+            if path is not None and path.is_file():
+                found.append((key, path))
+        return found
 
     def moved(self, old: object, new: object) -> None:
         """The app itself renamed or moved a script."""

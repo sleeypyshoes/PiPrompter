@@ -153,6 +153,91 @@ class TestARecordingMadeInItsPartsFolder:
         assert free_stamp(tmp_path, SHOT) != STAMP
 
 
+class TestScriptsKeptInTheFolder:
+    @pytest.fixture
+    def scripts(self, tmp_path):
+        own = tmp_path / "scripts"
+        own.mkdir()
+        (own / "Potato intro.md").write_text("Potatoes came from Peru.", encoding="utf-8")
+        (own / "Chips today.md").write_text("Chips are fried potatoes.", encoding="utf-8")
+        return own
+
+    def kept(self, tmp_path):
+        return tmp_path / "media" / "Projects" / "Potato history" / "Scripts"
+
+    def test_each_script_gets_a_copy(self, scripts, tmp_path):
+        """The folder then holds the whole project: its scripts beside its recordings."""
+        both = [("a1", scripts / "Potato intro.md"), ("b2", scripts / "Chips today.md")]
+        assert projectfolder.keep_scripts(tmp_path / "media", "s1", "Potato history", both) == 2
+        assert (self.kept(tmp_path) / "Potato intro.md").read_text(encoding="utf-8") == "Potatoes came from Peru."
+        assert sorted(p.name for p in self.kept(tmp_path).iterdir()) == ["Chips today.md", "Potato intro.md", "scripts.json"]
+        assert projectfolder.keep_scripts(tmp_path / "media", "s1", "Potato history", both) == 0      # as they were: nothing is written
+
+    def test_an_edit_on_the_prompter_reaches_the_copy(self, scripts, tmp_path):
+        """The prompter's own file is the one that is read: the copy follows it."""
+        one = [("a1", scripts / "Potato intro.md")]
+        projectfolder.keep_scripts(tmp_path / "media", "s1", "Potato history", one)
+        (scripts / "Potato intro.md").write_text("Potatoes came from Peru. They reached Europe in 1570.", encoding="utf-8")
+        assert projectfolder.keep_scripts(tmp_path / "media", "s1", "Potato history", one) == 1
+        assert "1570" in (self.kept(tmp_path) / "Potato intro.md").read_text(encoding="utf-8")
+        assert len(list(self.kept(tmp_path).glob("*.md"))) == 1
+
+    def test_a_renamed_script_keeps_one_copy_under_its_new_name(self, scripts, tmp_path):
+        """Its label doesn't change with its name, so the copy is renamed and not made twice."""
+        projectfolder.keep_scripts(tmp_path / "media", "s1", "Potato history", [("a1", scripts / "Potato intro.md")])
+        (scripts / "Potato intro.md").rename(scripts / "The start.md")
+        projectfolder.keep_scripts(tmp_path / "media", "s1", "Potato history", [("a1", scripts / "The start.md")])
+        assert [p.name for p in self.kept(tmp_path).glob("*.md")] == ["The start.md"]
+
+    def test_a_copy_somebody_changed_in_the_folder_is_kept_beside_the_new_one(self, scripts, tmp_path):
+        """Nothing written by a person is written over."""
+        one = [("a1", scripts / "Potato intro.md")]
+        projectfolder.keep_scripts(tmp_path / "media", "s1", "Potato history", one)
+        (self.kept(tmp_path) / "Potato intro.md").write_text("My own notes, typed on the laptop.", encoding="utf-8")
+        (scripts / "Potato intro.md").write_text("A newer text from the prompter.", encoding="utf-8")
+        projectfolder.keep_scripts(tmp_path / "media", "s1", "Potato history", one)
+        assert (self.kept(tmp_path) / "Potato intro.md").read_text(encoding="utf-8") == "A newer text from the prompter."
+        assert (self.kept(tmp_path) / "Potato intro (changed here).md").read_text(encoding="utf-8") == "My own notes, typed on the laptop."
+
+    def test_the_copy_of_a_script_that_has_gone_stays(self, scripts, tmp_path):
+        """Deleting is the person's to do: a project's folder never loses a file by itself."""
+        projectfolder.keep_scripts(tmp_path / "media", "s1", "Potato history", [("a1", scripts / "Potato intro.md")])
+        (scripts / "Potato intro.md").unlink()
+        assert projectfolder.keep_scripts(tmp_path / "media", "s1", "Potato history", [("a1", scripts / "Potato intro.md")]) == 0
+        assert projectfolder.keep_scripts(tmp_path / "media", "s1", "Potato history", []) == 0
+        assert (self.kept(tmp_path) / "Potato intro.md").is_file()
+
+    def test_two_scripts_of_one_name_get_a_copy_each(self, scripts, tmp_path):
+        """One in a folder of the prompter's, one not."""
+        (scripts / "Old").mkdir()
+        (scripts / "Old" / "Potato intro.md").write_text("An older one.", encoding="utf-8")
+        projectfolder.keep_scripts(tmp_path / "media", "s1", "Potato history", [("a1", scripts / "Potato intro.md"), ("c3", scripts / "Old" / "Potato intro.md")])
+        assert sorted(p.name for p in self.kept(tmp_path).glob("*.md")) == ["Potato intro 2.md", "Potato intro.md"]
+        assert (self.kept(tmp_path) / "Potato intro 2.md").read_text(encoding="utf-8") == "An older one."
+
+    def test_a_project_with_no_scripts_gets_no_folder(self, tmp_path):
+        """A folder is made when there is something to put in it."""
+        assert projectfolder.keep_scripts(tmp_path / "media", "s1", "Potato history", []) == 0
+        assert not (tmp_path / "media").exists()
+
+    def test_the_scripts_folder_is_not_taken_for_a_part(self, scripts, tmp_path):
+        """Recordings are never looked for in it."""
+        projectfolder.keep_scripts(tmp_path / "media", "s1", "Potato history", [("a1", scripts / "Potato intro.md")])
+        assert list(projectfolder.homes(tmp_path / "media")) == [tmp_path / "media" / "sessions"]
+
+    def test_the_prompter_keeps_the_scripts_of_studios_projects(self, server):
+        """One put in a project of Studio's is copied; one in a project of the prompter's own is not."""
+        server.saved_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("Potato intro", "Old show"):
+            (server.saved_dir / f"{name}.md").write_text(f"# {name}", encoding="utf-8")
+        assert server.projects.put_script({"filename": "Potato intro.md", "source": "saved"}, server.projects.by_studio("s1")["id"])
+        assert server.projects.put_script({"filename": "Old show.md", "source": "saved"}, server.projects.make("Old show"))
+        server._keep_scripts()
+        kept = Path(server.media_dir) / "Projects" / "Potato history" / "Scripts"
+        assert [p.name for p in kept.glob("*.md")] == ["Potato intro.md"]
+        assert [p.name for p in (Path(server.media_dir) / "Projects").iterdir()] == ["Potato history"]
+
+
 class TestGoingBackToAnOlderVersion:
     def test_clips_in_a_parts_folder_are_brought_out_too(self, tmp_path):
         """An older version looks for a recording's clips beside its session, and knows nothing of Projects."""

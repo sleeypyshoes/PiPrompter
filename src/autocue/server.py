@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 import time
 import traceback
 from collections import deque
@@ -549,6 +550,7 @@ class WebServer:
         # A project template folder put beside the takes is what each shoot folder starts as
         self.shoots: Shoots = Shoots(self.pipeline.jobs, self.media_dir, Path(takes_dir).parent / "template")
         self.shoots.home = self._home_of
+        self._keeping_scripts = threading.Lock()
         self.line_check.held = self.pipeline.unfinished
         self.line_check.sent = self._sent_whole
         self.line_check.nearly_full = self._nearly_full
@@ -2731,6 +2733,7 @@ class WebServer:
         was = json.dumps(self.projects.state())
         if self.projects.from_studio(data.get("projects"), data.get("filming")):
             self._opened_by_hand = False
+        self.projects.put_away()
         # The clock is on the ready screen's side here: while somebody reads, theirs is carried on until they stop
         if not self.is_prompting and not self.free.on and not self._opened_by_hand and self._fresh_for_part():
             await self.broadcast({"type": "line_check_state", **self.line_check.state()})
@@ -3011,9 +3014,24 @@ class WebServer:
         mine = isinstance(ref, dict) and ref.get("source") == "saved"
         self.projects.put_script(self._saved_ref(target), self.projects.of_script(ref) or ("" if mine else self.projects.current))
 
+    def _keep_scripts(self) -> None:
+        """A copy of each script of Studio's projects is kept in the project's own folder (projectfolder.py). On a thread."""
+        with self._keeping_scripts:
+            for project in self.projects.listed():
+                if not project.get("studio"):
+                    continue
+                try:
+                    projectfolder.keep_scripts(Path(self.media_dir), project["studio"], project["name"], self.projects.scripts_in(project["id"]))
+                except OSError as e:
+                    print(f"[PROJECT] {project['name']}: its scripts couldn't be copied into its folder ({e.strerror or e})")
+
     async def _scripts_changed(self) -> None:
         await self.broadcast({"type": "scripts_refreshed", "samples": self._get_sample_scripts(),
                               "loadedScript": self._loaded_script_info()})
+        # Off the loop: it reads each script's file, and a slow drive must not hold the screens up
+        task = asyncio.get_running_loop().create_task(asyncio.to_thread(self._keep_scripts))
+        self._log_tasks.add(task)
+        task.add_done_callback(self._log_tasks.discard)
 
     async def _open_script(self, text: str, filename: str | None, source: str | None,
                            stamp: str | None = None, carry_on: bool = False) -> None:

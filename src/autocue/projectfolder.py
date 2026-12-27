@@ -9,6 +9,7 @@ its timelines point at the files in it.
         1 Intro/              part.json says which part it is
           2026-12-26 2319 Potato intro/
         Unsorted/             filmed for the project, with no part chosen
+        Scripts/              a copy of each of the project's scripts
         Edit/                 Studio's Ready to edit
 
 A folder is known by the id in its small file, not by its name, so that
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -31,6 +33,8 @@ PROJECT = "project.json"
 PART = "part.json"
 UNSORTED = "Unsorted"
 EDIT = "Edit"
+SCRIPTS = "Scripts"
+LISTED = "scripts.json"
 VERSION = 1
 
 
@@ -130,5 +134,76 @@ def homes(media: Path) -> Iterator[Path]:
     for project in _dirs(Path(media) / ROOT):
         if (project / PROJECT).is_file():
             for each in _dirs(project):
-                if each.name != EDIT:
+                if each.name not in (EDIT, SCRIPTS):
                     yield each
+
+
+def _mark(path: Path) -> list[int]:
+    st = path.stat()
+    return [st.st_mtime_ns, st.st_size]
+
+
+def keep_scripts(media: Path, project: str, name: str, scripts: list[tuple[str, Path]]) -> int:
+    """
+    Keep a copy of each of a project's scripts in its folder's Scripts,
+    so that the folder holds the whole project when it is backed up or
+    carried to another machine. scripts: [(the script's label, which a
+    new name doesn't change, its file)]. The prompter's own file stays
+    the one that is read and edited; a copy follows it, and its new
+    name. Nothing is ever deleted here: the copy of a script that has
+    gone stays, and one that somebody changed in this folder is kept
+    beside the new one, as "... (changed here)". How many were written.
+    Raises OSError.
+    """
+    there = project_dir(media, project)
+    if not scripts and (there is None or not (there / SCRIPTS).is_dir()):
+        return 0                            # nothing to keep: a folder isn't made for it
+    folder = project_dir(media, project, name, make=True)
+    assert folder is not None
+    folder = folder / SCRIPTS
+    folder.mkdir(exist_ok=True)
+    listed = _read(folder / LISTED, "scripts").get("files")
+    files: dict[str, Any] = {k: v for k, v in listed.items() if isinstance(v, dict) and isinstance(v.get("name"), str)} if isinstance(listed, dict) else {}
+    before, written = json.dumps(files, sort_keys=True), 0
+    for key, source in scripts:
+        try:
+            mark = _mark(source)
+        except OSError:
+            continue                        # gone since it was listed
+        entry = files.get(key)
+        copy = folder / entry["name"] if entry else None
+        ours = copy is not None and copy.is_file() and _mark(copy) == entry.get("copy")
+        wanted = safe(source.stem) + (source.suffix or ".md")
+        if copy is not None and copy.is_file() and not ours:
+            # Changed in this folder: theirs is kept under a name that says so, and ours is written afresh
+            copy.rename(_free_file(folder, f"{copy.stem} (changed here){copy.suffix}"))
+            copy = None
+        if copy is not None and ours and copy.name != wanted:
+            renamed = _free_file(folder, wanted)
+            copy.rename(renamed)
+            copy = renamed
+            files[key] = {**entry, "name": copy.name, "copy": _mark(copy)}
+        if copy is None or not copy.is_file():
+            copy = _free_file(folder, wanted)
+        elif entry.get("from") == mark:
+            continue                        # as it was
+        shutil.copyfile(source, copy)
+        files[key] = {"name": copy.name, "from": mark, "copy": _mark(copy)}
+        written += 1
+    if json.dumps(files, sort_keys=True) != before:
+        write_safely(folder / LISTED, json.dumps({"format": "scripts", "version": VERSION, "files": files}, indent=2, ensure_ascii=False))
+    return written
+
+
+def _free_file(folder: Path, name: str) -> Path:
+    """A file of that name in `folder` that isn't there yet (capitals apart)."""
+    try:
+        taken = {p.name.casefold() for p in folder.iterdir()}
+    except OSError:
+        taken = set()
+    stem, _, ext = name.rpartition(".")
+    free, n = name, 1
+    while free.casefold() in taken:
+        n += 1
+        free = f"{stem} {n}.{ext}"
+    return folder / free

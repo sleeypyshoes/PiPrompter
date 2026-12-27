@@ -6985,12 +6985,13 @@ Ready when you are."></textarea>
             const act = (what, words, more) => `<button type="button" class="sb-btn${more || ''}" id="pj-${what}-${key}" data-pjact="${what}" data-id="${id}"${what === 'backup' && b.state === 'working' ? ' disabled' : ''}>${words}</button>`;
             const b = backups[id] || {};
             if (pjPop.sure) return `<div class="pj-acts" role="alertdialog"><p><b>No script or session is deleted.</b> ${count === 'Empty' ? 'It is empty.' : `What is in it (${count}) goes to Unsorted.`}</p>${act('keep', 'Keep it')}${act('remove', 'Delete the project only', ' red')}</div>`;
-            return `<div class="pj-acts">${id ? act('rename', 'Rename…') : ''}${act('backup', b.state === 'working' ? 'Backing up' : 'Back up to Google Drive')}${id ? act('sure', 'Delete this project…', ' red') : ''}${b.said ? `<p>${escapeHtml(b.said)}</p>` : ''}</div>`;
+            return `<div class="pj-acts">${id ? act('rename', 'Rename…') : ''}${act('backup', b.state === 'working' ? 'Backing up' : 'Back up to Google Drive')}${id && pjGet(id) ? act('archive', pjGet(id).archived ? 'Bring back from the Archive' : 'Put in the Archive') : ''}${id ? act('sure', 'Delete this project…', ' red') : ''}${b.said ? `<p>${escapeHtml(b.said)}</p>` : ''}</div>`;
         }
         async function pjAct(what, id) {
             const p = pjGet(id);
             if (what === 'rename' && p) oskOpen({ label: 'A name for this project', value: p.name, back: () => document.getElementById('pj-rename-' + id),
                 save: name => { name = name.trim(); if (name && name !== p.name) pjAsk({ do: 'rename', id, name }, 'Renamed to ' + name); } });
+            else if (what === 'archive' && p) pjAsk({ do: 'group', id, group: p.archived ? '' : 'archive' }, p.archived ? p.name + ' is back in your projects' : p.name + ' is in the Archive');
             else if (what === 'backup') { try { backups = (await clAsk({ do: 'backup', project: id })).backups; } catch (e) { toast(e.message, 'warning'); } if (pjPop) pjDraw(); }
             else if (what === 'remove' && p) pjAsk({ do: 'remove', id }, p.name);
             else if (pjPop) {
@@ -7007,7 +7008,8 @@ Ready when you are."></textarea>
             const its = g => pj.projects.filter(p => (pj.groups.some(x => x.id === p.group) ? p.group : '') === g).sort(order).map(p => one(p.id, p.name, pjCount(p.id))).join('');
             const html = pjPop.imp ? impDraw() : pjPop.part ? ptDraw() : `<div class="top"><button type="button" class="sb-btn" id="pj-back">&#9664; Back</button><span>${move ? 'Move ' + escapeHtml(pjPop.name || 'it') + ' to' : 'Which project?'}</span>` +
                 (pj.readOnly ? '' : '<button type="button" class="sb-btn" id="pj-new">+ New</button>') + '</div><div id="pj-list">' + one('', 'Unsorted', pjCount('')) + its('') +
-                pj.groups.map(g => { const h = its(g.id); return h ? `<div class="f">${escapeHtml(g.name)}</div>` + h : ''; }).join('') +
+                // The Archive is one row until it is opened: what is put away stays out of the way
+                pj.groups.map(g => { const h = its(g.id); return !h ? '' : g.archive ? `<button type="button" class="sb-btn" id="pj-arch" data-arch="1" aria-expanded="${!!pjPop.arch}"><span class="n">Archive</span><span class="c">${(n => n + (n === 1 ? ' project' : ' projects'))(pj.projects.filter(p => p.archived).length)} put away</span></button>` + (pjPop.arch ? h : '') : `<div class="f">${escapeHtml(g.name)}</div>` + h; }).join('') +
                 (!move && lib && pj.projects.length ? `<button type="button" class="sb-btn${pjAll ? ' now' : ''}" id="pj-every"><span class="n">Every project</span><span class="c">To look through, all together</span></button>` : '') + '</div>' +
                 `${pjPop.undo ? `<div class="pj-undo"><span>${escapeHtml(pjPop.undo.name)} deleted. What was in it is in Unsorted.</span><button type="button" class="sb-btn" id="pj-undo">Undo</button></div>` : ''}<div class="why">${escapeHtml(pj.problem || (move ? 'Only its label changes. The files stay where they are.' : prompterActive() || free.on ? 'For the next session. The one being made stays where it is.' : 'What you record next goes into it. You don’t have to use projects.'))}</div>`;
             if (box._html === html) return;
@@ -7023,6 +7025,7 @@ Ready when you are."></textarea>
             const move = pjPop.move;
             if (b.id === 'pj-back') pjClose();
             else if (b.dataset.pjact) pjAct(b.dataset.pjact, b.dataset.id);
+            else if (b.dataset.arch) { pjPop.arch = !pjPop.arch; pjDraw(); }
             else if (b.dataset.more) { pjPop.open = pjPop.open === b.dataset.more ? '' : b.dataset.more; pjPop.sure = false; pjDraw(); }
             else if (b.id === 'pj-undo') { pjAsk({ do: 'undo', undo: pjPop.undo.token }, pjPop.undo.name + ' is back'); pjPop.undo = null; }
             else if (b.dataset.imp) { const on = pjPop.imp.has(b.dataset.imp); if (pjPop.part) pjPop.imp.clear(); if (on) pjPop.imp.delete(b.dataset.imp); else pjPop.imp.add(b.dataset.imp); pjDraw(); }
@@ -7053,9 +7056,10 @@ Ready when you are."></textarea>
             if (d.why) toast(d.why, 'warning');
             if (w.choose) { pjAsk({ do: 'choose', id: d.id }, w.name); return; }
             if (d.do === 'choose') { pjClose(); pjArrived({ current: w.id || '' }); if (!document.getElementById('sb-scripts').hidden && !cams.open) pjChosen(w.was); return; }
-            if (['remove', 'rename', 'undo'].includes(d.do) && pjPop) {        // still looking through them
+            if (['remove', 'rename', 'undo', 'group'].includes(d.do) && pjPop) {        // still looking through them
                 if (d.do === 'remove') Object.assign(pjPop, { open: '', sure: false, undo: { token: d.undo, name: w.name } });
                 else toast(w.name, 'ok');
+                if (d.do === 'group') pjPop.open = '';      // put away or brought back: its row has moved
                 pjDraw();
                 if (padNav.el && !padShown(padNav.el)) padFocus(padDefault(padNav.scope, padItems(padNav.scope)));
                 return;
