@@ -67,6 +67,7 @@ from .devices import inputs as control_devices
 from .drive_imports import DriveImports, mark
 from .drive_sync import MANIFEST_NAME, DriveSync, load_manifest
 from .enhance import Enhancing, credit_needed, enhanced_path
+from .fetching import Fetching
 from .freestyle_run import TWICE, FreestyleRun
 from .ftpin import Inbox, addresses, main_address
 from .ingest import Footage, rolls
@@ -1200,6 +1201,8 @@ class WebServer:
         self.app.router.add_get('/handover/settings', self._handle_handover_settings)
         self.app.router.add_post('/handover/settings', self._handle_handover_save)
         self.app.router.add_get('/handover/file', self._handle_handover_file)
+        self.app.router.add_get('/fetch', self._handle_fetch)
+        self.app.router.add_post('/fetch', self._handle_fetch)
         self.app.router.add_get('/storage', self._handle_storage)
         self.app.router.add_post('/storage/clear', self._handle_storage_clear)
         self.app.router.add_get('/storage/browse', self._handle_storage_browse)
@@ -2541,11 +2544,24 @@ class WebServer:
                               # its place in its project's own folder, kept on the computer that fetches it
                               **({"home": home} if (home := projectfolder.said(folders[0])) else {})})
             return found
+        def beside() -> list[dict[str, Any]]:
+            # Each project's scripts and edit, for a computer that fetches the whole project (fetching.py)
+            return [{**e, "files": [{"path": inside, "size": path.stat().st_size} for inside, path in e["files"]]}
+                    for e in handover.extras(Path(self.media_dir))]
         sessions = await asyncio.get_event_loop().run_in_executor(None, look)
-        return web.json_response({"sessions": sessions}, headers={"Cache-Control": "no-store"})
+        projects = await asyncio.get_event_loop().run_in_executor(None, beside)
+        return web.json_response({"sessions": sessions, "projects": projects}, headers={"Cache-Control": "no-store"})
 
     async def _handle_handover_file(self, request: web.Request) -> web.StreamResponse:
-        """One file of a finished session: ?stamp=&path= (a path the list gave, and nothing else)."""
+        """One file of a finished session: ?stamp=&path= (a path the list gave, and nothing else). Or of a project's scripts and edit: ?project=&path="""
+        if request.query.get("project"):
+            extra = await asyncio.get_event_loop().run_in_executor(
+                None, lambda: handover.find_extra(Path(self.media_dir), request.query["project"], request.query.get("path", ""))
+            ) if self._handover_refused(request) is None else None
+            if extra is None:
+                return web.json_response({"error": "That file is not part of a project here"}, status=404)
+            self._computer(request)
+            return web.FileResponse(extra, chunk_size=1 << 20)
         stamp = request.query.get("stamp", "")
         folders = self._handover_folders(stamp) if self._handover_refused(request) is None else None
         wanted, what = request.query.get("path", ""), self.handover_settings
@@ -2570,6 +2586,28 @@ class WebServer:
                     "of": self.__dict__.get("handover_counts", {}).get(stamp, 0), "at": round(time.time())}
                 self.pipeline.save()
         return _Sending(path, stamp, self.copying_out)
+
+    async def _handle_fetch(self, request: web.Request) -> web.Response:
+        """
+        A whole project fetched from the prompter on another machine (fetching.py). POST {"from": its address,
+        "project": Studio's id for it, or its name} begins; GET says how far it has got.
+        """
+        if getattr(self, "fetching", None) is None:
+            self.fetching = Fetching(self)
+        if request.method == "POST":
+            try:
+                data = await request.json()
+            except ValueError:
+                data = None
+            if not isinstance(data, dict):
+                return web.json_response({"error": "Bad request"}, status=400)
+            refused = self.fetching.start(data.get("from"), data.get("project"))
+            if refused:
+                return web.json_response({"error": refused}, status=409)
+        state = self.fetching.state()
+        if self.fetching.new_scripts():         # the scripts that came with it are shown on every screen, once
+            await self._scripts_changed()
+        return web.json_response(state, headers={"Cache-Control": "no-store"})
 
     async def _handle_storage_browse(self, request: web.Request) -> web.Response:
         """What is in a folder on the card's recordings or on a plugged-in drive: ?path="""

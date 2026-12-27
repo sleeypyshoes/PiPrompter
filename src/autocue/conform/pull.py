@@ -358,20 +358,86 @@ def of_project(found: list[dict[str, Any]], project: str) -> list[dict[str, Any]
     return [s for s in reversed(found) if wanted and its(s)]
 
 
+def extras_of(said: dict[str, Any], project: str) -> dict[str, Any] | None:
+    """What the prompter says of one project's own folder (its scripts and its edit), by its id or its name."""
+    wanted = project.strip().casefold()
+    listed = said.get("projects")
+    return next((p for p in listed if isinstance(p, dict) and p.get("id") and isinstance(p.get("files"), list)
+                 and wanted and wanted in (str(p["id"]).casefold(), str(p.get("name") or "").casefold())), None) if isinstance(listed, list) else None
+
+
+def pull_extras(pi: str, edits: Path, about: dict[str, Any], say: Callable[[str], None] = print) -> Path | None:
+    """
+    A project's scripts and its Ready to edit, into the project's own folder under `edits`, made if it isn't there.
+    One that is here already as it was fetched is brought up to date; one that was changed here, or was here before
+    anything was fetched, is left alone, and a Premiere project here is never replaced. Returns the folder.
+    """
+    unsorted = projectfolder.fetched(edits, {"project": about, "part": None}, make=True)
+    if unsorted is None:
+        return None
+    root = unsorted.parent
+    try:
+        before = json.loads((root / MARK).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        before = {}
+    now, got, kept = dict(before) if isinstance(before, dict) else {}, 0, []
+    for f in about["files"]:
+        inside, size = str(f.get("path") or ""), f.get("size")
+        parts = inside.split("/")
+        if not isinstance(size, int) or parts[0] not in (projectfolder.SCRIPTS, projectfolder.EDIT) or len(parts) < 2 or any(
+                part in ("", ".", "..") or "\\" in part or ":" in part for part in parts):
+            continue                    # only ever into the project's Scripts and Edit
+        target = root.joinpath(*parts)
+        if target.is_file():
+            was = now.get(inside)
+            if not isinstance(was, list) or [target.stat().st_size, target.stat().st_mtime_ns] != was[1:] or target.suffix.lower() == ".prproj":
+                if target.stat().st_size != size:
+                    kept.append(inside)
+                continue                # changed here, or here before anything was fetched: left alone
+            if was[0] == size:
+                continue                # as it was when it was fetched
+        query = urllib.parse.urlencode({"project": about["id"], "path": inside, "name": NAME})
+        try:
+            fetch_file(f"{pi.rstrip('/')}/handover/file?{query}", target, size)
+        except (OSError, urllib.error.URLError) as e:
+            raise SystemExit(f"{inside} could not be fetched ({e}). Fetch again to carry on from here.") from None
+        now[inside], got = [size, target.stat().st_size, target.stat().st_mtime_ns], got + 1
+    if now != before:
+        (root / MARK).write_text(json.dumps(now), encoding="utf-8")
+    if got:
+        say(f"Fetched {got} of the project's scripts and edit files into {root}.")
+    for inside in kept:
+        say(f"  {inside} is different here, and was left as it is.")
+    return root
+
+
 def pull_project(pi: str, edits: Path, project: str, say: Callable[[str], None] = print,
                  progress: Callable[[int, int, float], None] = lambda done, total, rate: None) -> list[Path]:
     """
-    Every finished session of one project, each in its part's folder under `edits`: what is here already is not
-    fetched again. Returns the folders. A session whose edit isn't made yet on the prompter isn't listed by it.
+    Every finished session of one project, each in its part's folder under `edits`, and the project's scripts and
+    its edit beside them: what is here already is not fetched again. Returns the sessions' folders. A session whose
+    edit isn't made yet on the prompter isn't listed by it.
     """
     said = asked(pi, ask=True)
     found = said.get("sessions") or []
     mine = of_project(found, project)
-    if not mine:
+    extras = extras_of(said, project)
+    if not mine and not (extras and extras["files"]):
         raise NothingReady(str(said.get("why") or "") or f"No finished session of {project} on the prompter yet. One is listed once Footage and Edit are done.")
+    if extras:
+        pull_extras(pi, edits, extras, say)
+    if not mine:
+        say(f"No finished session of {project} on the prompter yet. One is listed once Footage and Edit are done.")
+        return []
     called = str(((mine[0].get("home") or {}).get("project") or {}).get("name") or mine[0].get("project") or project)
     say(f"{called}: {len(mine)} finished session{'s' if len(mine) != 1 else ''} on the prompter.")
-    return [pull(pi, edits, s["stamp"], say, found, progress) for s in mine]
+    whole, done = sum(f["size"] for s in mine for f in s["files"]), 0
+    folders = []
+    for s in mine:
+        size = sum(f["size"] for f in s["files"])
+        folders.append(pull(pi, edits, s["stamp"], say, found, lambda here, total, rate, before=done: progress(before + here, whole, rate)))
+        done += size
+    return folders
 
 
 def megabytes(n: int) -> str:
