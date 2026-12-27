@@ -1,3 +1,4 @@
+# ruff: noqa: F811
 """
 A whole project fetched from another machine when Studio's Fetch button is pressed: its finished recordings, the
 copies of its scripts and its Ready to edit, into the project's own folder here, and the scripts into this
@@ -15,7 +16,7 @@ from aiohttp import web
 from autocue import fetching, handover, projectfolder
 from autocue.conform import pull
 
-from .test_project_between_machines import off_thread, prompter, recording  # noqa: F401
+from .test_project_between_machines import off_thread, prompter  # noqa: F401
 
 STUDIO = [{"id": "s1", "name": "Potato history", "parts": [{"id": "p1", "name": "Intro"}, {"id": "p2", "name": "The famine"}]}]
 
@@ -145,7 +146,7 @@ class TestAnAddressOnThisNetwork:
 
 
 @pytest.fixture
-async def laptop(tmp_path, monkeypatch, prompter):  # noqa: F811
+async def laptop(tmp_path, monkeypatch, prompter):
     """A second prompter, on the machine that fetches, which Studio has told of the same project."""
     import autocue.server as srv
     server = srv.WebServer(takes_dir=str(tmp_path / "laptop-takes"), media_dir=str(tmp_path / "laptop"))
