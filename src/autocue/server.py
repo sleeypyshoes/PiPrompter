@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+import aiohttp
 from aiohttp import web
 from yarl import URL
 
@@ -55,7 +56,7 @@ from .cleancheck import KINDS, CleanCheck, run_sound
 from .cleancheck import used as sound_used
 from .cleaning import NOISE_LEVELS, NOISE_SAYS, Cleaner, is_clean, level_of, noise_level
 from .clearingpage import ClearingPage
-from .cloud import CloudError, Drive, Orders, scripts_to_give, take_scripts
+from .cloud import CloudError, CloudShoots, Drive, Orders, scripts_to_give, take_scripts
 from .config import (
     DEFAULT_CONFIG,
     MODES,
@@ -612,6 +613,9 @@ class WebServer:
         self.delivery.eased = lambda: time.monotonic() - self.remote_seen < 25
         self.delivery.configure(load_config().get("delivery"))
         self.cloud = Orders(Drive(), lambda: self.delivery.settings["folder"])    # the projects, among this person's devices
+        self.cloud_shoots = CloudShoots(self.cloud.drive, lambda: self.delivery.settings["folder"])   # and the recordings not yet edited
+        self._cloud_device: tuple[str, str, float] | None = None       # as Studio last named this device, and when
+        self._cloud_up: asyncio.Task[None] | None = None
         self.line_check.configure(load_config().get("line_check"))
         # Video (the cameras roll with the read) or audio (sound only): each recording notes which
         self.mode: str = mode_of(load_config().get("mode"))
@@ -1228,6 +1232,9 @@ class WebServer:
         self.app.router.add_get('/fetch/others', self._handle_fetch_others)
         self.app.router.add_get('/cloud', self._handle_cloud)
         self.app.router.add_post('/cloud/orders', self._handle_cloud_orders)
+        self.app.router.add_get('/cloud/handover', self._handle_cloud_handover)
+        self.app.router.add_get('/cloud/handover/file', self._handle_cloud_file)
+        self.app.router.add_post('/cloud/handover/taken', self._handle_cloud_taken)
         self.app.router.add_get('/fetch/there', self._handle_fetch_there)
         self.app.router.add_get('/storage', self._handle_storage)
         self.app.router.add_post('/storage/clear', self._handle_storage_clear)
@@ -2736,7 +2743,8 @@ class WebServer:
                 data = None
             if not isinstance(data, dict):
                 return web.json_response({"error": "Bad request"}, status=400)
-            refused = self.fetching.start(data.get("from"), data.get("project"), data.get("all") is True, asyncio.get_running_loop())
+            refused = self.fetching.start(data.get("from"), data.get("project"), data.get("all") is True, asyncio.get_running_loop(),
+                                          self._cloud_gateway(request))
             if refused:
                 return web.json_response({"error": refused}, status=409)
         state = self.fetching.state()
@@ -2747,11 +2755,13 @@ class WebServer:
     async def _handle_fetch_others(self, _request: web.Request) -> web.Response:
         """The prompters on this network that a shoot could be fetched from (fetching.others)."""
         found = await asyncio.get_event_loop().run_in_executor(None, fetching_others)
+        if self._cloud_on():        # the person's own cloud, where their other devices put what they filmed
+            found = [{"address": "cloud", "name": "Your Google Drive", "kind": "cloud"}, *found]
         return web.json_response({"others": found}, headers={"Cache-Control": "no-store"})
 
     async def _handle_fetch_there(self, request: web.Request) -> web.Response:
         """What the prompter at ?from= has to fetch, before anything is copied (fetching.there)."""
-        said = await asyncio.get_event_loop().run_in_executor(None, fetching_there, request.query.get("from", ""))
+        said = await asyncio.get_event_loop().run_in_executor(None, fetching_there, request.query.get("from", ""), self._cloud_gateway(request))
         return web.json_response(said, status=409 if said.get("error") and "from" not in said else 200, headers={"Cache-Control": "no-store"})
 
     async def _handle_storage_browse(self, request: web.Request) -> web.Response:
@@ -3045,9 +3055,118 @@ class WebServer:
             others = await self.cloud.exchange(data["device"], str(data.get("name") or ""), data["shared"], mine)
         except CloudError as e:
             return web.json_response({"error": str(e), **self.cloud.state()}, status=409)
+        self._cloud_device = (data["device"], str(data.get("name") or ""), time.time())
+        if self._cloud_up is None or self._cloud_up.done():         # the recordings follow, without holding Studio up
+            self._cloud_up = asyncio.get_running_loop().create_task(self._cloud_shoots_up())
         took = await self._take_cloud_scripts(others)
         return web.json_response({"others": [{k: v for k, v in o.items() if k != "scripts"} for o in others], "scripts": took,
                                   **self.cloud.state()})
+
+    def _cloud_on(self) -> bool:
+        """Whether Studio here keeps the projects in the cloud: it asked within the last few minutes."""
+        return self._cloud_device is not None and time.time() - self._cloud_device[2] < 300
+
+    def _cloud_raw(self) -> list[tuple[dict[str, Any], dict[str, Path]]]:
+        """
+        The recordings whose edit isn't made, as another device is told of them (_handover_raw), each with where its
+        files are here. Without the cameras' clips, which are too big to go by themselves, and not one that another
+        device has taken over.
+        """
+        found = []
+        for stamp in sorted(self.pipeline.jobs):
+            folders = self._raw_folders(stamp)
+            if folders is None or self.pipeline.jobs[stamp]["facts"].get("taken_by"):
+                continue
+            paths = dict(handover.raw(folders[0], stamp, None))
+            if not paths:
+                continue
+            about = handover.raw_about(folders[0], stamp)
+            film = about.get("for") or {}
+            part = film.get("part")
+            order = [x["id"] for x in (self.projects.by_studio(film.get("project")) or {}).get("parts") or []]
+            listed = [{"path": inside, "size": path.stat().st_size} for inside, path in paths.items()]
+            found.append(({"stamp": stamp, **about, "project": self.projects.folder_of(self.projects.of_recording(stamp)),
+                           "files": listed, **({"number": order.index(part) + 1} if part in order else {})}, paths))
+        return found
+
+    async def _cloud_shoots_up(self) -> None:
+        """Put the recordings that aren't edited yet in the cloud, and note the ones another device has taken over."""
+        if self._cloud_device is None:
+            return
+        try:
+            await self.line_check.settled()
+            self.pipeline.sync(self._recordings_into())         # one read just now is a recording like the others
+            raw = await asyncio.to_thread(self._cloud_raw)
+            taken = await self.cloud_shoots.up(self._cloud_device[0], self._cloud_device[1], raw)
+        except CloudError as e:
+            logger.info("The recordings couldn't be put in the cloud: %s", e)
+            return
+        except Exception:
+            logger.exception("The recordings couldn't be put in the cloud")
+            return
+        changed = False
+        for stamp, by in taken.items():
+            job = self.pipeline.jobs.get(stamp)
+            if job is not None and not job["facts"].get("taken_by"):
+                job["facts"]["taken_by"] = {"name": by, "at": round(time.time())}
+                self.pipeline.note(job, "ingest", f"Taken over by {by}, which does the rest")
+                changed = True
+        if changed:
+            self.pipeline.save()
+            await self._jobs_changed()
+
+    def _cloud_gateway(self, request: web.Request) -> str:
+        """This prompter's own address for the cloud, which it answers for as another machine's prompter answers for itself."""
+        at = request.transport.get_extra_info("sockname") if request.transport is not None else None     # the port it is really on
+        return f"http://127.0.0.1:{at[1] if at else self.port}/cloud"
+
+    async def _handle_cloud_handover(self, request: web.Request) -> web.Response:
+        """
+        The recordings the person's other devices put in the cloud, as /handover lists a machine's own, for the fetch
+        that runs here (fetching.py). Only this computer may ask.
+        """
+        if not self._only_studio_here(request):
+            return web.json_response({"error": "Only this computer can ask that"}, status=403)
+        try:
+            raw = await self.cloud_shoots.there(self._cloud_device[0] if self._cloud_device else "")
+        except CloudError as e:
+            return web.json_response({"sessions": [], "projects": [], "raw": [], "why": str(e)}, headers={"Cache-Control": "no-store"})
+        return web.json_response({"sessions": [], "projects": [], "raw": raw}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_cloud_file(self, request: web.Request) -> web.StreamResponse:
+        """One file of a recording in the cloud: ?raw=<stamp>&path= (a path the list gave, and nothing else)."""
+        if not self._only_studio_here(request):
+            return web.json_response({"error": "Only this computer can ask that"}, status=403)
+        file = self.cloud_shoots.file(request.query.get("raw", ""), request.query.get("path", ""))
+        if file is None:
+            return web.json_response({"error": "No such file"}, status=404)
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=120)) as http, \
+                    self.cloud.drive.stream(http, file, request.headers.get("Range")) as r:
+                out = web.StreamResponse(status=r.status, headers={k: r.headers[k] for k in ("Content-Length", "Content-Range") if k in r.headers})
+                await out.prepare(request)
+                async for block in r.content.iter_chunked(1 << 16):
+                    await out.write(block)
+                await out.write_eof()
+                return out
+        except (CloudError, aiohttp.ClientError, asyncio.TimeoutError) as e:
+            return web.json_response({"error": str(e) or "Google Drive couldn't be reached"}, status=502)
+
+    async def _handle_cloud_taken(self, request: web.Request) -> web.Response:
+        """This computer has the whole of a recording from the cloud: POST {"stamp"}. Word of it is left there."""
+        if not self._only_studio_here(request):
+            return web.json_response({"error": "Only this computer can ask that"}, status=403)
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        stamp = str(data.get("stamp") or "") if isinstance(data, dict) else ""
+        by = (self._cloud_device[1] if self._cloud_device else "") or str(request.query.get("name") or "") or "another device"
+        try:
+            done = await self.cloud_shoots.taken(stamp, by)
+        except CloudError as e:
+            return web.json_response({"error": str(e)}, status=502)
+        return web.json_response({"ok": True}) if done else web.json_response({"error": "That recording isn't one to take over"}, status=404)
 
     def _cloud_scripts(self) -> list[dict[str, Any]]:
         """The saved scripts of the projects Studio knows, as this device's file in the cloud carries them."""
