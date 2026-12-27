@@ -1,29 +1,24 @@
-## What's new in 0.30.0
+## What's new in 0.31.0
 
-**An AI you connect in GORILLAGEAR Studio can run a whole voiceover** (this needs the next Studio, 0.19.0)
-- It can tell what is really on the prompter's screen, which line it is at, and whether the sound is being recorded, for how long and into which file.
-- Starting a read now answers once the sound is being kept, or says why it isn't. It also says when no camera is connected.
-- It can choose the microphone, check its level, and change the text size, speed and mirroring.
-- After a read it gets the lines to read again and why, how each line's sound is, and the words that were said beside the words in the script. All of that is worked out on this computer, without the internet.
-- What it wants a yes for is asked on the prompter and the remote too, not only on Studio's page.
-- It can choose which read of a line goes in the edit, start the retakes, go to a line, clear the prompter, and change, rename or delete a script. The script as it was is always kept first, so it can be put back.
+**Your script can call a camera**
+- Put `[camera: Wide]` before some words, with the camera's name in Multicam, or its number: `[camera: 2]`. When you get to those words, Multicam cuts to that camera, then goes on choosing by itself. `[camera: auto]` hands back to it sooner.
+- It works when Multicam is choosing the camera (Live, then Auto), by voice and at a steady speed. A camera somebody chooses by hand still wins.
+- The mark is a small label in the script. It is never read out, counted or marked as a missed word.
+- When you edit a script on the remote there is a list of your cameras to put one in, and it tells you when a script names a camera that isn't there.
+- This needs Multicam 0.32.0 or newer.
 
-**Voiceovers and other recordings of sound alone**
-- A part of a Studio project can be a voiceover. The cameras stay off for it, and nothing asks for them.
-- A recording with no camera can go all the way to an edit. It is made from the cleaned sound, with the latest good read of each line.
+**A whole project can be fetched from another machine**
+- Studio's Fetch button brings it over, with its scripts and its edit. This needs the next Studio, 0.20.0. Tried with stand-in machines only.
 
-**Mended**
-- If the prompter's screen lost its connection while another script was opened, it could go on showing the old one. It now changes to the right script, and checks every few seconds that it is showing it.
-
-Tried with the real prompter and a made-up voice on Linux. Not tried yet with a real voice and microphone, on a Raspberry Pi, or on a real Windows computer or Mac.
+The camera marks were tried with the real Multicam, pretend cameras and a made-up read on Linux. Not tried yet with real cameras, a real voice, or on a Raspberry Pi. Try it before you use it on a show.
 
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
 
-**Windows:** download **PiPrompter-Setup-0.30.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
+**Windows:** download **PiPrompter-Setup-0.31.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
 
-**Mac** (macOS 11 or newer): open **PiPrompter-0.30.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.30.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
+**Mac** (macOS 11 or newer): open **PiPrompter-0.31.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.31.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
 
 It opens in a Google Chrome or Microsoft Edge window, so it needs one of them. Your settings, scripts and recordings are in a folder called PiPrompter in your own folder, and removing the app leaves them there. It doesn't update itself yet: install the new version over the old one.
 

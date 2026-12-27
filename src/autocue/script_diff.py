@@ -13,6 +13,8 @@ land on the nearest surviving word.
 from collections.abc import Sequence
 from difflib import SequenceMatcher
 
+from .script_parser import CAMERA_MARK
+
 
 def _key(word: str) -> str:
     """Compare words without case or surrounding punctuation."""
@@ -53,6 +55,9 @@ def remap_index(old_words: Sequence[str], new_words: Sequence[str], index: int) 
     return min(index, len(new_words) - 1)
 
 
+_CAMERA = rf"(?i:{CAMERA_MARK.pattern})"       # goes with the line it stands before
+
+
 def insert_before_line(markdown: str, line: str, block: str, near: float = 0.5) -> str | None:
     """
     The script's Markdown with `block` (paragraphs of Markdown) put in just
@@ -64,8 +69,8 @@ def insert_before_line(markdown: str, line: str, block: str, near: float = 0.5) 
     words = line.split()
     if not words:
         return None
-    marks = r"[\s*_~`\[\]]*"
-    pattern = re.compile(r"[*_~`\[]*" + marks.join(re.escape(w) for w in words))
+    marks = rf"(?:{_CAMERA}|[\s*_~`\[\]])*"        # a camera mark can stand between two words
+    pattern = re.compile(rf"(?:{_CAMERA}[ \t]*)*[*_~`\[]*" + marks.join(re.escape(w) for w in words))
     found = list(pattern.finditer(markdown))
     if not found:
         return None
@@ -93,8 +98,8 @@ def remove_line(markdown: str, line: str, near: float = 0.5) -> str | None:
     words = line.split()
     if not words:
         return None
-    marks = r"[\s*_~`\[\]]*"
-    pattern = re.compile(r"[*_~`\[]*" + marks.join(re.escape(w) for w in words) + r"[*_~`\]]*(?:\([^)\s]*\))?")
+    marks = rf"(?:{_CAMERA}|[\s*_~`\[\]])*"        # a camera mark can stand between two words
+    pattern = re.compile(rf"(?:{_CAMERA}[ \t]*)*[*_~`\[]*" + marks.join(re.escape(w) for w in words) + r"[*_~`\]]*(?:\([^)\s]*\))?")
     found = list(pattern.finditer(markdown))
     if not found:
         return None

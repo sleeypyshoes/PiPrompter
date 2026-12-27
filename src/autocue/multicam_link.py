@@ -225,6 +225,18 @@ async def speech(url: str, speaking: bool, quiet_for: float, timeout: float = TI
         return False
 
 
+async def script_camera(url: str, camera_id: str | None, timeout: float = TIMEOUT) -> str:
+    """The reader got to a mark for this camera (None: for Auto). The engine's word for what it did; "" if it didn't take it. Never raises."""
+    try:
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session,
+                    session.post(f"{url}/api/script_camera", json={"camera_id": camera_id} if camera_id else {"auto": True},
+                                 headers=key_headers(url), allow_redirects=False) as r):
+            data = await r.json(content_type=None) if r.status == 200 else None
+            return str(data.get("result") or "") if isinstance(data, dict) else ""
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+        return ""
+
+
 async def picture(url: str, camera_id: str, timeout: float = 3.0) -> tuple[bytes, float | None, bool] | None:
     """
     A camera's newest picture (JPEG), how old it is in seconds where multicam

@@ -15,6 +15,7 @@ punctuation is spoken aloud (e.g., "&" as "and", "<" as "less than").
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
+from html import escape as html_escape
 from html.parser import HTMLParser
 
 import markdown
@@ -34,6 +35,18 @@ def strip_frontmatter(text: str) -> str:
     delimiters is stripped so that it is not rendered or spoken.
     """
     return _FRONTMATTER_RE.sub('', text)
+
+# A camera mark: "[camera: Wide]" (a camera's name in multicam), "[camera: 2]" (its number there) or "[camera: auto]", straight before
+# the words it belongs to. While multicam's Auto chooses the live camera, it cuts there when the reader gets to those words. It is
+# never read, counted or matched: in the HTML it is an element with nothing in it, which the screens draw a label in.
+CAMERA_MARK = re.compile(r"\[[ \t]*camera[ \t]*:[ \t]*([^\[\]\n]{1,60}?)[ \t]*\]", re.IGNORECASE)
+_HELD = re.compile("\ue000(\\d+)\ue001")       # stands in for one while Markdown is at work
+
+
+def strip_camera_marks(text: str) -> str:
+    """The script without its camera marks."""
+    return CAMERA_MARK.sub("", text)
+
 
 # Punctuation that gets spoken as words
 # Maps punctuation strings to a list of possible spoken forms
@@ -122,6 +135,8 @@ class ParsedScript:
     raw_to_speakable: dict[int, list[int]]
     # Map speakable_word_index -> raw_token_index
     speakable_to_raw: dict[int, int]
+    # Camera marks: the raw token each stands before, and what it says
+    camera_marks: list[tuple[int, str]] = field(default_factory=list)
 
     @property
     def total_raw_tokens(self) -> int:
@@ -425,11 +440,16 @@ class HTMLTextExtractor(HTMLParser):
         self.tokens: list[str] = []
         self.is_header_tokens: list[bool] = []  # Track if each token is from a header
         self.in_header: bool = False  # Track if we're currently inside a header tag
+        self.camera_marks: list[tuple[int, str]] = []   # the word each stands before, and its camera
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Track when we enter a header tag."""
         if tag in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
             self.in_header = True
+        elif tag == "span":
+            camera = dict(attrs).get("data-camera")
+            if camera:
+                self.camera_marks.append((len(self.tokens), camera))
 
     def handle_endtag(self, tag: str) -> None:
         """Track when we exit a header tag."""
@@ -456,7 +476,20 @@ def render_markdown(text: str) -> str:
     md = markdown.Markdown(extensions=['nl2br', 'sane_lists'])
     md.preprocessors.deregister('html_block')
     md.inlinePatterns.deregister('html')
-    return md.convert(text)
+    cameras: list[str] = []
+
+    def hold(m: re.Match[str]) -> str:
+        cameras.append(re.sub(r"\\([*_`\\])", r"\1", m.group(1)))      # typed on the remote, those come escaped
+        return f"\ue000{len(cameras) - 1}\ue001"
+
+    out = md.convert(CAMERA_MARK.sub(hold, re.sub("[\ue000\ue001]", "", text)))
+    if not cameras:
+        return out
+
+    def mark(m: re.Match[str]) -> str:
+        return f'<span class="camera-mark" data-camera="{html_escape(cameras[int(m.group(1))], quote=True)}" contenteditable="false"></span>'
+    # One inside a tag (a link's title) is no place to cut at
+    return "".join(_HELD.sub("" if part.startswith("<") else mark, part) for part in re.split(r"(<[^>]*>)", out))
 
 
 def parse_script(text: str, rendered_html: str | None = None) -> ParsedScript:
@@ -481,16 +514,18 @@ def parse_script(text: str, rendered_html: str | None = None) -> ParsedScript:
     # Extract tokens from HTML if provided, otherwise from raw text
     tokens: list[str]
     is_header_flags: list[bool]
+    camera_marks: list[tuple[int, str]] = []
     if rendered_html:
         extractor: HTMLTextExtractor = HTMLTextExtractor()
         extractor.feed(rendered_html)
         tokens = extractor.tokens
         is_header_flags = extractor.is_header_tokens
+        camera_marks = extractor.camera_marks
     else:
         # Fallback to raw text parsing (no header detection)
         tokens = []
         is_header_flags = []
-        for line in text.split('\n'):
+        for line in strip_camera_marks(text).split('\n'):
             for word in line.split():
                 if word.strip():
                     tokens.append(word)
@@ -603,7 +638,8 @@ def parse_script(text: str, rendered_html: str | None = None) -> ParsedScript:
         raw_tokens=raw_tokens,
         speakable_words=speakable_words,
         raw_to_speakable=raw_to_speakable,
-        speakable_to_raw=speakable_to_raw
+        speakable_to_raw=speakable_to_raw,
+        camera_marks=camera_marks,
     )
 
 
