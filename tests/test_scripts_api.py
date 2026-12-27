@@ -29,7 +29,7 @@ class TestScriptsApi:
         assert added.status == 200
         assert await added.json() == {"filename": "Intro.md", "source": "saved", "title": "Intro"}
         told = await (await prompter.get("/scripts")).json()
-        assert told["projects"] == [{"id": project, "name": "Bike review"}]
+        assert told["projects"] == [{"id": project, "name": "Bike review", "studio": "", "archived": False}]
         assert {s["title"]: s["project"] for s in told["scripts"]} == {"Intro": project, "Welcome": ""}
         assert told["loaded"] is None and told["prompting"] is False
 

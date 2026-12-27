@@ -280,6 +280,12 @@ What it heard shows on the prompter. It works on the machine itself, with no int
 speech model. Nothing said can delete or upload anything. Other programs on the machine can send the same commands to
 `POST /control`, such as `{"do": "top"}`.
 
+They can also ask how things are, which is how GORILLAGEAR Studio's connector works (`src/autocue/assist.py`): `GET /assist` for
+what is on the screen and whether the sound is being recorded, `GET /assist/sound` for the microphone and its level, `GET
+/assist/look` for the text, and `GET /assist/recording/{id}?words=1&sound=1` for what a read is like, line by line: what to read
+again, and the words said beside the script. `POST /assist/do` clears the prompter, starts the retakes, and edits or deletes a
+script, always keeping the one that was.
+
 ### Listening to finished recordings
 
 AnySync and GORILLAGEAR Studio ask PiPrompter what is said in a film or sound file (`python -m autocue.hear FILE [ENGINE]`).

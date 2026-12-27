@@ -2249,6 +2249,7 @@ class LineCheck:
         self.close()
         self.events = [e for e in about.get("events") or [] if isinstance(e, dict)]
         self.own_name = str(about.get("name") or "") if about.get("named") else ""
+        self.mode = "audio" if about.get("mode") in ("audio", "voiceover") else "video"       # until it is read again
         self.film = about["for"] if isinstance(about.get("for"), dict) else None
         self.passed = [str(p) for p in about.get("passed") or []]
         self._sure = about.get("clockSure") is not False

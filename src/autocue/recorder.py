@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import re
 import shutil
 import sys
@@ -1219,6 +1220,22 @@ class Multicam:
 
 
 BACKENDS = ("off", "multicam", "sony_ble", "usb", "both")
+
+
+def for_our_own_camera(config: dict[str, Any]) -> bool:
+    """
+    On a phone or tablet whose own camera multicam has (the app says so), Start rolls multicam's cameras without being set
+    up. Once: whoever chooses something else after that keeps it. True if the settings were changed, and are to be saved.
+    """
+    if not os.environ.get("GORILLAGEAR_OWN_CAMERA", "").strip() or config.get("own_camera_set"):
+        return False
+    config["own_camera_set"] = True
+    recorder = dict(config.get("recorder") or {})
+    if recorder.get("backend") in (None, "off"):
+        config["recorder"] = {**recorder, "backend": "multicam"}
+        # The takes' own sound is what the clips are synced by
+        config["line_check"] = {**(config.get("line_check") or {}), "keep_audio": True}
+    return True
 
 
 def make(settings: dict[str, Any] | None, log: Log, changed: Changed, folder: Path | None = None,

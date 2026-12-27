@@ -4100,15 +4100,16 @@
     const ptOf = id => (pjGet(id) || {}).parts || [], ptGet = (id, part) => ptOf(id).find(x => x.id === part);
     const ptNow = () => { const f = pj.filming; return f && (!f.until || Date.now() < f.until) ? ptGet(f.in, f.part) : null; };
     const ptIs = x => !!ptNow() && pj.filming.in === pj.current && pj.filming.part === x.id;
-    const ptBare = x => x.kind === 'camera' && !x.script;
+    const ptReads = x => x.kind === 'camera' || x.kind === 'voiceover';      // read from a script
+    const ptBare = x => ptReads(x) && !x.script;
     function ptRows() {
         const its = ptOf(pj.current), day = d => (d ? new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : '');
         return its.map((x, i) => {
-            const say = x.kind === 'freestyle' ? 'Freestyle' : x.kind === 'interview' ? 'Interview' : x.script ? x.script.title : 'Add a script';
+            const say = x.kind === 'freestyle' ? 'Freestyle' : x.kind === 'interview' ? 'Interview' : x.kind === 'voiceover' && !x.script ? 'Voiceover, no script yet' : x.script ? x.script.title : 'Add a script';
             const small = `<small class="${ptBare(x) || ptIs(x) ? 'now' : ''}">${ptIs(x) ? 'Filming now · ' : ''}${escapeHtml([say, x.recordings ? pjSome(x.recordings, 'recording') : day(x.day)].filter(Boolean).join(' · '))}</small>`;
             const words = `<span class="n"><span>${i + 1}. ${escapeHtml(x.name)}</span>${small}</span>`;
-            return `<div class="r pt${ptIs(x) ? ' sel' : ''}">` + (x.kind === 'camera' ? `<button class="m" type="button" data-pt="open" data-id="${libAttr(x.id)}">${words}</button>` : `<div class="m">${words}</div>`) +
-                `<button class="a" type="button" data-pt="film" data-id="${libAttr(x.id)}">${x.recordings ? 'Film more' : 'Film this'}</button></div>`;
+            return `<div class="r pt${ptIs(x) ? ' sel' : ''}">` + (ptReads(x) ? `<button class="m" type="button" data-pt="open" data-id="${libAttr(x.id)}">${words}</button>` : `<div class="m">${words}</div>`) +
+                `<button class="a" type="button" data-pt="film" data-id="${libAttr(x.id)}">${x.kind === 'voiceover' ? (x.recordings ? 'Record more' : 'Record this') : x.recordings ? 'Film more' : 'Film this'}</button></div>`;
         }).join('') + `<div class="say pt-foot"><button class="a" type="button" data-pt="new">${libIcon('plus')}Add a part</button>${its.some(ptIs) ? '<button class="a" type="button" data-pt="finish">Finish filming</button>' : ''}</div>`;
     }
     const PT_DO = {
@@ -7350,6 +7351,9 @@
                 break;
             case 'camera_access':
                 access.state(data);
+                break;
+            case 'studio_asks':
+                access.studio(data);
                 break;
             case 'cameras_page':
                 camsPage.state(data);

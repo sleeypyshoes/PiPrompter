@@ -49,7 +49,7 @@ class TestACamera:
             "battery_time": {"minutes": 95, "state": "native"}}}
         assert multicam_link.camera_of(cam) == {
             "id": "relay1", "name": "A7 III", "connected": True, "recording": False,
-            "battery": 62, "batteryMinutes": 95, "cardMinutes": 48, "error": "", "rotation": 0, "enabled": True}
+            "battery": 62, "batteryMinutes": 95, "cardMinutes": 48, "error": "", "rotation": 0, "enabled": True, "driver": ""}
         assert multicam_link.camera_of({**cam, "enabled": False})["enabled"] is False
 
     def test_a_camera_with_little_to_say(self):
