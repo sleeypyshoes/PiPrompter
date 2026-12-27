@@ -90,3 +90,32 @@ class TestScriptsApi:
         """A page from somewhere else, open in a browser here, is refused."""
         sent = await prompter.post("/scripts", json={"name": "Bad", "text": "Words"}, headers={"Origin": "https://example.com"})
         assert sent.status == 403
+
+
+class TestFindingWords:
+    """Looking for a script by something said in it, for the search on the remote and the prompter."""
+
+    async def find(self, prompter, q):
+        told = await (await prompter.get("/scripts/find", params={"q": q})).json()
+        return {f["filename"]: f["line"] for f in told["found"]}
+
+    async def test_the_line_that_has_every_word(self, prompter):
+        """In any order and any case, without its Markdown. Words on two different lines are not a find."""
+        await prompter.post("/scripts", json={"name": "Intro", "text": "# Spuds\n\nThe **potato** came from\nthe Andes, long ago."})
+        assert await self.find(prompter, "CAME potato") == {"Intro.md": "The potato came from"}
+        assert await self.find(prompter, "potato andes") == {}
+        assert await self.find(prompter, "hello") == {"welcome.md": "Hello there."}
+
+    async def test_a_long_line_is_cut_near_the_word(self, prompter):
+        await prompter.post("/scripts", json={"name": "Long", "text": "first " * 60 + "the marmalade is here " + "last " * 60})
+        line = (await self.find(prompter, "marmalade"))["Long.md"]
+        assert "the marmalade is here" in line and line.startswith("…") and line.endswith("…") and len(line) <= 92
+
+    @pytest.mark.parametrize("q", ["", " ", "a", "nowhere to be found"])
+    async def test_nothing_to_find(self, prompter, q):
+        assert await self.find(prompter, q) == {}
+
+    async def test_a_file_that_is_no_text_is_passed_over(self, prompter):
+        prompter.web.saved_dir.mkdir(parents=True, exist_ok=True)
+        (prompter.web.saved_dir / "Broken.md").write_bytes(b"\xff\xfe\x00hello")
+        assert await self.find(prompter, "hello") == {"welcome.md": "Hello there."}
