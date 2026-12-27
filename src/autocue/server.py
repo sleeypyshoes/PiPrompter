@@ -2830,7 +2830,12 @@ class WebServer:
             held = projects.remove(pid)
             ok, undo = held is not None, ("remove", held)
         elif do == "group":
+            was = bool((projects.get(pid) or {}).get("archived"))
             ok = projects.put_in_group(pid, str(data.get("group") or ""))
+            now, sid = bool((projects.get(pid) or {}).get("archived")), (projects.get(pid) or {}).get("studio")
+            if ok and sid and now != was:
+                # Put away or brought back: in Studio too. If Studio is closed or older, it holds here all the same
+                await suite.ask_studio(f"projects/{sid}", {"archived": now})
         elif do == "group_make":
             made = projects.make_group(name)
             ok = made is not None and (not pid or projects.put_in_group(pid, made))

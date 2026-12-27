@@ -248,7 +248,7 @@ class Projects:
             film = None
         d["let_go"] = [sid for sid in d["let_go"] if sid in there and not (film and film["project"] == sid)]
         for old in [p for p in d["projects"] if p.get("studio") and p["studio"] not in there]:
-            for key in ("studio", "parts"):
+            for key in ("studio", "parts", "studio_archived"):
                 old.pop(key, None)
             if not any(e.get("project") == old["id"] for e in d["scripts"].values()) and old["id"] not in d["recordings"].values():
                 d["projects"].remove(old)
@@ -263,6 +263,14 @@ class Projects:
             elif mine["name"] != name:
                 mine["name"] = self._free_name(name, mine)
             mine["studio"], mine["parts"] = sid, _parts(told.get("parts"))
+            # Put away or brought back in Studio: it is so here too. Only a change there counts, so that one put away
+            # here while Studio was closed stays away. A Studio from before the Archive says nothing of it
+            if isinstance(told.get("archived"), bool) and told["archived"] != mine.get("studio_archived", False):
+                mine["studio_archived"] = told["archived"]
+                if told["archived"]:
+                    mine["archived"] = True
+                else:
+                    mine.pop("archived", None)
         was, d["filming"] = d["filming"], film
         new = film is not None and film != was
         if new and film is not None:

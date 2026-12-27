@@ -112,3 +112,72 @@ class TestTheOldProjectsArePutAwayOnce:
         labels._add("Made later")
         assert labels.put_away() == 0
         assert shown(labels) == {"HOSTS SCRIPT": "", "Potato history": "", "Made later": ""}
+
+
+class TestStudioPutsAwayToo:
+    def test_put_away_in_studio_it_is_put_away_here(self, labels):
+        """And brought back there, it is back here."""
+        labels.from_studio([{**project("s1", "Potato history"), "archived": False}])
+        labels.from_studio([{**project("s1", "Potato history"), "archived": True}])
+        assert shown(labels) == {"Potato history": ARCHIVE}
+        labels.from_studio([{**project("s1", "Potato history"), "archived": False}])
+        assert shown(labels) == {"Potato history": ""}
+
+    def test_one_put_away_here_while_studio_was_closed_stays_away(self, labels):
+        """Studio says what it said before: only a change there counts."""
+        labels.from_studio([{**project("s1", "Potato history"), "archived": False}])
+        labels.put_in_group(labels.by_studio("s1")["id"], ARCHIVE)
+        labels.from_studio([{**project("s1", "Potato history"), "archived": False}])
+        assert shown(labels) == {"Potato history": ARCHIVE}
+
+    def test_a_studio_from_before_the_archive_changes_nothing(self, labels):
+        """It says nothing of it, so what was done here holds."""
+        labels.from_studio([project("s1", "Potato history")])
+        labels.put_in_group(labels.by_studio("s1")["id"], ARCHIVE)
+        labels.from_studio([project("s1", "Potato history")])
+        assert shown(labels) == {"Potato history": ARCHIVE}
+
+    def test_put_away_in_both_then_brought_back_in_studio(self, labels):
+        """Studio heard of it from here, so its answer is no change; bringing it back there is one."""
+        labels.from_studio([{**project("s1", "Potato history"), "archived": False}])
+        labels.put_in_group(labels.by_studio("s1")["id"], ARCHIVE)
+        labels.from_studio([{**project("s1", "Potato history"), "archived": True}])
+        assert shown(labels) == {"Potato history": ARCHIVE}
+        labels.from_studio([{**project("s1", "Potato history"), "archived": False}])
+        assert shown(labels) == {"Potato history": ""}
+
+
+class TestThePrompterTellsStudio:
+    @pytest.fixture
+    def server(self, tmp_path, monkeypatch):
+        from autocue import suite
+        from autocue.server import WebServer
+        srv = WebServer(samples_dir=str(tmp_path / "samples"), scripts_folder=str(tmp_path / "scripts"), takes_dir=str(tmp_path / "takes"))
+        srv.projects.from_studio([project("s1", "Potato history")])
+        srv.asked = []
+
+        async def ask(path, send=None):
+            srv.asked.append((path, send))
+            return {}, "Studio didn't answer"
+        monkeypatch.setattr(suite, "ask_studio", ask)
+
+        async def quiet(message):
+            pass
+        srv.broadcast = quiet  # type: ignore[method-assign]
+        return srv
+
+    async def test_one_of_studios_put_away_here_is_put_away_there(self, server):
+        """Studio is asked once for each change, and it holds here whatever Studio answers."""
+        pid = server.projects.by_studio("s1")["id"]
+        await server._on_project_message(None, {"do": "group", "id": pid, "group": ARCHIVE})
+        await server._on_project_message(None, {"do": "group", "id": pid, "group": ARCHIVE})
+        assert server.asked == [("projects/s1", {"archived": True})]
+        assert server.projects.state()["projects"][0]["group"] == ARCHIVE
+        await server._on_project_message(None, {"do": "group", "id": pid, "group": ""})
+        assert server.asked[-1] == ("projects/s1", {"archived": False})
+
+    async def test_one_of_the_prompters_own_asks_nothing_of_studio(self, server):
+        """Studio doesn't have it."""
+        own = server.projects.make("Old show")
+        await server._on_project_message(None, {"do": "group", "id": own, "group": ARCHIVE})
+        assert server.asked == []
