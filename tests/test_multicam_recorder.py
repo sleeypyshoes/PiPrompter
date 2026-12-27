@@ -258,3 +258,22 @@ class TestTheScreens:
         html = (STATIC / "remote.html").read_text(encoding="utf-8")
         assert '<option value="multicam">Multicam: every camera in the multicam viewer</option>' in html
         assert "if (String(c.address).startsWith('multicam:')) {" in html
+
+
+class TestTheCameraOfThisDevice:
+    def test_start_rolls_it_without_being_set_up_and_a_later_choice_is_kept(self, monkeypatch):
+        """On a phone or tablet multicam's cameras are chosen, once. On a Pi or a computer nothing changes."""
+        monkeypatch.delenv("GORILLAGEAR_OWN_CAMERA", raising=False)
+        config = {"recorder": {"backend": "off", "press": "pair"}, "line_check": {"keep_audio": False}}
+        assert not recorder.for_our_own_camera(config) and config["recorder"]["backend"] == "off"
+        monkeypatch.setenv("GORILLAGEAR_OWN_CAMERA", "127.0.0.1:8090")
+        assert recorder.for_our_own_camera(config)
+        assert config["recorder"] == {"backend": "multicam", "press": "pair"} and config["line_check"]["keep_audio"] is True
+        config["recorder"]["backend"] = "off"
+        assert not recorder.for_our_own_camera(config) and config["recorder"]["backend"] == "off"
+
+    def test_cameras_already_set_up_are_left_alone(self, monkeypatch):
+        """Someone with a Sony over Bluetooth keeps it."""
+        monkeypatch.setenv("GORILLAGEAR_OWN_CAMERA", "127.0.0.1:8090")
+        config = {"recorder": {"backend": "sony_ble"}}
+        assert recorder.for_our_own_camera(config) and config["recorder"]["backend"] == "sony_ble"

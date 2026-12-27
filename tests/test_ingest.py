@@ -377,3 +377,111 @@ class TestTheCopyIsReadBackFromTheDrive:
         monkeypatch.setattr(ingest.os, "posix_fadvise", refused, raising=False)
         await ingest.copy_checked(source, tmp_path / "b" / "C0001.MP4", between)
         assert (tmp_path / "b" / "C0001.MP4").read_bytes() == b"clip"
+
+
+class TestThisDevicesOwnCamera:
+    """What the camera of the phone or tablet PiPrompter runs on filmed: the app puts it in a folder laid out as a card."""
+
+    @staticmethod
+    def _filmed(root: Path, name: str, ended: float) -> Path:
+        folder = root / "M4ROOT" / "CLIP"
+        folder.mkdir(parents=True, exist_ok=True)
+        clip = folder / name
+        clip.write_bytes(os.urandom(300_000))
+        os.utime(clip, (ended, ended))
+        return clip
+
+    @pytest.fixture()
+    def own(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("GORILLAGEAR_OWN_CLIPS", str(tmp_path / "Camera"))
+        monkeypatch.setenv("GORILLAGEAR_DEVICE", "iPad")
+        lengths = {}
+        monkeypatch.setattr(ingest, "clip_seconds", lambda path: lengths.get(path.name, 100.0))
+        return tmp_path / "Camera", lengths
+
+    @staticmethod
+    def _footage(folder: Path, **settings):
+        jobs = Pipeline(folder / "pipeline.json")
+        footage = Footage(jobs, folder, volumes=FakeVolumes(), refresh=lambda: jobs.sync([{"stamp": s} for s in (STAMP, OTHER) if (folder / f"lines_{s}.jsonl").exists()]))
+        footage.configure({"loose": False, **settings})
+        footage.own_camera = lambda: "cam-7"
+        jobs.start()
+        return jobs, footage
+
+    async def test_a_clip_goes_to_its_session_and_is_not_kept_twice(self, tmp_path, own):
+        """It is filed by when it ran, under the camera's name, with looking for cards and Wi-Fi turned off."""
+        where, _lengths = own
+        folder = tmp_path / "recordings"
+        make_recording(folder, STAMP, SHOT)
+        make_recording(folder, OTHER, SHOT + 5 * 3600)
+        clip = self._filmed(where, "iPad-1.mov", SHOT + 125)
+        content, inode = clip.read_bytes(), clip.stat().st_ino
+        jobs, footage = self._footage(folder, card=False, ftp=False)
+        try:
+            await footage.scan()
+            await settle(lambda: jobs.jobs[STAMP]["stages"]["ingest"]["state"] == "done")
+        finally:
+            await jobs.stop()
+        there = footage.target(STAMP) / "iPad" / "iPad-1.mov"
+        assert there.read_bytes() == content and there.stat().st_ino == inode and there.stat().st_mtime == SHOT + 125
+        assert not clip.exists()
+        assert not jobs.jobs[OTHER]["facts"].get("footage")
+        note = ingest.cameras.notes(footage.target(STAMP))["iPad"]
+        assert (note["id"], note["name"], note["multicam"]) == ("own", "iPad", "cam-7")
+
+    @pytest.mark.parametrize("another_drive", [False, True])
+    async def test_where_a_file_cannot_have_two_places_it_is_moved_or_copied(self, tmp_path, own, monkeypatch, another_drive):
+        """Android refuses links, so it is moved. From another drive the checked copy is made, and the first one goes."""
+        def no(*_args):
+            raise PermissionError(1, "Operation not permitted")
+        monkeypatch.setattr(os, "link", no)
+        if another_drive:
+            monkeypatch.setattr(os, "rename", no)
+        monkeypatch.setenv("GORILLAGEAR_DEVICE", "phone")
+        folder = tmp_path / "recordings"
+        make_recording(folder, STAMP, SHOT)
+        clip = self._filmed(own[0], "phone-1.mp4", SHOT + 125)
+        content, inode = clip.read_bytes(), clip.stat().st_ino
+        jobs, footage = self._footage(folder)
+        try:
+            await footage.scan()
+            await settle(lambda: jobs.jobs[STAMP]["stages"]["ingest"]["state"] == "done")
+        finally:
+            await jobs.stop()
+        there = footage.target(STAMP) / "Phone" / "phone-1.mp4"
+        assert there.read_bytes() == content and not clip.exists()
+        assert (there.stat().st_ino == inode) is not another_drive
+
+    def test_one_cut_short_is_still_the_sessions(self, tmp_path, own):
+        """Leaving the app ends the clip long before the prompter stops: the stop says nothing, the takes do."""
+        where, lengths = own
+        make_recording(tmp_path, STAMP, SHOT)
+        session, lines = tmp_path / f"session_{STAMP}.json", tmp_path / f"lines_{STAMP}.jsonl"
+        early = self._filmed(where, "iPad-1.mov", SHOT + 35)
+        after = self._filmed(where, "iPad-2.mov", SHOT + 400)
+        lengths.update({"iPad-1.mov": 30.0, "iPad-2.mov": 60.0})
+        assert ingest.of_this_clock([early], session, lines) and not ingest.of_this_clock([after], session, lines)
+
+    async def test_it_is_never_said_to_have_come_over_wifi(self, tmp_path, own):
+        """One of no session waits to be told whose it is, like a clip on a card."""
+        folder = tmp_path / "recordings"
+        make_recording(folder, STAMP, SHOT)
+        self._filmed(own[0], "iPad-1.mov", SHOT + 9000)
+        jobs, footage = self._footage(folder)
+        try:
+            await footage.scan()
+        finally:
+            await jobs.stop()
+        [row] = footage.unmatched
+        assert row["camera"] == "iPad" and "wifi" not in row and "undated" not in row
+        assert await footage.eject("own") == "That card is not plugged in"
+
+    async def test_without_the_app_there_is_none(self, tmp_path, monkeypatch):
+        """On a Pi or a computer nothing is looked for."""
+        monkeypatch.delenv("GORILLAGEAR_OWN_CLIPS", raising=False)
+        jobs, footage = self._footage(tmp_path)
+        try:
+            await footage.scan()
+        finally:
+            await jobs.stop()
+        assert footage.own is None and not footage.cards
