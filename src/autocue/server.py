@@ -706,6 +706,7 @@ class WebServer:
         self.ear = Ear()                    # what the mic sounds like, in words
         # The level meter in the remote: wanted while one has asked lately
         self.meter_until = 0.0
+        self.lent_until = 0.0           # Studio has the microphone until then (_handle_lend)
         self.meter_since = 0.0
         self._levels: list[tuple[float, float, float]] = []    # (when, peak, mean square) of each chunk lately
         self.mic_opened: dict[str, int] = {}                    # the rate the mic gave, and the one asked of it
@@ -1209,6 +1210,7 @@ class WebServer:
         self.app.router.add_post('/studio', self._handle_studio)
         self.app.router.add_get('/api/quit', self._handle_quit)
         self.app.router.add_post('/api/quit', self._handle_quit)
+        self.app.router.add_post('/api/lend-microphone', self._handle_lend)
         self.app.router.add_get('/remote-qr.svg', self._handle_remote_qr)
         self.app.router.add_get(OPENS_MULTICAM, self._handle_open_multicam)
         self.app.router.add_get('/handover/settings', self._handle_handover_settings)
@@ -1988,8 +1990,7 @@ class WebServer:
         POST: close, but never while something is, nor, asked gently, while a page of it is open on any device (Studio's window
         was closed: a phone may still be the remote). A web page can't ask: its browser says where it is from.
         """
-        if request.remote not in ("127.0.0.1", "::1") or request.url.host not in HERE or "Origin" in request.headers or (
-                self.gate is not None and self.gate.is_public(request)):
+        if not self._from_studio(request):
             return web.json_response({"error": "Only Studio on this computer can do that"}, status=403)
         busy = self._under_way()
         if request.method == "POST":
@@ -1999,6 +2000,32 @@ class WebServer:
                 return web.json_response({"error": "The prompter is busy", "busy": busy}, status=409)
             asyncio.get_running_loop().call_later(0.3, self.quit)
         return web.json_response({"busy": busy}, headers={"Cache-Control": "no-store"})
+
+    def _from_studio(self, request: web.Request) -> bool:
+        """Whether a program on this same computer asks. A web page's browser says where the page is from."""
+        return request.remote in ("127.0.0.1", "::1") and request.url.host in HERE and "Origin" not in request.headers and not (
+            self.gate is not None and self.gate.is_public(request))
+
+    async def _handle_lend(self, request: web.Request) -> web.Response:
+        """
+        {seconds}: let go of the microphone for that long, as Studio's interview is on this machine's screen and one microphone
+        opens for one program only. Asked again and again while it lasts, so it comes back by itself if Studio stops. 0 gives
+        it back. Never during a read or a recording. Answers once it is free.
+        """
+        if not self._from_studio(request):
+            return web.json_response({"error": "Only Studio on this computer can do that"}, status=403)
+        seconds = (await self._recorder_body(request) or {}).get("seconds")
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= 60:
+            return web.json_response({"error": "seconds has to be from 0 to 60"}, status=400)
+        if seconds and (self.reading() or self.practice.screen):
+            return web.json_response({"error": "The prompter is using the microphone"}, status=409)
+        self.lent_until = time.monotonic() + seconds if seconds else 0.0
+        self.loop_wake.set()
+        for _ in range(60 if seconds else 0):
+            if self.audio_idle():
+                break
+            await asyncio.sleep(0.05)
+        return web.json_response({"free": self.audio_idle()})
 
     def _multicam_here(self) -> bool:
         """Whether the multicam it uses is on this same computer: only that one shares its sign-in."""
@@ -3498,7 +3525,8 @@ class WebServer:
             queue.put_nowait(chunk)
 
     def meter_wanted(self) -> bool:
-        return time.monotonic() < self.meter_until or self.spoken.wants_mic()
+        now = time.monotonic()
+        return now >= self.lent_until and (now < self.meter_until or self.spoken.wants_mic())
 
     def note_speech(self, chunk: bytes) -> None:
         """A chunk of the mic's sound (16-bit mono), while multicam's Auto wants to know when somebody speaks."""
