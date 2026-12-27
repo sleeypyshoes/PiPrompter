@@ -55,6 +55,7 @@ from .cleancheck import KINDS, CleanCheck, run_sound
 from .cleancheck import used as sound_used
 from .cleaning import NOISE_LEVELS, NOISE_SAYS, Cleaner, is_clean, level_of, noise_level
 from .clearingpage import ClearingPage
+from .cloud import CloudError, Drive, Orders
 from .config import (
     DEFAULT_CONFIG,
     MODES,
@@ -610,6 +611,7 @@ class WebServer:
         self.remote_seen = 0.0      # when a remote last said it was open and in view
         self.delivery.eased = lambda: time.monotonic() - self.remote_seen < 25
         self.delivery.configure(load_config().get("delivery"))
+        self.cloud = Orders(Drive(), lambda: self.delivery.settings["folder"])    # the projects, among this person's devices
         self.line_check.configure(load_config().get("line_check"))
         # Video (the cameras roll with the read) or audio (sound only): each recording notes which
         self.mode: str = mode_of(load_config().get("mode"))
@@ -1224,6 +1226,8 @@ class WebServer:
         self.app.router.add_get('/fetch', self._handle_fetch)
         self.app.router.add_post('/fetch', self._handle_fetch)
         self.app.router.add_get('/fetch/others', self._handle_fetch_others)
+        self.app.router.add_get('/cloud', self._handle_cloud)
+        self.app.router.add_post('/cloud/orders', self._handle_cloud_orders)
         self.app.router.add_get('/fetch/there', self._handle_fetch_there)
         self.app.router.add_get('/storage', self._handle_storage)
         self.app.router.add_post('/storage/clear', self._handle_storage_clear)
@@ -3015,6 +3019,32 @@ class WebServer:
             return web.json_response({"error": "Bad request"}, status=400)
         await self._studio_said(data)
         return web.json_response({"only_here": [{"id": p["id"], "name": p["name"]} for p in self.projects.listed() if not p.get("studio")]})
+
+    def _only_studio_here(self, request: web.Request) -> bool:
+        """Whether this is Studio on this same computer asking, and no web page."""
+        return request.remote in ("127.0.0.1", "::1") and request.url.host in HERE and "Origin" not in request.headers and not (
+            self.gate is not None and self.gate.is_public(request))
+
+    async def _handle_cloud(self, request: web.Request) -> web.Response:
+        """Whether the projects are kept in the cloud from here, and how the last look went."""
+        return web.json_response(self.cloud.state(), headers={"Cache-Control": "no-store"})
+
+    async def _handle_cloud_orders(self, request: web.Request) -> web.Response:
+        """
+        Studio, on this same computer, gives what it knows of the projects (as it shares them with a linked machine) to
+        be kept in the cloud under this device's name: POST {"device", "name", "shared"}. It is answered with what each
+        other device of this person last put there, which Studio joins with its own. See cloud.py.
+        """
+        if not self._only_studio_here(request):
+            return web.json_response({"error": "Only Studio on this computer can do that"}, status=403)
+        data = await self._recorder_body(request)
+        if data is None or not isinstance(data.get("shared"), dict) or not isinstance(data.get("device"), str):
+            return web.json_response({"error": "Bad request"}, status=400)
+        try:
+            others = await self.cloud.exchange(data["device"], str(data.get("name") or ""), data["shared"])
+        except CloudError as e:
+            return web.json_response({"error": str(e), **self.cloud.state()}, status=409)
+        return web.json_response({"others": others, **self.cloud.state()})
 
     async def _studio_said(self, data: dict[str, Any]) -> None:
         was = json.dumps(self.projects.state())
