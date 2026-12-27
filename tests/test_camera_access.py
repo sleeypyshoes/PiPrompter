@@ -258,7 +258,7 @@ class TestThisComputerAlone:
             assert "answers its own computer only" not in await r.text()
 
     def test_the_front_page_has_the_button_and_settings_the_switch(self):
-        assert "do: 'others', on: true" in GLASS and "b.textContent = 'Let phones connect'" in GLASS
+        assert "do: 'others', on: true" in GLASS and "words: 'Let them in'" in GLASS
         assert "mxBtn('ca-others', a.others ? 'Turn off' : 'Turn on'" in GLASS and "do: 'others', on: arg === 'on'" in GLASS
         assert "'others'" not in REMOTE          # a phone's remote never has it
 
@@ -291,6 +291,23 @@ class TestTheVeryFirst:
         assert not rig.multicam.logins
 
 
+
+class TestStudioPassesAnAskOn:
+    """Studio on this machine passes on the devices that ask it, so that Allow is on the prompter's screen too."""
+
+    async def test_each_counts_for_itself(self, rig):
+        """Two devices that asked Studio both show, though both come from this machine."""
+        for key, name, where in (("a", "iPad", "192.168.1.7"), ("b", "iPhone", "192.168.1.8")):
+            await rig.Device(own=True, cookies={COOKIE: key * 43}).do("ask", name=name, **{"from": where})
+        assert [a["name"] for a in rig.access.asking] == ["iPad", "iPhone"]
+        await rig.Device(own=True, cookies={COOKIE: "c" * 43}).do("ask", status=429, name="Again", **{"from": "192.168.1.7"})
+
+    async def test_only_this_machine_may_say_who_asked(self, rig):
+        """A device can't get round one at a time by giving another address."""
+        await (await rig.Device().open()).do("ask", name="One", **{"from": "192.168.1.7"})
+        await (await rig.Device().open()).do("ask", status=429, name="Two", **{"from": "192.168.1.8"})
+
+
 class TestItRunsOut:
     @pytest.fixture
     def access(self, tmp_path):
@@ -312,6 +329,12 @@ class TestItRunsOut:
         self.pass_(access, 115)
         assert access.asking
         self.pass_(access, 10)
+        assert not access.asking
+
+    def test_gone_once_it_is_let_in_elsewhere(self, access, monkeypatch):
+        """Someone pressed Allow in Studio, or the device typed the PIN: the card goes."""
+        monkeypatch.setattr(access, "device", lambda mark: {"id": "x"} if mark == "m" * 64 else None)
+        self.pass_(access, 5)
         assert not access.asking
 
     def test_when_the_device_has_gone(self, access):
