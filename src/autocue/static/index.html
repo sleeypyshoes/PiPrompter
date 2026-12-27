@@ -3000,6 +3000,9 @@ Ready when you are."></textarea>
                 case 'camera_access':
                     access.state(data);
                     break;
+                case 'studio_asks':
+                    access.studio(data);
+                    break;
                 case 'cameras_page':
                     camsPage.state(data);
                     readStrip();

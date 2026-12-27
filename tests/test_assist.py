@@ -406,3 +406,56 @@ class TestProjects:
         server.projects.put_in_group(pid, "archive")
         assert body(await server._handle_scripts(None))["projects"] == [{"id": pid, "name": "Old one", "studio": "", "archived": True}]
 
+
+
+class TestAQuestionFromAnAI:
+    """What an AI waits for a yes to is asked in Studio, and in the corner here for somebody who stands at the prompter."""
+
+    ASK = {"id": "abc", "by": "Claude", "what": "delete the script “Facts”", "note": "A copy is kept.", "asked": 0}
+
+    def put(self, asks, remote="127.0.0.1", headers=None):
+        """Studio's own request, from this computer unless said otherwise."""
+        made = Request({"asks": asks})
+        made.remote, made.headers, made.url = remote, headers or {}, SimpleNamespace(host="127.0.0.1")
+        return made
+
+    async def test_it_is_kept_until_it_is_answered(self, server, monkeypatch):
+        """A yes goes to Studio, once, and the card is gone from every screen."""
+        sent = []
+
+        async def ask_studio(path, send=None):
+            sent.append((path, send))
+            return {}, ""
+        monkeypatch.setattr("autocue.suite.ask_studio", ask_studio)
+        ask = {**self.ASK, "asked": time.time() * 1000}
+        assert (await server.assist._handle_asks(self.put([ask]))).status == 200
+        assert [a["what"] for a in server.assist._waiting()] == [ask["what"]]
+        monkeypatch.setattr(server.camera_access, "may_look", lambda _r: True)
+        assert (await server.assist._handle_answer(Request({"id": "abc"}))).status == 409
+        assert (await server.assist._handle_answer(Request({"id": "abc", "yes": True}))).status == 200
+        assert (await server.assist._handle_answer(Request({"id": "abc", "yes": True}))).status == 409
+        assert sent == [("requests/abc", {"yes": True})] and server.assist.asks == []
+
+    async def test_one_nobody_answered_ends(self, server):
+        """Studio may have been closed meanwhile, and can't say that it is over."""
+        await server.assist._handle_asks(self.put([{**self.ASK, "asked": (time.time() - 700) * 1000}]))
+        assert server.assist._waiting() == []
+
+    async def test_only_studio_here_may_ask(self, server):
+        """Not another machine, nor a web page open on this one."""
+        assert (await server.assist._handle_asks(self.put([self.ASK], remote="192.168.1.9"))).status == 403
+        assert (await server.assist._handle_asks(self.put([self.ASK], headers={"Origin": "http://example.com"}))).status == 403
+        assert server.assist.asks == []
+
+    async def test_a_device_not_let_in_cannot_answer(self, server, monkeypatch):
+        """The yes is for those who may let a device in."""
+        await server.assist._handle_asks(self.put([{**self.ASK, "asked": time.time() * 1000}]))
+        monkeypatch.setattr(server.camera_access, "may_look", lambda _r: False)
+        assert (await server.assist._handle_answer(Request({"id": "abc", "yes": True}))).status == 403
+        assert len(server.assist.asks) == 1
+
+    def test_both_pages_show_it(self):
+        """The prompter's own screen and the remote."""
+        for page in ("index.html", "remote.html"):
+            text = (Path(__file__).parent.parent / "src" / "autocue" / "static" / page).read_text(encoding="utf-8")
+            assert "case 'studio_asks':" in text and "access.studio(data)" in text

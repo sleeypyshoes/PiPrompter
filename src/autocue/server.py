@@ -4687,6 +4687,8 @@ class WebServer:
             })
             if self.camera_access.asking:
                 await self.camera_access.tell(ws)
+            if self.assist.asks:
+                await self.assist.tell_asks(ws)
 
             async for msg in ws:
                 if msg.type == web.WSMsgType.TEXT:

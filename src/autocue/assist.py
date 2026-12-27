@@ -27,7 +27,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from aiohttp import web
 
-from . import soundcheck
+from . import soundcheck, suite
+from .camera_access import HERE
 from .conform.apart import _lower
 from .judge import Heard, align, choose_words, same_word, sentence_at
 from .linecheck import LineCheck
@@ -45,6 +46,7 @@ CLIPPED = 0.999
 PAUSE = 2.5                 # seconds with nobody speaking that are worth a mention, in the middle of a line
 UNSURE = 0.5                # the recogniser's own confidence in a word, under which a difference is only a maybe
 FITS = 0.6                  # how much of a line has to be heard in one place for that to be the line
+ASK_FOR = 600               # seconds a question of an AI stands, as in Studio (requests.go)
 SHOWN_FOR = 6.0             # seconds since a screen last said what it shows, after which it isn't believed
 
 # What may be set of how the script looks: the name here, the setting's own, and what it may be
@@ -133,6 +135,7 @@ class Assist:
         self.starts_in = STARTS_IN
         self._listening: dict[str, asyncio.Task[Any]] = {}      # recordings being made out, by stamp
         self._ear = asyncio.Lock()      # one at a time: it is heavy work
+        self.asks: list[dict[str, Any]] = []        # what an AI wants a yes for, as Studio last said
 
     def mount(self, routes: web.UrlDispatcher) -> None:
         routes.add_get("/assist", self._handle_now)
@@ -142,6 +145,8 @@ class Assist:
         routes.add_get("/assist/look", self._handle_look)
         routes.add_post("/assist/look", self._handle_look_save)
         routes.add_post("/assist/do", self._handle_do)
+        routes.add_put("/assist/asks", self._handle_asks)
+        routes.add_post("/assist/answer", self._handle_answer)
 
     def told(self, message: dict[str, Any]) -> None:
         """Everything the screens are told passes here: of it, only how the microphone is."""
@@ -461,6 +466,51 @@ class Assist:
         if moves or wpm is not None:
             await s._on_mover_message(None, {"how": moves or "", "wpm": wpm})
         return web.json_response(self.look())
+
+    # ------------------------------------------------------------------- what an AI wants a yes for
+
+    def _waiting(self) -> list[dict[str, Any]]:
+        """The questions that still stand. Studio says so when one is answered; if it was closed, they end by themselves."""
+        now = time.time() * 1000
+        self.asks = [a for a in self.asks if now - a["asked"] < ASK_FOR * 1000]
+        return self.asks
+
+    async def tell_asks(self, ws: Any = None) -> None:
+        """The questions, to the screens that may let somebody in, as only they may answer (camera_access.py)."""
+        access = self.server.camera_access
+        anyone = not access.signins.needed()
+        message = {"type": "studio_asks", "asks": self._waiting()}
+        for screen, who in list(access.screens.items()) if ws is None else [(ws, access.screens.get(ws, ""))]:
+            if who == "own" or access.device(who) or anyone and not getattr(screen, "away", False):
+                with contextlib.suppress(ConnectionError, RuntimeError):
+                    await screen.send_json(message)
+
+    async def _handle_asks(self, request: web.Request) -> web.Response:
+        """Studio, on this same computer, says what an AI waits for a yes to: {asks: [{id, by, what, note, asked}]}. It shows in the corner here too."""
+        s = self.server
+        if request.remote not in ("127.0.0.1", "::1") or request.url.host not in HERE or "Origin" in request.headers or (
+                s.gate is not None and s.gate.is_public(request)):
+            return web.json_response({"error": "Only Studio on this computer can do that"}, status=403)
+        listed = (await self._body(request)).get("asks")
+        self.asks = [{"id": str(a["id"])[:40], "by": str(a.get("by") or "An AI")[:60], "what": str(a.get("what") or "")[:200],
+                      "note": str(a.get("note") or "")[:300], "asked": float(a.get("asked") or 0)}
+                     for a in listed if isinstance(a, dict) and a.get("id")][:9] if isinstance(listed, list) else []
+        await self.tell_asks()
+        return web.json_response({})
+
+    async def _handle_answer(self, request: web.Request) -> web.Response:
+        """The person's yes or no, {id, yes}, passed on to Studio, which does the thing."""
+        access = self.server.camera_access
+        if not access.may_look(request):
+            return web.json_response({"error": "This device can't do that"}, status=403)
+        data = await self._body(request)
+        id_ = str(data.get("id") or "")
+        if not isinstance(data.get("yes"), bool) or not any(a["id"] == id_ for a in self._waiting()):
+            return web.json_response({"error": "That isn't waiting any more"}, status=409)
+        self.asks = [a for a in self.asks if a["id"] != id_]
+        await self.tell_asks()
+        _said, why = await suite.ask_studio(f"requests/{id_}", {"yes": data["yes"]})
+        return web.json_response({"error": why} if why else {}, status=409 if why else 200)
 
     # ------------------------------------------------------------------- doing
 
