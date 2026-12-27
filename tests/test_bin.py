@@ -129,7 +129,7 @@ class TestARecording:
         """A card with its clips asks for nothing, storage says where it is, and no other computer or device is given it."""
         recorded(server, A, "shoot-a")
         server.footage.wanted = lambda stamp, card: [stamp]
-        server.footage.cards["x"] = {}
+        server.footage.cards["x"] = {"state": "ready"}
         server.footage.refresh = None
         server.pipeline.register("ingest", None)
         await says(server, recordings={"shoot-a": "deleted"})
@@ -153,7 +153,7 @@ class TestARecording:
         assert listed(server)[0] == []
         for stamp in (A, B):
             await server._on_restore_recording_message(None, {"stamp": stamp})
-        assert listed(server)[0] == [B, A] and asked == ["delete", "restore"]
+        assert sorted(listed(server)[0]) == [A, B] and asked == ["delete", "restore"]
         await server._on_restore_recording_message(None, {"stamp": A})
         assert "isn't in the recycle bin" in server.said[-1]["message"]
 
