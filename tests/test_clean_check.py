@@ -108,6 +108,24 @@ async def one(server):  # noqa: F811
     return server, stamp, path
 
 
+class TestAVoiceoverIsCleaned:
+    """Its sound is all there is of it, so it is cleaned before its edit whether or not cleaning waits to be asked for (27 Dec 2026)."""
+
+    @pytest.mark.parametrize("processing, mode, asked", [("manual", "audio", True), ("manual", "video", False), ("off", "audio", False), ("auto", "video", True)])
+    async def test_as_its_run_ends_and_before_its_edit(self, one, monkeypatch, processing, mode, asked):
+        """Switched off, it stays off; and what was filmed still waits, if that is chosen."""
+        server, stamp, _ = one
+        server.cleaning.configure({"processing": processing})
+        monkeypatch.setattr(server, "sound_only", lambda _stamp: mode == "audio")
+        clean = server.pipeline.jobs[stamp]["stages"]["clean"]
+        clean.update(state="waiting", asked=False)
+        server._master_kept()
+        assert clean["asked"] is asked
+        clean.update(state="waiting", asked=False)
+        server.pipeline.ask(stamp, "conform")
+        assert clean["asked"] is asked
+
+
 class TestInThePrompter:
     async def test_what_the_player_is_told(self, one):
         server, stamp, _ = one

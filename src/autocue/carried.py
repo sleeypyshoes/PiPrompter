@@ -41,7 +41,9 @@ THEMES = ("midnight", "dark", "light", "purple", "blue")
 FONTS = ('"Merriweather", Georgia, serif', '"Crimson Pro", Georgia, serif', '"Playfair Display", Georgia, serif', "Georgia, serif",
          "system-ui, sans-serif")
 COLOURS = ("highlightColor", "textColor", "dimColor", "backgroundColor")
-STAYS = ("enhance",)        # of the cleaning: it sends the sound away and costs credit
+# Of the cleaning: online cleaning sends the sound away and costs credit, and whether it is cleaned by itself is about how
+# much one machine has to do. It came along until 0.33.0, and a laptop stopped cleaning because its Pi was set not to
+STAYS = ("enhance", "processing", "auto")
 
 
 def _number(low: float, high: float, whole: bool = False) -> Callable[[object], bool]:
@@ -134,8 +136,12 @@ def listed(path: Path) -> dict[str, dict[str, Any]] | None:
     values = found.get("values")
     if found.get("version") != VERSION or not isinstance(values, dict):
         return None
-    return {k: v for k, v in values.items()
-            if isinstance(v, dict) and "value" in v and isinstance(v.get("at"), int) and not isinstance(v["at"], bool)}
+    out = {k: v for k, v in values.items()
+           if isinstance(v, dict) and "value" in v and isinstance(v.get("at"), int) and not isinstance(v["at"], bool)}
+    said = out.get("cleaning", {}).get("value")
+    if isinstance(said, dict):          # one written before those stayed: the rest of it is as good as ever
+        out["cleaning"] = {**out["cleaning"], "value": {k: v for k, v in said.items() if k not in STAYS}}
+    return out
 
 
 class Carried:

@@ -79,15 +79,18 @@ class Ear:
         if now - self.heard[0][0] < 1.0:
             return {"state": "Listening", "say": ""}
         peaks = [db(p) for _, p in self.heard]
-        if max(db(p) for at, p in self.heard if now - at <= 3.0) < SILENT:
+        lately = max(db(p) for at, p in self.heard if now - at <= 3.0)
+        if lately < SILENT:
             return {"state": "No sound", "say": "Is it switched on, or muted?"}
         if any(db(p) > LOUD for at, p in self.heard if now - at <= 3.0):
             return {"state": "Too loud", "say": "Turn the input level down"}
         room, voice = np.percentile(peaks, 10), np.percentile(peaks, 95)
-        if voice - room < SPEAKING:
+        if voice - room < SPEAKING or lately - room < SPEAKING:
             return {"state": "Working", "say": "Say something to check your level"}
         if voice < QUIET:
             return {"state": "Too quiet", "say": "Turn the input level up, or move closer"}
+        if lately < GOOD[0]:            # never called good under the mark the page itself draws
+            return {"state": "A little quiet", "say": "Turn the input level up a little, or move closer"}
         return {"state": "Working", "say": "Your level is good"}
 
 

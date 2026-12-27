@@ -27,11 +27,12 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from aiohttp import web
 
-from . import soundcheck, suite
+from . import correct, soundcheck, suite
 from .camera_access import HERE
 from .conform.apart import _lower
 from .judge import Heard, align, choose_words, same_word, sentence_at
 from .linecheck import LineCheck
+from .review_player import pieces_from
 from .soundpage import Refused
 from .wavs import read_wav
 
@@ -42,6 +43,7 @@ BEFORE = "scripts_before"
 BEFORE_KEPT = 300           # copies of scripts as they were: the oldest go first
 HEARD = "heard.json"        # what was made out in each run, kept beside the run
 STARTS_IN = 25.0            # seconds a read is given to begin: a Pi takes its time over the speech model
+VIEW_IN = 5.0               # and a screen is given to come into view and say so
 CLIPPED = 0.999
 PAUSE = 2.5                 # seconds with nobody speaking that are worth a mention, in the middle of a line
 UNSURE = 0.5                # the recogniser's own confidence in a word, under which a difference is only a maybe
@@ -135,6 +137,8 @@ class Assist:
         self.starts_in = STARTS_IN
         self._listening: dict[str, asyncio.Task[Any]] = {}      # recordings being made out, by stamp
         self._ear = asyncio.Lock()      # one at a time: it is heavy work
+        self._page: dict[str, Any] = {}             # what a page last said it was playing
+        self.view_in = VIEW_IN
         self.asks: list[dict[str, Any]] = []        # what an AI wants a yes for, as Studio last said
 
     def mount(self, routes: web.UrlDispatcher) -> None:
@@ -195,6 +199,9 @@ class Assist:
         return {"on": tape.seconds > 0 and not tape.failed, "seconds": round(tape.seconds, 1), "file": str(tape.path), "recording": s.line_check.stamp,
                 "run": len(s.line_check.masters) + 1, "rate": tape.rate, **({"problem": tape.failed} if tape.failed else {})}
 
+    def _in_view(self) -> bool:
+        return any(x["reading_view"] and x["in_view"] for x in self.screens())
+
     def now(self) -> dict[str, Any]:
         s = self.server
         screens = self.screens()
@@ -209,10 +216,10 @@ class Assist:
         looked = [x for x in screens if x["reading_view"] and x["answering"]]
         if looked and not all(x["right_script"] for x in looked):
             problems.append("A screen still shows another script")
-        if s.is_prompting and not any(x["reading_view"] and x["in_view"] for x in screens):
+        if s.is_prompting and not self._in_view():
             problems.append("The prompter isn't in view on any screen: open it in Studio, or on the tablet that shows the script")
         return {"doing": doing, "sound": sound, "script": self._script(), "screens": screens, "sound_only": s.mode_now() == "audio",
-                "cameras": self._cameras(), "filming": s.projects.filmed_for(), "problems": problems}
+                "cameras": self._cameras(), "filming": s.projects.filmed_for(), "playing": self.playing(), "problems": problems}
 
     def _cameras(self) -> dict[str, Any]:
         s = self.server
@@ -230,6 +237,9 @@ class Assist:
         while time.monotonic() < until and s.reading():
             if self.recording()["on"] or (s.is_listening and self.trouble):
                 break
+            await asyncio.sleep(0.1)
+        until = time.monotonic() + self.view_in
+        while self.recording()["on"] and time.monotonic() < until and s.is_prompting and not self._in_view():
             await asyncio.sleep(0.1)
         now = self.now()
         cameras = now["cameras"]
@@ -303,6 +313,8 @@ class Assist:
                 run["words"] = [[h.word, round(h.start, 2), round(h.end, 2), round(h.conf, 2)] for h in words.get(str(m["file"]), [])]
             runs.append(run)
         wanted, lines, shown = set(check.redo_lines()), [], [x for x in check.sentences if not x.header and x.slots]
+        where = correct.played(check)
+        found = correct.goes(check, words) if words is not None else []
         read = {line["sentence"]: line for line in check.lines()}
         for n, sentence in enumerate(shown, start=1):
             line = read.get(sentence.index)
@@ -318,9 +330,10 @@ class Assist:
             if false or goes:
                 entry["false_starts"] = false + goes
             if best is not None:
-                begins, seconds = float(best.get("masterAt") or 0.0), float(best.get("duration") or 0.0)
+                begins, ends = self._place(best, where)
+                seconds = round(ends - begins, 3)
                 run = files.get(str(best.get("master") or ""))
-                entry.update(take=best["take"], seconds=seconds, file=str(run) if run else "", at=round(begins, 2), ends=round(begins + seconds, 2),
+                entry.update(take=best["take"], seconds=seconds, file=str(run) if run else "", at=round(begins, 2), ends=round(ends, 2),
                              own_file=str(check.out_dir / best["audio"]) if best.get("audio") else "")
                 if best.get("heard"):
                     entry["heard"] = best["heard"]
@@ -328,19 +341,46 @@ class Assist:
                     with contextlib.suppress(OSError, ValueError):
                         entry["sound"] = {k: v for k, v in sound_of(run, begins, seconds).items() if k != "seconds"}
             if words is not None:
-                self._beside(check, sentence.index, best, words, entry)
+                self._beside(check, sentence.index, best, words, entry, where)
+                self._cut_wrong(entry, correct.faults(check, found, sentence.index, best, where), found, sentence.index)
             lines.append(entry)
         return {"recording": stamp, "name": check.script_name if about.get("named") is None else about.get("name") or check.script_name,
                 "sound_only": self.server.sound_only(stamp), "script": about.get("script"), "for": about.get("for"), "runs": runs, "lines": lines,
                 "read_again": [x["line"] for x in lines if x["read_again"]], "seconds": round(sum(float(r["seconds"] or 0) for r in runs), 1)}
 
     @staticmethod
-    def _beside(check: LineCheck, line: int, best: dict[str, Any] | None, words: dict[str, list[Heard]], entry: dict[str, Any]) -> None:
+    def _place(take: dict[str, Any], where: dict[int, tuple[str, float, float]]) -> tuple[float, float]:
+        """From when until when a take plays in the edit, in seconds into its run."""
+        if take["id"] in where:
+            return where[take["id"]][1:]
+        begins = float(take.get("masterAt") or 0.0) + float(take.get("audioLead") or 0.0)
+        return begins, begins + float(take.get("duration") or 0.0)
+
+    @staticmethod
+    def _cut_wrong(entry: dict[str, Any], wrong: dict[str, Any] | None, found: list[correct.Go], line: int) -> None:
+        """What the words heard in the whole recording say of where this line was cut, and how often it was begun."""
+        left = sum(1 for g in found if g.line == line and not g.whole)
+        if left:
+            entry["false_starts"] = max(left, entry.get("false_starts", 0))
+        if wrong is None:
+            return
+        entry["cut_wrong"] = wrong
+        if not wrong["kept"]:
+            entry["read_again"], entry["why"] = False, ""
+            entry["check"] = "It was read, but no take was kept of it. Correct it to fit the words, and it is in the edit"
+        elif wrong["lost"]:
+            entry["check"] = f"The take leaves out words that were said: {' '.join(wrong['lost'])}. Correct it to fit the words"
+        else:
+            entry["check"] = "It was begun again, and the take has the first go in it too. Correct it to fit the words"
+
+    @classmethod
+    def _beside(cls, check: LineCheck, line: int, best: dict[str, Any] | None, words: dict[str, list[Heard]], entry: dict[str, Any],
+                where: dict[int, tuple[str, float, float]]) -> None:
         """What was heard of a line, beside its script: where its take is, or where in the sound it fits far better."""
         name, found = str((best or {}).get("master") or ""), None
         if best is not None:
-            begins, seconds = float(best.get("masterAt") or 0.0), float(best.get("duration") or 0.0)
-            found = compare(check, line, [h for h in words.get(name, []) if h.end > begins - 0.3 and h.start < begins + seconds + 0.3])
+            begins, ends = cls._place(best, where)
+            found = compare(check, line, [h for h in words.get(name, []) if begins <= (h.start + h.end) / 2 <= ends])
         if found is None or not found["exact"]:
             # The prompter can be a line out about where a take lies. The sound itself says
             for other, said in words.items():
@@ -525,9 +565,9 @@ class Assist:
         return data if isinstance(data, dict) else {}
 
     async def _handle_do(self, request: web.Request) -> web.Response:
-        """{"do": clear, line, redo, use_take, edit_script, delete_script or restore_script, ...}: each a method below."""
+        """{"do": clear, line, redo, use_take, correct, play, edit_script, delete_script or restore_script, ...}: each a method below."""
         data = await self._body(request)
-        act = {"clear": self.clear, "line": self.to_line, "redo": self.redo, "use_take": self.use_take, "edit_script": self.edit_script, "delete_script": self.delete_script,
+        act = {"clear": self.clear, "line": self.to_line, "redo": self.redo, "use_take": self.use_take, "correct": self.correct, "play": self.play, "edit_script": self.edit_script, "delete_script": self.delete_script,
                "restore_script": self.restore_script}.get(str(data.get("do")))
         if act is None:
             return web.json_response({"error": "No such command"}, status=400)
@@ -565,8 +605,12 @@ class Assist:
     async def to_line(self, data: dict[str, Any]) -> dict[str, Any]:
         """Go to a line of the script on screen, in a read or before one: what is read next is another take of it."""
         s = self.server
-        if s.free.on or s.redos is not None:
+        if s.free.on:
             raise Refused("Finish what is being recorded first")
+        if s.redos is not None:
+            line = self._lines(data.get("line"))[0]
+            await s.redo_from(line)
+            return {"line": data.get("line"), "says": s.line_check.sentences[line].text, "left": len(s.redos or []) - s.redo_at}
         await self._open(str(data.get("recording") or "")) if not s.is_prompting else None
         sentence = s.line_check.sentences[self._lines(data.get("line"))[0]]
         s._opened_by_hand = s._opened_by_hand or bool(data.get("recording"))
@@ -604,6 +648,244 @@ class Assist:
             raise Refused(f"That line has these reads: {there}" if there else "That line wasn't read")
         await s._on_use_take_message(None, {"id": chosen["id"]})
         return {"line": data.get("line"), "take": chosen["take"], "says": check.sentences[index].text}
+
+    # ---- where the takes were cut
+
+    async def correct(self, data: dict[str, Any]) -> dict[str, Any]:
+        """
+        Put takes right ({how}): "fit" to the words heard ({lines}, or all that were cut wrong), "times" ({line, start, end}, and
+        {run} where there are several), "split" ({line, at, to: the line the rest belongs to}), "join" ({line, takes}), "flag"
+        ({lines, again}), or "undo" ({undo: the code}). The recording and the takes there were are kept.
+        """
+        self._free()
+        s, how = self.server, str(data.get("how") or "")
+        await self._open(str(data.get("recording") or ""))
+        check = s.line_check
+        if not check.results or check.stale:
+            raise Refused("Open the recording the line is in")
+        await asyncio.to_thread(s.review_player.stop)
+        act = {"fit": self._fit, "times": self._times, "split": self._split, "join": self._join, "flag": self._flag}.get(how)
+        try:
+            if how == "undo":
+                correct.undo(check, str(data.get("undo") or ""))
+                out: dict[str, Any] = {"undone": True}
+            elif act is None:
+                raise Refused("It can be fit, times, split, join, flag or undo")
+            else:
+                words, why = await self.words(check.stamp or "", check)
+                change = correct.Correction(check, words)
+                try:
+                    if words is None and how == "fit":
+                        raise Refused(why)
+                    changed = act(change, data)
+                except (Refused, correct.Wrong):
+                    change.back()
+                    raise
+                if not changed:
+                    return {"changed": [], "says": "Every take has the whole of its line already"}
+                out = {"changed": self._changed(check, changed), "undo": change.keep()}
+        except correct.Wrong as e:
+            raise Refused(str(e)) from e
+        await s.broadcast({"type": "line_check_state", **check.state()})
+        out["edit_behind"] = await s.edit_behind()
+        return out
+
+    def _changed(self, check: LineCheck, lines: list[int]) -> list[dict[str, Any]]:
+        where, shown = correct.played(check), [x for x in check.sentences if not x.header and x.slots]
+        out = []
+        for line in check.lines():
+            best = line["best"]
+            if line["sentence"] in lines and best is not None:
+                a, b = self._place(best, where)
+                number = next((n for n, x in enumerate(shown, start=1) if x.index == line["sentence"]), 0)
+                out.append({"line": number, "take": best["take"], "at": round(a, 2), "ends": round(b, 2), "heard": best.get("heard") or "",
+                            "read_again": bool(line["redo"] or line["retake"])})
+        return out
+
+    @staticmethod
+    def _seconds(data: dict[str, Any], *names: str) -> list[float]:
+        out = [data.get(n) for n in names]
+        if any(isinstance(x, bool) or not isinstance(x, (int, float)) or x < 0 for x in out):
+            raise Refused(f"Give {' and '.join(names)} in seconds into the full recording")
+        return [float(x) for x in out if x is not None]
+
+    def _take(self, line: int, number: Any = None) -> dict[str, Any]:
+        """A take of a line: the one the edit uses, unless told which."""
+        found = next((x for x in self.server.line_check.lines() if x["sentence"] == line), None)
+        take = found and (found["best"] if number is None else next((t for t in found["takes"] if t["take"] == number), None))
+        if not take:
+            raise Refused("That line has no such read" if number is not None else "That line has no read to correct")
+        return dict(take)
+
+    def _fit(self, change: correct.Correction, data: dict[str, Any]) -> list[int]:
+        check, where = change.check, correct.played(change.check)
+        found, best = correct.goes(check, change.words), {x["sentence"]: x["best"] for x in check.lines() if not x["out"]}
+        asked, done = self._lines(data["lines"]) if data.get("lines") else [], []
+        for line in asked or [x.index for x in check.sentences if not x.header and x.slots]:
+            if not asked and line not in best and line in {x.index for x in check.unread_lines(passed=True)}:
+                continue            # it was taken out on purpose
+            take = best.get(line)
+            wrong = correct.faults(check, found, line, take, where)
+            if wrong is None and asked:
+                go = correct.last_whole(found, line, *((where[take["id"]][0], where[take["id"]][1:]) if take and take["id"] in where else ()))
+                if go is None:
+                    raise Refused("The line can't be found in what was heard. Give the times it is at instead")
+                wrong = {"run": go.run, "at": go.cut[0], "ends": go.cut[1]}
+            if wrong is not None:
+                change.cut(check.sentences[line], wrong["run"], wrong["at"], wrong["ends"], by_hand=False)
+                done.append(line)
+        return done
+
+    def _times(self, change: correct.Correction, data: dict[str, Any]) -> list[int]:
+        """Only one end need be given for a line that has a take. For one that has none, this makes its take."""
+        line = self._lines(data.get("line"))[0]
+        run, start, end = str(data.get("run") or ""), data.get("start"), data.get("end")
+        if start is None or end is None or not run:
+            has = next((x["best"] for x in change.check.lines() if x["sentence"] == line), None)
+            if has is not None and (not run or change.run(run) == has.get("master")):
+                its = correct.span_of(has)
+                run, start, end = its[0], its[1] if start is None else start, its[2] if end is None else end
+        a, b = self._seconds({"start": start, "end": end}, "start", "end")
+        if b <= a:
+            raise Refused("The end has to come after the start")
+        change.cut(change.check.sentences[line], change.run(run), a, b)
+        return [line]
+
+    def _split(self, change: correct.Correction, data: dict[str, Any]) -> list[int]:
+        line = self._lines(data.get("line"))[0]
+        run, a, b = correct.span_of(self._take(line, data.get("take")))
+        at = self._seconds(data, "at")[0]
+        if not a < at < b:
+            raise Refused(f"That read runs from {a:.2f} to {b:.2f} seconds: split it between those")
+        shown = [x.index for x in change.check.sentences if not x.header and x.slots]
+        after = shown[shown.index(line) + 1:][:1]
+        to = self._lines(data["to"])[0] if data.get("to") else after[0] if after else None
+        if to is None:
+            raise Refused("Say which line the second part is")
+        sentences = change.check.sentences
+        if to == line:                      # two goes at one line: the second is used, the first is there to choose
+            change.cut(sentences[line], run, a, at)
+            change.cut(sentences[line], run, at, b)
+            return [line]
+        change.cut(sentences[line], run, a, at)
+        change.cut(sentences[to], run, at, b)
+        return [line, to]
+
+    def _join(self, change: correct.Correction, data: dict[str, Any]) -> list[int]:
+        line, numbers = self._lines(data.get("line"))[0], data.get("takes")
+        if not isinstance(numbers, list) or len(numbers) < 2:
+            raise Refused("Say which two reads of the line to join")
+        spans = [correct.span_of(self._take(line, n)) for n in numbers]
+        if len({x[0] for x in spans}) != 1:
+            raise Refused("Those reads are in different runs of the recording, so they can't be one")
+        change.cut(change.check.sentences[line], spans[0][0], min(x[1] for x in spans), max(x[2] for x in spans))
+        return [line]
+
+    def _flag(self, change: correct.Correction, data: dict[str, Any]) -> list[int]:
+        """To be read again, or not after all."""
+        check, lines, again = change.check, self._lines(data.get("lines") or data.get("line")), data.get("again") is not False
+        wants = set(check.redo_lines())
+        for line in lines:
+            best = next((x["best"] for x in check.lines() if x["sentence"] == line), None)
+            if best is None and not again:
+                raise Refused("That line has no whole read, so there is nothing to use in its place. Give the times it is at, or leave it out")
+            if best is None and line not in wants:
+                raise Refused("That line hasn't been read yet")
+            if best is None:
+                continue
+            if again:
+                best["redo"] = True
+            else:
+                best.pop("redo", None)
+                best["text"] = check.sentences[line].text       # reworded since: this read will do
+        return lines
+
+    # ---- hearing it back, on the prompter's own speakers
+
+    async def play(self, data: dict[str, Any]) -> dict[str, Any]:
+        """
+        {what}: "read" (all of it with the reads in use, from {line} on if one is given), "line" ({line}, and {take} for another than
+        the one in use), "pause", "carry_on", "next" and "back" (a line), or "stop".
+        """
+        s, what = self.server, str(data.get("what") or "read")
+        player = s.review_player
+        if what in ("pause", "stop"):
+            await asyncio.to_thread(player.stop)
+            if what == "stop":
+                player.pieces = []
+            await s.broadcast({"type": "review_player", **player.state()})
+            return self.playing()
+        self._free()
+        if what in ("carry_on", "next", "back"):
+            if not player.pieces:
+                raise Refused("Nothing is being played")
+            pieces, state = player.pieces, player.state()
+            at = state["at"]
+            if what != "carry_on":
+                starts = [p["at"] for i, p in enumerate(pieces) if i == 0 or p["sentence"] != pieces[i - 1]["sentence"]]
+                now = max([x for x in starts if x <= at + 0.001], default=0.0)
+                later, sooner = [x for x in starts if x > now], [x for x in starts if x < now]
+                if what == "next" and not later:
+                    raise Refused("That was the last line")
+                at = later[0] if what == "next" else sooner[-1] if sooner else 0.0
+            await s.play_pieces(pieces, at)
+            return self.playing()
+        if what not in ("read", "line"):
+            raise Refused("It can be read, line, pause, carry_on, next, back or stop")
+        await self._open(str(data.get("recording") or ""))
+        check = s.line_check
+        if not check.results or check.stale:
+            raise Refused("There's no recording open to play")
+        line = self._lines(data["line"])[0] if data.get("line") is not None else None
+        if what == "line" and line is None:
+            raise Refused("Say which line")
+        if what == "line" and data.get("take") is not None:
+            pieces = await asyncio.to_thread(s._take_piece, self._take(line or 0, data["take"])["id"])
+        else:
+            pieces = await asyncio.to_thread(lambda: pieces_from(check.timeline(), check.audio_file))
+        at = 0.0
+        if line is not None and data.get("take") is None:
+            its = [p for p in pieces if p["sentence"] == line]
+            if not its:
+                raise Refused("That line has no read to hear")
+            at = its[0]["at"]
+            if what == "line":
+                pieces, at = [{**p, "at": round(p["at"] - at, 3)} for p in its], 0.0
+        if not await s.play_pieces(pieces, at):
+            raise Refused("No sound was kept of it")
+        await asyncio.sleep(0.3)            # long enough for a player that can't start to say so
+        if player.problem:
+            raise Refused(player.problem)
+        return self.playing()
+
+    def heard_on_page(self, data: dict[str, Any]) -> None:
+        """A page says what is being played on it, a few times while it plays and as it stops."""
+        self._page = {"on": data.get("on") is True, "id": data.get("id"), "at": data.get("at"), "recording": str(data.get("recording") or "")[:40],
+                      "told": time.monotonic()}
+
+    def playing(self) -> dict[str, Any]:
+        """What is being played back, whoever pressed play: on these speakers, or on a page."""
+        s = self.server
+        state, check = s.review_player.state(), s.line_check
+        page = self._page
+        if not state["playing"] and page.get("on") and time.monotonic() - page["told"] < SHOWN_FOR:
+            if page["recording"]:
+                return {"playing": True, "on": "a page", "recording": page["recording"], "at": page["at"], "what": "the full recording"}
+            record = next((r for r in check.results if r["id"] == page["id"]), None)
+            return {"playing": True, "on": "a page", "recording": check.stamp, "at": page["at"], **self._line_of(record)}
+        if not s.review_player.pieces:
+            return {"playing": False}
+        now = next((p for p in reversed(s.review_player.pieces) if p["at"] <= state["at"] + 0.001), None)
+        record = next((r for r in check.results if now and r["id"] == now["id"]), None)
+        return {"playing": state["playing"], **({} if state["playing"] else {"paused": state["at"] > 0}), "on": "the prompter's speakers",
+                "recording": check.stamp, "at": state["at"], "of": state["total"], **self._line_of(record),
+                **({"problem": state["problem"]} if state["problem"] else {})}
+
+    def _line_of(self, record: dict[str, Any] | None) -> dict[str, Any]:
+        if record is None:
+            return {}
+        shown = [x.index for x in self.server.line_check.sentences if not x.header and x.slots]
+        return {"line": shown.index(record["sentence"]) + 1 if record["sentence"] in shown else 0, "take": record["take"], "says": record["text"]}
 
     # ---- scripts, never without a copy of how they were
 

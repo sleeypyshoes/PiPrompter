@@ -6302,6 +6302,16 @@
         markHead();
         if (going()) run();
     }
+    // The prompter is told what plays here, so that an AI asked about "this bit" knows which
+    let toldAt = 0;
+    function tellPlaying(on) {
+        const piece = tl.segments[head.seg];
+        if (!piece || on && Date.now() - toldAt < 2000) return;
+        toldAt = on ? Date.now() : 0;
+        send({ type: 'page_playing', on, id: piece.id, at: Math.round(((tlStart[head.seg] || 0) + head.off) * 100) / 100 });
+    }
+    deck.addEventListener('timeupdate', () => { if (going()) tellPlaying(true); });
+    deck.addEventListener('pause', () => tellPlaying(false));
     deck.addEventListener('play', () => { $('pl-play').textContent = '❚❚'; run(); });
     deck.addEventListener('pause', () => { $('pl-play').textContent = '▶'; drawWave(); markHead(); });
 

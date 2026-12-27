@@ -116,6 +116,19 @@ class TestSettingsComeAlong:
         pi.change("display", lineHeight=1.9)
         assert (await swap(pi, laptop))[1] == ["display.lineHeight"]
 
+    async def test_whether_sound_is_cleaned_by_itself_stays_on_its_machine(self, pair):
+        """27 Dec 2026: a Pi that waits to be asked stopped the laptop cleaning a voiceover. A list that still says so changes nothing."""
+        pi, laptop = pair
+        await swap(pi, laptop)
+        pi.change("cleaning", processing="manual", preset="podcast")
+        await swap(pi, laptop)
+        assert laptop.server.cleaning.settings["preset"] == "podcast" and laptop.server.cleaning.settings["processing"] == "auto"
+        older = pi.listed()
+        older["cleaning"] = {"value": {**older["cleaning"]["value"], "preset": "voiceover", "processing": "manual", "auto": False}, "at": 9_000_000_000_000}
+        laptop.leave(older)
+        await laptop.look()
+        assert laptop.server.cleaning.settings["processing"] == "auto"
+
     async def test_the_cleaning_is_one_choice(self, pair):
         """The profile in use on the other machine takes it, and whether sound is sent away stays as it was there."""
         pi, laptop = pair
