@@ -55,7 +55,7 @@ function CameraAccess(use) {
     return {
         post,
         state(d) { devices = Array.isArray(d.asks) ? d.asks : []; draw(); use.changed(); },
-        studio(d) { ais = Array.isArray(d.asks) ? d.asks : []; draw(); },
+        studio(d) { ais = !window.IN_STUDIO && Array.isArray(d.asks) ? d.asks : []; draw(); },      // inside Studio's page, that asks it itself
     };
 }
 // The prompter has gone from this page: a device that was removed is shown the asking page, instead of trying for ever

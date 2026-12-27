@@ -6308,6 +6308,7 @@ Ready when you are."></textarea>
             else if (cards.some(c => c.state === "copying")) footage = row("Copying from " + cards.find(c => c.state === "copying").name, "busy");
             else if (w && f.ftp && w.arriving) footage = row(`Receiving ${w.arriving} file${w.arriving === 1 ? "" : "s"} over Wi-Fi`, "busy");
             else if (ingest.state === "done") footage = row("In" + (cards.length ? ". " + cards[0].name + ": " + (FT_CARD[cards[0].state] || cards[0].state) : ""), "");
+            else if (ingest.state === "skipped") footage = row(ingest.message || "No footage to copy", "off");
             else if (cards.length) footage = row(`${cards[0].name}: ${cards[0].clips} clip${cards[0].clips === 1 ? "" : "s"}, ${FT_CARD[cards[0].state] || cards[0].state}`, "");
             else if (ingest.asked) footage = row("Waiting for the camera or card: plug it in", "busy");
             else if (!f.card && !f.ftp) footage = row("Off", "off");

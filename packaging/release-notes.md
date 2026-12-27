@@ -5,6 +5,7 @@
 - Starting a read now answers once the sound is being kept, or says why it isn't. It also says when no camera is connected.
 - It can choose the microphone, check its level, and change the text size, speed and mirroring.
 - After a read it gets the lines to read again and why, how each line's sound is, and the words that were said beside the words in the script. All of that is worked out on this computer, without the internet.
+- What it wants a yes for is asked on the prompter and the remote too, not only on Studio's page.
 - It can start the retakes, go to a line, clear the prompter, and change, rename or delete a script. The script as it was is always kept first, so it can be put back.
 
 **Voiceovers and other recordings of sound alone**
