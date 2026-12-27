@@ -72,3 +72,12 @@ class TestLint:
 
     def test_ruff_comes_with_the_development_tools(self):
         assert any(p.startswith("ruff") for p in extras()["dev"])
+
+
+class TestLogo:
+    def test_the_icon_has_every_size_windows_asks_for(self):
+        """Windows blurs the nearest size it finds, and pixel art shows it."""
+        data = (ROOT / "packaging/piprompter.ico").read_bytes()
+        count = int.from_bytes(data[4:6], "little")
+        sizes = {data[6 + 16 * i] or 256 for i in range(count)}
+        assert sizes == {16, 24, 32, 48, 64, 256}
