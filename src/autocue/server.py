@@ -48,6 +48,8 @@ from . import online as online_keys
 from . import recorder as recorders
 from .assist import Assist, key_of
 from .audio import base_name, device_name, find_input, input_devices, rescan_devices
+from .bin import Bin
+from .bin import Refused as BinRefused
 from .camera_access import HERE, OPENS_MULTICAM, CameraAccess, for_a_phone
 from .camera_marks import CameraMarks
 from .camerapage import CamerasPage
@@ -291,7 +293,6 @@ def _safe_name(name: str) -> str:
     return re.sub(r"\s+", " ", name).strip(" .")[:60].strip() or "Untitled"
 
 
-SCRIPT_UNDO_S = 30.0        # the remote offers Undo for 10 s; the rest is for a slow connection
 
 
 class _Sending(web.FileResponse):
@@ -592,7 +593,8 @@ class WebServer:
         self.shoots: Shoots = Shoots(self.pipeline.jobs, self.media_dir, Path(takes_dir).parent / "template")
         self.shoots.home = self._home_of
         self._keeping_scripts = threading.Lock()
-        self.line_check.held = self.pipeline.unfinished
+        # Making room takes the sound of old sessions that were sent: never of one with work left, or in the bin or the Archive
+        self.line_check.held = lambda: self.pipeline.unfinished() | {s for s in self.pipeline.jobs if self.bin.gone(s)}
         self.line_check.sent = self._sent_whole
         self.line_check.nearly_full = self._nearly_full
         self.line_check.clock_sure = clock_sure
@@ -806,6 +808,7 @@ class WebServer:
         self.app.middlewares.append(self.camera_access.door)     # after the gate: every page, request and socket
 
         self._setup_routes()
+        self.bin = Bin(self)                        # what is archived or deleted
         self.clearing_page = ClearingPage(self)     # uploaded sessions cleared off the prompter, and projects backed up
         self.practice = Practice(self)              # "Show me how"
         self.assist = Assist(self)                  # what Studio's connector asks for an AI (assist.py)
@@ -2232,7 +2235,7 @@ class WebServer:
 
     def _recordings_into(self) -> list[dict[str, Any]]:
         """Every recording, with the folder its project has on Drive and on a computer (none for Unsorted)."""
-        return [{**r, "into": self.projects.folder_of(r.get("project")), "part": self._part_folder(r["stamp"])} for r in self.line_check.recordings()]
+        return [{**r, "into": self.projects.folder_of(r.get("project")), "part": self._part_folder(r["stamp"])} for r in self.line_check.recordings(every=True)]
 
     def _part_folder(self, stamp: str) -> str:
         """What a recording's part's folder is called, if it was made in one: it has the same folder in the Drive."""
@@ -2582,6 +2585,7 @@ class WebServer:
             for r in recordings:
                 job = jobs.get(r["stamp"]) if place["active"] else None
                 r["sent"] = bool(job and job["stages"]["deliver"]["state"] == "done")
+                r["bin"] = self.bin.state_of(r["stamp"]) if place["active"] else ""
                 r["open"] = bool(place["active"] and self.line_check.results and r["stamp"] == self.line_check.stamp)
             place["recordings"] = recordings
             place["kept"] = sum(r["total"] for r in recordings)
@@ -2615,6 +2619,7 @@ class WebServer:
         try:
             if place["active"] and part == "all":
                 self.line_check.delete_recording(stamp)        # closes it if it is open, and its clips go too
+                self.bin.forget_recording(stamp)
             freed = await asyncio.get_event_loop().run_in_executor(None, storage.clear, place["folder"], stamp, part)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=404)
@@ -2725,7 +2730,7 @@ class WebServer:
         def look() -> list[dict[str, Any]]:
             found = []
             for stamp in sorted(self.pipeline.jobs, reverse=True):
-                folders = self._handover_folders(stamp)
+                folders = None if self.bin.gone(stamp) else self._handover_folders(stamp)
                 if folders is None:
                     continue
                 listed = [{"path": inside, "size": path.stat().st_size}
@@ -2765,7 +2770,7 @@ class WebServer:
         """The recordings whose edit isn't made, newest first, each with its files and what it was filmed for."""
         found = []
         for stamp in sorted(self.pipeline.jobs, reverse=True):
-            folders = self._raw_folders(stamp)
+            folders = None if self.bin.gone(stamp) else self._raw_folders(stamp)
             listed = [{"path": inside, "size": path.stat().st_size} for inside, path in handover.raw(folders[0], stamp, folders[1])] if folders else []
             if not listed:
                 continue
@@ -3204,7 +3209,7 @@ class WebServer:
         found = []
         for stamp in sorted(self.pipeline.jobs):
             folders = self._raw_folders(stamp)
-            if folders is None or self.pipeline.jobs[stamp]["facts"].get("taken_by"):
+            if folders is None or self.bin.gone(stamp) or self.pipeline.jobs[stamp]["facts"].get("taken_by"):
                 continue
             paths = dict(handover.raw(folders[0], stamp, None))
             if not paths:
@@ -3334,20 +3339,26 @@ class WebServer:
 
     async def _studio_said(self, data: dict[str, Any]) -> None:
         was = json.dumps(self.projects.state())
+        binned = await self.bin.said(data.get("projects"), data.get("bin"))
         if self.projects.from_studio(data.get("projects"), data.get("filming")):
             self._opened_by_hand = False
         self.projects.put_away()
         # The clock is on the ready screen's side here: while somebody reads, theirs is carried on until they stop
         if not self.is_prompting and not self.free.on and not self._opened_by_hand and self._fresh_for_part():
             await self.broadcast({"type": "line_check_state", **self.line_check.state()})
-        if json.dumps(self.projects.state()) != was:
+        if binned or json.dumps(self.projects.state()) != was:
             await self._projects_changed()
+        if binned:
+            await self.broadcast({"type": "line_check_state", **self.line_check.state()})
+            await self._jobs_changed()
 
     async def _ask_studio_projects(self) -> None:
         """At start-up: what changed in Studio while this was closed. If Studio isn't open, it says so itself when it is."""
         said, why = await suite.ask_studio("prompter/projects")
         if not why:
             await self._studio_said(said)
+            if "bin" in said:
+                await self.bin.hand_over()
 
     async def _give_part(self, pid: object, part: str, ref: dict[str, Any] | None) -> str:
         """A part's script, or none, as chosen here. Why not, in words ("" if it was done)."""
@@ -3430,8 +3441,16 @@ class WebServer:
             if ok and sid:
                 why = (await suite.ask_studio(f"projects/{sid}", {"name": (projects.get(pid) or {}).get("name")}))[1]
         elif do == "remove":
-            held = projects.remove(pid)
-            ok, undo = held is not None, ("remove", held)
+            sid = (projects.get(pid) or {}).get("studio")
+            try:
+                if sid:                 # one of the suite's: Studio puts it in the bin, and says so here
+                    why = (await suite.ask_studio(f"projects/{sid}/remove", {}))[1]
+                    ok, undo = not why, ("studio", sid)
+                else:
+                    await self.bin.delete_project(pid)
+                    undo = ("bin", pid)
+            except (BinRefused, OSError) as e:
+                ok, why = False, str(e) if isinstance(e, BinRefused) else "The disk couldn't be written to"
         elif do == "group":
             was = bool((projects.get(pid) or {}).get("archived"))
             ok = projects.put_in_group(pid, str(data.get("group") or ""))
@@ -3457,7 +3476,7 @@ class WebServer:
             ok = await (self._drive_use(pid) if do == "drive_use" else self._drive_own(pid))
         elif do == "undo":
             what, held = self.projects_undo.pop(str(data.get("undo") or ""), ("", None))
-            back = [self._drive_undo(what, held)] if what in ("import", "unimport", "drive_keep") else [projects.put_back(held)] if what == "remove" else [self._put(item, was) for item, was in held or []]
+            back = [self._drive_undo(what, held)] if what in ("import", "unimport", "drive_keep") else [await self._unbin(what, held)] if what in ("studio", "bin") else [self._put(item, was) for item, was in held or []]
             ok = bool(what) and all(back)
         if do in ("put", "make") and ok:
             items = data.get("items")
@@ -3477,6 +3496,16 @@ class WebServer:
         if ws is not None:
             await ws.send_json({"type": "project_done", "do": do, "ok": ok, "id": made or pid, "undo": token, **({"why": why} if why else {})})
         await self._projects_changed(do not in ("choose", "rename", "group", "group_make", "group_rename", "group_remove"))
+
+    async def _unbin(self, what: str, pid: str) -> bool:
+        """A project deleted a moment ago is back, with what went with it."""
+        if what == "studio":
+            return not (await suite.ask_studio(f"projects/{pid}/bin", {"do": "restore"}))[1]
+        try:
+            await self.bin.restore_project(pid)
+        except (BinRefused, OSError):
+            return False
+        return True
 
     async def _make_in_studio(self, pid: str) -> None:
         """A project made here is one of the suite's: Studio keeps it too, if it is open. Without Studio it is only here, as ever."""
@@ -3730,12 +3759,23 @@ class WebServer:
             return
         if stamp in self.pipeline.unfinished():     # all that is left of it is what failed: not to be tried again
             await self.pipeline.drop(stamp)
-        if self.line_check.delete_recording(data.get("stamp")):
-            self.projects.put_recording(stamp, "")
-            with contextlib.suppress(ValueError):
-                storage.clear(self.media_dir, str(data.get("stamp")), "all")       # its footage and edit go with it
-            await self.broadcast({"type": "line_check_state", **self.line_check.state()})
-            await self._jobs_changed()
+        if self.line_check.read_recording(stamp) is None or self.bin.gone(stamp):
+            return
+        await self.bin.put_recording(stamp)                 # nothing of it is removed: it can be restored (bin.py)
+        if self.line_check.stamp == stamp:
+            self.line_check.close()
+        await self.broadcast({"type": "line_check_state", **self.line_check.state()})
+        await self._jobs_changed()
+
+    async def _on_restore_recording_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        """Undo: a session just deleted is back in the lists."""
+        try:
+            await self.bin.restore_recording(str(data.get("stamp")))
+        except (BinRefused, OSError) as e:
+            await self.broadcast({"type": "recorder_warning", "message": str(e) if isinstance(e, BinRefused) else "The session couldn't be put back"})
+            return
+        await self.broadcast({"type": "line_check_state", **self.line_check.state()})
+        await self._jobs_changed()
 
     async def _on_new_recording_message(self, _ws: web.WebSocketResponse | None,
                                         _data: dict[str, object]) -> None:
@@ -3817,55 +3857,53 @@ class WebServer:
     async def _on_delete_script_message(self, _ws: web.WebSocketResponse | None,
                                         data: dict[str, object]) -> None:
         """Delete a saved script. Its recordings stay: each holds the script as it was read."""
-        target = self._saved_file(data.get("filename"))
-        if target is None:
+        try:
+            await self.put_script_away(data.get("filename"))
+        except (BinRefused, OSError) as e:
+            logger.warning("Couldn't delete the script: %s", e)
+            await self.broadcast({"type": "recorder_warning", "message": str(e) if isinstance(e, BinRefused) else "The script couldn't be deleted"})
             return
+        await self._scripts_changed()
+
+    async def put_script_away(self, filename: object, state: str = "deleted", by: str = "") -> str:
+        """A saved script into the bin or the Archive (bin.py). `by`: the project or part it goes with. What to restore it by."""
+        target = self._saved_file(filename)
+        if target is None:
+            raise BinRefused("That script isn't there any more")
         was = self._saved_ref(target)["filename"]
         loaded = self.loaded_script_source == "saved" and self.loaded_script_filename == was
         if loaded and self.is_prompting:
-            await self.broadcast({"type": "recorder_warning", "message": "That script is being read: stop first, then delete it"})
-            return
-        try:
-            held, st = target.read_bytes(), target.stat()
-            target.unlink()
-        except OSError as e:
-            logger.warning("Couldn't delete the script: %s", e)
-            return
-        project = self.projects.deleted({"filename": was, "source": "saved"})
+            raise BinRefused("That script is being read: stop first, then delete it")
+        held, st = target.read_bytes(), target.stat()
         fid = self.imports.of_mine(was)             # made from a Drive one: that is out of the lists too, and still in Drive
-        drive = (fid, self.imports.drop(fid)) if fid else None
-        now = time.monotonic()
-        self.deleted_scripts = {k: v for k, v in self.deleted_scripts.items() if now - v["at"] < SCRIPT_UNDO_S}
-        self.deleted_scripts[was] = {"at": now, "held": held, "edited": (st.st_atime_ns, st.st_mtime_ns), "loaded": loaded,
-                                     "project": project, "drive": drive}
+        bid = self.bin.keep_script(was, held, (st.st_atime_ns, st.st_mtime_ns), self.projects.of_script({"filename": was, "source": "saved"}),
+                                   state, by, (fid, self.imports.scripts.get(fid)) if fid else None)
+        try:
+            target.unlink()
+        except OSError:
+            self.bin.forget_script(bid)
+            raise
+        self.projects.deleted({"filename": was, "source": "saved"})
+        if fid:
+            self.imports.drop(fid)
+        self.deleted_scripts[was] = {"id": bid, "held": held, "loaded": loaded}
         if loaded:
             self._set_loaded(None, None)
-        await self._scripts_changed()
+        return bid
 
     async def _on_restore_script_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
-        """Undo: a script deleted a moment ago is put back where it was, and its recordings are its again."""
+        """Undo: a script deleted here is put back where it was, and its recordings are its again."""
         was = str(data.get("filename") or "")
         kept = self.deleted_scripts.get(was)
-        if kept is None or time.monotonic() - kept["at"] > SCRIPT_UNDO_S:
-            await self.broadcast({"type": "recorder_warning", "message": "Too late to put that script back"})
-            return
-        place = self.saved_dir / was
         try:
-            place.parent.mkdir(parents=True, exist_ok=True)
-            target = self._new_saved_file(place.stem, place.parent)
-            target.write_bytes(kept["held"])
-            os.utime(target, ns=kept["edited"])
-        except OSError as e:
+            if kept is None:
+                raise BinRefused("That script isn't in the bin any more")
+            ref = await self.bin.restore_script(kept["id"])
+        except (BinRefused, OSError) as e:
             logger.warning("Couldn't put the script back: %s", e)
-            await self.broadcast({"type": "recorder_warning", "message": "The script couldn't be put back"})
+            await self.broadcast({"type": "recorder_warning", "message": str(e) if isinstance(e, BinRefused) else "The script couldn't be put back"})
             return
         del self.deleted_scripts[was]
-        ref = self._saved_ref(target)
-        if ref["filename"] != was:              # its name was taken in the meantime
-            self.line_check.rename_ref({"filename": was, "source": "saved"}, ref, target.stem)
-        self.projects.put_script(ref, kept["project"] if self.projects.get(kept["project"]) else "")
-        if kept["drive"] and kept["drive"][1]:
-            self.imports.restore(kept["drive"][0], {**kept["drive"][1], "mine": ref["filename"]})
         # It was on screen, and nothing else has been put there since
         if kept["loaded"] and self.loaded_script_filename is None and self.script_text.strip() == kept["held"].decode("utf-8", "replace").replace("\r\n", "\n").strip():
             self._set_loaded(ref["filename"], "saved")
@@ -5317,6 +5355,7 @@ class WebServer:
             "start_redos": self._on_start_redos_message,
             "open_recording": self._on_open_recording_message,
             "delete_recording": self._on_delete_recording_message,
+            "restore_recording": self._on_restore_recording_message,
             "new_recording": self._on_new_recording_message,
             "save_script_as": self._on_save_script_as_message,
             "rename_script": self._on_rename_script_message,
@@ -6568,7 +6607,7 @@ class WebServer:
         self.line_check.write_in_thread = True      # the log is pushed to the drive off the main loop
         self.projects.write_in_thread = True
         if not self.media_problem:                  # with the recordings' drive not there, it waits for a start when it is
-            self.projects.from_folders(self.line_check.recordings())
+            self.projects.from_folders(self.line_check.recordings(every=True))
             if not self.projects.read_only:
                 self.imports.settle(self._drive_found(), self._drive_ids() or {})
         self._volume_task = asyncio.create_task(self.sound_page.bring_back())

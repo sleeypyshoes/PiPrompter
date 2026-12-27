@@ -538,11 +538,12 @@ class Clearing:
             if job is None or (look.state in ("safe", "not") and look.sent and look.sent != float(job["facts"].get("sent_at") or 0)) or \
                     (look.state == "not" and look.passing and self._fresh(job)):
                 del self.looks[stamp]           # gone, sent again since, or worth another look
-        self.ask("check", [s for s, job in self.queue.jobs.items() if s not in self.looks and self._fresh(job)])
+        self.ask("check", [s for s, job in self.queue.jobs.items() if s not in self.looks and self._fresh(job) and not self.queue.hidden(s)])
 
     def offer(self) -> list[str]:
         """The recordings to ask about: sent, checked, safe, and not said "not now" to."""
-        return sorted(s for s, look in self.looks.items() if look.state == "safe" and s in self.queue.jobs and self._fresh(self.queue.jobs[s]))
+        return sorted(s for s, look in self.looks.items() if look.state == "safe" and s in self.queue.jobs and self._fresh(self.queue.jobs[s])
+                      and not self.queue.hidden(s))
 
     def later(self) -> None:
         for stamp in self.offer():
@@ -553,7 +554,7 @@ class Clearing:
         """Each recording with anything big left, for the screens. (Reads the disk: on a thread.)"""
         out = []
         for stamp, job in sorted(self.queue.jobs.items(), reverse=True):
-            size = self.bytes_of(stamp)
+            size = 0 if self.queue.hidden(stamp) else self.bytes_of(stamp)
             if not size:
                 continue
             look, sent = self.looks.get(stamp), job["stages"]["deliver"]["state"] == "done"

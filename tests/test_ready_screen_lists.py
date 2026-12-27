@@ -429,11 +429,11 @@ class TestTheListOfRecordings:
         assert "const rank = { only: 0, busy: 1, safe: 2 };" in draw
 
     def test_a_recording_can_be_deleted_with_a_second_press(self):
-        """Its takes, sound, footage and edit go; it cannot be undone, so the first press only asks."""
+        """Its takes, sound, footage and edit go in the recycle bin; the first press only asks."""
         html = page()
         draw = between(page(), "function recRow(", "function renderRecs()")
         assert 'class="sb-btn red" id="sb-rec-delete-${r.stamp}" data-act="delete"' in draw
-        assert "${sure ? 'Press again to delete it, footage and edit too' : 'Delete'}" in draw
+        assert "${sure ? 'Press again: it goes in the recycle bin, footage and edit too' : 'Delete'}" in draw
         press = between(html, "} else if (act.dataset.act === 'delete') {", "} else {")
         assert "if (recDelete.stamp !== stamp || Date.now() - recDelete.at > 4000) {" in press
         assert press.index("return;") < press.index("delete_recording")
@@ -444,7 +444,7 @@ class TestTheListOfRecordings:
         stamp = server.line_check.stamp
         await server._jobs_changed()
         await server._on_delete_recording_message(None, {"stamp": stamp, "force": True})
-        assert server.line_check.recordings() == [] and stamp not in server.pipeline.jobs
+        assert server.line_check.recordings() == [] and stamp not in [j["stamp"] for j in server.pipeline.state()["jobs"]]
 
     def test_a_controller_lands_on_the_first_of_them(self):
         html = page()

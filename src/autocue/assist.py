@@ -28,6 +28,7 @@ import numpy as np
 from aiohttp import web
 
 from . import allsettings, correct, soundcheck, suite
+from .bin import Refused as BinRefused
 from .camera_access import HERE
 from .conform.apart import _lower
 from .judge import Heard, align, choose_words, same_word, sentence_at
@@ -1110,31 +1111,37 @@ class Assist:
         if (s._loaded_script_info() or {}) == was:
             self._free()
         try:
-            before = await asyncio.to_thread(self._keep, target)
+            before = await s.put_script_away(was["filename"])
+        except BinRefused as e:
+            raise Refused(str(e)) from e
         except OSError as e:
-            raise Refused("The script couldn't be kept a copy of, so it wasn't deleted") from e
-        await s._on_delete_script_message(None, {"filename": was["filename"]})
-        if target.exists():
-            raise Refused("The script couldn't be deleted")
-        return {"deleted": was["filename"], "before": before, "project": project}
+            raise Refused("The script couldn't be deleted") from e
+        await s._scripts_changed()
+        return {"deleted": was["filename"], "before": f"{before}.md", "project": project}
 
     async def delete_project(self, data: dict[str, Any]) -> dict[str, Any]:
-        """A project taken off the list here. Its scripts and recordings stay, with no project. `undo` is for restore_project."""
+        """A project that is only here into the bin, with its scripts and recordings (bin.py). `undo` is for restore_project."""
         s, pid = self.server, str(data.get("project") or "")
         self._free()
-        held = s.projects.remove(pid)
-        if held is None:
+        if s.projects.get(pid) is None:
             raise Refused("There's no project with that id")
-        folder = self._before()
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / f"project_{pid}.json").write_text(json.dumps(held), encoding="utf-8")
+        try:
+            went = await s.bin.delete_project(pid)
+        except (BinRefused, OSError) as e:
+            raise Refused(str(e) if isinstance(e, BinRefused) else "The project couldn't be deleted") from e
         await s._projects_changed()
-        return {"deleted": held["project"]["name"], "scripts": len(held["scripts"]), "recordings": len(held["recordings"]), "undo": pid}
+        await s._jobs_changed()
+        return {"deleted": went["name"], "scripts": went["scripts"], "recordings": went["recordings"], "undo": pid}
 
     async def restore_project(self, data: dict[str, Any]) -> dict[str, Any]:
         """The project {undo} from delete_project, with what was in it, but for what has been put in another project since."""
         s, pid = self.server, str(data.get("undo") or "")
-        kept = self._before() / f"project_{pid}.json"
+        if pid in s.bin.data["projects"]:
+            await s.bin.restore_project(pid)
+            await s._projects_changed()
+            await s._jobs_changed()
+            return {"project": pid, "name": (s.projects.get(pid) or {}).get("name")}
+        kept = self._before() / f"project_{pid}.json"           # deleted by a version from before the bin
         if not re.fullmatch(r"\w+", pid) or not kept.is_file():
             raise Refused("There's no deleted project with that id")
         if not s.projects.put_back(json.loads(kept.read_text(encoding="utf-8"))):
@@ -1148,6 +1155,13 @@ class Assist:
         old words are back in it, and the words they take the place of are kept in turn.
         """
         s, name = self.server, str(data.get("before") or "")
+        if s.bin.script(name.removesuffix(".md")) and not data.get("filename"):
+            try:
+                ref = await s.bin.restore_script(name.removesuffix(".md"))
+            except (BinRefused, OSError) as e:
+                raise Refused(str(e) if isinstance(e, BinRefused) else "The script couldn't be put back") from e
+            await s._scripts_changed()
+            return {**ref, "title": Path(ref["filename"]).stem}
         kept = self._before() / name
         if not re.fullmatch(r"[^/\\]+\.md", name) or not kept.is_file():
             raise Refused("There's no copy with that name")
@@ -1155,11 +1169,6 @@ class Assist:
         if data.get("filename"):
             return await self.edit_script({"filename": data["filename"], "text": text})
         stem = re.sub(r" \(\d+\)$", "", kept.stem[20:]) or "Script"
-        if s.deleted_scripts.get(f"{stem}.md") and not (s.saved_dir / f"{stem}.md").exists():
-            await s._on_restore_script_message(None, {"filename": f"{stem}.md"})      # a moment ago: its project and all
-            target = s.saved_dir / f"{stem}.md"
-            if target.is_file():
-                return {**s._saved_ref(target), "title": target.stem}
         s.saved_dir.mkdir(parents=True, exist_ok=True)
         target = s._new_saved_file(stem)
         target.write_text(text, encoding="utf-8", newline="\n")

@@ -306,7 +306,8 @@ class TestAfterTheRead:
         assert server.sent[-1]["type"] == "recorder_warning"
         assert [r["stamp"] for r in server.line_check.recordings()] == [stamp]
         await server._on_delete_recording_message(None, {"stamp": stamp, "force": True})
-        assert server.line_check.recordings() == [] and stamp not in server.pipeline.jobs
+        assert server.line_check.recordings() == [] and stamp not in [j["stamp"] for j in server.pipeline.state()["jobs"]]
+        assert not server.pipeline.at_work(stamp)
 
     async def test_its_cleaning_is_stopped_if_that_had_begun(self, server):
         await read_a_line(server)

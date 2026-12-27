@@ -166,12 +166,16 @@ class ClearingPage:
         if self._clearing:
             return web.json_response({"error": "Already clearing"}, status=409)
         self._clearing = True
-        freed, done, kept = 0, 0, []
+        freed, done, binned, kept = 0, 0, 0, []
         try:
             for folder, stamps in asked.items():
                 clearing = places[folder][1]
                 for stamp in dict.fromkeys(stamps):
-                    went, why = await clearing.clear(stamp)
+                    if clearing is self.here:       # into the recycle bin: nothing is removed, and it can be restored
+                        went, why = 0, await self._to_the_bin(stamp)
+                        binned += not why
+                    else:                           # on a drive that recordings were kept on before, which has no bin
+                        went, why = await clearing.clear(stamp)
                     freed, done = freed + went, done + (not why)
                     if why:
                         kept.append({"name": clearing.queue.jobs[stamp]["name"], "why": why})
@@ -180,7 +184,18 @@ class ClearingPage:
         await self.server.broadcast({"type": "line_check_state", **self.server.line_check.state()})
         await self.server._jobs_changed()
         await self.tell()
-        return web.json_response({**await asyncio.to_thread(self.state), "freed": freed, "cleared": done, "kept": kept})
+        return web.json_response({**await asyncio.to_thread(self.state), "freed": freed, "cleared": done, "binned": binned, "kept": kept})
+
+    async def _to_the_bin(self, stamp: str) -> str:
+        """An uploaded session deleted: only one just found safe. Returns why not."""
+        look = self.here.looks.get(stamp)
+        why = "It has not been checked" if look is None or look.state != "safe" else self.here.refused(stamp)
+        if why:
+            return why
+        self._closing(stamp)
+        await self.server.bin.put_recording(stamp)
+        self.here.looks.pop(stamp, None)
+        return ""
 
     # ------------------------------------------------------ backing a project up
 

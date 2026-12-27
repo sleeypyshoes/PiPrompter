@@ -811,14 +811,14 @@ class Footage:
                 known = tuple((str(f[0][0]), (st := f[0][0].stat()).st_size, st.st_mtime) for f in every)
             except OSError:
                 continue
-            said = str(self.tests.version if self.tests is not None else 0) + json.dumps([[s, j["facts"].get("picked"), j["facts"].get("not_here"), len(j["facts"].get("footage") or ()), bool(j["facts"].get("cleared"))]
+            said = str(self.tests.version if self.tests is not None else 0) + json.dumps([[s, j["facts"].get("picked"), j["facts"].get("not_here"), len(j["facts"].get("footage") or ()), bool(j["facts"].get("cleared")), self.pipeline.hidden(s)]
                                for s, j in sorted(self.pipeline.jobs.items())])
             if self._strays.get(dev, (None,))[0] != (known, said):
                 its, todo = set(), []
                 for stamp, job in self.pipeline.jobs.items():
                     files, have = self.chosen(stamp, card), job["facts"].get("footage") or {}
                     its |= {path for path, _sub in files}
-                    if job["facts"].get("cleared"):
+                    if job["facts"].get("cleared") or self.pipeline.hidden(stamp):      # one in the bin is not copied, and its clips are no strays
                         continue
                     todo += [{"name": path.name, "camera": cameras.body(path)[0] or card["name"], "size": path.stat().st_size, "stamp": stamp,
                               **({"wifi": True} if card.get("inbox") and dev != OWN else {})}
@@ -883,7 +883,7 @@ class Footage:
         if place is not None:
             to = next((stamp for stamp, job in sorted(self.pipeline.jobs.items(), reverse=True) if job["facts"].get("placed") == place["key"]
                        and (span := job["facts"].get("loose")) and span[0] - LOOSE_GAP <= ended and began <= span[1] + LOOSE_GAP
-                       and not self.pipeline.at_work(stamp) and not self.old(job) and not job["facts"].get("cleared")), None)
+                       and not self.pipeline.at_work(stamp) and not self.old(job) and not job["facts"].get("cleared") and not self.pipeline.hidden(stamp)), None)
             if to is not None:
                 return to
         to = unlined.bare(self.folder, began, "", (place or {}).get("name") or name, (place or {}).get("part"))
@@ -928,7 +928,7 @@ class Footage:
         """Whether there is a session of the last day or so that a clip could be put with: made at the prompter, not of loose clips."""
         for stamp, job in self.pipeline.jobs.items():
             with contextlib.suppress(ValueError):
-                if not job["facts"].get("loose") and abs(time.time() - datetime.strptime(stamp, "%Y-%m-%d_%H-%M-%S").timestamp()) < LOOSE_AGE:
+                if not job["facts"].get("loose") and not self.pipeline.hidden(stamp) and abs(time.time() - datetime.strptime(stamp, "%Y-%m-%d_%H-%M-%S").timestamp()) < LOOSE_AGE:
                     return True
         return False
 
@@ -974,7 +974,7 @@ class Footage:
         # Another card of the same shoot, or the rest of a long one: it joins what was made of the first
         to = next((stamp for stamp, job in sorted(self.pipeline.jobs.items(), reverse=True) if (span := job["facts"].get("loose"))
                    and span[0] - LOOSE_GAP <= ended and began <= span[1] + LOOSE_GAP and not self.pipeline.at_work(stamp)
-                   and not self.old(job) and not job["facts"].get("cleared")), None)
+                   and not self.old(job) and not job["facts"].get("cleared") and not self.pipeline.hidden(stamp)), None)
         try:
             if to is None:
                 to = unlined.bare(self.folder, began, "", datetime.fromtimestamp(began).strftime("Shoot %d %b %Y %H.%M"))
@@ -1260,6 +1260,8 @@ class Footage:
         if self.refresh is not None:
             self.refresh()
         for stamp in sorted(self.pipeline.jobs):
+            if self.pipeline.hidden(stamp):
+                continue
             stage = self.pipeline.jobs[stamp]["stages"]["ingest"]
             if self.old(self.pipeline.jobs[stamp]) and not self.pipeline.jobs[stamp]["facts"].get("cut_off"):
                 left = left or bool(self.wanted(stamp, card))

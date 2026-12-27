@@ -102,9 +102,10 @@ class TestDeletingAScript:
         assert (server.saved_dir / "One.md").read_text(encoding="utf-8") == "another"
         assert (server.saved_dir / "One 2.md").exists() and recording(server)["script"]["filename"] == "One 2.md"
 
-    async def test_too_late(self, server, monkeypatch):
+    async def test_gone_for_good(self, server):
+        """Deleted permanently in the meantime: it says so, and makes nothing up."""
         await server._on_delete_script_message(None, {"filename": "One.md"})
-        monkeypatch.setattr(server_module, "SCRIPT_UNDO_S", -1)
+        await server.bin.for_good("script", next(iter(server.bin.data["scripts"])))
         await server._on_restore_script_message(None, {"filename": "One.md"})
         assert warned(server) and not (server.saved_dir / "One.md").exists()
 
@@ -113,9 +114,6 @@ class TestDeletingAScript:
         server.is_prompting = True
         await server._on_delete_script_message(None, {"filename": "One.md"})
         assert (server.saved_dir / "One.md").exists() and warned(server)
-
-    def test_the_page_offers_undo_for_less_time_than_the_prompter_keeps_it(self):
-        assert int(re.search(r"LIB_UNDO_MS = (\d+)", PAGE)[1]) == 10000 < server_module.SCRIPT_UNDO_S * 1000
 
 
 class TestDeletingARecording:

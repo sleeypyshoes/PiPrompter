@@ -344,14 +344,14 @@ class TestScripts:
             assert status == 200 and back["filename"] == "Facts.md" and (server.saved_dir / "Facts.md").read_text(encoding="utf-8") == SCRIPT
 
     async def test_a_project_deleted_and_put_back(self, server):
-        """Its script and its recording stay, counted, and come back into it, also after the prompter was closed in between."""
+        """Its script and its recording go with it, counted, and come back into it, also after the prompter was closed in between."""
         ref = await save(server)
         pid = server.projects.make("Old one")
         server.projects.put_script(ref, pid)
         server.projects.put_recording("2026-01-01_10-00-00", pid)
         status, said = await do(server, "delete_project", project=pid)
         assert status == 200 and (said["deleted"], said["scripts"], said["recordings"]) == ("Old one", 1, 1)
-        assert server.projects.get(pid) is None and (server.saved_dir / "Facts.md").exists()
+        assert server.projects.get(pid) is None and not (server.saved_dir / "Facts.md").exists()
         server.projects_undo.clear()
         status, back = await do(server, "restore_project", undo=said["undo"])
         assert status == 200 and back == {"project": pid, "name": "Old one"}

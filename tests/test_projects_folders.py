@@ -89,7 +89,7 @@ class TestTheProjectsFolder:
     def test_every_recording_is_told_its_own(self, server, monkeypatch):
         kitchen = server.projects.make("Kitchen")
         server.projects.put_recording("2026-12-21_10-00-00", kitchen)
-        monkeypatch.setattr(server.line_check, "recordings", lambda: [
+        monkeypatch.setattr(server.line_check, "recordings", lambda every=False: [
             {"stamp": s, "name": "x", "project": server.projects.of_recording(s)} for s in ("2026-12-21_10-00-00", "2026-12-21_11-00-00")])
         server._jobs_state()
         assert [server.pipeline.jobs[s]["facts"]["into"] for s in ("2026-12-21_10-00-00", "2026-12-21_11-00-00")] == ["Kitchen", ""]
