@@ -10,7 +10,7 @@ and automatically scroll through your script in real-time.
 """
 
 # The one place the version is written: pyproject.toml, the pages and the releases all read it from here
-__version__ = "0.27.0"
+__version__ = "0.28.0"
 
 from .audio import AudioCapture, list_devices
 from .main import AutocueApp
