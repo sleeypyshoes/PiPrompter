@@ -1903,6 +1903,16 @@
     }
 
     const TOAST_CLEAR = 'nav, #deck, .controls, #mover-row, #mover-lost, .keys, #cam-bar, #free-btn, #ph-filming, #review-foot';
+    // Clips on a card that are in no session, with a part they could be for: said once, with where the answer is chosen
+    let footageAsked = '';
+    try { footageAsked = sessionStorage.getItem('autocue.footageAsked') || ''; } catch (e) { /* said again then */ }
+    function footageAsk() {
+        const ask = (footage || {}).ask;
+        if (!ask || ask.key === footageAsked) return;
+        footageAsked = ask.key;
+        try { sessionStorage.setItem('autocue.footageAsked', ask.key); } catch (e) { /* said again then */ }
+        toast(ask.say + ' Choose in Settings, Post, Footage.', 'warning', 'footage-ask');
+    }
     function toastReading() { return false; }       // whoever holds the remote can close one
     // ---- messages: small cards in the corner (the same in index.html and remote.html, checked by a test)
     const TOAST_MS = { ok: 4000, info: 4000, warning: 6000, error: 0 };     // 0: stays until it is closed
@@ -5329,6 +5339,7 @@
             footage = await r.json();
         } catch (e) { return; }
         renderFootage();
+        footageAsk();
     }
     const AFTER_SAYS = {
         auto: 'Does all the processing, then uploads. Delivery says where to. Older shoots wait until you press Start.',
@@ -7150,6 +7161,7 @@
             case 'footage':
                 footage = data;
                 renderFootage();
+                footageAsk();
                 break;
             case 'footage_list':
                 if (footage) { footage.list = data.list; renderClips(); }

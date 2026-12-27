@@ -195,6 +195,34 @@ class TestWhatItCanBeFor:
         assert server._footage_place(to.format(pid=server.projects.by_studio("s1")["id"], own=own)) is None
 
 
+class TestAskedByItself:
+    ROWS = {"list": {"rows": [{"state": "unmatched", "dev": "sda1", "id": "a"}, {"state": "safe", "dev": "sda1", "id": "b"}]}, "older": []}
+    FOR = [{"to": "project:x", "name": "Potato history: decide the part later"}]
+
+    def test_clips_in_no_session_and_a_part_they_could_be_for(self):
+        """The screens then put the question, once for what is waiting."""
+        ask = WebServer._footage_ask(self.ROWS, self.FOR)
+        assert ask == {"key": "sda1:a", "say": "A clip that is in no session: what is it for?"}
+        more = WebServer._footage_ask({**self.ROWS, "older": [{"key": "1-2"}]}, self.FOR)
+        assert more["key"] != ask["key"] and more["say"] == "Clips that are in no session: what are they for?"
+
+    def test_nothing_is_asked_with_nothing_waiting_or_no_part(self):
+        """With no project of Studio's the screens stay as they were."""
+        assert WebServer._footage_ask(self.ROWS, []) is None
+        assert WebServer._footage_ask({"list": {"rows": [{"state": "safe"}]}, "older": []}, self.FOR) is None
+        assert WebServer._footage_ask({}, self.FOR) is None
+
+    def test_it_is_in_what_the_screens_are_told(self, server):
+        """Nothing is on a card here, so nothing is asked."""
+        assert server._footage_state()["ask"] is None
+
+    @pytest.mark.parametrize("page", ["index.html", "remote.html"])
+    def test_both_screens_ask_once(self, page):
+        """Each keeps the key it asked for, so the same clips are not asked about again."""
+        text = (Path(__file__).parent.parent / "src" / "autocue" / "static" / page).read_text(encoding="utf-8")
+        assert "function footageAsk()" in text and "ask.key === footageAsked" in text and "'footage-ask'" in text
+
+
 class TestAskedFromAScreen:
     async def test_a_part_or_a_clip_that_has_gone_is_refused_in_words(self, server):
         """A part that has gone before anything is made; with a good part, clips that have gone as before."""

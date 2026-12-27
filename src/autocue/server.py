@@ -2042,7 +2042,22 @@ class WebServer:
 
     def _footage_state(self) -> dict[str, Any]:
         """What comes in from the cameras, and what is done with it by itself."""
-        return {**self.footage.state(), "anysync": self.syncing.state(), **self._after(), "for": self._footage_for()}
+        state, choices = self.footage.state(), self._footage_for()
+        return {**state, "anysync": self.syncing.state(), **self._after(), "for": choices, "ask": self._footage_ask(state, choices)}
+
+    @staticmethod
+    def _footage_ask(state: dict[str, Any], choices: list[dict[str, str]]) -> dict[str, str] | None:
+        """
+        The question the screens put by themselves when a card holds clips that are in no recording and there is a part
+        they could be for: {"key", "say"}. `key` changes only when what is waiting changes, so it is asked once.
+        """
+        single = [r for r in (state.get("list") or {}).get("rows") or [] if r.get("state") == "unmatched"]
+        older = state.get("older") or []
+        if not choices or not (single or older):
+            return None
+        key = "|".join(sorted([f"{r.get('dev')}:{r.get('id')}" for r in single] + [str(o.get("key")) for o in older]))
+        what = "A clip that is" if len(single) == 1 and not older else "Clips that are"
+        return {"key": key, "say": f"{what} in no session: what is it for?" if what.startswith("A ") else f"{what} in no session: what are they for?"}
 
     def _footage_for(self) -> list[dict[str, str]]:
         """
