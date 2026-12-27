@@ -8,6 +8,7 @@ from aiohttp.test_utils import TestServer
 
 from autocue import multicam_link
 from autocue.camera_marks import AUTO, CameraMarks, camera_for
+from autocue.judge import split_sentences
 from autocue.recorder import Multicam
 from autocue.script_diff import insert_before_line, remove_line
 from autocue.script_parser import parse_script, render_markdown, strip_camera_marks
@@ -30,6 +31,10 @@ class TestReadingTheMarks:
         assert [t.text for t in parsed(SCRIPT).raw_tokens] == [t.text for t in parsed(PLAIN).raw_tokens]
         assert ScriptTracker(SCRIPT).words == ScriptTracker(PLAIN).words
         assert [w.text for w in parse_script(SCRIPT).speakable_words] == [w.text for w in parse_script(PLAIN).speakable_words]
+
+    def test_the_lines_checked_after_a_read_are_the_same(self):
+        """A mark is never taken for a missed word, by the line check or by an AI going through the read."""
+        assert [s.text for s in split_sentences(parsed(SCRIPT), False)] == [s.text for s in split_sentences(parsed(PLAIN), False)]
 
     def test_each_stands_before_its_word(self):
         """With and without a space after it."""
