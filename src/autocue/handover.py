@@ -11,7 +11,9 @@ in. Nothing here needs the internet.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
+from . import projectfolder
 from .safefile import LOCK
 
 HERE_ONLY = ("jobs.json",)      # how far the work here is: nothing to the computer it is sent to
@@ -69,3 +71,28 @@ def files(session: Path, footage: Path | None = None, clips: bool = True, proxie
 def find(session: Path, footage: Path | None, wanted: str, clips: bool = True, proxies: bool = True) -> Path | None:
     """The file a computer asked for by its place in the folder: only ever one that is listed."""
     return next((path for inside, path in files(session, footage, clips, proxies) if inside == wanted), None)
+
+
+def extras(media: Path) -> list[dict[str, Any]]:
+    """
+    What a project's own folder holds beside its recordings, for a computer that fetches the whole project: the
+    copies of its scripts and Studio's Ready to edit. [{"id", "name", "folder", "files": [(where it goes in the
+    project's folder, where it is here)]}], one for each project's folder, with or without such files.
+    """
+    found = []
+    for folder in projectfolder.projects(media):
+        about = projectfolder.about(folder)
+        listed: list[tuple[str, Path]] = []
+        for under in (projectfolder.SCRIPTS, projectfolder.EDIT):
+            if (folder / under).is_dir():
+                for path in sorted(p for p in (folder / under).rglob("*") if p.is_file()):
+                    if path.name.endswith((".part", LOCK)) or path.name == projectfolder.LISTED:
+                        continue        # which copy follows which script is this machine's own business
+                    listed.append(("/".join([under, *path.relative_to(folder / under).parts]), path))
+        found.append({"id": about["id"], "name": about["name"], "folder": folder.name, "files": listed})
+    return found
+
+
+def find_extra(media: Path, project: str, wanted: str) -> Path | None:
+    """A project's script or edit that a computer asked for by its place: only ever one that is listed."""
+    return next((path for e in extras(media) if e["id"] == project for inside, path in e["files"] if inside == wanted), None)
