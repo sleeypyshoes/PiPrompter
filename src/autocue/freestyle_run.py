@@ -233,7 +233,7 @@ class FreestyleRun:
 
     async def cameras_recording(self, on: bool) -> None:
         """The cameras were started or stopped in multicam itself: the shoot follows."""
-        if on and not self.server.is_prompting:
+        if on and not self.server.is_prompting and not self.server.room.on:     # a podcast is a shoot of its own, made by Studio
             await self.start("multicam")
         elif not on and self.on:
             await self.stop(cameras=False)
