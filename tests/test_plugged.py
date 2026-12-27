@@ -194,7 +194,7 @@ class TestARealDrive:
     async def test_found_copied_from_left_as_it_was_and_ejected(self, real_drive, tmp_path, monkeypatch):
         """Everything but the plug: a card's worth of clips on an exFAT drive the computer itself has opened."""
         make_card(real_drive, {"C0001": SHOT - 5 * DAY, "C0002": SHOT + 200})
-        before = everything(real_drive)
+        before = {k: v for k, v in everything(real_drive).items() if not k.startswith(".fseventsd/")}
         rig = Rig(tmp_path, {}, plugged.volumes(), real_drive)
         rig.queue.start()
         try:
@@ -206,7 +206,8 @@ class TestARealDrive:
             assert rig.footage.bring(rig.footage.older[0]["key"]) == ""
             made = next(s for s in rig.queue.jobs if s != STAMP)
             await until(lambda: rig.queue.jobs[made]["stages"]["ingest"]["state"] == "done")
-            assert everything(real_drive) == before
+            # macOS keeps a log of its own on any drive it has open, and may start it at any moment. Everything else is as it was
+            assert {k: v for k, v in everything(real_drive).items() if not k.startswith(".fseventsd/")} == before
             assert await rig.footage.eject(card["dev"]) == ""
             assert card["dev"] not in rig.footage.cards
             if sys.platform == "darwin":

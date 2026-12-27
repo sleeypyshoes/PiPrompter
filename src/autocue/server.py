@@ -44,6 +44,7 @@ from . import battery as batteries
 from . import director as director_keys
 from . import online as online_keys
 from . import recorder as recorders
+from .assist import Assist, key_of
 from .audio import base_name, device_name, find_input, input_devices, rescan_devices
 from .camera_access import HERE, OPENS_MULTICAM, CameraAccess, for_a_phone
 from .camerapage import CamerasPage
@@ -417,6 +418,8 @@ class Screen(web.WebSocketResponse):
         self.away = False       # came in by the internet entrance
         self.follows = False    # a phone camera's: it hears the script and the place, and is never listened to
         self.prompter = False   # a phone or tablet that is a prompter (prompter_screens.py)
+        self.showing: dict[str, Any] | None = None      # what it says is on it (assist.py)
+        self.mended = ""        # the script it was sent again, as it showed another
 
     async def prepare(self, request: web.BaseRequest) -> Any:
         writer = await super().prepare(request)
@@ -772,6 +775,8 @@ class WebServer:
         self._setup_routes()
         self.clearing_page = ClearingPage(self)     # uploaded sessions cleared off the prompter, and projects backed up
         self.practice = Practice(self)              # "Show me how"
+        self.assist = Assist(self)                  # what Studio's connector asks for an AI (assist.py)
+        self.assist.mount(self.app.router)
         self.spoken = Spoken(self)                  # "Hey Studio, fresh take"
 
     def _script_roots(self) -> dict[str, Path | None]:
@@ -2059,6 +2064,9 @@ class WebServer:
         if not isinstance(data, dict):
             return web.json_response({"error": "Bad request"}, status=400)
         self.pipeline.sync(self._recordings_into())
+        job = self.pipeline.jobs.get(str(data.get("stamp") or ""))
+        if job is not None and job["facts"].pop("no_camera", None) and job["stages"]["ingest"]["state"] != "running":
+            job["stages"]["ingest"].update(state="waiting", asked=False)        # its card may be in this time
         if data.get("stage") == "ingest":
             self.footage.try_again(str(data.get("stamp") or ""))        # what could not be read is tried once more
         problem = self.pipeline.ask(str(data.get("stamp") or ""), str(data.get("stage") or ""))
@@ -2600,7 +2608,8 @@ class WebServer:
         """The scripts there are, by project, and the one on screen."""
         found, projects = self._get_sample_scripts(), self.projects.state()
         return web.json_response({
-            "projects": [{"id": p["id"], "name": p["name"]} for p in projects["projects"]], "current": projects["current"],
+            "projects": [{"id": p["id"], "name": p["name"], "studio": p.get("studio") or "", "archived": bool(p.get("archived"))} for p in projects["projects"]],
+            "current": projects["current"],
             "scripts": [{"title": s["title"], "filename": s["filename"], "source": s["source"], "path": s["path"],
                          "project": s.get("project", ""), "edited": s["edited"], "read": s["read"]}
                         for group in ("saved", "extras", "samples") for s in found[group]],
@@ -2645,7 +2654,8 @@ class WebServer:
         if self.is_prompting or self.free.on:
             return web.json_response({"error": "Somebody is reading. Stop first"}, status=409)
         await self._open_script(text, filename, source)
-        return web.json_response({"ok": True})
+        await asyncio.sleep(0.4)            # for the screens to say what is on them now
+        return web.json_response({"ok": True, "now": self.assist.now()})
 
     async def _handle_script_find(self, request: web.Request) -> web.Response:
         """The scripts in the lists with a line that has every one of the words in ?q=, and that line."""
@@ -3768,9 +3778,16 @@ class WebServer:
     # ------------------------------------------------------------ the mode
 
     def sound_only(self, stamp: str) -> bool:
-        """Whether a recording was made in audio mode (no cameras)."""
+        """Whether a recording was made in audio mode (no cameras), or its edit is made as if it was: nobody has its clips (ingest.py)."""
         about = self.line_check.read_recording(stamp)
-        return bool(about) and mode_of(about.get("mode")) == "audio"
+        job = self.pipeline.jobs.get(stamp) or {}
+        return bool(about) and (mode_of(about.get("mode")) == "audio" or bool((job.get("facts") or {}).get("no_camera")))
+
+    def mode_now(self) -> str:
+        """Video or audio, for what is recorded next: a voiceover part of Studio's running order is sound only, whatever the mode."""
+        film = self.projects.filming
+        part = self.projects.part((self.projects.by_studio(film["project"]) or {}).get("id"), film["part"]) if film else None
+        return "audio" if part is not None and part["kind"] == "voiceover" else self.mode
 
     # ------------------------------------------- controllers and other devices
 
@@ -4453,7 +4470,7 @@ class WebServer:
         """Start (or stop) the cameras, and say so by name if one does not confirm."""
         if rolling:
             await self.cameras_page.test.finish(hurry=True)     # a read goes before a camera test
-        if self.recorder.name == "off":
+        if self.recorder.name == "off" or (rolling and self.mode_now() == "audio"):
             return
         async with self.battery.hold():     # the battery keeps off the radio meanwhile
             missed = await (self.recorder.roll() if rolling else self.recorder.cut())
@@ -4642,6 +4659,7 @@ class WebServer:
                 "freestyle": self.free.state(),
                 "script": self.script_text,
                 "scriptHtml": self.script_html,
+                "key": key_of(self.script_html),
                 "totalWords": self.total_words,
                 "settings": self.settings,
                 "samples": self._get_sample_scripts(),
@@ -4675,6 +4693,8 @@ class WebServer:
             })
             if self.camera_access.asking:
                 await self.camera_access.tell(ws)
+            if self.assist.asks:
+                await self.assist.tell_asks(ws)
 
             async for msg in ws:
                 if msg.type == web.WSMsgType.TEXT:
@@ -4717,7 +4737,7 @@ class WebServer:
         msg_type: object | None = data.get("type")
         if not msg_type:
             return
-        if msg_type not in ("frontend_highlight", "steady_at"):  # the display's own chatter
+        if msg_type not in ("frontend_highlight", "steady_at", "showing"):  # the display's own chatter
             self.last_activity = time.monotonic()
 
         # Message type to handler dispatch
@@ -4779,6 +4799,7 @@ class WebServer:
             "review_stop": self._on_review_stop_message,
             "delete_line": self._on_delete_line_message,
             "leave_out": self._on_leave_out_message,
+            "showing": self.assist.seen,
         }
 
         handler: object | None = handlers.get(
@@ -5218,6 +5239,7 @@ class WebServer:
             self.take_log.position = 0
         if self.redos is None and not self._opened_by_hand:
             self._fresh_for_part()
+        self.line_check.mode = self.mode_now()
         self.line_check.start_session()
         self.line_check.note_press("start", word=self.take_log.position)
         self._roll_soon(True)
@@ -5434,6 +5456,7 @@ class WebServer:
             "totalWords": self.total_words,
             "wordIndex": word_index,
             "loadedScript": self._loaded_script_info(),
+            "key": key_of(self.script_html),
         })
         if takes_moved or self.line_check.results:
             # The takes followed their lines through the edit, and a line
@@ -5579,14 +5602,18 @@ class WebServer:
     # then stops. Each new take replaces the old one in its place.
 
     async def _on_start_redos_message(self, ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
-        check = self.line_check
-        lines = check.redo_lines()
-        if not lines or self.is_prompting or check.stale:
+        lines = self.line_check.redo_lines()
+        if not lines or self.is_prompting or self.line_check.stale:
             return
+        await self.start_redos(lines, ws, data)
+
+    async def start_redos(self, lines: list[int], ws: Any = None, data: dict[str, object] | None = None) -> None:
+        """Begin a read of these lines only, one after the other."""
+        check = self.line_check
         self.redos, self.redo_at = lines, 0
         self._redo_since = time.monotonic()
         self.take_log.position = check.sentences[lines[0]].first_raw
-        await self._on_start_prompting_message(ws, data)
+        await self._on_start_prompting_message(ws, data or {})
         await self.broadcast({"type": "redos", "lines": lines, "index": 0, "done": False})
 
     def _end_moved(self, word_index: int) -> None:
@@ -5862,6 +5889,7 @@ class WebServer:
 
     async def broadcast(self, message: dict[str, object]) -> None:
         """Send a message to all connected WebSocket clients."""
+        self.assist.told(message)
         if not self.websockets:
             return
 

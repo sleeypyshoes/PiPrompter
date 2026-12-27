@@ -428,6 +428,7 @@ class Spoken:
         made = s.projects.make(name)
         if made is None or not s.projects.choose(made):
             return False, "The project couldn’t be made"
+        await s._make_in_studio(made)
         await s._projects_changed()
         return True, f"{'Opened' if there else 'New project'}: “{(s.projects.get(made) or {}).get('name', name)}”"
 
@@ -456,6 +457,7 @@ class Spoken:
         """The same commands for the suite's other apps: {"do": one of PHRASES}, and {"do": "new_project", "name": …}."""
         data = await self._body(request)
         what = str(data.get("do") or "")
+        more: dict[str, Any] = {}
         if what == "new_project":
             name = data.get("name")
             if not isinstance(name, str) or not name.strip():
@@ -463,10 +465,16 @@ class Spoken:
             if self.server.reading():
                 return web.json_response({"error": "Somebody is reading. Stop first"}, status=409)
             done, told = await self.new_project(name)
+            mine = self.server.projects.get(self.server.projects.current) or {}
+            more = {"id": mine.get("id", ""), "studio": mine.get("studio") or ""}
         elif what in PHRASES and what not in QUESTIONS:
             done, told = await self.do(what)
+            if done and (what == "start" or what == "freestyle" or what == "top"):
+                more = await self.server.assist.begun()     # said to have begun only once sound is being kept
+            elif done and what == "stop":
+                more = {"recording": self.server.line_check.stamp}
         else:
             return web.json_response({"error": "No such command"}, status=400)
         if done:
             await self.say(told)
-        return web.json_response({"told": told} if done else {"error": told}, status=200 if done else 409)
+        return web.json_response({"told": told, **more} if done else {"error": told}, status=200 if done else 409)
