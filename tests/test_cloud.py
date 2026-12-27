@@ -5,6 +5,7 @@ other devices', and never writes over another's. Tried against a stand-in for Go
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -288,3 +289,191 @@ class TestStudioAsksThePrompter:
         assert r.status == 409 and "Not signed in" in said["error"] and said["signedIn"] is False
         state = await (await prompter.get("/cloud", headers=HERE)).json()
         assert state["signedIn"] is False and "Not signed in" in state["problem"] and state["folder"] == "Autocue/Studio"
+
+
+def given(tmp_path: Path, name: str, text: str, project: str = "s1", at: float | None = None) -> tuple[str, str, Path]:
+    """A saved script on a device, as scripts_to_give is told of it."""
+    path = tmp_path / "saved" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    if at is not None:
+        os.utime(path, (at, at))
+    return project, name, path
+
+
+def theirs(name: str, text: str, changed: int = 2_000_000_000_000, project: str = "s1") -> list[dict]:
+    """What another device's file says of one script."""
+    return [{"device": "tablet-1", "scripts": [{"project": project, "name": name, "text": text, "changed": changed}]}]
+
+
+class TestScriptsToGive:
+    def test_a_script_is_given_with_its_words_and_when_it_changed(self, tmp_path):
+        """Verify a device's script is carried with its project, name, text and the time it last changed."""
+        said = cloud.scripts_to_give([given(tmp_path, "Intro.md", "Hello potatoes", at=1_700_000_000)])
+        assert said == [{"project": "s1", "name": "Intro.md", "text": "Hello potatoes", "changed": 1_700_000_000_000, "base": ""}]
+
+    def test_the_order_does_not_change_by_itself(self, tmp_path):
+        """Verify the same scripts give the same list whatever order they were found in, so nothing is sent twice."""
+        a, b = given(tmp_path, "B.md", "b"), given(tmp_path, "A.md", "a")
+        assert cloud.scripts_to_give([a, b]) == cloud.scripts_to_give([b, a])
+
+    def test_one_too_long_or_unreadable_is_left_out(self, tmp_path):
+        """Verify a script that is too long, isn't text, or has gone is left out and the others still go."""
+        long = given(tmp_path, "Long.md", "x" * (cloud.SCRIPT_MOST + 1))
+        odd = given(tmp_path, "Odd.md", "")
+        odd[2].write_bytes(b"\xff\xfe\x00nonsense\xff")
+        gone = ("s1", "Gone.md", tmp_path / "saved" / "Gone.md")
+        assert [s["name"] for s in cloud.scripts_to_give([long, odd, gone, given(tmp_path, "Fine.md", "fine")])] == ["Fine.md"]
+
+    def test_all_of_them_together_stay_under_the_most(self, tmp_path, monkeypatch):
+        """Verify that once a device's scripts would be too much for its file, the rest are left out."""
+        monkeypatch.setattr(cloud, "SCRIPTS_MOST", 10)
+        said = cloud.scripts_to_give([given(tmp_path, "A.md", "123456"), given(tmp_path, "B.md", "123456"), given(tmp_path, "C.md", "12")])
+        assert [s["name"] for s in said] == ["A.md", "C.md"]
+
+    @pytest.mark.parametrize("name", ["../up.md", "/abs.md", "a//b.md", "con:trol.md", "notes.exe", "x\\y.md", " lead.md", ""])
+    def test_a_name_that_could_reach_elsewhere_is_not_a_script(self, name):
+        """Verify only a plain script name under the saved scripts counts: nothing that leaves the folder, and only .md or .txt."""
+        assert cloud.script_name(name) is None
+
+    def test_a_script_in_a_folder_keeps_its_folder(self):
+        """Verify a script in a folder of the saved scripts is known by its folder and name."""
+        assert cloud.script_name("Potato history/Intro.md") == "Potato history/Intro.md" and cloud.script_name("Notes.TXT") == "Notes.TXT"
+
+
+class TestTakingScripts:
+    def test_a_script_that_is_not_here_comes_in(self, tmp_path):
+        """Verify another device's script is written under the saved scripts, and is said to be new."""
+        marks: dict[str, str] = {}
+        wrote = cloud.take_scripts(theirs("Potato history/Intro.md", "Hello"), tmp_path, marks, lambda sid: sid == "s1")
+        target = tmp_path / "Potato history" / "Intro.md"
+        assert wrote == [("s1", target, True)] and target.read_text(encoding="utf-8") == "Hello" and "Potato history/Intro.md" in marks
+
+    def test_a_project_this_prompter_does_not_have_waits(self, tmp_path):
+        """Verify a script of a project Studio hasn't told this prompter of is not written yet."""
+        assert cloud.take_scripts(theirs("Intro.md", "Hello"), tmp_path, {}, lambda sid: False) == [] and not list(tmp_path.iterdir())
+
+    def test_one_that_is_the_same_is_left_and_remembered(self, tmp_path):
+        """Verify a script with the same words here is not written again, and is remembered as agreed."""
+        _, _, path = given(tmp_path, "Intro.md", "Hello")
+        marks: dict[str, str] = {}
+        assert cloud.take_scripts(theirs("Intro.md", "Hello"), path.parent, marks, lambda sid: True) == [] and marks
+
+    def test_one_that_came_and_was_not_touched_is_brought_up_to_date(self, tmp_path):
+        """Verify a script that came from the cloud and wasn't changed here takes the other device's newer words."""
+        marks: dict[str, str] = {}
+        cloud.take_scripts(theirs("Intro.md", "Hello", 1_000), tmp_path, marks, lambda sid: True)
+        os.utime(tmp_path / "Intro.md", (1_700_000_000, 1_700_000_000))
+        wrote = cloud.take_scripts(theirs("Intro.md", "Hello again"), tmp_path, marks, lambda sid: True)
+        assert wrote == [("s1", tmp_path / "Intro.md", False)] and (tmp_path / "Intro.md").read_text(encoding="utf-8") == "Hello again"
+
+    def test_one_changed_here_is_never_replaced(self, tmp_path):
+        """Verify a script changed here since it came keeps this device's words, whatever the other device says."""
+        marks: dict[str, str] = {}
+        cloud.take_scripts(theirs("Intro.md", "Hello", 1_000), tmp_path, marks, lambda sid: True)
+        (tmp_path / "Intro.md").write_text("My own words", encoding="utf-8")
+        assert cloud.take_scripts(theirs("Intro.md", "Hello again"), tmp_path, marks, lambda sid: True) == []
+        assert (tmp_path / "Intro.md").read_text(encoding="utf-8") == "My own words"
+
+    def test_a_change_made_on_top_of_what_is_here_comes_in(self, tmp_path):
+        """Verify the device that wrote a script takes another device's change to it, made on top of its own words."""
+        _, _, path = given(tmp_path, "Intro.md", "Hello", at=1_900_000_000)
+        change = theirs("Intro.md", "Hello, and more", 1_000)
+        change[0]["scripts"][0]["base"] = hashlib.sha256(b"Hello").hexdigest()
+        marks: dict[str, str] = {}
+        assert len(cloud.take_scripts(change, path.parent, marks, lambda sid: True)) == 1
+        assert path.read_text(encoding="utf-8") == "Hello, and more"
+        assert cloud.scripts_to_give([("s1", "Intro.md", path)], marks)[0]["base"] == hashlib.sha256(b"Hello, and more").hexdigest()
+
+    def test_one_changed_on_both_devices_stays_as_it_is_on_each(self, tmp_path):
+        """Verify that when both devices changed a script from the same words, neither one's words are replaced."""
+        marks: dict[str, str] = {}
+        cloud.take_scripts(theirs("Intro.md", "Hello", 1_000), tmp_path, marks, lambda sid: True)
+        (tmp_path / "Intro.md").write_text("Hello from here", encoding="utf-8")
+        change = theirs("Intro.md", "Hello from there")
+        change[0]["scripts"][0]["base"] = hashlib.sha256(b"Hello").hexdigest()
+        assert cloud.take_scripts(change, tmp_path, marks, lambda sid: True) == []
+        assert (tmp_path / "Intro.md").read_text(encoding="utf-8") == "Hello from here"
+
+    def test_one_that_was_here_before_and_says_something_else_is_left(self, tmp_path):
+        """Verify two devices' different scripts of one name each keep their own: nothing was ever agreed."""
+        _, _, path = given(tmp_path, "Intro.md", "Mine")
+        assert cloud.take_scripts(theirs("Intro.md", "Theirs"), path.parent, {}, lambda sid: True) == []
+        assert path.read_text(encoding="utf-8") == "Mine"
+
+    def test_an_older_one_does_not_replace_ours(self, tmp_path):
+        """Verify the other device's older words don't replace the newer ones that are here."""
+        marks: dict[str, str] = {}
+        cloud.take_scripts(theirs("Intro.md", "Newer", 5_000), tmp_path, marks, lambda sid: True)
+        assert cloud.take_scripts(theirs("Intro.md", "Older", 1_000), tmp_path, marks, lambda sid: True) == []
+        assert (tmp_path / "Intro.md").read_text(encoding="utf-8") == "Newer"
+
+    def test_one_taken_out_here_is_not_put_back(self, tmp_path):
+        """Verify a script deleted here doesn't come back as it was, and does come back once it changes elsewhere."""
+        marks: dict[str, str] = {}
+        cloud.take_scripts(theirs("Intro.md", "Hello"), tmp_path, marks, lambda sid: True)
+        (tmp_path / "Intro.md").unlink()
+        assert cloud.take_scripts(theirs("Intro.md", "Hello"), tmp_path, marks, lambda sid: True) == []
+        assert len(cloud.take_scripts(theirs("Intro.md", "Hello, changed"), tmp_path, marks, lambda sid: True)) == 1
+
+    def test_of_two_devices_the_newer_words_count(self, tmp_path):
+        """Verify that when two other devices carry one script, the one changed last is taken."""
+        others = theirs("Intro.md", "Old", 1_000) + theirs("Intro.md", "New", 2_000)
+        cloud.take_scripts(others, tmp_path, {}, lambda sid: True)
+        assert (tmp_path / "Intro.md").read_text(encoding="utf-8") == "New"
+
+    @pytest.mark.parametrize("script", [
+        {"project": "s1", "name": "../../evil.md", "text": "x", "changed": 1},
+        {"project": "s1", "name": "run.sh", "text": "x", "changed": 1},
+        {"project": "s1", "name": "Intro.md", "text": 5, "changed": 1},
+        {"project": 5, "name": "Intro.md", "text": "x", "changed": 1},
+        {"project": "s1", "name": "Intro.md", "text": "x" * 200_001, "changed": 1},
+        "nonsense",
+    ])
+    def test_nonsense_from_the_cloud_writes_nothing(self, tmp_path, script):
+        """Verify a script entry that is malformed, too long, or names a place outside the saved scripts writes nothing."""
+        inside = tmp_path / "in"
+        inside.mkdir()
+        assert cloud.take_scripts([{"device": "x", "scripts": [script]}, {"device": "y", "scripts": "no"}], inside, {}, lambda sid: True) == []
+        assert not list(inside.iterdir()) and [p.name for p in tmp_path.iterdir()] == ["in"]
+
+
+class TestScriptsBetweenTwoPrompters:
+    async def test_a_script_made_on_one_device_is_in_the_project_on_the_other(self, prompter, tmp_path, pretend):
+        """Verify a script in a project on the tablet arrives in the laptop's saved scripts, in the same project."""
+        tablet = device(tmp_path, pretend, "tablet")
+        mine = cloud.scripts_to_give([given(tmp_path, "Intro.md", "Hello potatoes")])
+        await tablet.exchange("tablet-1", "My iPad", SHARED, mine)
+        server = prompter.web
+        server.projects.from_studio([{"id": "s1", "name": "Potato history", "parts": []}])
+        r = await prompter.post("/cloud/orders", json={"device": "laptop-1", "name": "My laptop", "shared": SHARED}, headers=HERE)
+        said = await r.json()
+        assert r.status == 200 and said["scripts"] == 1 and "scripts" not in said["others"][0]
+        here = server.saved_dir / "Intro.md"
+        assert here.read_text(encoding="utf-8") == "Hello potatoes"
+        assert [path for _key, path in server.projects.scripts_in(server.projects.by_studio("s1")["id"])] == [here]
+
+    async def test_this_devices_scripts_go_up_with_its_list(self, prompter, pretend):
+        """Verify the scripts of a Studio project on this device are in its file in the cloud, and scripts of no project aren't."""
+        server = prompter.web
+        server.projects.from_studio([{"id": "s1", "name": "Potato history", "parts": []}])
+        server.saved_dir.mkdir(parents=True, exist_ok=True)
+        (server.saved_dir / "Intro.md").write_text("Hello", encoding="utf-8")
+        (server.saved_dir / "Loose.md").write_text("Not in a project", encoding="utf-8")
+        server.projects.put_script(server._saved_ref(server.saved_dir / "Intro.md"), server.projects.by_studio("s1")["id"])
+        await prompter.post("/cloud/orders", json={"device": "laptop-1", "name": "My laptop", "shared": SHARED}, headers=HERE)
+        up = json.loads(pretend.named("laptop-1.json")[0]["data"])
+        assert [(s["project"], s["name"], s["text"]) for s in up["scripts"]] == [("s1", "Intro.md", "Hello")]
+
+    async def test_it_goes_there_and_back_without_being_sent_again(self, prompter, tmp_path, pretend):
+        """Verify a script that came from the tablet is carried by the laptop too, and nothing is written twice."""
+        tablet = device(tmp_path, pretend, "tablet")
+        mine = cloud.scripts_to_give([given(tmp_path, "Intro.md", "Hello potatoes")])
+        await tablet.exchange("tablet-1", "My iPad", SHARED, mine)
+        prompter.web.projects.from_studio([{"id": "s1", "name": "Potato history", "parts": []}])
+        body = {"device": "laptop-1", "name": "My laptop", "shared": SHARED}
+        assert (await (await prompter.post("/cloud/orders", json=body, headers=HERE)).json())["scripts"] == 1
+        assert (await (await prompter.post("/cloud/orders", json=body, headers=HERE)).json())["scripts"] == 0
+        back = (await tablet.exchange("tablet-1", "My iPad", SHARED, mine))[0]["scripts"]
+        assert [(s["name"], s["text"]) for s in back] == [("Intro.md", "Hello potatoes")]
+        assert cloud.take_scripts([{"scripts": back}], tmp_path / "saved", {}, lambda sid: True) == []
