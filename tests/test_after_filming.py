@@ -836,16 +836,24 @@ class TestTheSyncStep:
         assert queue.ask(STAMP, "sync") == "" and "sync" in queue.state()["available"]
         await self.over(queue, "done")
         assert json.loads((tool / "asked.json").read_text()) == ["--sync", str(root)]
-        # Its cutting between the cameras is switched off for now: neither offered, nor asked for if it was once chosen
-        work.configure({"auto_cut": True})
-        assert not work.state()["cuts"]
+        # That one is from before it cut between the cameras: neither offered, nor asked for
+        assert work.state()["cut"] and not work.state()["cuts"]
+
+    async def test_one_that_can_cut_between_the_cameras_is_asked_to(self, shoot, tmp_path):
+        """From AnySync 0.22.0 it is offered, on unless turned off, whatever was saved while it was hidden."""
+        queue, work, root, tool = shoot
+        card = tmp_path / "studio" / "apps" / "anysync.json"
+        card.write_text(json.dumps({**json.loads(card.read_text()), "provides": {"shoot.sync": 2}}))
+        work.configure({"on": True, "auto_cut": False})
+        assert work.state()["cuts"] and work.state()["cut"]
+        queue.ask(STAMP, "sync")
+        await self.over(queue, "done")
+        assert json.loads((tool / "asked.json").read_text()) == ["--sync", str(root), "--auto-cut"]
+        work.configure({"cut": False})
         (tool / "asked.json").unlink()
         queue.ask(STAMP, "sync")
         await settle(lambda: (tool / "asked.json").exists() and json.loads((tool / "asked.json").read_text() or "[]") == ["--sync", str(root)], 10)
         await self.over(queue, "done")
-        monkeypatch.setattr(syncing, "CUTS", True)
-        queue.ask(STAMP, "sync")
-        await settle(lambda: json.loads((tool / "asked.json").read_text() or "[]") == ["--sync", str(root), "--auto-cut"], 10)
 
     async def test_what_it_has_to_say_is_noted(self, shoot):
         queue, _work, _root, tool = shoot
