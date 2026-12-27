@@ -48,6 +48,8 @@ from .assist import Assist, key_of
 from .audio import base_name, device_name, find_input, input_devices, rescan_devices
 from .camera_access import HERE, OPENS_MULTICAM, CameraAccess, for_a_phone
 from .camerapage import CamerasPage
+from .carried import EVERY as CARRY_EVERY
+from .carried import Carried
 from .cleancheck import KINDS, CleanCheck, run_sound
 from .cleancheck import used as sound_used
 from .cleaning import NOISE_LEVELS, NOISE_SAYS, Cleaner, is_clean, level_of, noise_level
@@ -721,6 +723,8 @@ class WebServer:
         self.is_paused: bool = False
         self.mover = Mover(self)            # what moves the script: the voice, or a steady speed
         self.mover.configure(load_config().get("tracking"))     # type: ignore[arg-type]
+        self.carried = Carried(self)
+        self._carried_task: asyncio.Task[None] | None = None
         self.follower: Any = None           # set by the main loop while it follows the smooth way (follow.py)
         self._pressed_jump = (-9.0, -1)     # the last jump noted, and to where: a held trigger sends many
         # When someone last used a control or editor (time.monotonic())
@@ -1775,6 +1779,23 @@ class WebServer:
                 self.others_recording = await self._who_records() if working else ""
             except Exception as e:  # noqa: BLE001 - the watch itself must not die
                 print(f"[SUITE] couldn't ask the other apps: {e}")
+
+    async def _watch_carried(self) -> None:
+        """Settings changed on the reader's other machine are taken here, and the ones changed here are listed for it (carried.py)."""
+        while True:
+            try:
+                await self.carried.look()
+            except Exception as e:  # noqa: BLE001 - the watch itself must not die
+                print(f"[SETTINGS] couldn't look at the other machine's: {e}")
+            await asyncio.sleep(CARRY_EVERY)
+
+    async def cleaning_carried(self, config: Any) -> None:
+        """The cleaning was chosen on the other machine. The profile in use takes it, as when it is changed here."""
+        self.cleaning.configure(config.get("cleaning"))
+        self.profiles.follow(self.cleaning.settings)
+        self._save_profiles()
+        await self.broadcast({"type": "profiles", **self.profiles.state()})
+        await self.broadcast({"type": "cleaning", **self._cleaning_state()})
 
     def _sounds_said(self, job: dict[str, Any], root: Path) -> str:
         """For the READ ME: which sound files are in the edit, which one is switched on, and why one is not there."""
@@ -6030,6 +6051,7 @@ class WebServer:
         self.footage.start()
         self.clearing_page.start()
         self._others_task = asyncio.create_task(self._watch_others())
+        self._carried_task = asyncio.create_task(self._watch_carried())
         self.runner = web.AppRunner(self.app)
         setup_start = time.time()
         await self.runner.setup()
@@ -6086,6 +6108,9 @@ class WebServer:
         if self._others_task is not None:
             self._others_task.cancel()
             self._others_task = None
+        if self._carried_task is not None:
+            self._carried_task.cancel()
+            self._carried_task = None
         await self.footage.stop()
         await self.samples.stop()
         await self.clearing_page.stop()

@@ -411,6 +411,14 @@ The settings panel lets you configure:
 | **Eye-line** | Where the current line sits, as % of screen height from the top (default: 35) |
 | **Show Eye-line** | Show or hide the reading-line marker |
 
+## Your settings on your other machine
+
+With [GORILLAGEAR Studio](https://github.com/sleeypyshoes/gorillagear-studio) on two linked machines, a setting changed on one is on
+the other a few seconds later, or once a read there has ended. The latest change counts, and there is nothing to press. This is for
+the font, line height, lines shown, colours, how the script follows you and at what speed, the sound cleaning, pauses in the edit and
+the bits of a recording. Text size, mirroring and margins stay with each screen, and so do sound devices and levels, folders, PINs and
+keys. `src/autocue/carried.py` has the list.
+
 ## How It Works
 
 1. **Audio Capture**: Your Mac's microphone captures audio in 100ms chunks

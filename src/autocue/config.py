@@ -8,6 +8,7 @@ Handles loading and saving settings from a YAML config file.
 """
 
 import contextlib
+import copy
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -404,7 +405,7 @@ def load_config(config_path: Path | None = None) -> Config:
         config_path = get_config_path()
 
     # Start with defaults
-    config: dict[str, Any] = _deep_merge({}, DEFAULT_CONFIG)
+    config: dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG)      # type: ignore[arg-type]    # a copy all the way down: callers change it
 
     # A save cut off by the power leaves "<name>.part": the settings file
     # itself is whole. Looked for once, the first time a file is read, so
