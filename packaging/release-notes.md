@@ -1,37 +1,26 @@
-## What's new in 0.33.0
+## What's new in 0.34.0
 
-**Takes with the whole of their line**
-- A saved take has all the words of its line. Before, some began a word late or ended early, and a line could be flagged as not read when it had been.
-- When you start a line, stop and start it again, the first go is kept apart as a false start.
-- A line of one or two words counts once you have said it. During retakes it no longer gets stuck.
+**Film on a tablet, finish on your computer**
+- A shoot filmed on one machine can be carried on with on another. On the computer, Studio's Projects page has **Fetch from another device** (needs the next Studio): pick the tablet, and its recordings come over into the same project and parts, with the script, the sound, the takes and which camera rolled when.
+- Then put the cameras' cards in the computer. It copies the clips, lines them up and makes the edit, as if the shoot had been filmed there.
+- If the tablet goes to sleep part-way, the fetch waits and carries on where it stopped. Fetch again later and only what is missing comes.
+- The tablet notes which machine took each recording over. Nothing is removed from it.
 
-**Correct a recording with Claude** (needs the next Studio, 0.22.0)
-- Ask Claude to fit takes to what was said, move the start or end of one, join two, split one, or change whether a line is to be read again. The recording itself is never changed, and each correction can be undone.
-- Claude can play a recording back through the computer's speakers: all of it, one line, or one take.
-- You can go back to an earlier line during retakes.
-- A project that is only on the prompter can be deleted, and put back. Its scripts and recordings stay.
+**On an iPad**
+- Held upright, the buttons over the script no longer cover each other.
+- A camera button next to Menu shows a camera beside the script. Its window can be dragged, sized and pinched, takes the shape of its picture, remembers its place and never lies on a button.
+- Clips filmed upright give an upright edit.
+- When an edit fails, it says first that the recording is safe.
 
-**Sound**
-- A recording made for its sound alone is cleaned before its edit is made, unless you have turned cleaning off.
-- The microphone check says when you are a little quiet.
-
-**Add a device**
-- One button on the remote and on the prompter's front page shows the PIN in large figures, the address and a code to scan. It hides again after a minute.
-- When a device asks Studio to come in, the Allow card shows on the prompter's screen too. This needs the next Studio, 0.22.0.
-
-**Projects and recordings**
-- Recordings show in Studio again after its list of folders was lost.
-- A new project no longer takes over an old one with the same name.
-
-Tried with automatic tests, and against the words of two real recordings that had been cut wrong. Correcting, playing back, cleaning and the edit were tried from Claude's side with the next Studio, on Linux with a computer's voice. Not tried yet on Windows, a Mac or a Raspberry Pi.
+Tried with automatic tests, and the taking over between two stand-in machines on one computer. Not tried yet between a real iPad and a real computer, or with real cameras and cards.
 
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
 
-**Windows:** download **PiPrompter-Setup-0.33.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
+**Windows:** download **PiPrompter-Setup-0.34.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
 
-**Mac** (macOS 11 or newer): open **PiPrompter-0.33.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.33.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
+**Mac** (macOS 11 or newer): open **PiPrompter-0.34.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.34.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
 
 It opens in a Google Chrome or Microsoft Edge window, so it needs one of them. Your settings, scripts and recordings are in a folder called PiPrompter in your own folder, and removing the app leaves them there. It doesn't update itself yet: install the new version over the old one.
 

@@ -71,6 +71,8 @@ from .drive_imports import DriveImports, mark
 from .drive_sync import MANIFEST_NAME, DriveSync, load_manifest
 from .enhance import Enhancing, credit_needed, enhanced_path
 from .fetching import Fetching
+from .fetching import others as fetching_others
+from .fetching import there as fetching_there
 from .freestyle_run import TWICE, FreestyleRun
 from .ftpin import Inbox, addresses, main_address
 from .ingest import Footage, rolls
@@ -1218,8 +1220,11 @@ class WebServer:
         self.app.router.add_get('/handover/settings', self._handle_handover_settings)
         self.app.router.add_post('/handover/settings', self._handle_handover_save)
         self.app.router.add_get('/handover/file', self._handle_handover_file)
+        self.app.router.add_post('/handover/taken', self._handle_handover_taken)
         self.app.router.add_get('/fetch', self._handle_fetch)
         self.app.router.add_post('/fetch', self._handle_fetch)
+        self.app.router.add_get('/fetch/others', self._handle_fetch_others)
+        self.app.router.add_get('/fetch/there', self._handle_fetch_there)
         self.app.router.add_get('/storage', self._handle_storage)
         self.app.router.add_post('/storage/clear', self._handle_storage_clear)
         self.app.router.add_get('/storage/browse', self._handle_storage_browse)
@@ -2608,9 +2613,64 @@ class WebServer:
             # Each project's scripts and edit, for a computer that fetches the whole project (fetching.py)
             return [{**e, "files": [{"path": inside, "size": path.stat().st_size} for inside, path in e["files"]]}
                     for e in handover.extras(Path(self.media_dir))]
+        await self.line_check.settled()         # an unfinished one is listed as its files are on the drive now
         sessions = await asyncio.get_event_loop().run_in_executor(None, look)
         projects = await asyncio.get_event_loop().run_in_executor(None, beside)
-        return web.json_response({"sessions": sessions, "projects": projects}, headers={"Cache-Control": "no-store"})
+        raw = await asyncio.get_event_loop().run_in_executor(None, self._handover_raw)
+        return web.json_response({"sessions": sessions, "projects": projects, "raw": raw}, headers={"Cache-Control": "no-store"})
+
+    def _raw_folders(self, stamp: str) -> tuple[Path, Path | None] | None:
+        """
+        The prompter's folder and a recording's clips, for one whose edit isn't made: a computer may take it over as it
+        is and do the rest (handover.raw). Not one that is being read or copied into now, nor one that was cleared.
+        """
+        job = self.pipeline.jobs.get(stamp)
+        if job is None or self._handover_folders(stamp) is not None or job["facts"].get("cleared"):
+            return None
+        if any(job["stages"][stage]["state"] == "running" for stage in ("ingest", "conform")):
+            return None
+        if stamp == self.line_check.stamp and self.is_prompting and self.line_check.in_session:
+            return None
+        clips = self.shoots.clips(stamp)
+        return Path(self.line_check.out_dir), clips if clips.is_dir() else None
+
+    def _handover_raw(self) -> list[dict[str, Any]]:
+        """The recordings whose edit isn't made, newest first, each with its files and what it was filmed for."""
+        found = []
+        for stamp in sorted(self.pipeline.jobs, reverse=True):
+            folders = self._raw_folders(stamp)
+            listed = [{"path": inside, "size": path.stat().st_size} for inside, path in handover.raw(folders[0], stamp, folders[1])] if folders else []
+            if not listed:
+                continue
+            about = handover.raw_about(folders[0], stamp)
+            film = about.get("for") or {}
+            part = film.get("part")
+            order = [x["id"] for x in (self.projects.by_studio(film.get("project")) or {}).get("parts") or []]
+            taken = self.pipeline.jobs[stamp]["facts"].get("taken_by")
+            found.append({"stamp": stamp, **about, "project": self.projects.folder_of(self.projects.of_recording(stamp)),
+                          "bytes": sum(f["size"] for f in listed), "files": listed,
+                          **({"number": order.index(part) + 1} if part in order else {}), **({"taken_by": taken} if taken else {})})
+        return found
+
+    async def _handle_handover_taken(self, request: web.Request) -> web.Response:
+        """
+        A computer says it has the whole of an unfinished recording and carries on with it: POST {"stamp"}. It is
+        noted with the recording here, so that nobody does the same work twice. Nothing here is removed.
+        """
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        stamp = str(data.get("stamp") or "") if isinstance(data, dict) else ""
+        name = str(request.query.get("name") or "").strip()[:80] or "another computer"
+        job = self.pipeline.jobs.get(stamp)
+        if job is None or self._handover_refused(request) is not None or self._raw_folders(stamp) is None:
+            return web.json_response({"error": "That recording isn't one to take over"}, status=404)
+        job["facts"]["taken_by"] = {"name": name, "at": round(time.time())}
+        self.pipeline.note(job, "ingest", f"Taken over by {name}, which does the rest")
+        self.pipeline.save()
+        await self._jobs_changed()
+        return web.json_response({"ok": True})
 
     async def _handle_handover_file(self, request: web.Request) -> web.StreamResponse:
         """One file of a finished session: ?stamp=&path= (a path the list gave, and nothing else). Or of a project's scripts and edit: ?project=&path="""
@@ -2622,6 +2682,17 @@ class WebServer:
                 return web.json_response({"error": "That file is not part of a project here"}, status=404)
             self._computer(request)
             return web.FileResponse(extra, chunk_size=1 << 20)
+        if request.query.get("raw"):
+            stamp, wanted = request.query["raw"], request.query.get("path", "")
+            folders = self._raw_folders(stamp) if self._handover_refused(request) is None else None
+            path = await asyncio.get_event_loop().run_in_executor(
+                None, lambda: handover.find_raw(folders[0], stamp, folders[1], wanted)) if folders else None
+            if path is None:
+                return web.json_response({"error": "That file is not part of a recording to take over"}, status=404)
+            computer = self._computer(request)
+            if computer is not None:
+                computer["busy"] = time.time()
+            return _Sending(path, stamp, self.copying_out)
         stamp = request.query.get("stamp", "")
         folders = self._handover_folders(stamp) if self._handover_refused(request) is None else None
         wanted, what = request.query.get("path", ""), self.handover_settings
@@ -2661,13 +2732,23 @@ class WebServer:
                 data = None
             if not isinstance(data, dict):
                 return web.json_response({"error": "Bad request"}, status=400)
-            refused = self.fetching.start(data.get("from"), data.get("project"))
+            refused = self.fetching.start(data.get("from"), data.get("project"), data.get("all") is True, asyncio.get_running_loop())
             if refused:
                 return web.json_response({"error": refused}, status=409)
         state = self.fetching.state()
         if self.fetching.new_scripts():         # the scripts that came with it are shown on every screen, once
             await self._scripts_changed()
         return web.json_response(state, headers={"Cache-Control": "no-store"})
+
+    async def _handle_fetch_others(self, _request: web.Request) -> web.Response:
+        """The prompters on this network that a shoot could be fetched from (fetching.others)."""
+        found = await asyncio.get_event_loop().run_in_executor(None, fetching_others)
+        return web.json_response({"others": found}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_fetch_there(self, request: web.Request) -> web.Response:
+        """What the prompter at ?from= has to fetch, before anything is copied (fetching.there)."""
+        said = await asyncio.get_event_loop().run_in_executor(None, fetching_there, request.query.get("from", ""))
+        return web.json_response(said, status=409 if said.get("error") and "from" not in said else 200, headers={"Cache-Control": "no-store"})
 
     async def _handle_storage_browse(self, request: web.Request) -> web.Response:
         """What is in a folder on the card's recordings or on a plugged-in drive: ?path="""
