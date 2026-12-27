@@ -290,6 +290,23 @@ class _Sending(web.FileResponse):
             self._going[self._stamp] -= 1
 
 
+def _line_with(text: str, words: list[str], longest: int = 90) -> str:
+    """The first line of a script with every one of the words (lower case) in it, without its Markdown, cut to be near the first of them."""
+    for raw in text.splitlines():
+        line = " ".join(re.sub(r"[*_`#>]+", "", raw).split())
+        low = line.casefold()
+        if line and all(w in low for w in words):
+            if len(line) <= longest:
+                return line
+            at = max(0, min(low.find(w) for w in words) - 20)
+            at = line.rfind(" ", 0, at) + 1 if at else 0
+            piece = line[at:at + longest]
+            if at + longest < len(line):
+                piece = piece.rsplit(" ", 1)[0] + "…"
+            return ("…" if at else "") + piece
+    return ""
+
+
 def _script_title(text: str) -> str:
     """A name for a script that has none: its first heading."""
     found = re.search(r"^#{1,6}\s+(.+?)\s*#*\s*$", text or "", re.MULTILINE)
@@ -1123,6 +1140,7 @@ class WebServer:
         self.app.router.add_get('/prompter.js', self._handle_prompter_part)
         self.app.router.add_get('/prompter-screens.js', self._handle_prompter_part)
         self.app.router.add_get('/studio-home.js', self._handle_prompter_part)
+        self.app.router.add_get('/script-folders.js', self._handle_prompter_part)
         self.app.router.add_get('/in-studio.js', self._handle_prompter_part)
         self.app.router.add_get('/fonts/{name}', self._handle_font)
         self.app.router.add_get('/gg/{name}', self._handle_look)
@@ -1179,6 +1197,7 @@ class WebServer:
         self.app.router.add_get('/scripts', self._handle_scripts)
         self.app.router.add_post('/scripts', self._handle_script_add)
         self.app.router.add_post('/scripts/open', self._handle_script_open)
+        self.app.router.add_get('/scripts/find', self._handle_script_find)
         self.app.router.add_put('/projects/studio', self._handle_studio_projects)
         self.app.router.add_get('/scripts/download', self._handle_script_download)
         self.app.router.add_get('/recorder', self._handle_recorder)
@@ -2621,6 +2640,26 @@ class WebServer:
             return web.json_response({"error": "Somebody is reading. Stop first"}, status=409)
         await self._open_script(text, filename, source)
         return web.json_response({"ok": True})
+
+    async def _handle_script_find(self, request: web.Request) -> web.Response:
+        """The scripts in the lists with a line that has every one of the words in ?q=, and that line."""
+        words = request.query.get("q", "")[:200].casefold().split()
+        if len("".join(words)) < 2:
+            return web.json_response({"found": []})
+        listed = self._get_sample_scripts()
+        refs = [(s["filename"], s["source"]) for group in ("saved", "extras", "samples") for s in listed[group]]
+
+        def look() -> list[dict[str, str]]:
+            found = []
+            for filename, source in refs:
+                try:
+                    line = _line_with(self._load_sample_script(filename, source) or "", words)
+                except (OSError, UnicodeDecodeError):       # gone since, or no text: the others are still looked in
+                    continue
+                if line:
+                    found.append({"filename": filename, "source": source, "line": line})
+            return found
+        return web.json_response({"found": await asyncio.to_thread(look)}, headers={"Cache-Control": "no-store"})
 
     async def _handle_script_download(self, request: web.Request) -> web.Response:
         """A script as a Markdown file: the one named, else the one on screen."""
@@ -4556,7 +4595,7 @@ class WebServer:
         return self._page(request, "tv.html")
 
     async def _handle_prompter_part(self, request: web.Request) -> web.StreamResponse:
-        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js", "in-studio.js", "tv.js") if request.path == "/" + n)
+        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js", "script-folders.js", "in-studio.js", "tv.js") if request.path == "/" + n)
         kind = "video/mp4" if name.endswith("mp4") else "text/javascript; charset=utf-8"
         return web.FileResponse(Path(__file__).parent / "static" / name, headers={"Content-Type": kind, "Cache-Control": "no-cache"})
 

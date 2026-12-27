@@ -1608,8 +1608,9 @@
         #pj-list { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: 0.9vh; padding: 0.7vw; }
         #pj-list .sb-btn { background: var(--gg-panel); }
         #pj-list .sb-btn { flex: none; display: flex; align-items: baseline; gap: 2vw; width: 100%; text-align: left; }
+        #pj-list .sb-btn.in { width: calc(100% - 3vw); margin-left: 3vw; }
         #pj-list .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        #pj-list .c { flex: none; font-size: 1.7vw; font-weight: 400; opacity: 0.8; }
+        #pj-list .c { flex: 0 1 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.7vw; font-weight: 400; opacity: 0.8; }
         #pj-list .f { flex: none; font-size: 1.7vw; font-weight: 700; color: var(--gg-muted); padding: 1vh 0.4vw 0; }
         #pj-list .pj-row { flex: none; display: flex; gap: 0.8vw; } #pj-list .pj-row > .sb-btn:first-child { flex: 1; min-width: 0; width: auto; } #pj-list .pj-row > .pj-more { width: auto; font-size: 1.8vw; align-items: center; }
         #pj-list .pj-acts { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0.8vw; padding: 0.4vh 0 1.4vh 2.4vw; font-size: 1.9vw; } #pj-list .pj-acts .sb-btn { width: auto; font-size: 1.9vw; } #pj-list .pj-acts p { flex: 1 0 100%; margin: 0; color: var(--gg-muted); } #pj-list .pj-acts b { color: var(--gg-text); }
@@ -2236,6 +2237,7 @@ Ready when you are."></textarea>
     <script src="/clearing.js"></script>
     <script src="/show-me.js"></script>
     <script src="/studio-home.js"></script>
+    <script src="/script-folders.js"></script>
     <script>
         let ws = null;
         let totalWords = 0;  // Set by server
@@ -6923,12 +6925,30 @@ Ready when you are."></textarea>
         function ptOpen(part) { pjOpen(); pjPop.part = part; pjPop.back = 'pt-script-' + part; pjDraw(); if (padNav.el) padFocus(padDefault(padNav.scope, padItems(padNav.scope))); }
         function ptDraw() {
             const x = ptGet(pj.current, pjPop.part), has = x && x.script, all = standbyAll().filter(s => (s.source || 'samples') !== 'samples');
-            const row = s => { const now = has && refKey(x.script) === scriptKey(s); return `<button type="button" class="sb-btn${now ? ' now' : ''}" data-ptpick="${encodeURIComponent(scriptKey(s))}"><span class="n">${escapeHtml(s.title || s.name)}</span><span class="c">${now ? 'Chosen' : pjOf(s) === pj.current ? '' : escapeHtml(pjName(pjOf(s)))}</span></button>`; };
-            const by = (a, b) => (a.title || a.name).localeCompare(b.title || b.name, 'en', { sensitivity: 'base', numeric: true }), here = all.filter(s => pjOf(s) === pj.current).sort(by), rest = all.filter(s => pjOf(s) !== pj.current).sort(by);
-            return `<div class="top"><button type="button" class="sb-btn" id="pj-back">&#9664; Back</button><span>${x ? 'A script for ' + escapeHtml(x.name) : 'That part has gone'}</span></div><div id="pj-list">` +
-                (x ? '<button type="button" class="sb-btn" id="pt-write"><span class="n">+ New script</span></button><button type="button" class="sb-btn" id="pt-import"><span class="n">Import from Google Drive…</span></button>' +
-                    (has ? '<button type="button" class="sb-btn" id="pt-none"><span class="n">No script</span></button>' : '') + (here.length ? `<div class="f">In ${escapeHtml(pjName(pj.current))}</div>` + here.map(row).join('') : '') +
-                    (rest.length ? '<div class="f">Other scripts</div>' + rest.map(row).join('') : '') : '') + '</div><div class="why">The same script can be on more than one part.</div>';
+            const q = pjPop.find || '', name = s => s.title || s.name, place = s => (s.path || []).join(' / '), where = s => [pjGet(s.project) || !place(s) ? pjName(pjOf(s)) : '', place(s)].filter((p, i, two) => p && (!i || p.toLowerCase() !== two[0].toLowerCase())).join(' / ');
+            const { own, folders } = ScriptFolders.sort(all, pj.projects, pj.groups, pj.current, name, place);
+            const row = (s, under, kid) => { const now = has && refKey(x.script) === scriptKey(s), key = encodeURIComponent(scriptKey(s)); return `<button type="button" class="sb-btn${now ? ' now' : ''}${kid ? ' in' : ''}" id="pt-pick-${key}" data-ptpick="${key}"><span class="n">${escapeHtml(name(s))}</span><span class="c">${now ? 'Chosen' : escapeHtml(under || '')}</span></button>`; };
+            let rows = '';
+            if (!x) rows = '';
+            else if (q) {       // by name first, then by what is said in them
+                ScriptFolders.look(q, () => { if (pjPop && pjPop.part && !pjPop.imp) pjDraw(); });
+                const every = [...own, ...folders.flatMap(f => f.its)], named = s => ScriptFolders.has(name(s) + ' ' + where(s), q), said = every.filter(s => !named(s) && ScriptFolders.line(s, q)), found = every.filter(named);
+                rows = found.map(s => row(s, where(s))).join('') + (said.length ? '<div class="f">In the words</div>' + said.map(s => row(s, ScriptFolders.line(s, q))).join('') : '') ||
+                    `<div class="why">No script here has “${escapeHtml(q)}” in its name or its words.</div>`;
+            } else {
+                // Few enough to see at once are all shown. Otherwise the folders are shut, but for the one with the script chosen now
+                const few = folders.length < 2 || folders.reduce((n, f) => n + f.its.length, 0) < 9, folds = pjPop.folds || {};
+                rows = '<button type="button" class="sb-btn" id="pt-write"><span class="n">+ New script</span></button><button type="button" class="sb-btn" id="pt-import"><span class="n">Import from Google Drive…</span></button>' +
+                    (has ? '<button type="button" class="sb-btn" id="pt-none"><span class="n">No script</span></button>' : '') + (own.length ? `<div class="f">In ${escapeHtml(pjName(pj.current))}</div>` + own.map(s => row(s)).join('') : '') +
+                    (folders.length ? '<div class="f">Other scripts</div>' : '') + folders.map(f => {
+                        const shut = f.key in folds ? folds[f.key] : !(few && f.key !== 'archive') && !f.its.some(s => has && refKey(x.script) === scriptKey(s)), key = encodeURIComponent(f.key);
+                        return `<button type="button" class="sb-btn" id="pt-fold-${key}" data-ptfold="${key}" data-shut="${shut ? 1 : ''}" aria-expanded="${!shut}"><span class="n">${shut ? '&#9656;' : '&#9662;'} ${escapeHtml(f.name)}</span><span class="c">${f.under ? escapeHtml(f.under) + ' · ' : ''}${f.its.length} script${f.its.length === 1 ? '' : 's'}</span></button>` +
+                            (shut ? '' : f.its.map(s => row(s, f.key === 'archive' ? where(s) : '', true)).join(''));
+                    }).join('');
+            }
+            return `<div class="top"><button type="button" class="sb-btn" id="pj-back">&#9664; Back</button><span>${x ? 'A script for ' + escapeHtml(x.name) : 'That part has gone'}</span>` +
+                (x && (all.length > 5 || q) ? (q ? '<button type="button" class="sb-btn" id="pt-all">Show all</button>' : '') + `<button type="button" class="sb-btn" id="pj-find">${q ? 'Search: ' + escapeHtml(q) : 'Search…'}</button>` : '') +
+                `</div><div id="pj-list">${rows}</div><div class="why">The same script can be on more than one part.</div>`;
         }
         // A part has its script now: on to filming it. If it is being filmed already, the script goes up at once
         function ptGiven(part, why) {
@@ -7031,7 +7051,9 @@ Ready when you are."></textarea>
             else if (b.dataset.more) { pjPop.open = pjPop.open === b.dataset.more ? '' : b.dataset.more; pjPop.sure = false; pjDraw(); }
             else if (b.id === 'pj-undo') { pjAsk({ do: 'undo', undo: pjPop.undo.token }, pjPop.undo.name + ' is back'); pjPop.undo = null; }
             else if (b.dataset.imp) { const on = pjPop.imp.has(b.dataset.imp); if (pjPop.part) pjPop.imp.clear(); if (on) pjPop.imp.delete(b.dataset.imp); else pjPop.imp.add(b.dataset.imp); pjDraw(); }
-            else if (b.id === 'pj-find') oskOpen({ label: 'Search Google Drive', value: pjPop.find, back: () => document.getElementById('pj-find'), save: text => { if (pjPop && pjPop.imp) { pjPop.find = text.trim(); pjDraw(); } } });
+            else if (b.id === 'pj-find') oskOpen({ label: pjPop.imp ? 'Search Google Drive' : 'Search every script', value: pjPop.find || '', back: () => document.getElementById('pj-find'), save: text => { if (pjPop && (pjPop.imp || pjPop.part)) { pjPop.find = text.trim(); pjDraw(); } } });
+            else if (b.id === 'pt-all') { pjPop.find = ''; pjDraw(); if (padNav.el) padFocus(document.getElementById('pj-find')); }
+            else if (b.dataset.ptfold) { pjPop.folds = { ...pjPop.folds, [decodeURIComponent(b.dataset.ptfold)]: !b.dataset.shut }; pjDraw(); }
             else if (b.id === 'pj-import') { const n = pjPop.imp.size; pjAsk({ do: 'import', items: [...pjPop.imp].map(id => ({ id })), part: pjPop.part }, `${n} script${n === 1 ? '' : 's'} imported into ${pjName(pj.current)}`); }
             else if (b.id === 'pt-write') { const part = pjPop.part; pjClose(); scriptNew(part); }
             else if (b.id === 'pt-import') { const part = pjPop.part; pjClose(); impOpen(part); }

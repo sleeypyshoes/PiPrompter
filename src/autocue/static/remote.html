@@ -1872,6 +1872,7 @@
 <script src="/clearing.js"></script>
 <script src="/show-me.js"></script>
 <script src="/studio-home.js"></script>
+<script src="/script-folders.js"></script>
 <script>
     // ================================================================ state
     let ws = null;
@@ -3628,7 +3629,8 @@
         const key = libKey(s), k = libAttr(key), name = libName(s), open = lib.open === key, saved = s.source === 'saved', mine = s.source !== 'samples', place = libPlace(s);
         if (lib.ren && lib.ren.key === key) return libRename();
         const link = `/scripts/download?source=${encodeURIComponent(s.source)}&filename=${encodeURIComponent(s.filename)}`;
-        const under = libLoaded(s) ? '<small class="now">On the prompter</small>' : q && mine && pj.projects.length ? `<small>in ${libHit(pjName(s.project), q)}</small>` : q && place ? `<small>in ${libHit(place, q)}</small>`
+        const said = q && libSaid(s, q) ? ScriptFolders.line(s, q) : '';
+        const under = said ? `<small>${libHit(said, q)}</small>` : libLoaded(s) ? '<small class="now">On the prompter</small>' : q && mine && pj.projects.length ? `<small>in ${libHit(pjName(s.project), q)}</small>` : q && place ? `<small>in ${libHit(place, q)}</small>`
             : lib.all && mine ? `<small>${libAttr(pjName(s.project))}</small>` : '';
         if (lib.sel && mine) return pjPickRow(libItem(s), name, '');
         const [from, warn] = s.drive ? libDriveSay(s) : ['', false], drive = from ? `<small class="${warn ? 'bad' : ''}">${libIcon('cloud')}${libAttr(from)}</small>` : '';
@@ -3740,7 +3742,8 @@
     }
 
     // ---- the lists
-    const libIn = (s, q) => (libName(s) + ' ' + libPlace(s) + (s.source !== 'samples' && pj.projects.length ? ' ' + pjName(s.project) : '')).toLowerCase().includes(q);
+    const libIn = (s, q) => ScriptFolders.has(libName(s) + ' ' + libPlace(s) + (s.source !== 'samples' && pj.projects.length ? ' ' + pjName(s.project) : ''), q);
+    const libSaid = (s, q) => !libIn(s, q) && !!ScriptFolders.line(s, q);      // not in its name, but in what it says
     function libScriptsTab() {
         // The folders on its own disk stay as they are; one that became a project of its name isn't said twice
         const saved = pjScripts(), held = new Set(saved.filter(s => !pjPlain(s)).map(s => s.folder));
@@ -3782,8 +3785,10 @@
         return html;
     }
     function libFound(q) {
+        ScriptFolders.look(q, renderLib);
         const groups = [['doc', 'My scripts', libMine().filter(s => libIn(s, q)), libScript],
             ['doc', 'Samples', (state.samples.samples || []).filter(s => libIn(s, q)), libScript],
+            ['find', 'In the words', libScripts().filter(s => libSaid(s, q)), libScript],
             ['rec', 'Sessions', libNewest(true).filter(r => (r.name + ' ' + recDay(r.updated).name + (pj.projects.length ? ' ' + pjName(r.project) : '')).toLowerCase().includes(q)), libRec]];
         const there = impList(q).filter(i => !i.added).length;
         const hint = there ? `<div class="say"><p>${there === 1 ? 'One more' : there + ' more'} in Google Drive, not imported.</p><button class="a" type="button" data-do="import">${libIcon('cloud')}Look there</button></div>` : '';
@@ -4010,7 +4015,7 @@
         }).join('') + `<div class="say pt-foot"><button class="a" type="button" data-pt="new">${libIcon('plus')}Add a part</button>${its.some(ptIs) ? '<button class="a" type="button" data-pt="finish">Finish filming</button>' : ''}</div>`;
     }
     const PT_DO = {
-        open: d => { sheet = { part: d.id, move: null, find: '', form: null }; pjSheet(); pjFocus(); },
+        open: d => { sheet = { part: d.id, move: null, find: '', form: null, folds: {} }; pjSheet(); pjFocus(); },
         film: d => { if (state.prompting) flash('Stop the prompter first', 'warning'); else ptFilm(d.id); },
         new: () => { sheet = { move: null, find: '', form: null, from: 'new' }; pjForm('part'); },
         finish: () => pjAsk({ do: 'part_finish' }, '', null),
@@ -4033,12 +4038,30 @@
     function ptSheet(top) {
         const x = ptGet(pj.current, sheet.part);
         if (!x) return top('That part has gone');
-        const mine = libMine(), by = (a, b) => libName(a).localeCompare(libName(b), 'en', { numeric: true, sensitivity: 'base' }), own = s => (pjGet(s.project) ? s.project : '') === pj.current;
+        const mine = libMine(), q = sheet.find, { own, folders } = ScriptFolders.sort(mine, pj.projects, pj.groups, pj.current, libName, libPlace);
         const is = s => !!x.script && x.script.filename === s.filename && x.script.source === s.source;
-        const row = (what, icon, name, under, id, now) => `<div class="r${now ? ' now' : ''}"><button class="m" type="button" data-pj="${what}" data-id="${libAttr(id || '')}">${libIcon(icon, 'kind')}<span class="n"><span>${escapeHtml(name)}</span>${under ? `<small>${escapeHtml(under)}</small>` : ''}</span></button></div>`;
-        const list = (say, its, under) => (its.length ? `<div class="r h"><div class="m"><span class="n"><span>${escapeHtml(say)}</span></span></div></div>` + its.sort(by).map(s => row('pt-pick', 'doc', libName(s), is(s) ? 'Chosen' : under && pjName(s.project), libItem(s), is(s))).join('') : '');
-        return top('A script for ' + x.name) + '<div class="its">' + row('pt-write', 'plus', 'New script', state.prompting ? 'Stop the prompter first' : '') + row('pt-import', 'cloud', 'Import from Google Drive…') + (x.script ? row('pt-none', 'x', 'No script') : '') +
-            list('In ' + pjName(pj.current), mine.filter(own)) + list('Other scripts', mine.filter(s => !own(s)), true) + '</div>';
+        const row = (what, icon, name, under, id, now, kid) => `<div class="r${now ? ' now' : ''}${kid ? ' in' : ''}"><button class="m" type="button" data-pj="${what}" data-id="${libAttr(id || '')}">${libIcon(icon, 'kind')}<span class="n"><span>${libHit(name, q.toLowerCase())}</span>${under ? `<small>${libHit(under, q.toLowerCase())}</small>` : ''}</span></button></div>`;
+        const one = (s, under, kid) => row('pt-pick', 'doc', libName(s), [is(s) && 'Chosen', under].filter(Boolean).join(' · '), libItem(s), is(s), kid);
+        const head = (say, more) => `<div class="r h"><div class="m"><span class="n"><span>${escapeHtml(say)}</span></span>${more || ''}</div></div>`;
+        const where = s => [pjName(s.project), libPlace(s)].filter((p, i, all) => p && (i || !libPlace(s) || pjGet(s.project)) && all.findIndex(o => o.toLowerCase() === p.toLowerCase()) === i).join(' / ');
+        const html = top('A script for ' + x.name) + (mine.length > 5 || q ? `<div class="find"><input id="pj-find" type="text" placeholder="Search every script" autocomplete="off" enterkeyhint="search" aria-label="Search every script" value="${libAttr(q)}"></div>` : '') + '<div class="its">';
+        if (q) {        // by name first, then by what is said in them
+            ScriptFolders.look(q, () => { if (sheet && sheet.part) pjSheet(); });
+            const all = [...own, ...folders.flatMap(f => f.its)], named = all.filter(s => libIn(s, q)), said = all.filter(s => libSaid(s, q)), there = impList(q).filter(i => !i.added).length;
+            return html + named.map(s => one(s, where(s))).join('') + (said.length ? head('In the words') + said.map(s => one(s, ScriptFolders.line(s, q))).join('') : '') +
+                (named.length || said.length ? '' : `<p class="none">No script here has “${escapeHtml(q)}” in its name or its words.</p>`) +
+                (there ? row('pt-import', 'cloud', 'Look in Google Drive', `${there === 1 ? 'One more' : there + ' more'} there, not imported`) : '') + '</div>';
+        }
+        // Few enough to see at once are all shown. Otherwise the folders are shut, but for the one with the script chosen now
+        const few = folders.length < 2 || folders.reduce((n, f) => n + f.its.length, 0) < 9;
+        return html + row('pt-write', 'plus', 'New script', state.prompting ? 'Stop the prompter first' : '') + row('pt-import', 'cloud', 'Import from Google Drive…') + (x.script ? row('pt-none', 'x', 'No script') : '') +
+            (own.length ? head('In ' + pjName(pj.current)) + own.map(s => one(s, pjPlain(s) ? '' : libPlace(s))).join('') : '') + (folders.length ? head('Other scripts') : '') +
+            folders.map(f => {
+                const shut = f.key in sheet.folds ? sheet.folds[f.key] : !(few && f.key !== 'archive') && !f.its.some(is), proj = f.key.startsWith('p:');
+                return `<div class="r f${shut ? ' shut' : ''}"><button class="m" type="button" data-pj="pt-fold" data-id="${libAttr(f.key)}" data-shut="${shut ? 1 : ''}" aria-expanded="${!shut}">${libIcon('ch', 'ch')}${libIcon(proj ? 'proj' : f.key === 'unsorted' ? 'in' : 'folder', 'kind')}` +
+                    `<span class="n"><span>${escapeHtml(f.name)}</span>${f.under ? `<small>${escapeHtml(f.under)}</small>` : ''}</span><span class="c">${f.its.length}</span></button></div>` +
+                    (shut ? '' : f.its.map(s => one(s, f.key === 'archive' ? where(s) : proj && !pjPlain(s) ? libPlace(s) : '', true)).join(''));
+            }).join('') + '</div>';
     }
     function pjPickRow(x, name, under) {
         const on = lib.sel.has(x);
@@ -4178,7 +4201,8 @@
         import: () => { const n = sheet.imp.size, part = sheet.part; pjAsk({ do: 'import', items: [...sheet.imp].map(id => ({ id })), part }, `${pjSome(n, 'script')} imported into ${pjName(pj.current)}.`, d => { if (part && !d.why) ptGiven(part); else pjClose(); }); },
         'pt-make': () => { const name = $('pj-name').value.trim(); if (!name) { sheet.form.bad = 'A part needs a name'; pjSheet(); } else pjAsk({ do: 'part_make', id: pj.current, name }, '', () => pjClose()); },
         'pt-write': () => { const part = sheet.part; pjClose(); libNew('', part); },
-        'pt-import': () => impOpen('', sheet.part),
+        'pt-import': () => impOpen(sheet.find, sheet.part),
+        'pt-fold': d => { sheet.folds[d.id] = !d.shut; pjSheet(); },
         'pt-none': () => pjAsk({ do: 'part_script', id: pj.current, part: sheet.part, script: null }, '', () => pjClose()),
         'pt-pick': d => { const s = libMine().find(x => libItem(x) === d.id), part = sheet.part; if (s) pjAsk({ do: 'part_script', id: pj.current, part, script: { filename: s.filename, source: s.source, title: libName(s) } }, '', () => ptGiven(part)); },
         back: () => { if (sheet.form && sheet.form.kind !== 'part' && !(sheet.form.kind === 'new' && sheet.from === 'new')) { sheet.form = null; pjSheet(); pjFocus(); } else pjClose(); },
