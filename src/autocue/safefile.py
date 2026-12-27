@@ -114,7 +114,8 @@ def free_stamp(folder: Path, at: float) -> str:
         stamp = datetime.fromtimestamp(at).strftime("%Y-%m-%d_%H-%M-%S")
         if not any((folder / name).exists() for name in (
                 f"session_{stamp}.json", f"lines_{stamp}.jsonl", f"cutlist_{stamp}.csv", f"audio_{stamp}", f"footage_{stamp}")) \
-                and not any(any((folder / "sessions").glob(f"{depth}/session_{stamp}.json")) for depth in ("*", "*/*", "*/*/*")):
+                and not any(any((folder / "sessions").glob(f"{depth}/session_{stamp}.json")) for depth in ("*", "*/*", "*/*/*")) \
+                and not any(any((folder / "Projects").glob(f"*/*/{depth}/session_{stamp}.json")) for depth in ("*", "*/*", "*/*/*")):
             return stamp
         at += 1
 

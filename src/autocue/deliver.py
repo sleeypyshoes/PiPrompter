@@ -286,10 +286,11 @@ class Delivery:
         return True
 
     def remote(self, job: dict[str, Any], session: Path) -> str:
-        """Where a recording goes in the Drive: in its project's folder, if it has a project."""
+        """Where a recording goes in the Drive: in its project's folder, if it has a project, and its part's in that, as on this drive."""
         facts = job.get("facts") or {}
         project = str(facts.get("under", facts.get("into")) or "")
-        parts = [self.settings["folder"]] + ([safe(project)] if project else []) + ([safe((job.get("facts") or {}).get("sent_as") or job.get("name") or "Untitled")] if self.settings["by_script"] else [])
+        part = str((facts.get("under_part") if "under" in facts else facts.get("part")) or "") if project else ""
+        parts = [self.settings["folder"]] + ([safe(project)] if project else []) + ([safe(part)] if part else []) + ([safe((job.get("facts") or {}).get("sent_as") or job.get("name") or "Untitled")] if self.settings["by_script"] else [])
         return "/".join(parts + [safe(session.name)])
 
     def _check_whole(self, job: dict[str, Any], session: Path, filed: list[Any]) -> bool:
@@ -340,7 +341,8 @@ class Delivery:
         if not its or not session.is_dir():
             raise RuntimeError("Make the edit first")
         # From here on it is this folder's, whatever becomes of the project: what is sent later joins what was sent first
-        job["facts"].setdefault("under", job["facts"].get("into", ""))
+        if "under" not in job["facts"]:
+            job["facts"].update(under=job["facts"].get("into", ""), under_part=job["facts"].get("part", ""))
         queue.save()
         began = time.time()
         remote = self.remote(job, session)

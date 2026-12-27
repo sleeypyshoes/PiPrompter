@@ -28,7 +28,17 @@ from urllib.parse import urlparse
 from aiohttp import web
 from yarl import URL
 
-from . import __version__, debug_log, handover, multicam_link, shoot, storage, suite, takelogs
+from . import (
+    __version__,
+    debug_log,
+    handover,
+    multicam_link,
+    projectfolder,
+    shoot,
+    storage,
+    suite,
+    takelogs,
+)
 from . import battery as batteries
 from . import director as director_keys
 from . import online as online_keys
@@ -538,6 +548,7 @@ class WebServer:
         # Each recording's shoot folder: its clips, edit and everything else of it in one place
         # A project template folder put beside the takes is what each shoot folder starts as
         self.shoots: Shoots = Shoots(self.pipeline.jobs, self.media_dir, Path(takes_dir).parent / "template")
+        self.shoots.home = self._home_of
         self.line_check.held = self.pipeline.unfinished
         self.line_check.sent = self._sent_whole
         self.line_check.nearly_full = self._nearly_full
@@ -1992,7 +2003,12 @@ class WebServer:
 
     def _recordings_into(self) -> list[dict[str, Any]]:
         """Every recording, with the folder its project has on Drive and on a computer (none for Unsorted)."""
-        return [{**r, "into": self.projects.folder_of(r.get("project"))} for r in self.line_check.recordings()]
+        return [{**r, "into": self.projects.folder_of(r.get("project")), "part": self._part_folder(r["stamp"])} for r in self.line_check.recordings()]
+
+    def _part_folder(self, stamp: str) -> str:
+        """What a recording's part's folder is called, if it was made in one: it has the same folder in the Drive."""
+        root = self.shoots.root(stamp)
+        return projectfolder.under(Path(self.media_dir), root)[1] if root is not None else ""
 
     def _jobs_state(self) -> dict[str, Any]:
         self.pipeline.sync(self._recordings_into())
@@ -2657,6 +2673,31 @@ class WebServer:
         film = self.projects.filming
         project = self.projects.by_studio(film["project"]) if film else None
         return str(project["id"]) if project else self.projects.of_script(ref) or self.projects.current
+
+    def _filmed_for(self, stamp: str, about: dict[str, Any]) -> dict[str, Any] | None:
+        """
+        What a recording was filmed for, by Studio's ids: its part and project, as its session says, or else only the
+        project it is in here, if that is one of Studio's. None: it is no project of Studio's.
+        """
+        said = about.get("for")
+        if isinstance(said, dict) and said.get("project") and said.get("part"):
+            return said
+        project = self.projects.get(self.projects.of_recording(stamp)) or {}
+        return {"project": project["studio"], "project_name": project.get("name", "")} if project.get("studio") else None
+
+    def _home_of(self, stamp: str, about: dict[str, Any]) -> Path | None:
+        """Where a new recording's folder is made: in its part's folder in its project's (projectfolder.py), else with the sessions."""
+        filmed = self._filmed_for(stamp, about)
+        if filmed is None:
+            return None
+        project = self.projects.by_studio(filmed["project"]) or {}
+        order = [x["id"] for x in project.get("parts") or []]
+        number = order.index(filmed["part"]) + 1 if filmed.get("part") in order else 0
+        try:
+            return projectfolder.home(Path(self.media_dir), filmed, number)
+        except OSError as e:
+            print(f"[SHOOT] {stamp} goes with the sessions: its project's folder couldn't be made ({e.strerror or e})")
+            return None
 
     def _for_this_part(self, said: object) -> bool:
         """Whether a recording is of the part being filmed, since Film this was last pressed (or no part is)."""

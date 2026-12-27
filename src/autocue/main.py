@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import camera_access, debug_log, suite, window
+from . import camera_access, debug_log, projectfolder, suite, window
 from .audio import (
     AudioCapture,
     device_name,
@@ -1186,15 +1186,16 @@ class AutocueApp:
         """
         if self.media_problem:                  # not where they are kept, only where they go meanwhile
             return
-        folder = os.path.abspath(Path(self.server.media_dir) / "sessions")
-        config = load_config()
-        told = (config.get("suite") or {}).get("shoots_listed") or []
-        if folder in told or not await asyncio.to_thread(suite.list_shoots, Path(folder)):
-            return
-        config = load_config()                  # afresh: a page may have saved a setting meanwhile
-        config["suite"] = {**(config.get("suite") or {}), "shoots_listed": [*told, folder]}
-        if not save_config(config):
-            print("[SUITE] couldn't save that Studio knows where the sessions are")
+        # The sessions, and the projects' own folders beside them (projectfolder.py)
+        for folder in (os.path.abspath(Path(self.server.media_dir) / name) for name in ("sessions", projectfolder.ROOT)):
+            config = load_config()
+            told = (config.get("suite") or {}).get("shoots_listed") or []
+            if folder in told or not await asyncio.to_thread(suite.list_shoots, Path(folder)):
+                continue
+            config = load_config()              # afresh: a page may have saved a setting meanwhile
+            config["suite"] = {**(config.get("suite") or {}), "shoots_listed": [*told, folder]}
+            if not save_config(config):
+                print("[SUITE] couldn't save that Studio knows where the sessions are")
 
     def _start_drive_sync(self) -> None:
         """Mirror the configured Google Drive folder into scripts_folder."""
