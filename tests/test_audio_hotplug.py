@@ -258,6 +258,7 @@ class TestLevelMeter:
         noted = []
         app.server.listeners = []
         app.server.note_level = noted.append
+        app.server.note_speech = lambda _chunk: None
         app.server.practice = SimpleNamespace(feed=lambda _chunk, _at: None)
         app.server.spoken = app.server.practice
         app.server.meter_until = float("inf")
