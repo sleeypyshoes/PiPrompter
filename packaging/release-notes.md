@@ -15,6 +15,8 @@
 **A project on another computer**
 - A project fetched to another computer arrives in the same folders, so Studio there shows each recording under the same part.
 
+**A new logo** that looks like the prompter itself.
+
 On its own, PiPrompter works as it did in 0.27.0. None of this has been tried yet on a Raspberry Pi or with real cameras.
 
 **Installing**
