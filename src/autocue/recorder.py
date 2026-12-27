@@ -4,7 +4,7 @@ Rolling cameras when the prompter starts, and cutting when it stops.
 Recording is optional and off by default. A recorder is a backend with
 four calls (connect, roll, cut, state); `off` does nothing, `multicam`
 rolls every camera of the multicam engine (its own program), and `sony_ble`
-drives up to three Sony cameras over Bluetooth, as the RMT-P1BT remote
+drives Sony cameras over Bluetooth, as many as its adapter keeps, as the RMT-P1BT remote
 does. Other backends (a mixer, another make of camera) need only the
 same four calls and a line in BACKENDS.
 
@@ -45,7 +45,6 @@ SONY = 0x012D                       # Bluetooth company id, in the advertisement
 RECORD_DOWN = bytes([0x01, 0x0F])
 RECORD_UP = bytes([0x01, 0x0E])
 STATUS_RECORDING = 0xD5             # 02 D5 20 recording, 02 D5 00 stopped
-MAX_CAMERAS = 3
 ADDRESS = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
 
 Log = Callable[..., None]                           # camera name, event, then anything to keep with it (t=, file=)
@@ -278,14 +277,19 @@ class Camera:
                 "recording": self.recording, "error": self.error}
 
 
+def letter(i: int) -> str:
+    """What the camera with this number is called: A to Z, then AA, AB and so on."""
+    return (letter(i // 26 - 1) if i >= 26 else "") + chr(65 + i % 26)
+
+
 class SonyBle:
-    """Up to three Sony cameras, rolled and cut together."""
+    """Sony cameras, rolled and cut together. No fixed number: the Bluetooth adapter sets the limit."""
     name = "sony_ble"
 
     def __init__(self, cameras: list[dict[str, Any]], log: Log, changed: Changed,
                  link: Callable[[str], Link] = BleakLink, press: str = "pair") -> None:
-        self.cameras = [Camera(str(c.get("name") or "ABC"[i]), str(c["address"]).upper(), link(str(c["address"]).upper()))
-                        for i, c in enumerate(cameras[:MAX_CAMERAS]) if c.get("address")]
+        self.cameras = [Camera(str(c.get("name") or letter(i)), str(c["address"]).upper(), link(str(c["address"]).upper()))
+                        for i, c in enumerate(cameras) if c.get("address")]
         self.log, self.changed = log, changed
         self.press = press              # "pair": press and release; "single": 01 0E alone
         self.confirm = 5.0              # seconds for a camera to say it did as asked

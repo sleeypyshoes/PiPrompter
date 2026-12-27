@@ -293,12 +293,17 @@ class TestServer:
         assert warning["message"] == "Camera A is not recording" and server.is_prompting
         await server.recorder.close()
 
-    async def test_three_cameras_at_most(self, server):
-        for n in (1, 3, 4):
+    async def test_as_many_cameras_as_wanted(self, server):
+        """No fixed number, each under the first letter that is free."""
+        for n in (1, 3, 4, 5, 6):
             await server._handle_recorder_pair(Request({"address": f"AA:BB:CC:DD:EE:0{n}"}))
         names = [c["name"] for c in server.saved["recorder"]["cameras"]]
-        assert names == ["A", "B", "C"]
-        assert (await server._handle_recorder_pair(Request({"address": "AA:BB:CC:DD:EE:05"}))).status == 400
+        assert names == ["A", "B", "C", "D", "E"]
+        assert [c.name for c in server.recorder.cameras] == names
+        await server._handle_recorder_forget(Request({"address": "AA:BB:CC:DD:EE:03"}))
+        await server._handle_recorder_pair(Request({"address": "AA:BB:CC:DD:EE:07"}))
+        assert sorted(c["name"] for c in server.saved["recorder"]["cameras"]) == names
+        assert [recorder.letter(i) for i in (0, 25, 26, 27, 52)] == ["A", "Z", "AA", "AB", "BA"]
         await server.recorder.close()
 
     async def test_the_screens_show_cameras_and_rec(self, server):

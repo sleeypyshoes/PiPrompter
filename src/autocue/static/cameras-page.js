@@ -107,7 +107,7 @@ function CamerasPage(root, use) {
         const cards = now.cameras.map(c => `<div class="cp-card" data-cam="${esc(c.id)}"><div class="cp-pic"><canvas hidden></canvas><span class="cp-none">${
             c.connected ? esc(now.resting || 'Getting its picture') : 'No picture'}</span>${c.live ? live : ''}<span class="cp-old" hidden></span></div>
             <div class="cp-cap">${c.live && bare ? live : ''}<b>${esc(c.name)}</b><span class="${c.state}">${esc(c.say)}</span></div></div>`).join('');
-        const n = Math.min(4, Math.max(2, now.cameras.length));
+        const many = now.cameras.length, n = many < 5 ? Math.max(2, many) : many < 7 ? 3 : many < 13 ? 4 : 6;
         put('body', (cards ? `<div class="cp-cams${bare ? ' bare' : ''}" style="--n:${n}">${cards}</div>` : '<div class="cp-cams none"></div>') +
             `<div class="cp-acts">${btn('test', 'Test my cameras')}<span>${esc(t.busy ? 'Testing now' : t.last ? 'Last test: ' + t.last : `Takes ${t.seconds} seconds`)}</span></div>`);
         put('foot', (now.off.length ? `Not used: ${esc(now.off.length > 1 ? now.off.slice(0, -1).join(', ') + ' and ' + now.off[now.off.length - 1] : now.off[0])}.` : ''));
