@@ -231,7 +231,7 @@ SETTINGS: list[Setting] = [
     Setting("after_filming", "After filming", "When the clips are in", "Whether copying, the edit and the upload go by themselves.", lambda s: s._after()["after"], _post("_handle_footage_save", "after"),
             {"auto": "all of it by itself, the upload too", "manual": "each when it is pressed"}, sends=True),
     Setting("sync_too", "After filming", "Sync with AnySync too", "After the edit, every camera and recorder is lined up.", *_syncs("on")),
-    Setting("cut_between_cameras", "After filming", "Let AnySync cut between the cameras", "It changes camera in the pauses.", *_syncs("auto_cut")),
+    Setting("cut_between_cameras", "After filming", "Let AnySync cut between the cameras", "It changes camera in the pauses.", *_syncs("cut")),
     _footage("copy_from_card", "Copy from a card", "Footage is copied from a camera or card that is plugged in.", "card"),
     _footage("copy_proxies", "Bring the camera's proxy files too", "Small copies the camera made.", "proxies"),
     _footage("copy_other_clips", "Copy clips filmed without the prompter too", "As a shoot of their own.", "loose"),
