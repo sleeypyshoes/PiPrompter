@@ -1559,9 +1559,9 @@
             <div id="ft-anysync" hidden>
             <div class="row"><span class="lbl">Sync every camera and recorder with AnySync too</span>
                 <label class="switch"><input type="checkbox" id="ft-sync"><span></span></label></div>
-            <div class="row" id="ft-autocut-row" hidden><span class="lbl">Let AnySync cut between the cameras</span>
+            <div class="row" id="ft-autocut-row" hidden><span class="lbl">Let AnySync switch between the cameras</span>
                 <label class="switch"><input type="checkbox" id="ft-autocut"><span></span></label></div>
-            <div class="note">After the edit, AnySync puts its own timelines beside it, with every clip in step. They never replace the prompter's edit.</div>
+            <div class="note">After the edit, AnySync puts its own timelines beside it, with every clip in step. With two or more cameras it can also switch between them, in the pauses or as your live mix did, and you can change any angle in the editor. They never replace the prompter's edit.</div>
             </div>
 
             <div class="section-title">Card reader</div>
@@ -5592,7 +5592,7 @@
         $('ft-anysync').hidden = !any.installed;
         $('ft-sync').checked = !!any.on;
         $('ft-autocut-row').hidden = !any.cuts;
-        $('ft-autocut').checked = !!any.auto_cut; $('ft-autocut').disabled = !any.on;
+        $('ft-autocut').checked = !!any.cut; $('ft-autocut').disabled = !any.on;
         const w = footage.wifi;
         $('ft-ftp').checked = !!footage.ftp; $('ft-ftp').disabled = !w;
         $('ft-wifi').hidden = !footage.ftp;
@@ -5723,7 +5723,7 @@
     $('ft-after').addEventListener('change', e => footagePost('/footage', { after: e.target.value }));
     ['card', 'proxies', 'loose'].forEach(name =>
         $('ft-' + name).addEventListener('change', e => footagePost('/footage', { [name]: e.target.checked })));
-    [['ft-sync', 'on'], ['ft-autocut', 'auto_cut']].forEach(([id, name]) =>
+    [['ft-sync', 'on'], ['ft-autocut', 'cut']].forEach(([id, name]) =>
         $(id).addEventListener('change', e => footagePost('/footage', { anysync: { [name]: e.target.checked } })));
     $('ft-ftp').addEventListener('change', e => footagePost('/footage', { ftp: e.target.checked }));
     $('ft-wifi-box').addEventListener('click', e => {

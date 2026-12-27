@@ -26,16 +26,16 @@ from .pipeline import Pipeline, Skip, low_priority
 logger = logging.getLogger(__name__)
 
 ABILITY = "shoot.sync"
-CUTS = False                    # AnySync 0.13.0 has cutting between the cameras switched off: not offered until it is back
+CUTS = 2                        # the ABILITY from which it cuts between the cameras too (AnySync 0.22.0); older ones only sync
 DEFAULTS: dict[str, Any] = {
     "on": True,                 # sync each shoot after its edit, where AnySync is installed
-    "auto_cut": False,          # and have AnySync cut its multicam timelines too, changing camera in the pauses
+    "cut": True,                # and have it cut its multicam timelines, in the pauses or as the live mix was. ("auto_cut" was saved as off while it was hidden)
 }
 SYNC_SHARE = 0.8                # of the work, how much is the listening; the rest is writing timelines
 
 
-def installed() -> list[str] | None:
-    """How to start whatever app here can sync a shoot folder (None if none can)."""
+def installed(least: int = 1) -> list[str] | None:
+    """How to start whatever app here can sync a shoot folder, with at least this much of the ability (None if none can)."""
     try:
         files = sorted((suite.shared_folder() / "apps").glob("*.json"))
     except OSError:
@@ -43,11 +43,15 @@ def installed() -> list[str] | None:
     for path in files:
         about = suite.read(path)
         able, launch = about.get("provides"), about.get("launch")
-        if about.get("id") == suite.APP or not isinstance(able, dict) or not able.get(ABILITY):
+        if about.get("id") == suite.APP or not isinstance(able, dict) or not _amount(able.get(ABILITY)) >= least:
             continue
         if isinstance(launch, list) and launch and all(isinstance(p, str) for p in launch) and Path(launch[0]).is_file():
             return launch
     return None
+
+
+def _amount(said: Any) -> int:
+    return int(said) if isinstance(said, (int, float)) else int(bool(said))
 
 
 class Syncing:
@@ -65,6 +69,7 @@ class Syncing:
                  find: Callable[[], list[str] | None] = installed) -> None:
         self.pipeline, self.shoot, self.clips, self.sound, self.find = pipeline, shoot, clips, sound, find
         self._found: tuple[float, list[str] | None] | None = None
+        self._cuts = False
         self.settings = dict(DEFAULTS)
         self.sound_only: Callable[[str], bool] = lambda stamp: False
         self.quiet = 3600.0             # seconds with nothing said by it before it is taken for stuck (time spent paused is not counted)
@@ -78,14 +83,20 @@ class Syncing:
         (self.pipeline.auto.add if self.settings["on"] else self.pipeline.auto.discard)("sync")
 
     def state(self) -> dict[str, Any]:
-        return {**self.settings, "installed": self.there() is not None, "cuts": CUTS}
+        return {**self.settings, "installed": self.there() is not None, "cuts": self.there() is not None and self._cuts}
 
     def there(self) -> list[str] | None:
         """How to start it, as last looked up: the screens ask several times a second."""
         now = time.monotonic()
         if self._found is None or now - self._found[0] > 10.0:
             self._found = now, self.find()
+            self._cuts = self.can_cut(self._found[1])
         return self._found[1]
+
+    @staticmethod
+    def can_cut(launch: list[str] | None) -> bool:
+        """Whether that AnySync cuts between the cameras, and doesn't only sync them."""
+        return launch is not None and installed(CUTS) == launch
 
     async def work(self, job: dict[str, Any], queue: Pipeline) -> str:
         from .conform.cameras import layout
@@ -104,7 +115,7 @@ class Syncing:
             raise Skip("Its clips are not in its shoot folder: they were brought in before there was one")
         if self.sound is not None:
             await asyncio.to_thread(self.sound, job, root)
-        result, notes = await self._run([*launch, "--sync", str(root), *(["--auto-cut"] if CUTS and self.settings["auto_cut"] else [])], job, queue)
+        result, notes = await self._run([*launch, "--sync", str(root), *(["--auto-cut"] if self.settings["cut"] and self.can_cut(launch) else [])], job, queue)
         if result == "stopped":
             for note in notes[:-1]:
                 queue.note(job, "sync", note)
