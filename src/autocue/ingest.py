@@ -802,8 +802,30 @@ class Footage:
             found[key] = self._older[key]
         self._older, self.older = found, [row for _known, row, _paths in found.values()]
 
-    def bring(self, key: str) -> str:
-        """Copy one of the shootings in `older`, as a shoot of its own. Returns "" or why not."""
+    def _shoot_for(self, began: float, ended: float, place: dict[str, Any] | None, name: str) -> str:
+        """
+        The recording that clips filmed without the prompter go in, made if need be: its stamp. place: where the person
+        said they are for, {"key", "name", "part" (as a session says what it is for, or None), "label" (called with the new
+        stamp before anything is made of it)}. Clips for the same place, filmed with no long pause, join one recording.
+        Raises OSError.
+        """
+        if place is not None:
+            to = next((stamp for stamp, job in sorted(self.pipeline.jobs.items(), reverse=True) if job["facts"].get("placed") == place["key"]
+                       and (span := job["facts"].get("loose")) and span[0] - LOOSE_GAP <= ended and began <= span[1] + LOOSE_GAP
+                       and not self.pipeline.at_work(stamp) and not self.old(job) and not job["facts"].get("cleared")), None)
+            if to is not None:
+                return to
+        to = unlined.bare(self.folder, began, "", (place or {}).get("name") or name, (place or {}).get("part"))
+        if place is not None and place.get("label") is not None:
+            place["label"](to)
+        if self.refresh is not None:
+            self.refresh()
+        if place is not None and to in self.pipeline.jobs:
+            self.pipeline.jobs[to]["facts"]["placed"] = place["key"]
+        return to
+
+    def bring(self, key: str, place: dict[str, Any] | None = None) -> str:
+        """Copy one of the shootings in `older`, as a shoot of its own, or for the part the person said (`place`, _shoot_for). Returns "" or why not."""
         if key not in self._older:
             return "Those clips are not there any more"
         _known, row, paths = self._older[key]
@@ -814,11 +836,9 @@ class Footage:
         if not idents:
             return "Those clips could not be read"
         try:
-            to = unlined.bare(self.folder, row["began"], "", datetime.fromtimestamp(row["began"]).strftime("Shoot %d %b %Y %H.%M"))
+            to = self._shoot_for(row["began"], row["ended"], place, datetime.fromtimestamp(row["began"]).strftime("Shoot %d %b %Y %H.%M"))
         except OSError as e:
             return f"Couldn't make a shoot for them: {e.strerror or e}"
-        if self.refresh is not None:
-            self.refresh()
         if to not in self.pipeline.jobs:
             return "Couldn't make a shoot for them"
         return self._fill(to, row["began"], row["ended"], idents)
@@ -906,11 +926,24 @@ class Footage:
         self.pipeline.jobs[stamp]["facts"].pop("edit_missing", None)
         self.pipeline.come(stamp)           # an edit asked for before this clip was in
 
-    def pick(self, dev: str, ident: str, to: str) -> str:
-        """Say which recording a clip not matched yet belongs to: it is copied there like any other. Returns "" or why not."""
+    def pick(self, dev: str, ident: str, to: str, place: dict[str, Any] | None = None) -> str:
+        """
+        Say which recording a clip not matched yet belongs to: it is copied there like any other. With a `place`
+        (_shoot_for) it is for a part of a project, and goes in the recording of what was filmed for that part.
+        Returns "" or why not.
+        """
         clip = next((c for c in self.unmatched if c["dev"] == dev and c["id"] == ident), None)
         if clip is None:
             return "That clip is not there any more"
+        if place is not None:
+            began = clip["written"] - (clip["seconds"] or 0)
+            try:
+                to = self._shoot_for(began, clip["written"], place, "")
+            except OSError as e:
+                return f"Couldn't make a session for it: {e.strerror or e}"
+            if to not in self.pipeline.jobs:
+                return "Couldn't make a session for it"
+            return self._fill(to, began, clip["written"], [ident])
         if to == "new":
             # None of them: it becomes a recording of its own, so that it is kept and can be sent
             try:

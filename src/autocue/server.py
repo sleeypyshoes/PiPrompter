@@ -2042,7 +2042,37 @@ class WebServer:
 
     def _footage_state(self) -> dict[str, Any]:
         """What comes in from the cameras, and what is done with it by itself."""
-        return {**self.footage.state(), "anysync": self.syncing.state(), **self._after()}
+        return {**self.footage.state(), "anysync": self.syncing.state(), **self._after(), "for": self._footage_for()}
+
+    def _footage_for(self) -> list[dict[str, str]]:
+        """
+        What clips filmed without the prompter can be said to be for, the likeliest first: [{"to", "name"}]. The parts of
+        the project in use (of every project of Studio's, if that one isn't one of them), then the project with no part
+        chosen. Likeliest is the part being filmed, then a part with nothing filmed yet.
+        """
+        projects, film = self.projects, self.projects.filming
+        mine = projects.get(projects.current) or {}
+        listed = [mine] if mine.get("studio") else [p for p in projects.listed() if p.get("studio") and not p.get("archived")]
+        found: list[tuple[int, dict[str, str]]] = []
+        for project in listed[:12]:
+            for n, part in enumerate(project.get("parts") or [], 1):
+                rank = 0 if film and film["project"] == project["studio"] and film["part"] == part["id"] else 1 if not part.get("recordings") else 2
+                found.append((rank, {"to": f"part:{project['id']}:{part['id']}", "name": f"{project['name']}: {n}. {part['name']}"}))
+            found.append((3, {"to": f"project:{project['id']}", "name": f"{project['name']}: decide the part later"}))
+        return [row for _rank, row in sorted(found, key=lambda f: f[0])][:60]
+
+    def _footage_place(self, to: str) -> dict[str, Any] | None:
+        """Where the person said clips are for (ingest._shoot_for), from one of _footage_for's `to`. None: it isn't there any more."""
+        kind, _, rest = to.partition(":")
+        pid, _, part_id = rest.partition(":")
+        project = self.projects.get(pid)
+        if project is None or not project.get("studio"):
+            return None
+        part = self.projects.part(pid, part_id) if kind == "part" else None
+        if kind == "part" and part is None:
+            return None
+        said = {"project": project["studio"], "part": part["id"], "project_name": project["name"], "part_name": part["name"]} if part else None
+        return {"key": to, "name": part["name"] if part else "", "part": said, "label": lambda stamp: self.projects.put_recording(stamp, pid)}
 
     def _after(self) -> dict[str, str]:
         """
@@ -2124,8 +2154,12 @@ class WebServer:
         if not isinstance(data, dict) or data.get("do") not in ("pick", "move", "bring"):
             return web.json_response({"error": "Bad request"}, status=400)
         to = str(data.get("to") or "")
-        problem = (self.footage.bring(str(data.get("key") or "")) if data["do"] == "bring"
-                   else self.footage.pick(str(data.get("dev") or ""), str(data.get("id") or ""), to) if data["do"] == "pick"
+        # "It is for this part": to is "part:<project here>:<Studio's part>", or "project:<project here>" with no part chosen
+        place = self._footage_place(to) if to.startswith(("part:", "project:")) and data["do"] in ("pick", "bring") else None
+        if place is None and to.startswith(("part:", "project:")):
+            return web.json_response({"error": "That part isn't there any more"}, status=409)
+        problem = (self.footage.bring(str(data.get("key") or ""), place) if data["do"] == "bring"
+                   else self.footage.pick(str(data.get("dev") or ""), str(data.get("id") or ""), to, place) if data["do"] == "pick"
                    else self.footage.move(str(data.get("stamp") or ""), str(data.get("key") or ""), to))
         if problem:
             return web.json_response({"error": problem}, status=409)

@@ -54,12 +54,16 @@ def write(folder: Path, stamp: str, runs: list[dict[str, Any]], fps: float = 25,
     return True
 
 
-def bare(folder: Path, began: float, clip: str, name: str = "") -> str:
-    """A recording for a clip that belongs to none: no sound of the prompter's, only what the camera shot. Named for the clip, or as given. Returns its stamp."""
+def bare(folder: Path, began: float, clip: str, name: str = "", part: dict[str, Any] | None = None) -> str:
+    """
+    A recording for a clip that belongs to none: no sound of the prompter's, only what the camera shot. Named for the clip,
+    or as given. part: the part of Studio's running order it is for, as a session filmed for one says it. Returns its stamp.
+    """
     stamp = free_stamp(folder, began)
     write_safely(folder / f"lines_{stamp}.jsonl", "", "utf-8", None)
     about = {"version": 1, "name": name or f"Clip {clip}", "named": True, "script": None, "mode": "video", "events": [], "unlined": True, "text": "",
-             "updated": began, "takes": 0, "lines": 0, "fps": 25, "masters": [], "files": {"lines": f"lines_{stamp}.jsonl", "cutlist": None, "audio": None}}
+             "updated": began, "takes": 0, "lines": 0, "fps": 25, "masters": [], "files": {"lines": f"lines_{stamp}.jsonl", "cutlist": None, "audio": None},
+             **({"for": part} if part else {})}
     write_safely(folder / f"session_{stamp}.json", json.dumps(about, ensure_ascii=False), "utf-8", None)
     return stamp
 

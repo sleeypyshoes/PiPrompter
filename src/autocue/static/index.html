@@ -5091,17 +5091,19 @@ Ready when you are."></textarea>
             const l = f.list;
             if (!l) return '';
             const names = all.map(j => [j.stamp, `${j.name} (${j.stamp.slice(11, 16).replace('-', ':')})`]);
+            // The parts of the project it could be for, the likeliest first (the server's footage "for")
+            const parts = (f.for || []).map(o => [o.to, 'For ' + o.name]);
             const card = (f.cards || []).find(c => !c.inbox);
             return `<div class="fl-line ${l.look}">${mxE(l.line)}</div>` + mxSay(l.count) + (card && l.look === 'ok' ? mxBtns(mxBtn('ft-eject', 'Eject the card', card.dev)) : '') +
                 l.rows.slice(0, 12).map((r, n) => `<div class="fl ${r.state}"><div class="fl-top"><span>${mxE(r.name)}</span><span class="st">${mxE(r.word)}</span></div>` +
                     `<div class="ab">${mxE(r.about)}${r.why ? '. ' + mxE(r.why) : ''}</div>` +
                     (r.done != null && r.state !== 'waiting' ? `<div class="sb-bar"><i style="width: ${Math.round(r.done * 100)}%"></i></div>` : '') +
-                    (r.state === 'unmatched' ? mxClipTo(n, 'Which session?', { do: 'pick', dev: r.dev, id: r.id }, [['', 'Choose'], ...names, ['new', 'None of these: on its own']])
+                    (r.state === 'unmatched' ? mxClipTo(n, parts.length ? 'What is it for?' : 'Which session?', { do: 'pick', dev: r.dev, id: r.id }, [['', 'Choose'], ...parts, ...names, ['new', 'None of these: on its own']])
                         : r.state === 'safe' ? mxClipTo(n, 'In ' + r.to, { do: 'move', stamp: r.stamp, key: r.key }, [['', 'Move to'], ...names.filter(([s]) => s !== r.stamp), ['new', 'None of these: on its own']])
                         : r.to ? `<div class="ab">In ${mxE(r.to)}</div>` : '') + '</div>').join('') +
                 (l.rows.length + l.more > 12 ? mxSay(`And ${l.rows.length + l.more - 12} more: see them on the phone remote`) : '') +
-                ((f.older || []).length ? mxSub('On the card, in no session') + mxSay('Filmed without the prompter. Copy makes a shoot of its own, and nothing on the card is changed.') +
-                    f.older.slice(0, 8).map(o => mxFact('Shoot', o.about) + mxBtns(mxBtn('ft-bring', 'Copy', o.key))).join('') : '');
+                ((f.older || []).length ? mxSub('On the card, in no session') + mxSay(parts.length ? 'Filmed without the prompter. Say what it is for and it is copied into that part. Copy makes a shoot of its own. Nothing on the card is changed.' : 'Filmed without the prompter. Copy makes a shoot of its own, and nothing on the card is changed.') +
+                    f.older.slice(0, 8).map((o, i) => mxFact('Shoot', o.about) + (parts.length ? mxClipTo('older-' + i, 'What is it for?', { do: 'bring', key: o.key }, [['', 'Choose'], ...parts]) : '') + mxBtns(mxBtn('ft-bring', parts.length ? 'Copy as a shoot of its own' : 'Copy', o.key))).join('') : '');
         };
         const mxClipTo = (n, label, body, options) => mxPick('ft-clip', label, '', options).replace('id="mx-ft-clip"', `id="mx-ft-clip-${n}" data-clip="${mxE(JSON.stringify(body))}"`);
         const mxBtns = (...buttons) => `<div class="mx-btns">${buttons.filter(Boolean).join('')}</div>`;
