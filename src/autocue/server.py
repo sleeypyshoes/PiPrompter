@@ -3153,7 +3153,7 @@ class WebServer:
 
     async def _handle_cloud(self, request: web.Request) -> web.Response:
         """Whether the projects are kept in the cloud from here, and how the last look went."""
-        return web.json_response(self.cloud.state(), headers={"Cache-Control": "no-store"})
+        return web.json_response({**self.cloud.state(), "shoots": self.cloud_shoots.state()}, headers={"Cache-Control": "no-store"})
 
     async def _handle_cloud_orders(self, request: web.Request) -> web.Response:
         """
@@ -3176,7 +3176,7 @@ class WebServer:
             self._cloud_up = asyncio.get_running_loop().create_task(self._cloud_shoots_up())
         took = await self._take_cloud_scripts(others)
         return web.json_response({"others": [{k: v for k, v in o.items() if k != "scripts"} for o in others], "scripts": took,
-                                  **self.cloud.state()})
+                                  **self.cloud.state(), "shoots": self.cloud_shoots.state()})
 
     def _cloud_on(self) -> bool:
         """Whether Studio here keeps the projects in the cloud: it asked within the last few minutes."""

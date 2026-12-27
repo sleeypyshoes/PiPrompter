@@ -544,6 +544,25 @@ class TestARecordingInTheCloud:
         """Verify a device with no recording to send asks nothing of the Drive and leaves no folder there."""
         assert await shoots(tmp_path, pretend).up("tablet-1", "My iPad", []) == {} and not pretend.files and pretend.seen["token"] == 0
 
+    async def test_the_screens_can_say_what_is_going_up_and_when_it_is_all_there(self, tmp_path, pretend):
+        """Verify the state names the recording while it goes up, counts the ones in the cloud after, and keeps a failure's reason."""
+        tablet = shoots(tmp_path, pretend)
+        seen = []
+        real = tablet.drive.put_file
+
+        async def watched(*a, **k):
+            seen.append(dict(tablet.state()))
+            return await real(*a, **k)
+        tablet.drive.put_file = watched
+        assert tablet.state() == {"sending": "", "waiting": 0, "up": 0, "problem": ""}
+        await tablet.up("tablet-1", "My iPad", [recording(tmp_path), recording(tmp_path, "2026-12-27_11-00-00")])
+        assert seen[0]["sending"] == "Intro" and seen[0]["waiting"] == 1 and seen[-1]["waiting"] == 0
+        assert tablet.state() == {"sending": "", "waiting": 0, "up": 2, "problem": ""}
+        pretend.refuse, tablet.drive._access = True, None
+        with pytest.raises(cloud.CloudError):
+            await tablet.up("tablet-1", "My iPad", [recording(tmp_path, "2026-12-27_12-00-00")])
+        assert tablet.state()["sending"] == "" and "Sign in" in tablet.state()["problem"]
+
     async def test_it_is_not_sent_twice(self, tmp_path, pretend):
         """Verify a recording that is up as it is here is not sent again, by this run or after a restart."""
         entry, paths = recording(tmp_path)

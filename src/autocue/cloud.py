@@ -394,9 +394,15 @@ class CloudShoots:
         self.drive, self.under = drive, under
         self.problem = ""
         self._up: dict[str, str] = {}                           # by stamp: the mark of what of it is up there
+        self.sending = ""                                       # the name of the recording that is going up just now
+        self.waiting = 0                                        # how many more are to follow it
         self._where: dict[str, tuple[str, dict[str, str]]] = {}  # by stamp: its device's folder, and each file's id
         self._read: dict[str, tuple[str, Any]] = {}
         self._one = asyncio.Lock()
+
+    def state(self) -> dict[str, Any]:
+        """For the screens: what is going up, how many follow, how many are whole in the cloud, and why not if it failed."""
+        return {"sending": self.sending, "waiting": self.waiting, "up": len(self._up), "problem": self.problem}
 
     async def _json(self, http: aiohttp.ClientSession, f: dict[str, Any]) -> Any:
         key, mark = str(f["id"]), str(f.get("md5Checksum") or f.get("modifiedTime") or "")
@@ -442,12 +448,15 @@ class CloudShoots:
                 if (m := TAKEN.fullmatch(str(f["name"]))) and m.group(1) not in taken:
                     said = await self._json(http, f)
                     taken[m.group(1)] = str((said or {}).get("by") or "another device")[:80] if isinstance(said, dict) else "another device"
+            todo = []
             for entry, paths in recordings:
-                stamp = str(entry["stamp"])
                 about = {**entry, "format": "studio-shoot", "version": 1, "device": device, "device_name": name[:80]}
                 mark = hashlib.sha256(json.dumps(about, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
-                if stamp in taken or self._up.get(stamp) == mark:
-                    continue
+                if str(entry["stamp"]) not in taken and self._up.get(str(entry["stamp"])) != mark:
+                    todo.append((entry, paths, about, mark))
+            for n, (entry, paths, about, mark) in enumerate(todo):
+                stamp = str(entry["stamp"])
+                self.sending, self.waiting = str(entry.get("name") or stamp), len(todo) - n - 1
                 folder = next((str(f["id"]) for f in there if f.get("mimeType") == FOLDER and f["name"] == stamp), None) \
                     or await self.drive.folder(http, f"{self.under()}/{STUDIO}/{SHOOTS}/{device}/{stamp}")
                 has: dict[str, dict[str, Any]] = {}
@@ -461,7 +470,10 @@ class CloudShoots:
                 await self.drive.write(http, folder, ABOUT, data, str(has[ABOUT]["id"]) if ABOUT in has else None)
                 self._up[stamp] = mark
             return taken
-        done: dict[str, str] = await self._run(go)
+        try:
+            done: dict[str, str] = await self._run(go)
+        finally:
+            self.sending, self.waiting = "", 0
         return done
 
     async def there(self, own: str = "") -> list[dict[str, Any]]:
