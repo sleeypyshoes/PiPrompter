@@ -14,6 +14,11 @@ the disk (renamed or moved) or has the same name (copied to another
 folder). Where that doesn't settle it, such as two that fit, or the text
 changed as well, nothing is guessed: the script shows in Unsorted, and
 unmatched() says which it was.
+
+GORILLAGEAR Studio keeps the projects of the whole suite, each with its
+parts in order. While Studio is there, one of those is a project here as
+well (from_studio): it is known by Studio's id for it, `studio`, and has a
+copy of its parts. `filming` is the part being filmed, as Studio last said.
 """
 
 from __future__ import annotations
@@ -54,6 +59,27 @@ def _ref(ref: object) -> tuple[str, str] | None:
     return str(ref.get("source") or ""), str(ref["filename"])
 
 
+def _film(film: object) -> dict[str, Any] | None:
+    """The part being filmed as Studio says it, or None."""
+    if not isinstance(film, dict) or not film.get("project") or not film.get("part") or not all(
+            isinstance(film.get(k), (int, float)) for k in ("from", "until")):
+        return None
+    return {"project": str(film["project"]), "part": str(film["part"]), "from": film["from"], "until": film["until"]}
+
+
+def _parts(parts: object) -> list[dict[str, Any]]:
+    """A project's parts as Studio says them, with only what is shown here."""
+    kept = []
+    for x in parts if isinstance(parts, list) else []:
+        if isinstance(x, dict) and x.get("id") and _named(x.get("name")):
+            place = _ref(x.get("script"))
+            kept.append({"id": str(x["id"]), "name": _named(x["name"]), "kind": str(x.get("kind") or "camera"), "day": str(x.get("day") or ""),
+                         "recordings": x["recordings"] if isinstance(x.get("recordings"), int) else 0,
+                         "script": {"source": place[0], "filename": place[1], "title": _named(x["script"].get("title")) or Path(place[1]).stem}
+                         if place else None})
+    return kept
+
+
 class Projects:
     def __init__(self, folder: Path | str, roots: Callable[[], dict[str, Path | None]],
                  drive_ids: Callable[[], dict[str, str] | None] = lambda: None,
@@ -77,7 +103,7 @@ class Projects:
     @staticmethod
     def _empty() -> dict[str, Any]:
         return {"version": VERSION, "current": UNSORTED, "projects": [], "groups": [], "scripts": {}, "recordings": {},
-                "folders": None}
+                "folders": None, "filming": None, "let_go": []}
 
     def _read(self, name: str) -> tuple[dict[str, Any] | None, str]:
         for left in range(4, -1, -1):
@@ -95,7 +121,7 @@ class Projects:
         if not isinstance(data, dict):
             raise ValueError("not a list of projects")
         data = {**self._empty(), **data}
-        for key, kind in (("projects", list), ("groups", list), ("scripts", dict), ("recordings", dict)):
+        for key, kind in (("projects", list), ("groups", list), ("scripts", dict), ("recordings", dict), ("let_go", list)):
             if not isinstance(data[key], kind):
                 raise ValueError(f"no {key} in it")
         data["projects"] = [p for p in data["projects"] if isinstance(p, dict) and p.get("id") and p.get("name")]
@@ -198,6 +224,93 @@ class Projects:
         self._save()
         return True
 
+    # ---- Studio's projects, and their parts
+
+    def by_studio(self, sid: object) -> dict[str, Any] | None:
+        return next((p for p in self.data["projects"] if sid and p.get("studio") == sid), None)
+
+    def part(self, pid: object, part: object) -> dict[str, Any] | None:
+        return next((x for x in (self.get(pid) or {}).get("parts") or [] if x["id"] == part), None)
+
+    def from_studio(self, listed: object, filming: object = None) -> bool:
+        """
+        Studio's projects as they are now, newest first, and the part being filmed. One made here under the same name is that
+        project. One deleted here stays away until a part of it is filmed. One that has gone from Studio is an ordinary project
+        again, or goes too if nothing is in it. True if another part is being filmed than before: its project is then in use.
+        """
+        if self.read_only or not isinstance(listed, list):
+            return False
+        d = self.data
+        film = _film(filming)
+        there = {str(p["id"]): p for p in listed if isinstance(p, dict) and p.get("id") and _named(p.get("name"))}
+        if film is not None and film["project"] not in there:
+            film = None
+        d["let_go"] = [sid for sid in d["let_go"] if sid in there and not (film and film["project"] == sid)]
+        for old in [p for p in d["projects"] if p.get("studio") and p["studio"] not in there]:
+            for key in ("studio", "parts"):
+                old.pop(key, None)
+            if not any(e.get("project") == old["id"] for e in d["scripts"].values()) and old["id"] not in d["recordings"].values():
+                d["projects"].remove(old)
+        for sid, told in reversed(there.items()):       # those made last come last, as here
+            if sid in d["let_go"]:
+                continue
+            name = _named(told["name"])
+            mine = self.by_studio(sid)
+            if mine is None:
+                same = self.named(name)
+                mine = same if same is not None and not same.get("studio") else self._add(self._free_name(name))
+            elif mine["name"] != name:
+                mine["name"] = self._free_name(name, mine)
+            mine["studio"], mine["parts"] = sid, _parts(told.get("parts"))
+        was, d["filming"] = d["filming"], film
+        new = film is not None and film != was
+        if new and film is not None:
+            d["current"] = (self.by_studio(film["project"]) or {}).get("id", UNSORTED)
+        self._save()
+        return new
+
+    def link(self, pid: str, sid: str) -> None:
+        """A project made here has been made in Studio too."""
+        project = self.get(pid)
+        if project is not None and not self.read_only:
+            project["studio"] = sid
+            project.setdefault("parts", [])
+            self._save()
+
+    def _free_name(self, name: str, but: dict[str, Any] | None = None) -> str:
+        """Two of Studio's may be called the same. Here each name is one project's."""
+        taken = {p["name"].casefold() for p in self.data["projects"] if p is not but}
+        free, n = name, 1
+        while free.casefold() in taken:
+            n += 1
+            free = f"{name[:75]} {n}"
+        return free
+
+    @property
+    def filming(self) -> dict[str, Any] | None:
+        """The part being filmed now: {project, part, from, until}, by Studio's ids."""
+        film = _film(self.data["filming"])
+        project = self.by_studio(film["project"]) if film else None
+        if film is None or project is None or self.wall() * 1000 >= film["until"] or self.part(project["id"], film["part"]) is None:
+            return None
+        return film
+
+    def filmed_for(self) -> dict[str, Any] | None:
+        """What a recording begun now says about itself: the part it is for, and which press of Film this."""
+        film = self.filming
+        if film is None:
+            return None
+        project = self.by_studio(film["project"]) or {}
+        part = self.part(project.get("id"), film["part"]) or {}
+        return {"project": film["project"], "part": film["part"], "project_name": project.get("name", ""),
+                "part_name": part.get("name", ""), "from": film["from"]}
+
+    def parts_with(self, ref: object) -> list[tuple[str, str]]:
+        """Which parts have a script: [(Studio's id of the project, the part's)]."""
+        place = _ref(ref)
+        return [(str(p["studio"]), x["id"]) for p in self.data["projects"] if p.get("studio")
+                for x in p.get("parts") or [] if place is not None and _ref(x.get("script")) == place]
+
     def make(self, name: object) -> str | None:
         """A new project's id; one of that name already there is that one."""
         name = _named(name)
@@ -206,16 +319,20 @@ class Projects:
         there = self.named(name)
         if there is not None:
             return str(there["id"])
-        pid = self._new_id()
+        made = self._add(name)
+        self._save()
+        return str(made["id"])
+
+    def _add(self, name: str) -> dict[str, Any]:
         # Its folder on Drive and the computer: the name it was made with, whatever it is called later
         used = {str(p.get("folder") or "").casefold() for p in self.data["projects"]}
         folder, n = name, 1
         while folder.casefold() in used:
             n += 1
             folder = f"{name} {n}"
-        self.data["projects"].append({"id": pid, "name": name, "folder": folder, "made": round(self.wall())})
-        self._save()
-        return pid
+        made = {"id": self._new_id(), "name": name, "folder": folder, "made": round(self.wall())}
+        self.data["projects"].append(made)
+        return made
 
     def _new_id(self) -> str:
         taken = {x["id"] for x in self.data["projects"] + self.data["groups"]}
@@ -273,8 +390,11 @@ class Projects:
 
     def state(self) -> dict[str, Any]:
         """What the screens show."""
-        return {"current": self.current, "problem": self.problem, "readOnly": self.read_only,
-                "projects": [{"id": p["id"], "name": p["name"], "group": p.get("group", "") if self.group(p.get("group")) else ""}
+        film = self.filming
+        return {"filming": {**film, "in": (self.by_studio(film["project"]) or {}).get("id")} if film else None,
+                "current": self.current, "problem": self.problem, "readOnly": self.read_only,
+                "projects": [{"id": p["id"], "name": p["name"], "group": p.get("group", "") if self.group(p.get("group")) else "",
+                              **({"studio": p["studio"], "parts": p.get("parts") or []} if p.get("studio") else {})}
                              for p in self.data["projects"]],
                 "groups": [dict(g) for g in self.data["groups"]], "unmatched": self.unmatched()}
 
@@ -298,6 +418,8 @@ class Projects:
                 "scripts": {k: v for k, v in d["scripts"].items() if v.get("project") == pid},
                 "recordings": [s for s, p in d["recordings"].items() if p == pid]}
         d["projects"].remove(project)
+        if project.get("studio"):
+            d["let_go"].append(project["studio"])
         for key in held["scripts"]:
             del d["scripts"][key]
         for stamp in held["recordings"]:
@@ -315,6 +437,7 @@ class Projects:
         if self.named(project["name"]) is not None:
             project = {**project, "name": f"{project['name']} (put back)"}
         d["projects"].insert(held["at"], project)
+        d["let_go"] = [sid for sid in d["let_go"] if sid != project.get("studio")]
         there = {self._place(e) for e in d["scripts"].values()}
         for key, entry in held["scripts"].items():
             if self._place(entry) not in there:

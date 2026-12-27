@@ -152,7 +152,7 @@ class FreestyleRun:
                 mode = "new"
             else:
                 # Its script on screen with its recording, which carries on
-                await s._open_script(path.read_text(encoding="utf-8"), target, "saved")
+                await s._open_script(path.read_text(encoding="utf-8"), target, "saved", carry_on=True)
         if mode == "insert":
             at = self.insert_line()
             if at is None:

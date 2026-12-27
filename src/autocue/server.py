@@ -621,7 +621,9 @@ class WebServer:
         self._drive_marks: dict[tuple[str, int, int], str] = {}
         self._drive_was: dict[str, str] = dict(self._drive_ids() or {})
         self.line_check.project_of = self.projects.of_recording
-        self.line_check.project_for = lambda ref: self.projects.of_script(ref) or self.projects.current
+        self.line_check.project_for = self._project_for
+        self.line_check.film_now = self.projects.filmed_for
+        self._opened_by_hand = False        # the recording in hand was picked from the list: it is carried on, whatever part is being filmed
         self.line_check.on_kept = self.projects.put_recording
         self.recorder_busy = False
         self.quit: Callable[[], None] | None = None      # closes the whole program (main.py says how)
@@ -1022,7 +1024,7 @@ class WebServer:
         for key in ("mine", "base", "recordings"):
             entry.pop(key, None)
         self.imports.save()
-        await self._saved_moved(was, target)
+        await self._saved_moved(was, target, parts=ref)
         self.projects.put_script(ref, project)
         if loaded:
             await self._open_script(text, ref["filename"], "extras")
@@ -1047,6 +1049,7 @@ class WebServer:
                 return False
             new = self._saved_ref(target)
             self.projects.put_script(new, self.projects.of_script(ref))
+            self._parts_follow(ref, new)
             self.line_check.rename_ref(ref, new, target.stem)
             if loaded:
                 self._set_loaded(new["filename"], "saved")
@@ -1161,6 +1164,7 @@ class WebServer:
         self.app.router.add_get('/scripts', self._handle_scripts)
         self.app.router.add_post('/scripts', self._handle_script_add)
         self.app.router.add_post('/scripts/open', self._handle_script_open)
+        self.app.router.add_put('/projects/studio', self._handle_studio_projects)
         self.app.router.add_get('/scripts/download', self._handle_script_download)
         self.app.router.add_get('/recorder', self._handle_recorder)
         self.app.router.add_get('/multicam', self._handle_multicam)
@@ -2508,7 +2512,7 @@ class WebServer:
         }, headers={"Cache-Control": "no-store"})
 
     async def _handle_script_add(self, request: web.Request) -> web.Response:
-        """Save a new script: {name, text, project?, folder?}. Never over one that is there, and what is on screen stays there."""
+        """Save a new script: {name, text, project?, folder?, part?}. With a part, it is that part's script. Never over one that is there, and what is on screen stays there."""
         data = await self._recorder_body(request)
         name, text, project = (str((data or {}).get(k) or "") for k in ("name", "text", "project"))
         if not name.strip() or not text.strip():
@@ -2528,9 +2532,12 @@ class WebServer:
         except OSError as e:
             logger.warning("Couldn't save the script: %s", e)
             return web.json_response({"error": "The script couldn't be saved"}, status=500)
-        self.projects.put_script(self._saved_ref(target), project)
+        ref = {**self._saved_ref(target), "title": target.stem}
+        self.projects.put_script(ref, project)
         await self._scripts_changed()
-        return web.json_response({**self._saved_ref(target), "title": target.stem})
+        part = (data or {}).get("part")
+        why = await self._give_part(project, str(part), ref) if part else ""
+        return web.json_response({**ref, **({"part_problem": why} if why else {})})
 
     async def _handle_script_open(self, request: web.Request) -> web.Response:
         """Put a script on screen: {filename, source}. Not while somebody reads."""
@@ -2632,15 +2639,116 @@ class WebServer:
             target = folder / f"{stem} {n}.md"
         return target
 
-    async def _saved_moved(self, old: dict[str, str], target: Path) -> None:
-        """A saved script has a new path: its recordings and the screen follow."""
+    async def _saved_moved(self, old: dict[str, str], target: Path, parts: dict[str, str] | None = None) -> None:
+        """A saved script has a new path: its recordings, the screen and the parts it is for follow (`parts`: those go to another)."""
         new = self._saved_ref(target)
         self.line_check.rename_ref(old, new, target.stem)
+        self._parts_follow(old, parts or new)
         self.projects.moved(old, new)
         self.imports.moved(old["filename"], new["filename"])
         self.free.moved(old, new, target.stem)
         if self.loaded_script_source == "saved" and self.loaded_script_filename == old["filename"]:
             self._set_loaded(new["filename"], "saved")
+
+    # ---------------------------------------- Studio's projects and their parts
+
+    def _project_for(self, ref: dict[str, str] | None) -> str:
+        """The project a recording begun now goes into: that of the part being filmed, else its script's, else the one in use."""
+        film = self.projects.filming
+        project = self.projects.by_studio(film["project"]) if film else None
+        return str(project["id"]) if project else self.projects.of_script(ref) or self.projects.current
+
+    def _for_this_part(self, said: object) -> bool:
+        """Whether a recording is of the part being filmed, since Film this was last pressed (or no part is)."""
+        film = self.projects.filming
+        return film is None or (isinstance(said, dict) and (said.get("part"), said.get("from")) == (film["part"], film["from"]))
+
+    def _fresh_for_part(self) -> bool:
+        """The recording in hand is of something else than the part being filmed: it is put away, and the next one is new."""
+        if self.is_prompting and self.line_check.in_session:
+            return False
+        if self.line_check.file is None or self._for_this_part(self.line_check.film):
+            return False
+        self.line_check.close()
+        return True
+
+    async def _handle_studio_projects(self, request: web.Request) -> web.Response:
+        """
+        Studio, on this same computer, says which projects there are, with their parts, and which part is being filmed: see
+        Projects.from_studio. It is told which projects are only here. A web page can't ask: its browser says where it is from.
+        """
+        if request.remote not in ("127.0.0.1", "::1") or request.url.host not in HERE or "Origin" in request.headers or (
+                self.gate is not None and self.gate.is_public(request)):
+            return web.json_response({"error": "Only Studio on this computer can do that"}, status=403)
+        data = await self._recorder_body(request)
+        if data is None or not isinstance(data.get("projects"), list):
+            return web.json_response({"error": "Bad request"}, status=400)
+        await self._studio_said(data)
+        return web.json_response({"only_here": [{"id": p["id"], "name": p["name"]} for p in self.projects.listed() if not p.get("studio")]})
+
+    async def _studio_said(self, data: dict[str, Any]) -> None:
+        was = json.dumps(self.projects.state())
+        if self.projects.from_studio(data.get("projects"), data.get("filming")):
+            self._opened_by_hand = False
+        # The clock is on the ready screen's side here: while somebody reads, theirs is carried on until they stop
+        if not self.is_prompting and not self.free.on and not self._opened_by_hand and self._fresh_for_part():
+            await self.broadcast({"type": "line_check_state", **self.line_check.state()})
+        if json.dumps(self.projects.state()) != was:
+            await self._projects_changed()
+
+    async def _ask_studio_projects(self) -> None:
+        """At start-up: what changed in Studio while this was closed. If Studio isn't open, it says so itself when it is."""
+        said, why = await suite.ask_studio("prompter/projects")
+        if not why:
+            await self._studio_said(said)
+
+    async def _give_part(self, pid: object, part: str, ref: dict[str, Any] | None) -> str:
+        """A part's script, or none, as chosen here. Why not, in words ("" if it was done)."""
+        project = self.projects.get(pid)
+        if project is None or not project.get("studio") or self.projects.part(pid, part) is None:
+            return "That part isn't there any more"
+        script = {k: str(ref.get(k) or "") for k in ("title", "filename", "source")} if ref else {"title": "", "filename": "", "source": ""}
+        if ref and not script["title"]:
+            script["title"] = self._script_display(script["filename"], script["source"])
+        return (await suite.ask_studio(f"projects/{project['studio']}/parts/{part}", {"script": script}))[1]
+
+    def _parts_follow(self, old: dict[str, str] | None, new: dict[str, str]) -> None:
+        """A script has another name, place or copy: the parts that have it are told, in their own time."""
+        parts = self.projects.parts_with(old)
+        if not parts:
+            return
+        script = {**new, "title": self._script_display(new["filename"], new["source"])}
+
+        async def tell() -> None:
+            for project, part in parts:
+                await suite.ask_studio(f"projects/{project}/parts/{part}", {"script": script})
+        task = asyncio.get_running_loop().create_task(tell())
+        self._log_tasks.add(task)
+        task.add_done_callback(self._log_tasks.discard)
+
+    async def _part_do(self, do: str, pid: str, data: dict[str, Any]) -> tuple[str | None, str]:
+        """What is asked of a project's parts: part_make (name), part_film, part_finish or part_script (script, or none). (the part, why not)."""
+        project, part = self.projects.get(pid) or {}, str(data.get("part") or "")
+        if do == "part_finish":
+            return None, (await suite.ask_studio("filming", {}))[1]
+        if not project.get("studio"):
+            return None, "That project isn't in Studio"
+        if do == "part_make":
+            said, why = await suite.ask_studio(f"projects/{project['studio']}/parts", {"name": str(data.get("name") or "")})
+            return str(said.get("id") or ""), why
+        if do == "part_film":
+            if self.is_prompting or self.free.on:
+                return part, "Somebody is reading. Stop first"
+            said, why = await suite.ask_studio("filming", {"project": project["studio"], "part": part, "from": suite.APP})
+            if said.get("script") == "not":
+                await self.broadcast({"type": "recorder_warning", "message": f"Its script isn't up: {str(said.get('why') or '').rstrip('.')}"})
+            return part, why
+        script = data.get("script")
+        ref = script if isinstance(script, dict) and script.get("filename") else None
+        why = await self._give_part(pid, part, ref)
+        if not why and ref and not self.projects.of_script(ref) and ref.get("source") != "samples":
+            self.projects.put_script(ref, pid)
+        return part, why
 
     # ------------------------------------------------- projects (projects.py)
 
@@ -2652,20 +2760,28 @@ class WebServer:
     async def _on_project_message(self, ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
         """
         What the library asks of the projects: {"do": choose, make, rename, remove, put, undo, let_go, group, group_make,
-        group_rename or group_remove}. No file is touched by any of them. What can be undone is answered with a number.
+        group_rename or group_remove, or part_make, part_film, part_finish or part_script (_part_do)}. No file is touched by any of them. What can be undone is answered with a number.
         """
         projects, do = self.projects, str(data.get("do") or "")
         pid, name = str(data.get("id") or ""), data.get("name")
         undo: tuple[str, Any] | None = None
         made: str | None = None
-        ok = True
-        if do == "choose":
+        ok, why = True, ""
+        if do.startswith("part_"):
+            made, why = await self._part_do(do, pid, data)
+            ok = not why
+        elif do == "choose":
             ok = projects.choose(pid)
         elif do == "make":
             made = projects.make(name)
+            if made is not None:
+                await self._make_in_studio(made)
             ok = made is not None and (not data.get("group") or projects.put_in_group(made, str(data["group"])))
         elif do == "rename":
             ok = projects.rename(pid, name)
+            sid = (projects.get(pid) or {}).get("studio")
+            if ok and sid:
+                why = (await suite.ask_studio(f"projects/{sid}", {"name": (projects.get(pid) or {}).get("name")}))[1]
         elif do == "remove":
             held = projects.remove(pid)
             ok, undo = held is not None, ("remove", held)
@@ -2682,6 +2798,9 @@ class WebServer:
             projects.let_go(str(data.get("key") or ""))
         elif do in ("import", "unimport", "drive_keep"):
             ok, undo = self._drive_do(do, data)
+            if do == "import" and ok and data.get("part") and undo:      # for one part: the script chosen is that part's
+                ref = {"filename": (self._drive_ids() or {}).get(undo[1][0], ""), "source": "extras"}
+                why = await self._give_part(projects.current, str(data["part"]), ref)
         elif do in ("drive_use", "drive_own"):
             ok = await (self._drive_use(pid) if do == "drive_use" else self._drive_own(pid))
         elif do == "undo":
@@ -2704,8 +2823,19 @@ class WebServer:
             for old in list(self.projects_undo)[:-20]:
                 del self.projects_undo[old]
         if ws is not None:
-            await ws.send_json({"type": "project_done", "do": do, "ok": ok, "id": made or pid, "undo": token})
+            await ws.send_json({"type": "project_done", "do": do, "ok": ok, "id": made or pid, "undo": token, **({"why": why} if why else {})})
         await self._projects_changed(do not in ("choose", "rename", "group", "group_make", "group_rename", "group_remove"))
+
+    async def _make_in_studio(self, pid: str) -> None:
+        """A project made here is one of the suite's: Studio keeps it too, if it is open. Without Studio it is only here, as ever."""
+        project = self.projects.get(pid)
+        if project is None or project.get("studio"):
+            return
+        if (await suite.ask_studio("prompter/projects"))[1]:
+            return                          # not open, or from before it told us of its projects (0.16.0)
+        said, _why = await suite.ask_studio("projects", {"name": project["name"]})
+        if said.get("id") and self.projects.by_studio(said["id"]) is None:      # Studio may have said so already
+            self.projects.link(pid, str(said["id"]))
 
     def _put(self, item: dict[str, Any], pid: str) -> bool:
         stamp = item.get("stamp")
@@ -2714,7 +2844,7 @@ class WebServer:
         return self.projects.put_script(item, pid if self.projects.get(pid) else "")
 
     async def _on_new_script_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
-        """Make an empty saved script (just its heading) and put it on screen."""
+        """Make an empty saved script (just its heading) and put it on screen. With a `part`, it is the script of that part of the project in use."""
         folder = self._saved_folder(data.get("folder") or "")
         if folder is None or self.is_prompting:
             return
@@ -2729,6 +2859,10 @@ class WebServer:
             logger.warning("Couldn't make the script: %s", e)
             return
         await self._open_script(text, self._saved_ref(target)["filename"], "saved")
+        if data.get("part"):
+            why = await self._give_part(self.projects.current, str(data["part"]), self._saved_ref(target))
+            if why:
+                await self.broadcast({"type": "recorder_warning", "message": why})
         await self._scripts_changed()
 
     async def _on_new_folder_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
@@ -2826,6 +2960,7 @@ class WebServer:
         self.imports.add(fid, ref["filename"])      # in use from before there were imports, and not noted yet
         new = self._saved_ref(target)
         self.projects.put_script(new, self.projects.of_script(ref))
+        self._parts_follow(ref, new)
         stamps = [r["stamp"] for r in self.line_check.recordings() if r.get("script") == ref]
         self.imports.edited(fid, new["filename"], self._drive_base, self.line_check.give_to(stamps, ref, new))
         return True
@@ -2840,26 +2975,32 @@ class WebServer:
                               "loadedScript": self._loaded_script_info()})
 
     async def _open_script(self, text: str, filename: str | None, source: str | None,
-                           stamp: str | None = None) -> None:
+                           stamp: str | None = None, carry_on: bool = False) -> None:
         """
         Put a script on screen, and with it its recording: the one asked
-        for, else the latest made of that script file. The recording in
-        hand is put away first (it is all on disk).
+        for, else the latest made of that script file (while a part of
+        Studio's running order is being filmed, only one of that part,
+        unless told to `carry_on`). The recording in hand is put away
+        first (it is all on disk).
         """
         check = self.line_check
         check.close()
         if stamp is not None and self.clearing_page.cleared(stamp):
             stamp = None                    # its files are only on Google Drive now: its script opens, for a new session
+        self._opened_by_hand = stamp is not None or carry_on
         self.script_text = text
         self._drive_base, self.drive_waiting = mark(text) if source == "extras" else "", False
         self._set_loaded(filename, source)
-        about = check.read_recording(stamp or check.find_recording(check.script_ref))
+        stamp = stamp or check.find_recording(check.script_ref)
+        about = check.read_recording(stamp)
+        if about is not None and not self._opened_by_hand and not self._for_this_part(about.get("for")):
+            about = None                    # each Film this makes a recording of its own, also of a script read before
         if about is not None:
             # The takes sit on the lines of the script as it was; from there
             # they follow it to how it reads now
             was = str(about.get("text") or "")
             check.set_script(render_script_with_word_indices(was)[2], was)
-            check.adopt(stamp or check.find_recording(check.script_ref) or "")
+            check.adopt(stamp or "")
         if not self.is_prompting:
             self.take_log.position = 0
         await self._render_and_broadcast_script()
@@ -2869,11 +3010,12 @@ class WebServer:
 
     async def restore_last(self) -> None:
         """At start-up: back to the script and recording last worked on."""
-        if self.script_text:
-            return
-        latest = next(iter(self.line_check.recordings()), None)
+        latest = None if self.script_text else next(iter(self.line_check.recordings()), None)
         if latest is not None:
             await self._on_open_recording_message(None, {"stamp": latest["stamp"]})
+            self._opened_by_hand = False
+            self._fresh_for_part()
+        await self._ask_studio_projects()
 
     async def _on_open_recording_message(self, _ws: web.WebSocketResponse | None,
                                          data: dict[str, object]) -> None:
@@ -2918,6 +3060,7 @@ class WebServer:
                                         _data: dict[str, object]) -> None:
         """Put the recording in hand away and begin another of the same script."""
         self.line_check.close()
+        self._opened_by_hand = False
         if self.is_prompting:
             self.line_check.start_session(fresh=True)
         await self.broadcast({"type": "line_check_state", **self.line_check.state()})
@@ -4905,6 +5048,8 @@ class WebServer:
         last = len(self.parsed_script.raw_tokens) - 1 if self.parsed_script else 0
         if self.take_log.position >= last - 1 and self.redos is None:
             self.take_log.position = 0
+        if self.redos is None and not self._opened_by_hand:
+            self._fresh_for_part()
         self.line_check.start_session()
         self.line_check.note_press("start", word=self.take_log.position)
         self._roll_soon(True)

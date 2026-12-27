@@ -444,6 +444,9 @@ class LineCheck:
         self.project_of: Callable[[str], str] = lambda stamp: ""
         self.project_for: Callable[[dict[str, str] | None], str] = lambda ref: ""
         self.on_kept: Callable[[str, str], object] = lambda stamp, project: None
+        # The part of Studio's running order it is a recording of (Projects.filmed_for), and what that is for one begun now
+        self.film: dict[str, Any] | None = None
+        self.film_now: Callable[[], dict[str, Any] | None] = lambda: None
         self.project = ""
         self._unlabelled = ""                   # the stamp of a recording begun and not yet on the drive
         self.director = director or Director()
@@ -733,6 +736,7 @@ class LineCheck:
         self.cutlist = self.out_dir / f"cutlist_{stamp}.csv"
         self.audio_dir = self.out_dir / f"audio_{stamp}"
         self.project, self._unlabelled = self.project_for(self.script_ref), stamp
+        self.film = self.film_now()
         for folder in prune_audio(self.out_dir, float(self.settings["audio_mb"]), self.audio_dir, self.held(),
                                   self.sent(), self._began[0], self._sure):
             print(f"[TAKE] Made room: removed the sound of an old session that was sent ({folder.name})")
@@ -1213,7 +1217,7 @@ class LineCheck:
         when = datetime.fromtimestamp(runs[0]["started"]).strftime("%H.%M") if runs else ""
         try:
             made = unlined.write(self.out_dir, stamp, runs, self.fps, name=f"{self.own_name or self.script_name or 'Recording'}, {unlined.HEARD}, {when}",
-                                 again=again, **self._clock_note(), mode=self.mode, profile=self.profile, events=self.events, **self.recorder)
+                                 again=again, **self._film_note(), **self._clock_note(), mode=self.mode, profile=self.profile, events=self.events, **self.recorder)
         except OSError as e:
             print(f"[TAKE] couldn't keep a run with no lines: {e}")
             return False
@@ -1361,6 +1365,10 @@ class LineCheck:
         moved = self.wall() - self.now()
         if self._began is not None and abs(moved) >= MOVED:
             self.clock_moved = round(moved, 1)
+
+    def _film_note(self) -> dict[str, Any]:
+        """For the session file: the part it was filmed for."""
+        return {"for": self.film} if self.film else {}
 
     def _clock_note(self) -> dict[str, Any]:
         """For the session file: that the clock was not known to be right, or was moved while this was recorded."""
@@ -2004,7 +2012,7 @@ class LineCheck:
                      "text": self._text, "updated": self.wall(), "takes": len(results),
                      "lines": len({r["sentence"] for r in results if r["sentence"] >= 0}),
                      "fps": 25, "mode": self.mode, "profile": self.profile, **self.recorder, "events": self.events, "masters": self.masters,
-                     **({"passed": self.passed} if self.passed else {}), **self._clock_note(),
+                     **({"passed": self.passed} if self.passed else {}), **self._film_note(), **self._clock_note(),
                      "files": {"lines": self.file.name if self.file else None,
                                "cutlist": self.cutlist.name if self.cutlist else None,
                                "audio": self.audio_dir.name + "/" if self.audio_dir else None}}
@@ -2208,7 +2216,7 @@ class LineCheck:
         self.events = []
         self.masters = []
         self._peaks = {}
-        self.file = self.cutlist = self.audio_dir = None
+        self.file = self.cutlist = self.audio_dir = self.film = None
         self._began, self.clock_moved, self._sure = None, 0.0, True
         self.stale = False
         self.in_session = False
@@ -2241,6 +2249,7 @@ class LineCheck:
         self.close()
         self.events = [e for e in about.get("events") or [] if isinstance(e, dict)]
         self.own_name = str(about.get("name") or "") if about.get("named") else ""
+        self.film = about["for"] if isinstance(about.get("for"), dict) else None
         self.passed = [str(p) for p in about.get("passed") or []]
         self._sure = about.get("clockSure") is not False
         self.clock_moved = float(about.get("clockMoved") or 0.0)

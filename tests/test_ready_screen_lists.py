@@ -314,7 +314,7 @@ class TestScriptsInFolders:
 
     def test_it_opens_at_the_folder_of_the_script_on_screen(self):
         scripts = between(page(), "function libraryDraw() {", "document.getElementById('sb-list').addEventListener('click'")
-        assert "if (scriptPath === null) { const here = scripts.find(isNow); scriptPath = here && view === 'folders' ? (here.path || []) : []; }" in scripts
+        assert "if (scriptPath === null) { const here = scripts.find(isNow); scriptPath = here && view === 'folders' && !parted ? (here.path || []) : []; }" in scripts
 
     def test_all_is_every_script_with_its_folder_beside_it(self):
         html = page()
