@@ -753,7 +753,7 @@
            is scaled up as one, by how wide this screen is (--ui, set in the
            script: 1 at 960 wide, 2 at 1920), so it reads from a distance. */
         #exit-btn, #transcript-btn, #fullscreen-btn, #timer-display, #take-display, #prompter-settings-btn,
-        #status, #takes-panel, #pad-hints, #transcript,
+        #topline, #takes-panel, #pad-hints, #transcript,
         #editor-panel, #settings-panel { zoom: var(--ui, 1); }
         #settings-panel.overlay { height: calc(100vh / var(--ui, 1)) !important; }
         #takes-panel { max-height: calc(70vh / var(--ui, 1)) !important; width: min(560px, calc(90vw / var(--ui, 1))) !important; }
@@ -766,8 +766,12 @@
         }
         #sb-sub, #sb-tiles, #sb-address { font-weight: 600; }
 
-        /* ---- The prompter's toolbar: one row, laid out by its contents */
-        #topbar { position: fixed; top: 24px; left: 24px; display: flex; gap: 12px; align-items: stretch; z-index: 10; zoom: var(--ui, 1); }
+        /* ---- The top of the script: the toolbar, how it is going at the right, and what moves the script on a row under
+           them. One after the other, so on a screen held upright what doesn't fit goes on the next row, never on top */
+        #topline { position: fixed; top: 24px; left: 24px; right: 24px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 14px 12px; z-index: 10; pointer-events: none; }
+        #topline > * { pointer-events: auto; }
+        @media (max-width: 899px) { body.mouse #status { order: 1; } }
+        #topbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch; }
         #topbar > * {
             position: static !important; zoom: 1 !important; font-size: 15px !important; font-weight: 700 !important;
             letter-spacing: 0 !important; color: var(--gg-text); padding: 10px 13px !important; min-width: 0 !important;
@@ -782,30 +786,35 @@
             content: ''; position: fixed; top: 0; left: 0; right: 0; height: calc(92px * var(--ui, 1)); z-index: 9;
             background: linear-gradient(var(--bg-color) 72%, transparent); pointer-events: none;
         }
-        #status { z-index: 10; }
         /* The cameras and the microphone, in a thin strip above the time, while there are cameras to say anything of */
         #read-strip { position: fixed; top: 0; left: 0; right: 0; height: 25px; padding: 0 24px; z-index: 10; zoom: var(--ui, 1); flex-wrap: nowrap; align-items: center; gap: 20px;
             overflow: hidden; border: 0; border-bottom: 1px solid var(--gg-line); border-radius: 0; font: 600 13px/1.2 var(--ui-font); }
         /* More than fits: a camera that is well is only named */
         #read-strip.tight { gap: 13px; } #read-strip.tight span:not(.bad):not(.warn) em { display: none; }
-        body.cam-strip #topbar, body.cam-strip #status { top: 33px; }
+        body.cam-strip #topline { top: 33px; }
         body.cam-strip #takes-panel { top: 88px; }
         body.cam-strip #prompter-container.active::before { height: calc(100px * var(--ui, 1)); }
+        /* A camera beside the script, while one is connected; filled while it shows */
+        #peek-btn { background: var(--gg-picture); border: 2px solid var(--gg-line); cursor: pointer; }
+        #topbar #peek-btn[hidden] { display: none; }
+        body:has(#peek:not([hidden])) #topbar #peek-btn { background: var(--gg-accent); color: var(--gg-on-accent); }
         #topbar #timer-display { color: var(--highlight-color); font-size: 18px !important; }
         #topbar #take-display { font-size: 18px !important; }
         /* What moves the script. At a steady speed its number is a fact of the read, beside the time; the buttons for
            it come with the others while a mouse is moved, on a row of their own */
         #topbar #mover-fact { font-size: 18px !important; white-space: nowrap; }
         #topbar #mover-fact[hidden], body.mouse #topbar #mover-fact { display: none; }
-        #mover-bar { position: fixed; top: 88px; left: 24px; z-index: 10; zoom: var(--ui, 1); display: none; align-items: stretch; background: var(--gg-picture); border: 2px solid var(--gg-line); border-radius: 6px; overflow: hidden; }
+        #mover-bar { display: none; flex-wrap: wrap; align-items: stretch; background: var(--gg-picture); border: 2px solid var(--gg-line); border-radius: 6px; overflow: hidden; }
         body.mouse #mover-bar { display: flex; }
-        body.cam-strip #mover-bar { top: 97px; }
         #mover-bar button { font: 700 15px var(--ui-font); color: var(--gg-text); background: none; border: 0; min-width: 48px; min-height: 44px; padding: 0 14px; cursor: pointer; white-space: nowrap; }
         #mover-bar button.on { background: var(--gg-accent); color: var(--gg-on-accent); }
         #mover-bar .by { border-left: 1px solid var(--gg-line); font-size: 20px; }
         #mover-bar b { align-self: center; padding: 0 6px; font: 700 18px var(--ui-font); color: var(--highlight-color); white-space: nowrap; }
         #mover-bar b small { font-size: 13px; font-weight: 600; color: var(--gg-muted); }
-        #mover-bar:not(.steady) :is(b, .by) { display: none; }
+        #mover-bar .pace { display: flex; }
+        #mover-bar:not(.steady) .pace { display: none; }
+        /* A screen held upright: closer together, so each of the two rows still fits */
+        @media (max-width: 899px) { #topbar { gap: 8px; } #topbar > * { padding: 10px !important; } #mover-bar button { padding: 0 10px; } #mover-bar .by { min-width: 44px; } }
         /* Offered when the voice has not been placed for a while: one press, and it goes by itself once the place is found */
         #mover-offer { position: fixed; left: 50%; bottom: 13vh; transform: translateX(-50%); z-index: 11; display: flex; align-items: center; gap: 1.2vw; padding: 0.7vw 1vw 0.7vw 1.5vw;
             background: var(--gg-panel); color: var(--gg-text); border: 0.15vw solid var(--gg-accent); border-radius: 0.8vw; font: 600 1.7vw var(--ui-font); }
@@ -1097,9 +1106,6 @@
         #rec-badge.all { background: var(--gg-rec); color: var(--gg-on-rec); padding: 2px 8px; border-radius: 4px; }
         #rec-badge.part { color: var(--gg-warn); }
         #status {
-            position: fixed;
-            top: 24px;
-            right: 24px;
             font-family: var(--ui-font);
             font-size: 11px;
             font-weight: 600;
@@ -2148,13 +2154,8 @@ Ready when you are."></textarea>
         <div id="retake-badge" data-gg-theme="dark" hidden></div>
         <div id="script-display"></div>
         <div id="progress-bar" style="width: 0%"></div>
-        <div id="status" data-gg-theme="dark">
-            <span class="status-dot listening"></span>
-            <span id="status-text">On Air</span>
-            <span id="latency-text"></span>
-            <span id="rec-badge" hidden>● REC</span><span id="tally-badge" hidden></span>
-        </div>
         <div id="read-strip" class="cp-strip" data-gg-theme="dark"></div>
+        <div id="topline">
         <div id="topbar" data-gg-theme="dark">
         <button id="exit-btn" onclick="exitPrompter()">◼ Stop</button>
         <button id="record-btn" onclick="RUN.record()">● Record</button>
@@ -2167,8 +2168,16 @@ Ready when you are."></textarea>
         <div id="mover-fact" hidden></div>
         <div id="take-display" class="idle" onclick="toggleTakesPanel()" title="Lines to read again (L)">Reads</div>
         <button id="prompter-settings-btn" onclick="toggleSettingsOverlay()" title="Settings (S)">Menu</button>
+        <button id="peek-btn" type="button" onclick="peekNext()" title="See a camera beside the script" aria-label="See a camera beside the script" hidden><svg width="22" height="18" viewBox="0 0 22 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="1" y="3" width="13" height="12" rx="2"/><path d="M14 8l7-4v10l-7-4"/></svg></button>
         </div>
-        <div id="mover-bar" data-gg-theme="dark"><button type="button" id="again-btn" onclick="RUN.again()">&#8634; Read again</button><button type="button" id="smaller-btn" onclick="RUN.smaller()" aria-label="Smaller text">A&minus;</button><button type="button" id="bigger-btn" onclick="RUN.bigger()" aria-label="Bigger text">A+</button><button type="button" id="mover-voice" onclick="mover.set('voice')">My voice</button><button type="button" id="mover-steady" onclick="mover.set('steady')">Steady speed</button><button type="button" class="by" onclick="RUN.slower()" aria-label="Slower">&minus;</button><b id="mover-speed"></b><button type="button" class="by" onclick="RUN.faster()" aria-label="Faster">+</button></div>
+        <div id="status" data-gg-theme="dark">
+            <span class="status-dot listening"></span>
+            <span id="status-text">On Air</span>
+            <span id="latency-text"></span>
+            <span id="rec-badge" hidden>● REC</span><span id="tally-badge" hidden></span>
+        </div>
+        <div id="mover-bar" data-gg-theme="dark"><button type="button" id="again-btn" onclick="RUN.again()">&#8634; Read again</button><button type="button" id="smaller-btn" onclick="RUN.smaller()" aria-label="Smaller text">A&minus;</button><button type="button" id="bigger-btn" onclick="RUN.bigger()" aria-label="Bigger text">A+</button><button type="button" id="mover-voice" onclick="mover.set('voice')">My voice</button><button type="button" id="mover-steady" onclick="mover.set('steady')">Steady speed</button><span class="pace"><button type="button" class="by" onclick="RUN.slower()" aria-label="Slower">&minus;</button><b id="mover-speed"></b><button type="button" class="by" onclick="RUN.faster()" aria-label="Faster">+</button></span></div>
+        </div>
         <div id="mover-offer" data-gg-theme="dark" role="status" hidden><span>Can't find your place in the script</span><button type="button" onclick="RUN.mover()">Steady speed<span id="mover-offer-key"></span></button></div>
         <div id="takes-panel"></div>
         <div id="transcript" data-gg-theme="dark"></div>
@@ -7220,6 +7229,7 @@ Ready when you are."></textarea>
         function readStrip() {
             const el = document.getElementById('read-strip'), d = camsPage.say(), html = d ? camerasStrip(d, ear.say) : '';
             document.body.classList.toggle('cam-strip', !!html);
+            document.getElementById('peek-btn').hidden = !(d && d.cameras.some(c => c.connected));
             if (el._html !== html) el.innerHTML = el._html = html;
             el.classList.remove('tight');
             if (el.getClientRects().length && el.scrollWidth > el.clientWidth + 1) el.classList.add('tight');
