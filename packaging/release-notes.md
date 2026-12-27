@@ -7,7 +7,10 @@
 - When you edit a script on the remote there is a list of your cameras to put one in, and it tells you when a script names a camera that isn't there.
 - This needs Multicam 0.32.0 or newer.
 
-Tried with the real Multicam, pretend cameras and a made-up read on Linux. Not tried yet with real cameras, a real voice, or on a Raspberry Pi. Try it before you use it on a show.
+**A whole project can be fetched from another machine**
+- Studio's Fetch button brings it over, with its scripts and its edit. This needs the next Studio, 0.20.0. Tried with stand-in machines only.
+
+The camera marks were tried with the real Multicam, pretend cameras and a made-up read on Linux. Not tried yet with real cameras, a real voice, or on a Raspberry Pi. Try it before you use it on a show.
 
 **Installing**
 
