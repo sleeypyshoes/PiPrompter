@@ -578,6 +578,8 @@ class WebServer:
                                         refresh=lambda: self.pipeline.sync(self._recordings_into()),
                                         inbox=Inbox(Path(self.media_dir) / "ftp_inbox"), home=self.shoots.clips)
         self.footage.filed = self._clips_filed
+        self.footage.own_camera = lambda: next((str(c["id"]) for c in getattr(self.recorder, "cameras", None) or []
+                                                    if isinstance(c, dict) and c.get("driver") == "device"), "")
         self.footage.configure(load_config().get("footage"))
         self.footage.moved_on = self._footage_moved_on
         self.pipeline.register("conform", self._conform_work)
@@ -629,8 +631,12 @@ class WebServer:
         self.online: Online = Online(self.broadcast)
         self.online.configure(load_config().get("online"))
         self.line_check.online = self.online
-        # Cameras rolled with the prompter (off unless set up)
-        self.recorder_settings: dict[str, Any] = dict(load_config().get("recorder") or {})
+        # Cameras rolled with the prompter (off unless set up, or the camera of the device this is on)
+        config = load_config()
+        if recorders.for_our_own_camera(config):
+            save_config(config)
+            self.line_check.configure(config.get("line_check"))
+        self.recorder_settings: dict[str, Any] = dict(config.get("recorder") or {})
         # The multicam engine, a program of its own (multicam_link.py): its page is shown full screen
         self._log_tasks: set[asyncio.Task[None]] = set()       # logs of multicam's takes being fetched
         self.multicam_url = multicam_link.url_of(load_config().get("multicam"))

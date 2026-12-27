@@ -306,3 +306,10 @@ class TestPairingAControllerThatCannotPressPair:
             assert f"        {key}: {{" in names, key
         for switch in ("auto", "learn", "clicks"):
             assert f"'{switch}'" in remote or f'data-clean="{switch}"' in remote, switch
+
+
+class TestACameraBesideTheScript:
+    def test_it_can_be_seen_with_a_tap_while_reading(self):
+        """A tablet has no C key and no controller: the short menu shows the camera, and the next one, and none again."""
+        menu = between(page(), 'id="overlay-actions"', 'id="overlay-all"')
+        assert 'id="overlay-peek" onclick="toggleSettingsOverlay(); peekNext();"' in menu
