@@ -315,6 +315,12 @@ class TestScripts:
         assert (server.saved_dir / "Facts.md").read_text(encoding="utf-8") == SCRIPT
         assert (server.assist._before() / back["before"]).read_text(encoding="utf-8") == "New words."
 
+    async def test_new_words_from_another_machine_keep_their_date(self, server):
+        """Words copied over a script keep the date they were last changed where they came from."""
+        ref = await save(server)
+        await do(server, "edit_script", filename=ref["filename"], text="New words.", edited=1_700_000_000)
+        assert round((server.saved_dir / "Facts.md").stat().st_mtime) == 1_700_000_000
+
     async def test_the_one_on_screen_changes_there_too(self, server):
         ref = await save(server)
         await server._handle_script_open(Request(ref))
@@ -589,3 +595,47 @@ class TestTheScreenIsGivenAMoment:
         assert not any("in view" in p for p in said["problems"])
         server.line_check.master = None
         await server._on_stop_prompting_message(None, {})
+
+
+class TestWhatARecordingIsOf:
+    async def about(self, server, stamp, scripts=(), **more):
+        got = body(await server.assist._handle_about(Request({"recordings": [stamp], "scripts": list(scripts), **more})))
+        return got["recordings"].get(stamp)
+
+    async def test_by_its_words(self, server, monkeypatch):  # noqa: F811
+        """The script it was read from holds most of what was said, and another none of it."""
+        made, other = await save(server), await save(server, "Bikes", "The first bicycle had no pedals at all. You pushed it along with your feet.")
+        said = "Pizza was first made in Naples. Hawaiian pizza was invented in Canada. The world eats six billion a year."
+        monkeypatch.setattr(server.line_check, "read_recording", lambda _s: {"name": "x"})
+        lines = [{"best": {"heard": said}}]
+        check = SimpleNamespace(audio_dir=None, masters=[{"file": "a", "seconds": 12.34}], out_dir=Path("nowhere"), lines=lambda: lines)
+
+        async def check_of(_stamp):
+            return check
+        monkeypatch.setattr(server, "_check_of", check_of)
+        scripts = [{"key": "facts", **made}, {"key": "bikes", **other}, {"key": "gone", "filename": "gone.md", "source": "saved"}]
+        got = await self.about(server, "s", scripts)
+        assert got["seconds"] == 12.3 and got["words"] == 19 and got["begins"].startswith("Pizza was first")
+        assert got["fits"]["facts"] > 0.6 and got["fits"]["bikes"] == 0 and "gone" not in got["fits"]
+        lines[0]["best"]["heard"] = "Pizza was first"
+        assert (await self.about(server, "s", scripts))["fits"] == {}, "too short to say"
+        lines[0]["best"]["heard"] = ""
+        assert "no sound kept" in (await self.about(server, "s", scripts))["note"]
+
+    async def test_the_words_are_made_out_when_asked(self, server, tmp_path, monkeypatch):  # noqa: F811
+        """Looking alone starts nothing; with listen it is begun, and the words are there the next time."""
+        (tmp_path / "a.wav").write_bytes(b"sound")
+        monkeypatch.setattr(server.line_check, "read_recording", lambda _s: {"name": "x"})
+        check = SimpleNamespace(audio_dir=tmp_path, masters=[{"file": "a.wav", "seconds": 2}], out_dir=tmp_path, lines=lambda: [])
+
+        async def check_of(_stamp):
+            return check
+
+        async def hear(_path):
+            return [["Hello", 0.0, 0.4, 1.0], ["there", 0.4, 0.8, 1.0]]
+        monkeypatch.setattr(server, "_check_of", check_of)
+        monkeypatch.setattr(server.assist, "hear", hear)
+        assert "haven't been made out" in (await self.about(server, "s"))["note"] and not server.assist._listening
+        assert "being made out now" in (await self.about(server, "s", listen=True))["note"]
+        await server.assist._listening["s"]
+        assert (await self.about(server, "s"))["begins"] == "Hello there"

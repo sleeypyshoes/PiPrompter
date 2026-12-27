@@ -125,6 +125,38 @@ class TestARecording:
         server.pipeline.jobs[A]["stages"]["deliver"]["asked"] = True
         assert server.pipeline._next() == ()
 
+    async def test_no_clips_are_copied_and_no_computer_is_offered_it(self, server):
+        """A card with its clips asks for nothing, storage says where it is, and no other computer or device is given it."""
+        recorded(server, A, "shoot-a")
+        server.footage.wanted = lambda stamp, card: [stamp]
+        server.footage.cards["x"] = {}
+        server.footage.refresh = None
+        server.pipeline.register("ingest", None)
+        await says(server, recordings={"shoot-a": "deleted"})
+        assert server.footage.queue("x") == [] and server._handover_raw() == [] and server._cloud_raw() == []
+        assert [r["bin"] for p in server._storage_state()["places"] for r in p["recordings"]] == ["deleted"]
+        await says(server, recordings={})
+        assert server.footage.queue("x") == [A]
+
+    async def test_undo(self, server, monkeypatch):
+        """Studio is asked if Studio keeps it; and one that isn't in the bin says so."""
+        recorded(server, A, "shoot-a")
+        recorded(server, B)
+        asked = []
+
+        async def ask(path, send=None):
+            asked.append(send["do"])
+            return {}, ""
+        monkeypatch.setattr(suite, "ask_studio", ask)
+        for stamp in (A, B):
+            await server._on_delete_recording_message(None, {"stamp": stamp})
+        assert listed(server)[0] == []
+        for stamp in (A, B):
+            await server._on_restore_recording_message(None, {"stamp": stamp})
+        assert listed(server)[0] == [B, A] and asked == ["delete", "restore"]
+        await server._on_restore_recording_message(None, {"stamp": A})
+        assert "isn't in the recycle bin" in server.said[-1]["message"]
+
     async def test_making_room_never_takes_its_sound(self, server):
         recorded(server, A)
         await server.bin.put_recording(A, recycle.ARCHIVED)

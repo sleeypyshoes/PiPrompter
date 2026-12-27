@@ -6,7 +6,9 @@ import wave
 import numpy as np
 import pytest
 
+from autocue import correct
 from autocue.correct import KEPT
+from autocue.linecheck import kept_words
 from tests.test_assist import SCRIPT, asked, do, heard, save
 from tests.test_recorder import Request, body
 from tests.test_recorder import server as server  # noqa: F401 - the fixture
@@ -228,3 +230,115 @@ class TestHearingItBack:
         assert now["playing"] and now["on"] == "a page" and now["line"] == 2 and now["at"] == 1.5
         recorded.assist._page["told"] -= 60
         assert recorded.assist.now()["playing"] == {"playing": False}
+
+
+def said(text, start=0.0):
+    return heard(text, start)
+
+
+class TestWordsSaidTwice:
+    """`said_twice`: a second go at some of a line's words, within one take of it."""
+
+    def line(self, text):
+        from autocue.judge import split_sentences
+        from autocue.server import render_script_with_word_indices
+        return split_sentences(render_script_with_word_indices(text)[2])[0]
+
+    @pytest.mark.parametrize(("script", "words", "twice"), [
+        ("The train was travelling between coastal towns and inland ones.", "the train was traveling between coastal travelling between coastal towns and inland ones", ["traveling between coastal"]),
+        ("Keep it well above the shelf on which you put your cups.", "keep it well above shelf on which you put your cups above the shelf on which you put your cups", ["above shelf on which you put your cups"]),
+        ("You can keep a duck.", "you can you can keep a duck", ["you can"]),
+        ("They baked loaves just to please hungry neighbours down the road.", "they baked loaves just a piece hungry labels down just appease yeah just appease hungry neighbours down the road", ["just a piece hungry labels down just appease yeah"]),
+        ("The very big duck.", "the very very big duck", ["very"])])
+    def test_it_is_found_from_where_it_was_begun(self, script, words, twice):
+        """Also where the recogniser missed a word in one of the two goes, or heard both wrong."""
+        found = correct.said_twice(self.line(script), said(words))
+        assert [x["words"] for x in found] == twice
+
+    @pytest.mark.parametrize(("script", "words"), [
+        ("A group sits in a room and changes a word in a book.", "a group sits in a room and changes a word in a book"),
+        ("It was very, very good.", "it was very very good"),
+        ("We came, we saw, we came back.", "we came we saw we came back"),
+        ("The duck and the goose.", "the duck and the goose")])
+    def test_what_the_script_says_twice_is_no_mistake(self, script, words):
+        """Nor are small words that come round again."""
+        assert correct.said_twice(self.line(script), said(words)) == []
+
+
+class TestCuttingAStumble:
+    @pytest.fixture
+    async def stumbled(self, recorded, monkeypatch):
+        """Line 1 with its middle said twice, whole in its take."""
+        words = [*heard("pizza was first made pizza was first made in naples", 1.0), *SAID[6:]]
+        words = [h for h in words if h.start < 3.9 or h.start >= 5.0]
+
+        async def hear(_path):
+            return [[h.word, h.start, h.end, h.conf] for h in words]
+        monkeypatch.setattr(recorded.assist, "hear", hear)
+        await do(recorded, "correct", how="times", line=1, start=0.8, end=4.2)
+        return recorded
+
+    async def test_it_is_pointed_out_and_cut(self, stumbled):
+        """The edit plays the second go only, and the sound files there were are as they were."""
+        folder = stumbled.line_check.audio_dir
+        before = {p.name: p.read_bytes() for p in folder.glob("*.wav")}
+        one = (await report(stumbled))["lines"][0]
+        assert one["said_twice"] == [{"words": "pizza was first made", "at": 1.0, "until": 2.2}] and "begun again" in one["check"]
+        status, got = await do(stumbled, "correct", how="repeats")
+        assert status == 200 and [x["line"] for x in got["changed"]] == [1] and got["changed"][0]["left_out"] == "pizza was first made"
+        cuts, _runs, missing = stumbled.line_check.voiceover_plan()
+        assert missing == 0 and cuts[0]["start"] == pytest.approx(2.2, abs=0.1)
+        one = (await report(stumbled))["lines"][0]
+        assert "said_twice" not in one and one["heard"] == "pizza was first made in naples" and "check" not in one
+        assert all((folder / name).read_bytes() == data for name, data in before.items())
+        assert (await do(stumbled, "correct", how="repeats"))[1]["changed"] == []
+
+    async def test_a_piece_from_the_middle(self, stumbled):
+        """By its times; and a second cut leaves the first one out still."""
+        _status, got = await do(stumbled, "correct", how="cut", line=1, **{"from": 1.3, "until": 2.2})
+        assert got["changed"][0]["left_out"] == "was first made"
+        _status, got = await do(stumbled, "correct", how="cut", line=1, **{"from": 1.0, "until": 1.3})
+        assert got["changed"][0]["left_out"] == "pizza was first made"
+        assert (await do(stumbled, "correct", how="undo"))[0] == 200
+        assert " ".join(kept_words(rows(stumbled)[1]["best"])) == "pizza pizza was first made in naples"
+
+    @pytest.mark.parametrize("ask", [{"from": 0.8, "until": 4.2}, {"from": 8, "until": 9}, {"from": 2, "until": 1}, {"from": 1}])
+    async def test_what_cant_be_cut(self, stumbled, ask):
+        """All of the line, none of it, or nonsense: nothing is changed."""
+        before = json.dumps(stumbled.line_check.results)
+        assert (await do(stumbled, "correct", how="cut", line=1, **ask))[0] == 409
+        assert json.dumps(stumbled.line_check.results) == before
+
+
+class TestGoodAfterAll:
+    async def test_a_go_taken_for_unfinished(self, recorded):
+        """It is used, and nothing is said against it any more. Taken back, it is as it was."""
+        check = recorded.line_check
+        rows(recorded)[1]["best"]["falseStart"] = True
+        before = json.dumps(check.results)
+        assert 1 in check.redo_lines()
+        await recorded._on_good_take_message(None, {"line": 1})
+        one = (await report(recorded))["lines"][0]
+        assert 1 not in check.redo_lines() and one["marked_good"] and "check" not in one and not one["read_again"]
+        await recorded._on_good_take_message(None, {"line": 1, "on": False})
+        assert json.dumps(check.results) == before
+
+    async def test_a_line_nothing_was_kept_of(self, recorded, monkeypatch):
+        """Said in words nobody made out, such as another language: it is what was said after the line before it, and not the talk after that."""
+        said_so = [*SAID[:13], *heard("ella mundo comma since me loans", 9.0), *heard("can you stop now", 12.0)]
+
+        async def hear(_path):
+            return [[h.word, h.start, h.end, h.conf] for h in said_so]
+        monkeypatch.setattr(recorded.assist, "hear", hear)
+        _status, got = await do(recorded, "correct", how="flag", lines=[3], again=False)
+        three = got["changed"][0]
+        assert three["at"] == pytest.approx(8.8, abs=0.01) and three["ends"] in (pytest.approx(11.1, abs=0.01), pytest.approx(13.0, abs=0.3))
+        assert (await do(recorded, "correct", how="undo", undo=got["undo"]))[0] == 200 and 3 not in rows(recorded)
+
+    async def test_a_flagged_line(self, recorded):
+        """It was marked to read again, and will do."""
+        await do(recorded, "correct", how="flag", lines=[1])
+        await recorded._on_good_take_message(None, {"line": 1})
+        assert 1 not in recorded.line_check.redo_lines()
+        await recorded._on_good_take_message(None, {"line": 1, "on": False})
+        assert 1 in recorded.line_check.redo_lines()

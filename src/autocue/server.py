@@ -2930,7 +2930,9 @@ class WebServer:
         }, headers={"Cache-Control": "no-store"})
 
     async def _handle_script_add(self, request: web.Request) -> web.Response:
-        """Save a new script: {name, text, project?, folder?, part?}. With a part, it is that part's script. Never over one that is there, and what is on screen stays there."""
+        """Save a new script: {name, text, project?, folder?, part?, edited?}. With a part, it is that part's script. Never over one that is there, and what is on screen stays there.
+
+        `edited` (seconds) is when its words were last changed, for a copy from another machine, so it keeps its date."""
         data = await self._recorder_body(request)
         name, text, project = (str((data or {}).get(k) or "") for k in ("name", "text", "project"))
         if not name.strip() or not text.strip():
@@ -2947,6 +2949,7 @@ class WebServer:
             target = self._new_saved_file(name, folder)
             with target.open("x", encoding="utf-8", newline="\n") as f:
                 f.write(text)
+            self.date_script(target, (data or {}).get("edited"))
         except OSError as e:
             logger.warning("Couldn't save the script: %s", e)
             return web.json_response({"error": "The script couldn't be saved"}, status=500)
@@ -2956,6 +2959,16 @@ class WebServer:
         part = (data or {}).get("part")
         why = await self._give_part(project, str(part), ref) if part else ""
         return web.json_response({**ref, **({"part_problem": why} if why else {})})
+
+    @staticmethod
+    def date_script(target: Path, edited: Any) -> None:
+        """Give a script that was copied from another machine the date its words were last changed there. Anything but a real, past time is left."""
+        if isinstance(edited, bool) or not isinstance(edited, (int, float)) or not 0 < edited <= time.time():
+            return
+        try:
+            os.utime(target, (edited, edited))
+        except OSError as e:
+            logger.warning("Couldn't date the script: %s", e)
 
     async def _handle_script_open(self, request: web.Request) -> web.Response:
         """Put a script on screen: {filename, source}. Not while somebody reads."""
@@ -5352,6 +5365,7 @@ class WebServer:
             "review_stop": self._on_review_stop_message,
             "delete_line": self._on_delete_line_message,
             "leave_out": self._on_leave_out_message,
+            "good_take": self._on_good_take_message,
             "page_playing": self._on_page_playing_message,
             "showing": self.assist.seen,
         }
@@ -6417,6 +6431,15 @@ class WebServer:
         behind = await self.edit_behind()
         await self.broadcast({"type": "left_out", "line": data.get("line"), "out": out, "behind": behind})
 
+    async def _on_good_take_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
+        """A line the prompter wants read again is good as it was read, or isn't after all (Assist.good)."""
+        line, on = self._int_or_none(data.get("line")), data.get("on") is not False
+        if line is None:
+            return
+        await asyncio.to_thread(self.review_player.stop)
+        why = await self.assist.good(line, on)
+        await self.broadcast({"type": "error", "message": why} if why else {"type": "good_taken", "line": line, "on": on})
+
     async def edit_behind(self) -> bool:
         """The lines of the recording in hand were changed: an edit made of it says it is behind. Was there one?"""
         job = self.pipeline.jobs.get(self.line_check.stamp or "")
@@ -6474,6 +6497,7 @@ class WebServer:
                 lines.append({"text": sentence.text, "said": said, "state": state, "line": sentence.index,
                               "free": bool(line and all(t.get("freestyle") for t in line["takes"])),
                               "id": best["id"] if best else None, "redo": bool(best and best.get("redo")),
+                              "madeGood": bool(best and best.get("madeGood")),
                               "rating": (best or {}).get("rating") or "",
                               "take": takes.index(best) + 1 if best in takes else 0, "takes": len(takes),
                               "ids": [t["id"] for t in takes],
