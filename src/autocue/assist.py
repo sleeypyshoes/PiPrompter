@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from aiohttp import web
 
-from . import correct, soundcheck, suite
+from . import allsettings, correct, soundcheck, suite
 from .camera_access import HERE
 from .conform.apart import _lower
 from .judge import Heard, align, choose_words, same_word, sentence_at
@@ -48,6 +48,8 @@ VIEW_IN = 5.0               # and a screen is given to come into view and say so
 CLIPPED = 0.999
 PAUSE = 2.5                 # seconds with nobody speaking that are worth a mention, in the middle of a line
 UNSURE = 0.5                # the recogniser's own confidence in a word, under which a difference is only a maybe
+ABOUT_MOST, ABOUT_WORDS = 20, 80         # recordings told of at once, and the words given of each
+FEW = 5                     # threes of words under which a recording is too short to say what it is of
 FITS = 0.6                  # how much of a line has to be heard in one place for that to be the line
 ASK_FOR = 600               # seconds a question of an AI stands, as in Studio (requests.go)
 SHOWN_FOR = 6.0             # seconds since a screen last said what it shows, after which it isn't believed
@@ -65,6 +67,12 @@ def key_of(html: str) -> str:
 
 def _plain(word: str) -> str:
     return word.lower().strip(".,?!;:\"“”")
+
+
+def threes(text: str) -> set[tuple[str, ...]]:
+    """Every three words in a row, to tell which script something was read from, whatever was misheard or left out."""
+    words = re.sub(r"[^\w\s']", " ", text.lower()).split()
+    return set(zip(words, words[1:], words[2:], strict=False))
 
 
 def compare(check: LineCheck, line: int, heard: list[Heard]) -> dict[str, Any]:
@@ -147,8 +155,11 @@ class Assist:
         routes.add_get("/assist/sound", self._handle_sound)
         routes.add_post("/assist/sound", self._handle_sound_save)
         routes.add_get("/assist/recording/{stamp}", self._handle_recording)
+        routes.add_post("/assist/about", self._handle_about)
         routes.add_get("/assist/look", self._handle_look)
         routes.add_post("/assist/look", self._handle_look_save)
+        routes.add_get("/assist/settings", self._handle_settings)
+        routes.add_post("/assist/settings", self._handle_settings_save)
         routes.add_post("/assist/do", self._handle_do)
         routes.add_put("/assist/asks", self._handle_asks)
         routes.add_post("/assist/answer", self._handle_answer)
@@ -300,6 +311,52 @@ class Assist:
         out = await asyncio.to_thread(self.report, check, stamp, words, bool(request.query.get("sound")))
         return web.json_response({**out, **said}, headers={"Cache-Control": "no-store"})
 
+    async def _handle_about(self, request: web.Request) -> web.Response:
+        """
+        What recordings are of, by the words said in them: {recordings: [stamps], scripts: [{key, filename, source}], listen}. Of each:
+        its length, how many words, the first of them, and in `fits` how much of what was said each script has in it, 0 to 1.
+        With listen, those nobody has made the words out of yet are begun on, one after another, and are there another time.
+        """
+        data = await self._body(request)
+        stamps = [str(x) for x in data.get("recordings") or [] if isinstance(x, str)][:ABOUT_MOST]
+        scripts: dict[str, set[tuple[str, ...]]] = {}
+        for x in data.get("scripts") or []:
+            text = self.server._load_sample_script(str(x.get("filename") or ""), str(x.get("source") or "saved")) if isinstance(x, dict) else None
+            if text:
+                scripts[str(x.get("key") or "")] = threes(text)
+        out = {}
+        for stamp in stamps:
+            about = await asyncio.to_thread(self.server.line_check.read_recording, stamp)
+            if about is None or stamp == self.server.line_check.stamp and self.server.reading():
+                continue
+            with contextlib.suppress(RuntimeError):
+                out[stamp] = await self._about(stamp, await self.server._check_of(stamp), scripts, data.get("listen") is True)
+        return web.json_response({"recordings": out}, headers={"Cache-Control": "no-store"})
+
+    async def _about(self, stamp: str, check: LineCheck, scripts: dict[str, set[tuple[str, ...]]], listen: bool) -> dict[str, Any]:
+        runs = self._runs(check)
+        words = await asyncio.to_thread(self._kept, check.audio_dir / HEARD, runs) if check.audio_dir is not None and runs else None
+        if words is not None:
+            said = " ".join(h.word for name in runs for h in words[name])
+        else:       # what was noted while it was read, if that was on
+            said = " ".join(str(line["best"].get("heard") or "") for line in check.lines() if line["best"])
+        out: dict[str, Any] = {"seconds": round(sum(float(m.get("seconds") or 0) for m in check.masters), 1), "words": len(said.split())}
+        if said.strip():
+            mine = threes(said)
+            first = said.split()
+            out.update(begins=" ".join(first[:ABOUT_WORDS]) + ("…" if len(first) > ABOUT_WORDS else ""),
+                       fits={key: round(len(mine & theirs) / max(1, len(mine)), 2) for key, theirs in scripts.items()} if len(mine) >= FEW else {})
+        elif words is not None:
+            out["note"] = "Nobody is heard speaking in it"
+        elif not runs:
+            out["note"] = "There is no sound kept of this recording"
+        else:
+            out["note"] = "Its words haven't been made out yet"
+            if listen and not self.server.reading():
+                out["note"] = "Its words are being made out now. Ask again in a minute"
+                self._begin(stamp, check.audio_dir / HEARD, runs)       # type: ignore[operator]
+        return out
+
     def report(self, check: LineCheck, stamp: str, words: dict[str, list[Heard]] | None, sound: bool) -> dict[str, Any]:
         about = check.read_recording(stamp) or {}
         runs, files = [], {}
@@ -432,22 +489,31 @@ class Assist:
             return None, "There is no sound kept of this recording"
         if self.server.reading():
             return None, "Somebody is reading: it is made out after that"
-        kept = check.audio_dir / HEARD
-        runs = {str(m["file"]): check.out_dir / str(m["file"]) for m in check.masters}
-        runs = {name: path for name, path in runs.items() if path.is_file()}
+        kept, runs = check.audio_dir / HEARD, self._runs(check)
         have = await asyncio.to_thread(self._kept, kept, runs)
         if have is not None:
             return have, ""
-        task = self._listening.get(stamp)
-        if task is None or task.done():
-            task = self._listening[stamp] = asyncio.ensure_future(self._make_out(kept, runs))
         try:
-            await asyncio.wait_for(asyncio.shield(task), 30.0)
+            await asyncio.wait_for(asyncio.shield(self._begin(stamp, kept, runs)), 30.0)
         except asyncio.TimeoutError:
             return None, "Still being made out. Ask again in a minute"
         except RuntimeError as e:
             return None, str(e)
         return await asyncio.to_thread(self._kept, kept, runs), ""
+
+    @staticmethod
+    def _runs(check: LineCheck) -> dict[str, Path]:
+        """The sound files of a recording that are there."""
+        runs = {str(m["file"]): check.out_dir / str(m["file"]) for m in check.masters}
+        return {name: path for name, path in runs.items() if path.is_file()}
+
+    def _begin(self, stamp: str, kept: Path, runs: dict[str, Path]) -> asyncio.Task[Any]:
+        """Has a recording's words made out, unless that is going on already."""
+        task = self._listening.get(stamp)
+        if task is None or task.done():
+            task = self._listening[stamp] = asyncio.ensure_future(self._make_out(kept, runs))
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())        # whoever asked may have gone
+        return task
 
     @staticmethod
     def _kept(kept: Path, runs: dict[str, Path]) -> dict[str, list[Heard]] | None:
@@ -531,6 +597,19 @@ class Assist:
         if moves or wpm is not None:
             await s._on_mover_message(None, {"how": moves or "", "wpm": wpm})
         return web.json_response(self.look())
+
+    # ------------------------------------------------------------------- every setting there is
+
+    async def _handle_settings(self, _request: web.Request) -> web.Response:
+        return web.json_response({"settings": allsettings.listed(self.server), "not_here": allsettings.NOT_HERE}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_settings_save(self, request: web.Request) -> web.Response:
+        """{id, value}: one of them, as from the screen it is on."""
+        data = await self._body(request)
+        try:
+            return web.json_response(await allsettings.change(self.server, str(data.get("id") or ""), data.get("value")))
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=409)
 
     # ------------------------------------------------------------------- what an AI wants a yes for
 
