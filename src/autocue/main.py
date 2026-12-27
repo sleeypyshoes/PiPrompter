@@ -544,6 +544,7 @@ class AutocueApp:
                 chunk = await asyncio.get_event_loop().run_in_executor(None, self.audio.get_chunk, 0.05)
                 if chunk:
                     server.note_level(chunk)
+                    server.note_speech(chunk)
                     if server.listeners:
                         server.hear(chunk, self.audio.sample_rate)
                     server.practice.feed(chunk, self.audio.last_chunk_time)
@@ -1089,6 +1090,7 @@ class AutocueApp:
                         self.server.spoken.feed(audio_chunk, self.audio.last_chunk_time)
                         if self.server.listeners:
                             self.server.hear(audio_chunk, self.audio.sample_rate)
+                        self.server.note_speech(audio_chunk)
                         if self.server.meter_wanted():
                             self.server.note_level(audio_chunk)
                         if self.server.line_check.wants_audio:

@@ -905,6 +905,10 @@ class Multicam:
         self.testing = False                    # "Test my cameras" is on: what they do is no read's and no shoot's
         self._quiet_until = 0.0                 # the prompter's own roll or cut is not news to it
         self._events: asyncio.Task[None] | None = None
+        # What the microphone says of somebody speaking (pauses.py), for multicam's Auto: the server gives it
+        self.speech: Callable[[], tuple[bool, float] | None] | None = None
+        self._say_speech = multicam_link.speech
+        self._teller: asyncio.Task[None] | None = None
 
     def _any_now(self) -> bool:
         return any(c.get("recording") for c in self.cameras)
@@ -966,6 +970,28 @@ class Multicam:
             self._watch = asyncio.ensure_future(self._keep())
         if self._events is None:
             self._events = asyncio.ensure_future(self._listen())
+        if self._teller is None:
+            self._teller = asyncio.ensure_future(self._tell_speech())
+
+    def auto(self) -> bool:
+        """Whether multicam chooses the live camera by itself just now."""
+        return bool(self.live and self.switcher and self.switcher.get("on") and self.switcher.get("auto"))
+
+    async def _tell_speech(self) -> None:
+        """While it does: whether somebody is speaking, at each change, and again every few seconds as it forgets it after ten."""
+        told: bool | None = None
+        at = 0.0
+        while True:
+            await asyncio.sleep(0.1)
+            said = self.speech() if self.speech is not None and self.auto() else None
+            now = asyncio.get_running_loop().time()
+            if said is None:
+                told = None
+            elif said[0] is not told or now - at > 4.0:
+                told, at = said[0], now
+                if not await self._say_speech(self.url, *said):
+                    told = None
+                    await asyncio.sleep(2.0)
 
     def _ws_url(self) -> str:
         return ("wss://" + self.url[len("https://"):] if self.url.startswith("https://")
@@ -1156,6 +1182,9 @@ class Multicam:
         if self._events:
             self._events.cancel()
             self._events = None
+        if self._teller:
+            self._teller.cancel()
+            self._teller = None
         self.live = False
 
     def _tally(self) -> dict[str, Any] | None:
