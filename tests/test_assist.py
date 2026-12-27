@@ -315,6 +315,12 @@ class TestScripts:
         assert (server.saved_dir / "Facts.md").read_text(encoding="utf-8") == SCRIPT
         assert (server.assist._before() / back["before"]).read_text(encoding="utf-8") == "New words."
 
+    async def test_new_words_from_another_machine_keep_their_date(self, server):
+        """Words copied over a script keep the date they were last changed where they came from."""
+        ref = await save(server)
+        await do(server, "edit_script", filename=ref["filename"], text="New words.", edited=1_700_000_000)
+        assert round((server.saved_dir / "Facts.md").stat().st_mtime) == 1_700_000_000
+
     async def test_the_one_on_screen_changes_there_too(self, server):
         ref = await save(server)
         await server._handle_script_open(Request(ref))

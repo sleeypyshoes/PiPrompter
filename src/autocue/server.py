@@ -2926,7 +2926,9 @@ class WebServer:
         }, headers={"Cache-Control": "no-store"})
 
     async def _handle_script_add(self, request: web.Request) -> web.Response:
-        """Save a new script: {name, text, project?, folder?, part?}. With a part, it is that part's script. Never over one that is there, and what is on screen stays there."""
+        """Save a new script: {name, text, project?, folder?, part?, edited?}. With a part, it is that part's script. Never over one that is there, and what is on screen stays there.
+
+        `edited` (seconds) is when its words were last changed, for a copy from another machine, so it keeps its date."""
         data = await self._recorder_body(request)
         name, text, project = (str((data or {}).get(k) or "") for k in ("name", "text", "project"))
         if not name.strip() or not text.strip():
@@ -2943,6 +2945,7 @@ class WebServer:
             target = self._new_saved_file(name, folder)
             with target.open("x", encoding="utf-8", newline="\n") as f:
                 f.write(text)
+            self.date_script(target, (data or {}).get("edited"))
         except OSError as e:
             logger.warning("Couldn't save the script: %s", e)
             return web.json_response({"error": "The script couldn't be saved"}, status=500)
@@ -2952,6 +2955,16 @@ class WebServer:
         part = (data or {}).get("part")
         why = await self._give_part(project, str(part), ref) if part else ""
         return web.json_response({**ref, **({"part_problem": why} if why else {})})
+
+    @staticmethod
+    def date_script(target: Path, edited: Any) -> None:
+        """Give a script that was copied from another machine the date its words were last changed there. Anything but a real, past time is left."""
+        if isinstance(edited, bool) or not isinstance(edited, (int, float)) or not 0 < edited <= time.time():
+            return
+        try:
+            os.utime(target, (edited, edited))
+        except OSError as e:
+            logger.warning("Couldn't date the script: %s", e)
 
     async def _handle_script_open(self, request: web.Request) -> web.Response:
         """Put a script on screen: {filename, source}. Not while somebody reads."""
