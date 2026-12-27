@@ -255,6 +255,14 @@ class TestStudiosWay:
         server.is_prompting = True
         assert (await server._handle_room_do(studio_asks("open", {"device": BOX, "people": TWO}))).status == 409 and not server.room.on
 
+    async def test_the_first_welcome_does_not_hold_the_microphone(self, server):
+        """On a new computer the welcome is on the screen until somebody presses it. Only the lesson's read listens."""
+        server.practice.screen = "welcome"
+        assert (await server._handle_room_do(studio_asks("open", {"device": BOX, "people": TWO}))).status == 200
+        server.room.close()
+        server.practice.screen = "read"
+        assert (await server._handle_room_do(studio_asks("open", {"device": BOX, "people": TWO}))).status == 409
+
     async def test_a_web_page_cannot(self, server):
         """Only a program on this computer."""
         for do, what in ((server._handle_room_do, "open"), (server._handle_room, "")):

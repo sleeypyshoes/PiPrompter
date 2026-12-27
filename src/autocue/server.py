@@ -2037,7 +2037,7 @@ class WebServer:
         seconds = (await self._recorder_body(request) or {}).get("seconds")
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds <= 60:
             return web.json_response({"error": "seconds has to be from 0 to 60"}, status=400)
-        if seconds and (self.reading() or self.practice.screen):
+        if seconds and (self.reading() or self.practice.hearing):
             return web.json_response({"error": "The prompter is using the microphone"}, status=409)
         self.lent_until = time.monotonic() + seconds if seconds else 0.0
         self.loop_wake.set()
@@ -2103,7 +2103,7 @@ class WebServer:
 
     async def _room_open(self, data: dict[str, Any]) -> None:
         if not self.room.on:
-            if self.reading() or self.practice.screen or self.sound_check.busy() or self.cameras_page.test.busy():
+            if self.reading() or self.practice.hearing or self.sound_check.busy() or self.cameras_page.test.busy():
                 raise RoomRefused("The prompter is using the microphone. Stop it first")
             self.room_wants = True
             try:
