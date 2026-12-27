@@ -443,7 +443,8 @@ class CameraAccess:
                 a["left"] -= passed
             if (a["left"] <= 0 or now - a["at"] > WAITS_AT_MOST) and "camera" in a:
                 self.ran_out[a["mark"]] = now
-            if a["left"] <= 0 or now - a["at"] > WAITS_AT_MOST or now - a["looked"] > STILL_THERE:
+            # Let in meanwhile, in Studio or with the PIN: nothing left to answer
+            if a["left"] <= 0 or now - a["at"] > WAITS_AT_MOST or now - a["looked"] > STILL_THERE or ("camera" not in a and self.device(a["mark"])):
                 self.asking.remove(a)
         self.ran_out = {m: t for m, t in self.ran_out.items() if now - t < AFTER_NO}
         self.told_no = {m: t for m, t in self.told_no.items() if now - t < AFTER_NO}
@@ -734,7 +735,10 @@ class CameraAccess:
                 if do == "cancel":
                     self.asking = [a for a in self.asking if a["mark"] != mark]
                 else:
-                    why = self._ask(mark, name, self.visitor(request))
+                    who = self.visitor(request)
+                    if self.own_screen(request) and data.get("from"):      # Studio here passes on who asked it, so that each counts for itself
+                        who = f"studio {clean_name(data['from'])}"
+                    why = self._ask(mark, name, who)
                     if self.asking and (self._task is None or self._task.done()):
                         self._task = asyncio.create_task(self._watch())
                 await self._changed()

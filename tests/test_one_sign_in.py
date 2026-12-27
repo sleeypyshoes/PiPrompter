@@ -199,7 +199,7 @@ class TestMulticamsCode:
         foot = page[page.index('<div id="sb-remote">'):page.index('<div id="sb-review"')]
         assert foot.count('class="sb-code"') == 1
         assert foot.index('id="sb-qr"') < foot.index('<button class="sb-btn" id="sb-pin" onclick="pinButton(true)" hidden>')
-        assert "PIN_SHOWN_MS = 30000" in page
+        assert "const SHOWN = 60;" in (Path(access_mod.__file__).parent / "static" / "add-device.js").read_text(encoding="utf-8")
 
 
 class TestNoPin:
