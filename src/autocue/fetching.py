@@ -115,6 +115,7 @@ class Fetching:
         if folder is None or mine is None:
             return 0                    # Studio hasn't told this prompter of the project yet: the copies wait in its folder
         taken = 0
+        Path(server.saved_dir).mkdir(parents=True, exist_ok=True)       # a machine that has saved no script yet
         for copy in projectfolder.fetched_scripts(folder):
             target = Path(server.saved_dir) / copy.name
             if copy.suffix.lower() not in (".md", ".txt") or target.exists():

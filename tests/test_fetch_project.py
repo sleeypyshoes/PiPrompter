@@ -202,6 +202,15 @@ class TestFetchPressedInStudio:
         assert [path.name for _key, path in server.projects.scripts_in(mine)] == ["Intro.md"]
         assert (server.saved_dir / "Intro.md").read_text() == "# Intro\n\nHello, potatoes.\n"
 
+    async def test_on_a_machine_that_has_saved_no_script_yet(self, prompter, laptop):
+        """Its folder for saved scripts is made."""
+        pi, giver = prompter
+        _url, server, _told = laptop
+        beside(giver)
+        server.saved_dir.rmdir()
+        state = await fetched(server, pi)
+        assert state["error"] == "" and state["scripts"] == 1 and (server.saved_dir / "Intro.md").is_file()
+
     async def test_fetched_twice_no_script_comes_in_twice(self, prompter, laptop):
         """Nor does this prompter then copy it into the project's folder a second time under another name."""
         pi, giver = prompter
