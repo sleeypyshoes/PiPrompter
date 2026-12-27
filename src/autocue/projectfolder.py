@@ -128,6 +128,58 @@ def under(media: Path, root: Path) -> tuple[str, str]:
     return (parts[0], parts[1]) if len(parts) == 3 else ("", "")
 
 
+def said(root: Path) -> dict[str, Any] | None:
+    """
+    Whose folder a recording's folder is in, read from the small files above it: {"project": {"id", "name", "folder"},
+    "part": {"id", "name", "folder"} or None for Unsorted}. None: it is in no project's folder. What a computer that
+    fetches the recording needs to keep it in the same place there (`fetched`).
+    """
+    root = Path(root)
+    project = _read(root.parent.parent / PROJECT, "project")
+    if not project.get("id"):
+        return None
+    part = _read(root.parent / PART, "part")
+    if not part.get("id") and root.parent.name != UNSORTED:
+        return None
+    return {"project": {"id": str(project["id"]), "name": str(project.get("name") or ""), "folder": root.parent.parent.name},
+            "part": {"id": str(part["id"]), "name": str(part.get("name") or ""), "folder": root.parent.name} if part.get("id") else None}
+
+
+def fetched(base: Path, told: object, make: bool = False) -> Path | None:
+    """
+    Where a recording fetched from another machine is kept on this one, from what that machine `said` of it: its part's
+    folder in its project's folder in `base`, known by the same ids and called as they are there. `make`: the folders
+    and their small files are made. A folder of the project's name that says nothing (made by an earlier version, with
+    sessions straight in it) becomes the project's; one that is another project's is left alone. None: nothing we can go by.
+    """
+    try:
+        about, part = told["project"], told["part"]        # type: ignore[index]
+        pid, name = str(about["id"])[:80], safe(about.get("folder") or about.get("name"))
+        inner = None if part is None else (str(part["id"])[:80], safe(part.get("folder") or part.get("name")), str(part.get("name") or "")[:120])
+    except (KeyError, TypeError, AttributeError):
+        return None
+    if not pid or (inner is not None and not inner[0]):
+        return None
+    base = Path(base)
+    folder = next((f for f in _dirs(base) if _read(f / PROJECT, "project").get("id") == pid), None)
+    if folder is None:
+        wanted = base / name
+        folder = wanted if not wanted.exists() or (wanted.is_dir() and not (wanted / PROJECT).exists()) else _free(base, name)
+        if make:
+            folder.mkdir(parents=True, exist_ok=True)
+            write_safely(folder / PROJECT, json.dumps({"format": "project", "version": VERSION, "id": pid, "name": str(about.get("name") or "")[:120]}, indent=2, ensure_ascii=False))
+    if inner is None:
+        return folder / UNSORTED
+    made = next((f for f in _dirs(folder) if _read(f / PART, "part").get("id") == inner[0]), None)
+    if made is None:
+        wanted = folder / inner[1]
+        made = wanted if not wanted.exists() or (wanted.is_dir() and not any(wanted.iterdir())) else _free(folder, inner[1])
+        if make:
+            made.mkdir(parents=True, exist_ok=True)
+            write_safely(made / PART, json.dumps({"format": "part", "version": VERSION, "project": pid, "id": inner[0], "name": inner[2]}, indent=2, ensure_ascii=False))
+    return made
+
+
 def homes(media: Path) -> Iterator[Path]:
     """Every folder recordings are kept in: the sessions folder, then each part's (and each Unsorted)."""
     yield Path(media) / "sessions"

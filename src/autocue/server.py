@@ -2504,7 +2504,9 @@ class WebServer:
                           for inside, path in handover.files(*folders, what["clips"], what["proxies"])]
                 counts[stamp] = len(listed)         # how many files make the whole of it
                 found.append({"stamp": stamp, "name": self.pipeline.jobs[stamp].get("name") or "", "folder": folders[0].name,
-                              "project": self.projects.folder_of(self.projects.of_recording(stamp)), "bytes": sum(f["size"] for f in listed), "files": listed})
+                              "project": self.projects.folder_of(self.projects.of_recording(stamp)), "bytes": sum(f["size"] for f in listed), "files": listed,
+                              # its place in its project's own folder, kept on the computer that fetches it
+                              **({"home": home} if (home := projectfolder.said(folders[0])) else {})})
             return found
         sessions = await asyncio.get_event_loop().run_in_executor(None, look)
         return web.json_response({"sessions": sessions}, headers={"Cache-Control": "no-store"})
