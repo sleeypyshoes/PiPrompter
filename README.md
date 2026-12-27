@@ -55,6 +55,8 @@ Linux with appropriate audio dependencies installed.
 - **Multiple transcription providers** - choose between Vosk (en-US, en-GB) or Sherpa-ONNX
 - **Backtrack detection** - automatically rewinds when you restart a sentence
 - **Markdown support** - format your script for easy reading
+- **Camera marks** - `[camera: Wide]` (or its number, `[camera: 2]`) before some words cuts multicam to that
+  camera when you reach them, while its Auto chooses the camera; `[camera: auto]` hands back to it. Never read or counted
 - **Fully local & private** - no cloud services, all processing on your device
 - **Configurable display** - font size, colors, line count, etc.
 - **Web-based UI** - works on any browser, easy to put on a separate monitor

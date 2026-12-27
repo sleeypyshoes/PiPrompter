@@ -23,6 +23,7 @@ from .script_parser import (
     parse_script,
     render_markdown,
     speakable_to_raw_index,
+    strip_camera_marks,
     strip_frontmatter,
 )
 
@@ -226,7 +227,7 @@ class ScriptTracker:
         This provides line information for display purposes. The word indices
         here correspond to speakable word indices.
         """
-        lines: list[str] = text.split('\n')
+        lines: list[str] = strip_camera_marks(text).split('\n')
         speakable_idx: int = 0
 
         for line_text in lines:

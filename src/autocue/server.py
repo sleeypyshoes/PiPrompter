@@ -46,6 +46,7 @@ from . import online as online_keys
 from . import recorder as recorders
 from .audio import base_name, device_name, find_input, input_devices, rescan_devices
 from .camera_access import HERE, OPENS_MULTICAM, CameraAccess, for_a_phone
+from .camera_marks import CameraMarks
 from .camerapage import CamerasPage
 from .cleancheck import KINDS, CleanCheck, run_sound
 from .cleancheck import used as sound_used
@@ -92,7 +93,14 @@ from .review_player import ReviewPlayer, pieces_from
 from .samples import KINDS as SAMPLE_KINDS
 from .samples import SECONDS, STRENGTHS, Samples
 from .script_diff import remap_index
-from .script_parser import ParsedScript, RawToken, parse_script, render_markdown, strip_frontmatter
+from .script_parser import (
+    ParsedScript,
+    RawToken,
+    parse_script,
+    render_markdown,
+    strip_camera_marks,
+    strip_frontmatter,
+)
 from .shootfolder import Shoots, called, footage_in, tidy
 from .soundcheck import SoundCheck
 from .soundpage import Ear, Refused, SoundPage
@@ -309,7 +317,7 @@ def _line_with(text: str, words: list[str], longest: int = 90) -> str:
 
 def _script_title(text: str) -> str:
     """A name for a script that has none: its first heading."""
-    found = re.search(r"^#{1,6}\s+(.+?)\s*#*\s*$", text or "", re.MULTILINE)
+    found = re.search(r"^#{1,6}\s+(.+?)\s*#*\s*$", strip_camera_marks(text or ""), re.MULTILINE)
     return _safe_name(found.group(1)) if found else "Untitled"
 
 
@@ -709,6 +717,7 @@ class WebServer:
         self.is_prompting: bool = False
         # Display frozen (shared by every screen and the phone remote)
         self.is_paused: bool = False
+        self.camera_marks = CameraMarks(self)       # [camera: Wide] in the script
         self.mover = Mover(self)            # what moves the script: the voice, or a steady speed
         self.mover.configure(load_config().get("tracking"))     # type: ignore[arg-type]
         self.follower: Any = None           # set by the main loop while it follows the smooth way (follow.py)
@@ -5227,6 +5236,7 @@ class WebServer:
         # Every screen follows, so the phone can start the prompter display
         await self.broadcast({"type": "prompting_state", "prompting": True, "paused": False,
                               "wordIndex": self.take_log.position})
+        self.camera_marks.begin(self.take_log.position)
         await self.mover.tell("start")
         logger.info("Start prompting requested")
 
@@ -5920,6 +5930,7 @@ class WebServer:
         heard, whether or not the place moved, so that the screens know there is a voice, and if it is on the script.
         """
         self.take_log.on_position(word_index)
+        self.camera_marks.reached(word_index)
         self.line_check.on_position(word_index, is_backtrack)
         self._redo_moved(word_index)
         self._end_moved(word_index)

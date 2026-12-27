@@ -142,6 +142,10 @@
     #preview::after { content: ""; display: block; height: 60%; }
     #preview h1, #preview h2, #preview h3 { font-size: 1.1em; color: var(--gg-accent-text); margin: 1.2em 0 .4em; }
     #preview p, #preview li { margin: 0 0 .8em; }
+    /* [camera: Wide]: a small label before the words it belongs to, never read */
+    .camera-mark::before { content: attr(data-camera); font: 600 0.42em var(--gg-font); color: var(--gg-muted); border: 1px solid currentColor;
+        border-radius: 0.5em; padding: 0.15em 0.5em; margin-right: 0.15em; vertical-align: middle; white-space: nowrap; }
+    .camera-mark.unknown::before { color: var(--gg-warn); content: 'No camera called ' attr(data-camera); }
     #preview .word { border-radius: 3px; padding: 0 1px; }
     #preview .word.past { color: var(--gg-muted); }
     #preview .word.current { background: var(--gg-accent); color: var(--gg-on-accent); }
@@ -163,7 +167,7 @@
     #preview-wrap.editing #edit-bar { display: flex; }
     #preview-wrap.editing #hint, #preview-wrap.editing #eye,
     #preview-wrap.editing #follow-btn, #preview-wrap.editing #over-bar { display: none; }
-    #edit-bar button {
+    #edit-bar button, #edit-bar select {
         min-width: 40px; height: 36px; padding: 0 10px; border-radius: 6px;
         border: 1px solid transparent; background: var(--gg-raised); color: var(--gg-text);
         font-size: 15px; cursor: pointer;
@@ -1354,6 +1358,7 @@
                 <button type="button" data-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
                 <button type="button" data-cmd="heading" title="Heading">H</button>
                 <button type="button" data-cmd="list" title="Bullet list">•≡</button>
+                <select id="edit-camera" title="Cut to a camera when the reader gets here, while multicam's Auto chooses" aria-label="Camera mark" hidden></select>
                 <span class="grow" id="edit-status">Editing: changes go live as you type</span>
                 <button type="button" id="edit-done">Done</button>
             </div>
@@ -2149,6 +2154,18 @@
 
     // ============================================================= preview
     let latestHtml = '';
+    // [camera: Wide] in the script. Only multicam's cameras can be cut between, so without them nothing is said about a name
+    function cameraMarks() {
+        const cams = (rec.cameras || []).filter(c => String(c.address).startsWith('multicam:')).map(c => c.name);
+        const plain = s => String(s).trim().replace(/\s+/g, ' ').toLowerCase(), names = [...cams.map(plain), 'auto'];
+        document.querySelectorAll('#preview .camera-mark').forEach(el => {
+            const said = plain(el.dataset.camera);
+            el.classList.toggle('unknown', cams.length > 0 && !names.includes(said) && !(/^\d+$/.test(said) && +said >= 1 && +said <= cams.length));
+        });
+        const pick = $('edit-camera'), options = '<option value="">Camera</option>' + [...cams, 'Auto'].map(n => `<option>${escapeHtml(n)}</option>`).join('');
+        pick.hidden = !cams.length;
+        if (pick._html !== options) pick.innerHTML = pick._html = options;
+    }
     function setScriptHtml(html) {
         latestHtml = html || '';
         // While editing in place, keep the user's text and caret; the new
@@ -2167,6 +2184,7 @@
             });
         }
         shownIndex = -1;
+        cameraMarks();
         highlight(state.wordIndex, true);
         renderTitle();
         renderReading();
@@ -2491,6 +2509,28 @@
             updateEditBar();
         });
     });
+    // The list takes the caret away: the mark goes where it was
+    let caret = null;
+    document.addEventListener('selectionchange', () => {
+        const s = getSelection();
+        if (editing && s.rangeCount && preview.contains(s.anchorNode)) caret = s.getRangeAt(0).cloneRange();
+    });
+    $('edit-camera').addEventListener('change', e => {
+        const name = e.target.value;
+        e.target.value = '';
+        if (!editing || !name || !caret || !preview.contains(caret.startContainer)) return;
+        const mark = document.createElement('span');
+        mark.className = 'camera-mark';
+        mark.dataset.camera = name;
+        mark.contentEditable = 'false';
+        caret.collapse(true);
+        caret.insertNode(mark);
+        caret.setStartAfter(mark);
+        preview.focus({ preventScroll: true });
+        getSelection().removeAllRanges();
+        getSelection().addRange(caret);
+        preview.dispatchEvent(new Event('input'));
+    });
     $('edit-done').addEventListener('mousedown', e => e.preventDefault());
     $('edit-done').addEventListener('click', stopEditing);
 
@@ -2600,6 +2640,7 @@
         if (node.nodeType === 3) return node.textContent.replace(/ /g, ' ').replace(/([*_`\\])/g, '\\$1');
         if (node.nodeType !== 1) return '';
         if (node.classList.contains('said')) return '';     // a note of ours, not script
+        if (node.dataset.camera) return `[camera: ${node.dataset.camera}]`;
         // A line shown as it was said. Left alone, the script keeps its own
         // words (hidden beside it); edited, the new wording takes their place
         if (node.classList.contains('said-line')) return saidLineEdited(node) ? inlineChildren(node, st) : '';
@@ -3394,6 +3435,7 @@
     const VIDEO_ONLY = ['Camera Control', 'USB Webcam', 'Footage', 'Card reader', 'Camera Wi-Fi'];
     function renderRec() {
         const cams = rec.cameras || [];
+        cameraMarks();
         $('cam-backend').value = rec.backend || 'off';
         if (onComputer) [...$('cam-backend').options].forEach(o => { o.hidden = ['usb', 'both'].includes(o.value) && o.value !== rec.backend; });
         $('set-mode').value = rec.mode || 'video';

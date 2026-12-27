@@ -908,6 +908,7 @@ class Multicam:
         # What the microphone says of somebody speaking (pauses.py), for multicam's Auto: the server gives it
         self.speech: Callable[[], tuple[bool, float] | None] | None = None
         self._say_speech = multicam_link.speech
+        self._say_camera = multicam_link.script_camera
         self._teller: asyncio.Task[None] | None = None
 
     def _any_now(self) -> bool:
@@ -976,6 +977,13 @@ class Multicam:
     def auto(self) -> bool:
         """Whether multicam chooses the live camera by itself just now."""
         return bool(self.live and self.switcher and self.switcher.get("on") and self.switcher.get("auto"))
+
+    async def script_camera(self, camera_id: str | None) -> str:
+        """The reader got to a camera mark: this camera, or None to let Auto choose again. What multicam said to it."""
+        said = await self._say_camera(self.url, camera_id)
+        if said not in ("cut", "already", "auto"):
+            logger.info("multicam: the script's camera wasn't cut to: %s", said or "no answer")
+        return said
 
     async def _tell_speech(self) -> None:
         """While it does: whether somebody is speaking, at each change, and again every few seconds as it forgets it after ten."""

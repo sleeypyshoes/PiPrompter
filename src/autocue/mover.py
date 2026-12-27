@@ -93,6 +93,7 @@ class Mover:
         self._at = self.clock()
         if self.steady:
             self.server.take_log.position = int(self.word)
+            self.server.camera_marks.reached(int(self.word))
 
     def moved(self, word: float) -> None:
         """Someone put the script somewhere (a jump, Back to the top, another script)."""
