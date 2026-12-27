@@ -1,21 +1,33 @@
-## What's new in 0.32.0
+## What's new in 0.33.0
 
-**Close a script on the remote**
-- **Close** on the script, in the list and in the phone's More puts the script away and leaves an empty pane, with **Choose a script** and **New script** on it.
-- What you typed last is saved first. The script and its recordings stay where they are.
+**Takes with the whole of their line**
+- A saved take has all the words of its line. Before, some began a word late or ended early, and a line could be flagged as not read when it had been.
+- When you start a line, stop and start it again, the first go is kept apart as a false start.
+- A line of one or two words counts once you have said it. During retakes it no longer gets stuck.
 
-**Interviews on the prompter's own screen**
-- On a Raspberry Pi, the prompter lends its microphone to Studio while an interview's call is on its screen, and has it back when the call is over. Never during a read or a recording. This needs the next Studio, 0.21.0.
+**Correct a recording with Claude** (needs the next Studio, 0.22.0)
+- Ask Claude to fit takes to what was said, move the start or end of one, join two, split one, or change whether a line is to be read again. The recording itself is never changed, and each correction can be undone.
+- Claude can play a recording back through the computer's speakers: all of it, one line, or one take.
+- You can go back to an earlier line during retakes.
+- A project that is only on the prompter can be deleted, and put back. Its scripts and recordings stay.
 
-Tried with automatic tests and a stand-in for the prompter's screen. The interview part is not tried yet on a real Raspberry Pi with a real microphone.
+**Sound**
+- A recording made for its sound alone is cleaned before its edit is made, unless you have turned cleaning off.
+- The microphone check says when you are a little quiet.
+
+**Projects and recordings**
+- Recordings show in Studio again after its list of folders was lost.
+- A new project no longer takes over an old one with the same name.
+
+Tried with automatic tests, and against the words of two real recordings that had been cut wrong. Playing back is not tried yet on Windows, a Mac or a Raspberry Pi.
 
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
 
-**Windows:** download **PiPrompter-Setup-0.32.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
+**Windows:** download **PiPrompter-Setup-0.33.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
 
-**Mac** (macOS 11 or newer): open **PiPrompter-0.32.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.32.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
+**Mac** (macOS 11 or newer): open **PiPrompter-0.33.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.33.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
 
 It opens in a Google Chrome or Microsoft Edge window, so it needs one of them. Your settings, scripts and recordings are in a folder called PiPrompter in your own folder, and removing the app leaves them there. It doesn't update itself yet: install the new version over the old one.
 

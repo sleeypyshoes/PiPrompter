@@ -568,7 +568,8 @@ class Assist:
         """{"do": clear, line, redo, use_take, correct, play, edit_script, delete_script or restore_script, ...}: each a method below."""
         data = await self._body(request)
         act = {"clear": self.clear, "line": self.to_line, "redo": self.redo, "use_take": self.use_take, "correct": self.correct, "play": self.play, "edit_script": self.edit_script, "delete_script": self.delete_script,
-               "restore_script": self.restore_script}.get(str(data.get("do")))
+               "restore_script": self.restore_script, "delete_project": self.delete_project,
+               "restore_project": self.restore_project}.get(str(data.get("do")))
         if act is None:
             return web.json_response({"error": "No such command"}, status=400)
         try:
@@ -960,6 +961,30 @@ class Assist:
         if target.exists():
             raise Refused("The script couldn't be deleted")
         return {"deleted": was["filename"], "before": before, "project": project}
+
+    async def delete_project(self, data: dict[str, Any]) -> dict[str, Any]:
+        """A project taken off the list here. Its scripts and recordings stay, with no project. `undo` is for restore_project."""
+        s, pid = self.server, str(data.get("project") or "")
+        self._free()
+        held = s.projects.remove(pid)
+        if held is None:
+            raise Refused("There's no project with that id")
+        folder = self._before()
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"project_{pid}.json").write_text(json.dumps(held), encoding="utf-8")
+        await s._projects_changed()
+        return {"deleted": held["project"]["name"], "scripts": len(held["scripts"]), "recordings": len(held["recordings"]), "undo": pid}
+
+    async def restore_project(self, data: dict[str, Any]) -> dict[str, Any]:
+        """The project {undo} from delete_project, with what was in it, but for what has been put in another project since."""
+        s, pid = self.server, str(data.get("undo") or "")
+        kept = self._before() / f"project_{pid}.json"
+        if not re.fullmatch(r"\w+", pid) or not kept.is_file():
+            raise Refused("There's no deleted project with that id")
+        if not s.projects.put_back(json.loads(kept.read_text(encoding="utf-8"))):
+            raise Refused("That project is there already")
+        await s._projects_changed()
+        return {"project": pid, "name": (s.projects.get(pid) or {}).get("name")}
 
     async def restore_script(self, data: dict[str, Any]) -> dict[str, Any]:
         """

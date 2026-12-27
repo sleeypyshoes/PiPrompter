@@ -6947,7 +6947,7 @@
         $('batt-banner').classList.toggle('show', critical && !battDismissed);
     }
     // ---- A recording's sound (sound-pick.js): the message that it was cleaned, and the player to hear it and choose
-    const soundPick = SoundPick($('snd-pop'), { pre: 'sn', button: 'small-btn', own: true, busy: () => state.prompting || !!(free && free.on), toast: (t, level) => flash(t, level === 'error' ? 'ng' : ''),
+    const soundPick = SoundPick($('snd-pop'), { pre: 'sn', button: 'small-btn', own: true, send, busy: () => state.prompting || !!(free && free.on), toast: (t, level) => flash(t, level === 'error' ? 'ng' : ''),
         closed: () => { const b = document.querySelector('[data-act="sound"]'); if (b && b.offsetParent) b.focus({ preventScroll: true }); },
         adjust: () => {
             closePop();

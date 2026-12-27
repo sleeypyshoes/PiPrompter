@@ -7441,7 +7441,7 @@ Ready when you are."></textarea>
         // A recording's sound (sound-pick.js): the message that it was cleaned, and the player to hear it and choose
         let sndBack = null;
         soundPick = SoundPick(document.getElementById('snd-pop'), {
-            pre: 'sn', button: 'sb-btn', toast, busy: () => prompterActive() || !!free.on,
+            pre: 'sn', button: 'sb-btn', toast, send: sendWs, busy: () => prompterActive() || !!free.on,
             closed: () => {
                 const back = sndBack && document.getElementById(sndBack);
                 padNav.scope = menuScope();
