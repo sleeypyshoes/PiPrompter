@@ -7190,6 +7190,20 @@ Ready when you are."></textarea>
             await mxLoad("recordings");
             await mxLoad("delivery");
             renderFootage();
+            footageAsk();
+        }
+        // Clips on a card that are in no session, with a part they could be for: the question is put once, by opening
+        // Footage where the answer is chosen. Only from the ready screen, never over a read or another page.
+        let footageAsked = '';
+        try { footageAsked = sessionStorage.getItem('autocue.footageAsked') || ''; } catch (e) { /* asked again then */ }
+        function footageAsk() {
+            const ask = (mx.data.footage || {}).ask;
+            if (!ask || ask.key === footageAsked || prompterActive() || !document.getElementById("sb-main").getClientRects().length) return;
+            footageAsked = ask.key;
+            try { sessionStorage.setItem('autocue.footageAsked', ask.key); } catch (e) { /* asked again then */ }
+            standbyShow(false);
+            menuGroup('footage');
+            toast(ask.say, 'info', 'footage-ask');
         }
         setInterval(footageLoad, 3000);
         footageLoad();
