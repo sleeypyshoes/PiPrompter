@@ -128,7 +128,7 @@ class TestOnThePrompter:
         queue = server.pipeline
         queue.sync([{"stamp": A, "name": "First"}])
         server.line_check.results = [{"id": 1}]
-        monkeypatch.setattr(server.line_check, "recordings", lambda: [{"stamp": A, "name": "First"}])
+        monkeypatch.setattr(server.line_check, "recordings", lambda every=False: [{"stamp": A, "name": "First"}])
         monkeypatch.setattr(type(server.line_check), "stamp", property(lambda self: A))
 
         async def bundled(check=None):

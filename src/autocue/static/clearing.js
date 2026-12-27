@@ -37,6 +37,7 @@ async function clAsk(body) {
 // What came of a clearing, in a line: [the words, the level]
 function clSaid(d) {
     const why = d.kept.map(k => `${k.name}: ${k.why}`).join('. ');
+    if (d.binned) return [`${clSome(d.binned)} in the recycle bin.` + (d.freed ? ` ${clSize(d.freed)} freed on the other drive.` : '') + (d.kept.length ? ` Not deleted: ${why}` : ' Delete permanently in Studio to free the space now.'), d.kept.length ? 'warning' : 'ok'];
     if (!d.kept.length) return [`Cleared. ${clSize(d.freed)} freed. Google Drive still has everything.`, 'ok'];
     return [(d.cleared ? `${clSome(d.cleared)} cleared, ${clSize(d.freed)} freed. ` : '') + `Not cleared: ${why}`, 'warning'];
 }
@@ -50,12 +51,12 @@ function ClearPick(box, use) {
     const ticked = s => s.state === 'safe' && (picked.has(key(s)) ? picked.get(key(s)) : !only || only === s.stamp);
     const percent = s => (s.progress ? ' ' + Math.round(s.progress * 100) + '%' : '');
     function says(s) {
-        if (s.state === 'safe') return ['ok', 'Everything is on Google Drive. Safe to clear'];
+        if (s.state === 'safe') return ['ok', 'Everything is on Google Drive. Safe to delete here'];
         if (s.state === 'waiting') return ['', 'Waiting to be checked'];
         if (s.state === 'checking') return ['', 'Checking against Google Drive' + percent(s)];
         if (s.state === 'sending') return ['', 'Sending to Google Drive' + percent(s)];
-        if (s.state === 'clearing') return ['', 'Clearing'];
-        return ['bad', 'Not safe to clear yet. ' + (s.why || (s.sent ? 'Not checked' : 'It has not been sent to Google Drive'))];
+        if (s.state === 'clearing') return ['', 'Deleting'];
+        return ['bad', 'Not safe to delete yet. ' + (s.why || (s.sent ? 'Not checked' : 'It has not been sent to Google Drive'))];
     }
     function row(s, i) {
         const [cls, say] = says(s), on = ticked(s), missing = s.state === 'not' ? s.missing : [];
@@ -74,13 +75,13 @@ function ClearPick(box, use) {
         const some = all.some(s => WORKING.includes(s.state));
         const note = busy ? 'Stop the prompter first.' : trouble || (!now ? 'Looking.' : !now.drive ? 'Google Drive is not set up, so nothing can be checked.'
             : !all.length ? 'Nothing to clear. No session has camera clips or sound left on the prompter.'
-            : 'The footage, sound and edit go from here. The script, the takes and the notes stay, and nothing is removed from Google Drive.');
+            : 'They go in the recycle bin, and can be restored from there. Nothing is removed from Google Drive.');
         const out = `<div class="sn-card cl-card" role="dialog" aria-modal="true" aria-labelledby="${id('title')}">` +
             `<div class="sn-top"><b id="${id('title')}">Clear space</b><button type="button" class="${use.button}" id="${id('close')}" data-cl="close">Close</button></div>` +
             (all.length ? `<div class="cl-list" id="${id('list')}">${all.map(row).join('')}</div>` : '') +
             `<p class="sn-say" role="status">${esc(note)}</p>` +
             (all.length ? `<div class="sn-acts"><button type="button" class="${use.button} sn-go" id="${id('go')}" data-cl="go"${go.length && !clearing && !busy ? '' : ' disabled'}>` +
-                (clearing ? 'Checking once more, then clearing' : go.length ? `Clear ${clSome(go.length)}, ${clSize(bytes)}` : some ? 'Checking' : 'Nothing chosen') + '</button>' +
+                (clearing ? 'Deleting' : go.length ? `Delete ${clSome(go.length)}, ${clSize(bytes)}` : some ? 'Checking' : 'Nothing chosen') + '</button>' +
                 `<button type="button" class="${use.button}" id="${id('again')}" data-cl="again"${some || clearing || busy ? ' disabled' : ''}>Check again</button></div>` : '') + '</div>';
         if (out === html) return;
         const at = box.contains(document.activeElement) ? document.activeElement.id : '', list = document.getElementById(id('list')), top = list ? list.scrollTop : 0;
@@ -166,7 +167,7 @@ function ClearOffer(host, use) {
         b.addEventListener('click', e => { e.stopPropagation(); press(); });
         card.append(b);
     };
-    add('go', 'Clear it now', 'sn-main', async () => {
+    add('go', 'Delete it', 'sn-main', async () => {
         if (busy) return;
         busy = true; api.show();
         const shoots = offer.stamps.map(stamp => ({ stamp }));
@@ -183,9 +184,9 @@ function ClearOffer(host, use) {
         show() {
             const n = offer.stamps.length, was = card.hidden;
             card.hidden = !(busy || (n && !use.reading()));
-            if (busy) say.textContent = 'Checking Google Drive once more, then clearing.';
-            else if (n) say.textContent = `Everything's uploaded: ${n > 1 ? clSome(n) : offer.names[0]}. ${n > 1 ? 'They are' : "It's"} safe on Google Drive. Clear ${n > 1 ? 'them' : 'it'} off the prompter? Frees ${clSize(offer.bytes)}.`;
-            btns.go.textContent = n > 1 ? 'Clear them now' : 'Clear it now';
+            if (busy) say.textContent = 'Putting it in the recycle bin.';
+            else if (n) say.textContent = `Everything's uploaded: ${n > 1 ? clSome(n) : offer.names[0]}. ${n > 1 ? 'They are' : "It's"} safe on Google Drive. Delete ${n > 1 ? 'them' : 'it'} from the prompter? ${n > 1 ? 'They go' : 'It goes'} in the recycle bin first (${clSize(offer.bytes)}).`;
+            btns.go.textContent = n > 1 ? 'Delete them' : 'Delete it';
             Object.values(btns).forEach(b => { b.disabled = busy; });
             if (was !== card.hidden || n) use.changed();
         },

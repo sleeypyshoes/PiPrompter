@@ -3840,7 +3840,7 @@
         if (job && job.link) html += `<a class="a" href="${libAttr(job.link)}" target="_blank" rel="noopener">Open folder</a><button class="a" type="button" data-copy-link="${libAttr(job.link)}">Copy link</button>`;
         html += can.filter(n => n !== next && !busy(n) && !(heard && (n === 'enhance' || (n === 'clean' && job.stages[n].state === 'done')))).map(n => ask(n, false, job.stages[n].state === 'done')).join('') + '</div>';
         if (r.drive && !r.cleared) html = html.replace(/<\/div>$/, `<button class="a wide" type="button" data-act="clear" data-stamp="${r.stamp}"${state.prompting ? ' disabled' : ''}>Clear space…</button></div>`);
-        // Deleting stands apart, asks first, and is not offered while anything is being done with it. It cannot be undone
+        // Deleting stands apart, asks first, and is not offered while anything is being done with it. It goes in the recycle bin
         if (r.current && state.prompting) return html + '<p class="full last">Stop recording to delete this one.</p>';
         if (names.some(busy)) return html + '<p class="full last">Delete comes back when that has finished.</p>';
         if (lib.sure !== r.stamp) return html + `<button class="a del" type="button" data-act="delete" data-stamp="${r.stamp}">${libIcon('bin')}Delete session</button>`;
@@ -3849,7 +3849,7 @@
         const said = what.length > 1 ? what.slice(0, -1).join(', ') + ' and ' + what[what.length - 1] : what[0];
         const other = r.drive && r.computer ? `The copies on Google Drive and ${escapeHtml(r.computer)} stay.` : r.drive ? 'The copy on Google Drive stays.' : r.computer ? `The copy on ${escapeHtml(r.computer)} stays.`
             : r.fetching ? `<b>${escapeHtml(r.fetching)} has only part of it.</b>` : '<b>This is the only copy.</b>';
-        return html + `<div class="sure" role="alertdialog" aria-label="Delete this session?"><p><b>Delete this session?</b><br>${said}. ${other} It can't be undone.</p>` +
+        return html + `<div class="sure" role="alertdialog" aria-label="Delete this session?"><p><b>Delete this session?</b><br>${said}. ${other} It goes in the recycle bin, and can be restored from there.</p>` +
             `<div class="g"><button class="a" type="button" data-act="keep" data-stamp="${r.stamp}">Keep it</button><button class="a rec" type="button" data-act="really" data-stamp="${r.stamp}">Delete</button></div></div>`;
     }
     function libRec(r, q) {
@@ -3879,7 +3879,7 @@
         }
         else if (what === 'move') { done(); if (PHONE.matches && popStamp === null && document.body.dataset.view !== 'scripts') phoneGo('scripts'); pjOpen(['r:' + stamp]); }
         else if (what === 'keep') { lib.sure = null; renderRecordings(); }
-        else if (what === 'really') { lib.sure = null; if (send({ type: 'delete_recording', stamp })) lib.gone = stamp; renderRecordings(); scheduleRecordings(); }
+        else if (what === 'really') { lib.sure = null; const r = recordings.find(x => x.stamp === stamp); if (send({ type: 'delete_recording', stamp })) lib.gone = { stamp, name: r ? r.name : '' }; renderRecordings(); scheduleRecordings(); }
         return true;
     }
 
@@ -4054,6 +4054,12 @@
         if (folder) libFold('folder:' + folder, false);
         libTab('scripts');
     }
+    // What was just deleted, with Undo, for a moment. After that it is in the recycle bin still
+    function libUndo(what) {
+        clearTimeout(lib.undoTimer);
+        lib.undo = what;
+        lib.undoTimer = setTimeout(() => { lib.undo = null; renderLib(); }, LIB_UNDO_MS);
+    }
     function libDelete(key) {
         const s = libFind(key);
         if (!s) return;
@@ -4061,19 +4067,17 @@
         if (s.source !== 'saved') return;
         if (state.prompting && libLoaded(s)) { flash('That script is being read: stop first, then delete it', 'warning'); return; }
         if (!send({ type: 'delete_script', filename: s.filename })) return;
-        clearTimeout(lib.undoTimer);
-        lib.undo = { filename: s.filename, name: s.name };
-        lib.undoTimer = setTimeout(() => { lib.undo = null; renderLib(); }, LIB_UNDO_MS);
+        libUndo({ filename: s.filename, name: s.name });
         lib.open = null;
         state.samples.saved = state.samples.saved.filter(o => o !== s);
         renderLib();
     }
     $('lib-undo-btn').addEventListener('click', () => {
         const u = lib.undo;
-        if (!u || !send(u.token ? { type: 'project', do: 'undo', undo: u.token } : { type: 'restore_script', filename: u.filename })) return;
+        if (!u || !send(u.token ? { type: 'project', do: 'undo', undo: u.token } : u.stamp ? { type: 'restore_recording', stamp: u.stamp } : { type: 'restore_script', filename: u.filename })) return;
         clearTimeout(lib.undoTimer);
         lib.undo = null;
-        if (!u.token) lib.open = 'saved/' + u.filename;
+        if (u.filename) lib.open = 'saved/' + u.filename;
         renderLib();
     });
     // The list has come from the prompter: a script just made or copied gets its name typed
@@ -4240,7 +4244,7 @@
                 `<p>Folder</p><div class="pair"><button class="a${p.group ? '' : ' on'}" type="button" data-pj="group" data-to="">None</button>${pj.groups.map(x => `<button class="a${p.group === x.id ? ' on' : ''}" type="button" data-pj="group" data-to="${x.id}">${escapeHtml(x.name)}</button>`).join('')}<button class="a" type="button" data-pj="form" data-kind="group-new" data-id="${p.id}">New folder…</button></div>` +
                 backUp(p.id) + `<button class="a bad" type="button" data-pj="form" data-kind="sure" data-id="${p.id}">Delete this project…</button></div>`;
             else if (form.kind === 'loose') html = top('Unsorted') + `<div class="form"><p>${pjCount('')}</p>${backUp('')}</div>`;
-            else if (form.kind === 'sure' && p) html = top(`Delete ${p.name}?`) + `<div class="form" role="alertdialog"><p><b>No script or session is deleted.</b> ${pjCount(p.id) === 'Empty' ? 'It is empty.' : `What is in it (${pjCount(p.id)}) goes to Unsorted.`}</p>${bad}<button class="a" type="button" data-pj="back">Keep it</button><button class="a bad" type="button" data-pj="remove">Delete the project only</button></div>`;
+            else if (form.kind === 'sure' && p) html = top(`Delete ${p.name}?`) + `<div class="form" role="alertdialog"><p>${pjCount(p.id) === 'Empty' ? 'It is empty.' : `<b>What is in it goes with it: ${pjCount(p.id)}.</b> A script that another project uses stays.`} You can restore it from the recycle bin.</p>${bad}<button class="a" type="button" data-pj="back">Keep it</button><button class="a bad" type="button" data-pj="remove">Delete the project</button></div>`;
             else if (form.kind === 'group-new') html = top('New folder of projects') + `<div class="form">${box('', 'Folder name')}<button class="a main" type="button" data-pj="group-make">Make it</button></div>`;
             else if (form.kind === 'group' && g) html = top(g.name) + `<div class="form">${box(g.name, 'Name')}<button class="a main" type="button" data-pj="group-rename">Rename</button><button class="a bad" type="button" data-pj="group-remove">Remove the folder, keep its projects</button></div>`;
             else { sheet.form = null; pjSheet(); return; }
@@ -4295,9 +4299,7 @@
         if (w.after) w.after(d);
         if (d.why) flash(d.why, 'warning');
         if (d.undo) {
-            clearTimeout(lib.undoTimer);
-            lib.undo = { token: d.undo, say: w.say };
-            lib.undoTimer = setTimeout(() => { lib.undo = null; renderLib(); }, LIB_UNDO_MS);
+            libUndo({ token: d.undo, say: w.say });
         }
         renderLib();
     }
@@ -4369,7 +4371,7 @@
         'group-make': () => pjAsk({ do: 'group_make', id: sheet.form.id, name: $('pj-name').value.trim() }, '', () => { sheet.form = null; pjSheet(); }),
         'group-rename': () => pjAsk({ do: 'group_rename', id: sheet.form.id, name: $('pj-name').value.trim() }, '', () => { sheet.form = null; pjSheet(); }),
         'group-remove': () => pjAsk({ do: 'group_remove', id: sheet.form.id }, '', () => { sheet.form = null; pjSheet(); }),
-        remove: () => { const p = pjGet(sheet.form.id); pjAsk({ do: 'remove', id: p.id }, `${p.name} deleted. What was in it is in Unsorted.`, () => { sheet.form = null; pjSheet(); }); },
+        remove: () => { const p = pjGet(sheet.form.id); pjAsk({ do: 'remove', id: p.id }, `${p.name} is in the recycle bin.`, () => { sheet.form = null; pjSheet(); }); },
         'let-go': d => pjAsk({ do: 'let_go', key: d.id }, '', null),
     };
     $('lib-pick').addEventListener('click', () => pjOpen());
@@ -4980,7 +4982,7 @@
             const r = await fetch('/recordings');
             if (!r.ok) return;
             recordings = (await r.json()).recordings || [];
-            if (lib.gone && !recordings.some(x => x.stamp === lib.gone)) { lib.gone = null; flash('Session deleted'); }
+            if (lib.gone && !recordings.some(x => x.stamp === lib.gone.stamp)) { libUndo({ stamp: lib.gone.stamp, say: `“${lib.gone.name || 'Untitled'}” is in the recycle bin.` }); lib.gone = null; flash('Session deleted'); }
         } catch (e) { return; }
         renderRecordings();
         fetchJobs();
@@ -5492,13 +5494,13 @@
             const recs = p.recordings.map(r => {
                 const at = `data-place="${i}" data-stamp="${r.stamp}"`;
                 const bits = [r.sound ? 'sound ' + sz(r.sound) : '', r.footage ? 'camera clips ' + sz(r.footage) : '', r.edit ? 'edit ' + sz(r.edit) : ''].filter(Boolean).join(' · ');
-                return `<div class="st-rec"><div class="st-name"><span>${escapeHtml(r.name)}${r.open ? ' <span class="st-sub">(open)</span>' : ''}${r.sent ? ' <span class="st-sub">(sent)</span>' : ''}</span><b>${sz(r.total)}</b></div>` +
+                return `<div class="st-rec"><div class="st-name"><span>${escapeHtml(r.name)}${r.open ? ' <span class="st-sub">(open)</span>' : ''}${r.sent ? ' <span class="st-sub">(sent)</span>' : ''}${r.bin ? ` <span class="st-sub">(${r.bin === 'archived' ? 'in the Archive' : 'in the recycle bin'})</span>` : ''}</span><b>${sz(r.total)}</b></div>` +
                     `<div class="st-sub">${stampDate(r.stamp)} · ${r.takes} read${r.takes === 1 ? '' : 's'}${bits ? ' · ' + bits : ''}</div><div class="st-btns">` +
                     (r.footage ? armBtn(`st:${i}:${r.stamp}:footage`, 'Clear camera clips', at + ' data-part="footage"', 'Remove the clips copied from the camera card. The card itself is not touched') : '') +
                     (r.edit ? armBtn(`st:${i}:${r.stamp}:edit`, 'Clear edit', at + ' data-part="edit"', 'Remove the session folder made for the editor. It can be made again while the clips are here') : '') +
                     (r.sound ? armBtn(`st:${i}:${r.stamp}:sound`, 'Clear sound', at + ' data-part="sound"', "Remove the mic's recordings of this session. The reads and what was said are kept") : '') +
                     // One that was never sent is nowhere else: the second press says so
-                    armBtn(`st:${i}:${r.stamp}:all`, 'Delete session', at + ' data-part="all"', r.sent ? 'Remove everything of this session from the prompter. It was sent to Google Drive'
+                    armBtn(`st:${i}:${r.stamp}:all`, 'Delete permanently', at + ' data-part="all"', r.sent ? 'Remove everything of this session from the prompter. It was sent to Google Drive'
                         : 'Remove everything of this session. It has not been sent to Google Drive, so this is the only copy', r.sent ? '' : 'Not uploaded. Delete?') + `</div></div>`;
             }).join('');
             return `<div class="st-place"><div class="st-head"><span>${escapeHtml(p.name)}${p.active ? ' <span class="st-sub">(recording here)</span>' : ''}</span>` +

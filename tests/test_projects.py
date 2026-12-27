@@ -464,7 +464,7 @@ class TestRecordings:
         check._save()
         assert web.projects.of_recording(stamp) == web.garden
         await web._on_delete_recording_message(None, {"stamp": stamp})
-        assert web.projects.data["recordings"] == {}
+        assert web.projects.of_recording(stamp) == web.garden and not check.recordings()     # in the bin, and known if it comes back
 
     async def test_a_scripts_own_project_before_the_one_chosen(self, web, monkeypatch):
         add(web, "Intro.md", web.garden)

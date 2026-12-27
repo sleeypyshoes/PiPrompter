@@ -979,7 +979,11 @@ class TestFromAway:
 
     async def test_a_session_is_not_deleted_over_the_internet(self, rig, monkeypatch):
         deleted = []
-        monkeypatch.setattr(rig.server.line_check, "delete_recording", lambda stamp: deleted.append(stamp) or False)
+
+        async def put(stamp, *_a):
+            deleted.append(stamp)
+        monkeypatch.setattr(rig.server.bin, "put_recording", put)
+        monkeypatch.setattr(rig.server.line_check, "read_recording", lambda stamp: {"name": "x"})
         away = rig.Device(port=rig.public, cookies={"autocue_pin": rig.server.gate.token})
         ws = await away.screen()
         await ws.send_json({"type": "delete_recording", "stamp": "2026-12-25_10-00-00"})

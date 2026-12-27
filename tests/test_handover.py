@@ -172,7 +172,7 @@ class TestFetchedOverTheNetwork:
         import urllib.parse
         import urllib.request
         pi, server, session, footage = prompter
-        monkeypatch.setattr(server.line_check, "recordings", lambda: [{"stamp": STAMP, "name": "Show"}])
+        monkeypatch.setattr(server.line_check, "recordings", lambda every=False: [{"stamp": STAMP, "name": "Show"}])
         assert (server._recordings()[0]["computer"], server._recordings()[0]["fetching"]) == ("", "")
         await off_thread(pull.sessions, pi)
         query = urllib.parse.urlencode({"stamp": STAMP, "path": "VIdeo/C0003.MP4", "name": "LAPTOP"})

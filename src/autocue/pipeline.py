@@ -151,6 +151,7 @@ class Pipeline:
         self.auto: set[str] = set()     # stages that begin by themselves once the one before is done
         self.jobs: dict[str, dict[str, Any]] = {}
         self.held: Callable[[dict[str, Any]], bool] = lambda job: False     # a recording not to be begun on yet (the others go on)
+        self.hidden: Callable[[str], bool] = lambda stamp: False           # one that is archived or deleted: its job is kept, and not shown or done
         self.absent: Callable[[str], bool] = lambda stage: False            # a stage whose worker lacks what it needs: not offered
         self.old: Callable[[dict[str, Any]], bool] = lambda job: False      # one from before work was set to go by itself: all of it waits for the person
         self.manual: set[str] = set()       # stages the person starts themselves: said to be waiting for them
@@ -285,7 +286,7 @@ class Pipeline:
     def state(self) -> dict[str, Any]:
         """For the screens."""
         return {"jobs": [{**job, "start": bool(self.to_start(job)), "outcome": jobslist.outcome(job, STAGES), "told": jobslist.notes(job, STAGES)}
-                         for job in sorted(self.jobs.values(), key=lambda j: j["stamp"], reverse=True)],
+                         for job in sorted(self.jobs.values(), key=lambda j: j["stamp"], reverse=True) if not self.hidden(job["stamp"])],
                 "stages": list(STAGES), "available": [s for s in STAGES if s in self.workers and not self.absent(s)],
                 "paused": self.busy() and any(self._next(False))}
 
@@ -438,7 +439,7 @@ class Pipeline:
         """The next stage to run: the oldest recording's first, and a stage only once those before it are over."""
         for stamp in sorted(self.jobs):
             job = self.jobs[stamp]
-            if self.held(job) or job["facts"].get("cleared"):
+            if self.held(job) or job["facts"].get("cleared") or self.hidden(stamp):
                 continue
             for name in STAGES:
                 stage = job["stages"].setdefault(name, fresh())
