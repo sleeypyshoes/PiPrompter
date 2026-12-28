@@ -5749,6 +5749,7 @@
     // has changed: they change every second while copying, and the choice on another may be open
     const flAttr = t => escapeHtml(String(t)).replace(/"/g, '&quot;');
     let flAsk = '';                         // the row waiting for a yes to stop or delete its clip
+    let flOwn = '';                         // the clip that is to leave its session for one of its own, asked about first
     function renderClips() {
         const list = footage && footage.list;
         if (!list) return;
@@ -5775,8 +5776,10 @@
                 (r.done != null && r.state !== 'waiting' ? `<div class="bar" role="progressbar" aria-valuenow="${Math.round(r.done * 100)}" aria-label="${flAttr(r.name)}"><i style="width: ${r.done * 100}%"></i></div>` : '');
             if (r.state === 'unmatched') html += `<div class="fl-to"><span>${parts ? 'What is it for?' : 'Which session?'}</span>` +
                 choose(`data-stray="${flAttr(r.id)}" data-dev="${flAttr(r.dev)}"`, parts ? `What ${r.name} is for` : `Which session ${r.name} belongs to`, '', 'Choose…', '<option value="new">None of these: on its own</option>') + '</div>';
+            else if (r.state === 'safe' && flOwn === JSON.stringify([r.stamp, r.key])) html += `<div class="ab">Take it out of ${escapeHtml(r.to)}, into a new session of its own? Nothing is deleted.</div>` +
+                `<div class="st-btns"><button class="small-btn" type="button" data-own="${flAttr(r.key)}" data-stamp="${flAttr(r.stamp)}">Make a new session</button><button class="small-btn" type="button" data-stay>Leave it where it is</button></div>`;
             else if (r.to) html += `<div class="fl-to"><span>In ${escapeHtml(r.to)}</span>` + (r.state === 'safe' ?
-                choose(`data-filed="${flAttr(r.key)}" data-stamp="${flAttr(r.stamp)}"`, `Move ${r.name} to`, r.stamp, 'Move to…', '<option value="new">None of these: on its own</option>') : '') + '</div>';
+                choose(`data-filed="${flAttr(r.key)}" data-stamp="${flAttr(r.stamp)}"`, `Move ${r.name} to`, r.stamp, 'Move to…', '<option value="new">A new session of its own</option>') : '') + '</div>';
             if (r.off) html += '<div class="fl-off">' + (flAsk === key ? `<p>${escapeHtml(r.off.ask)}</p><button class="small-btn" type="button" data-keep>${escapeHtml(r.off.no || 'Keep it')}</button>` +
                 `<button class="small-btn armed" type="button" data-off="${flAttr(JSON.stringify(r.off.send))}" aria-label="${flAttr(`${r.off.word}: ${r.name}`)}">${escapeHtml(r.off.word)}</button>`
                 : `<button class="small-btn" type="button" data-ask="${flAttr(key)}" aria-label="${flAttr(`${r.off.word}: ${r.name}`)}">${escapeHtml(r.off.word)}</button>`) + '</div>';
@@ -5835,11 +5838,23 @@
     $('fl-rows').addEventListener('change', async e => {
         const s = e.target, d = s.dataset, to = s.value;
         if (!to) return;
+        if (to === 'new' && d.filed) { flOwn = JSON.stringify([d.stamp, d.filed]); renderClips(); return; }
         s.disabled = true;
         const ok = await footagePost('/footage/clip', d.stray ? { do: 'pick', dev: d.dev, id: d.stray, to } : { do: 'move', stamp: d.stamp, key: d.filed, to });
         if (ok) flash(d.stray ? 'It will be copied there' : 'Moved');
         s.disabled = false; s.value = '';
         await fetchJobs(); renderClips();
+    });
+    $('fl-rows').addEventListener('click', async e => {
+        const b = e.target.closest('[data-own], [data-stay]');
+        if (!b) return;
+        flOwn = '';
+        if (b.dataset.own !== undefined) {
+            b.disabled = true;
+            if (await footagePost('/footage/clip', { do: 'move', stamp: b.dataset.stamp, key: b.dataset.own, to: 'new' })) flash('Moved');
+            await fetchJobs();
+        }
+        renderClips();
     });
     // The cameras with a login of their own, each with which one it is in multicam
     let mcCams = null, wifiCamsHtml = '';

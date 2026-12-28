@@ -21,6 +21,7 @@ MOST = 40
 
 WORDS = {"arriving": "Arriving", "checking": "Checking", "waiting": "Waiting its turn", "ready": "Not copied yet",
          "safe": "Copied and safe", "unmatched": "Not matched yet", "failed": "Failed", "stopped": "Not kept"}
+FILING = "Filing"        # for one that is on this machine already, and is only being put in its session: nothing is arriving
 
 
 def _size(n: float) -> str:
@@ -29,6 +30,11 @@ def _size(n: float) -> str:
 
 def _left(seconds: float) -> str:
     return "a few seconds left" if seconds < 10 else f"{round(seconds / 5) * 5} s left" if seconds < 90 else f"{round(seconds / 60)} min left"
+
+
+def _here(row: dict[str, Any]) -> bool:
+    """Whether a clip is on this machine already, and is only being put in its session (it is read, and read back, all the same)."""
+    return bool(row.get("ours")) and "done" in row
 
 
 def about(row: dict[str, Any]) -> str:
@@ -42,7 +48,9 @@ def about(row: dict[str, Any]) -> str:
         words.append(f"{int(row['seconds'] // 60)}:{int(row['seconds'] % 60):02d} long")
     if row["state"] == "unmatched" and row.get("written"):
         words.append(f"{datetime.fromtimestamp(row['written']).strftime('%H:%M')} by its own clock")
-    if row.get("speed"):
+    if _here(row):
+        words.append("already on this machine")
+    elif row.get("speed"):
         words.append(f"{row['speed'] / 1e6:.0f} MB/s" if row["speed"] >= 1e6 else "under 1 MB/s")
     if row.get("left") is not None:
         words.append(_left(row["left"]))
@@ -159,6 +167,8 @@ def the_line(rows: list[dict[str, Any]], card: bool, paused: bool, copying: bool
     from_card = [r for r in moving if not r.get("wifi")]
     if paused and moving:
         return ("Copying waits while you record. " + ("Leave the card in" if from_card and card else "Leave the camera on")), "busy"
+    if from_card and all(_here(r) for r in from_card) and not any(r.get("wifi") for r in moving):
+        return "Filing clips that are here already", "busy"
     if from_card or copying:
         return "Still copying, leave the card in" if card else "Still copying", "busy"
     if moving:
@@ -208,7 +218,8 @@ def build(jobs: dict[str, dict[str, Any]], copying: dict[str, Any] | None, waiti
     for row in rows:
         if row.get("stamp") in jobs:
             row["to"] = jobs[row["stamp"]].get("name") or "Untitled"
-        row["word"], row["about"], row["off"] = WORDS[row["state"]], about(row), off(row)
+        row["word"] = FILING if _here(row) and row["state"] == "arriving" else WORDS[row["state"]]
+        row["about"], row["off"] = about(row), off(row)
     line, look = the_line(rows, card, paused, copying is not None, others)
     count = f"{len(done)} of {_plural(len(rows), 'clip')} in" if rows else ""
     return {"line": line, "look": look, "count": count, "rows": rows[:MOST], "more": max(0, len(rows) - MOST)}

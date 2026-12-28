@@ -5226,7 +5226,9 @@ Ready when you are."></textarea>
                     `<div class="ab">${mxE(r.about)}${r.why ? '. ' + mxE(r.why) : ''}</div>` +
                     (r.done != null && r.state !== 'waiting' ? `<div class="sb-bar"><i style="width: ${Math.round(r.done * 100)}%"></i></div>` : '') +
                     (r.state === 'unmatched' ? mxClipTo(n, parts.length ? 'What is it for?' : 'Which session?', { do: 'pick', dev: r.dev, id: r.id }, [['', 'Choose'], ...parts, ...names, ['new', 'None of these: on its own']])
-                        : r.state === 'safe' ? mxClipTo(n, 'In ' + r.to, { do: 'move', stamp: r.stamp, key: r.key }, [['', 'Move to'], ...names.filter(([s]) => s !== r.stamp), ['new', 'None of these: on its own']])
+                        : r.state === 'safe' && mx.clipAsk === JSON.stringify([r.stamp, r.key]) ? mxSay(`Take it out of ${r.to}, into a new session of its own? Nothing is deleted.`) +
+                            mxBtns(mxBtn('ft-own', 'Make a new session', mx.clipAsk), mxBtn('ft-stay', 'Leave it where it is'))
+                        : r.state === 'safe' ? mxClipTo(n, 'In ' + r.to, { do: 'move', stamp: r.stamp, key: r.key }, [['', 'Move to'], ...names.filter(([s]) => s !== r.stamp), ['new', 'A new session of its own']])
                         : r.to ? `<div class="ab">In ${mxE(r.to)}</div>` : '') + (r.off ? mxClipOff(r.off) : '') + '</div>').join('') +
                 (l.rows.length + l.more > 12 ? mxSay(`And ${l.rows.length + l.more - 12} more: see them on the phone remote`) : '') +
                 ((f.older || []).length ? mxSub('On the card, in no session') + mxSay(parts.length ? 'Filmed without the prompter. Say what it is for and it is copied into that part. Copy makes a shoot of its own. Nothing on the card is changed.' : 'Filmed without the prompter. Copy makes a shoot of its own, and nothing on the card is changed.') +
@@ -5714,6 +5716,8 @@ Ready when you are."></textarea>
             'cam-scan': async () => { const d = await mxPost('cameras', '/recorder/scan', {}, 'Looking for cameras (about 6 seconds)'); if (d) { mx.found = d.cameras || []; mxRender('cameras'); } },
             'cam-pair': arg => mxPost('cameras', '/recorder/pair', { address: arg }, 'Pairing: confirm on the camera if it asks (up to a minute)'),
             'cam-forget': arg => { if (mxArmed('cam-forget:' + arg, 'cameras')) mxPost('cameras', '/recorder/forget', { address: arg }); },
+            'ft-own': arg => { mx.clipAsk = ''; const [stamp, key] = JSON.parse(arg); mxPost('footage', '/footage/clip', { do: 'move', stamp, key, to: 'new' }, 'Moving it').then(d => { if (d) toast('Done', 'ok'); }); },
+            'ft-stay': () => { mx.clipAsk = ''; mxRender('footage'); },
             'ft-bring': arg => mxPost('footage', '/footage/clip', { do: 'bring', key: arg }),
             'ft-off': arg => { if (mxArmed('ft-off:' + arg, 'footage')) mxPost('footage', '/footage/clip', { do: 'delete', ...JSON.parse(arg) }); },
             'ft-undo': arg => mxPost('footage', '/footage/clip', { do: 'undo', at: Number(arg) }),
@@ -5800,6 +5804,14 @@ Ready when you are."></textarea>
             }
             if (el && el.dataset.clip) {
                 el.blur();
+                const its = JSON.parse(el.dataset.clip);
+                if (el.value === 'new' && its.do === 'move') {      // out of its session, with no other to go to: asked first
+                    mx.clipAsk = JSON.stringify([its.stamp, its.key]);
+                    mx.html.footage = undefined; mxRender('footage');
+                    const yes = document.querySelector('#mx-footage [data-mx="ft-stay"]');
+                    if (yes) yes.scrollIntoView({ block: 'nearest' });
+                    return;
+                }
                 if (el.value) mxPost('footage', '/footage/clip', { ...JSON.parse(el.dataset.clip), to: el.value }, 'Moving it').then(d => { if (d) toast('Done', 'ok'); });
                 return;
             }

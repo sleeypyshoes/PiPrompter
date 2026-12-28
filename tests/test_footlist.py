@@ -89,6 +89,28 @@ class TestTheLine:
         assert build({B: job("Before", footage=old)})["rows"][0]["name"] == "C0001.MP4"      # nothing newer: the latest
 
 
+class TestAlreadyHere:
+    """28 Dec 2026: a clip put in its session on the Pi was called "Arriving", with a speed, and taken for a new one from the camera."""
+    HERE = {"name": "C20261223_0006.MP4", "camera": "ILCE-7M4", "size": 100, "did": 50, "speed": 27e6, "ours": True}
+
+    def test_it_is_filed_and_not_arriving(self):
+        got = build({A: job("Clip C20261223_0006")}, {"stamp": A, "since": NOW - 10, "clips": [self.HERE]}, card=False)
+        assert (got["line"], got["look"]) == ("Filing clips that are here already", "busy")
+        row = got["rows"][0]
+        assert row["word"] == "Filing" and "MB/s" not in row["about"] and row["about"].startswith("ILCE-7M4 · 1 MB · already on this machine")
+
+    def test_a_card_beside_it_is_still_to_be_left_in(self):
+        """Only what is here already may be said to be filed: never of a card that is being read."""
+        from_card = {"name": "C0001.MP4", "camera": "ILCE-7M3", "size": 100, "did": 50, "speed": 9.0}
+        got = build({A: job("TEST FTP")}, {"stamp": A, "since": NOW - 10, "clips": [self.HERE, from_card]})
+        assert got["line"] == "Still copying, leave the card in" and [r["word"] for r in got["rows"]] == ["Filing", "Arriving"]
+
+    def test_the_camera_stays_on_while_one_comes_over_wifi(self):
+        coming = {"name": "C0002.MP4", "camera": "Over Wi-Fi", "size": None, "got": 10, "speed": 5}
+        got = build({A: job("TEST FTP")}, {"stamp": A, "since": NOW - 10, "clips": [self.HERE]}, receiving=[coming], card=False)
+        assert got["line"] == "Still copying" and [r["word"] for r in got["rows"]] == ["Filing", "Arriving"]
+
+
 class TestAsItCopies:
     async def test_a_card_from_plugged_in_to_safe(self, tmp_path, monkeypatch):
         from autocue import ingest
