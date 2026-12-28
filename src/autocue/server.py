@@ -5861,6 +5861,7 @@ class WebServer:
         self._roll_soon(False)
         if self.redos is not None:
             self.redos = None
+            self.line_check.note_asked(None)
             await self.broadcast({"type": "redos", "lines": [], "index": 0, "done": True})
         await self.broadcast({"type": "prompting_state", "prompting": False, "paused": False})
         logger.info("Stop prompting requested")
@@ -6213,6 +6214,7 @@ class WebServer:
         self._redo_since = time.monotonic()
         self.take_log.position = check.sentences[lines[0]].first_raw
         await self._on_start_prompting_message(ws, data or {})
+        check.note_asked(self.redo_line)
         await self.broadcast({"type": "redos", "lines": lines, "index": 0, "done": False})
 
     def _end_moved(self, word_index: int) -> None:
@@ -6278,6 +6280,7 @@ class WebServer:
         else:
             self.redos = [*self.redos[:self.redo_at], line, *self.redos[self.redo_at:]]
         await self._on_redo_message(None, {"wordIndex": self.line_check.sentences[line].first_raw})  # type: ignore[arg-type]
+        self.line_check.note_asked(line)
         self._redo_since = time.monotonic()
         await self.broadcast({"type": "redos", "lines": self.redos, "index": self.redo_at, "done": False})
 
@@ -6295,6 +6298,7 @@ class WebServer:
                 return
             await self._on_jump_to_message(
                 None, {"wordIndex": check.sentences[self.redos[self.redo_at]].first_raw, "noted": True})
+            check.note_asked(self.redo_line)
             self._redo_since = time.monotonic()
             await self.broadcast({"type": "redos", "lines": self.redos, "index": self.redo_at, "done": False})
         finally:

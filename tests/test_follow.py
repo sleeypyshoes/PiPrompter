@@ -319,3 +319,48 @@ class TestWholeLines:
         text = "\n\n".join([LINES[1], "Rain.", LINES[3]])
         found = said(text, (1, "nobody expected the ferry to carry a piano"), (6, "rain"), (8, "every village along the river keeps its own calendar"))
         assert [(v.line, v.read) for v in found] == [(0, True), (1, True), (2, True)] and found[1].begins == pytest.approx(6.0)
+
+
+class TestAShortLineReadAgain:
+    """In a run of retakes a line of three words counts though the recogniser made out only one, if it sounds like the line."""
+    SCRIPT = "A voice behind me whispered three words.\n\nIs it rolling?\n\nThe cat was rolling."
+
+    async def redo(self, tmp_path, said, ask=1):
+        read = Read(tmp_path, self.SCRIPT)
+        at = read.check.sentences[1].first_raw
+        read.follower.jump(at)
+        if ask is not None:
+            read.check.note_asked(ask)
+        read.t += 1
+        await read.say(said)
+        read.check.note_asked(None)
+        await read.check.end_session(None)
+        return read
+
+    async def test_one_word_of_three_made_out_is_a_take(self, tmp_path):
+        read = await self.redo(tmp_path, "he's rolling")
+        assert read.takes() == [(1, False)]
+        assert read.check.results[0]["heard"] == "hes rolling"         # from where the line began, not from the word made out
+
+    @pytest.mark.parametrize("said", ["rolling", "the camera was rolling", "we were rolling", "keep rolling",
+                                      "sorry can we go again is that thing still rolling"])
+    async def test_something_else_is_not(self, tmp_path, said):
+        assert (1, False) not in (await self.redo(tmp_path, said)).takes()
+
+    async def test_nor_is_it_when_nobody_asked_for_the_line(self, tmp_path):
+        assert (await self.redo(tmp_path, "he's rolling", ask=None)).takes() == []
+        assert (await self.redo(tmp_path, "he's rolling", ask=0)).takes() == []
+
+    async def test_only_while_it_was_the_line_to_read(self, tmp_path):
+        read = Read(tmp_path, self.SCRIPT)
+        read.follower.jump(read.check.sentences[1].first_raw)
+        read.check.note_asked(1)
+        read.check.note_asked(0)
+        read.t += 1
+        await read.say("he's rolling")
+        await read.check.end_session(None)
+        assert read.takes() == []
+
+    async def test_a_line_that_is_nearer_is_not_taken_for_it(self, tmp_path):
+        self.SCRIPT = "Is it rolling?\n\nIs it rolling?\n\nHe is rolling."
+        assert (1, False) not in (await self.redo(tmp_path, "he's rolling")).takes()
