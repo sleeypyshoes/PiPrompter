@@ -3686,6 +3686,14 @@ Ready when you are."></textarea>
             e.preventDefault();
             camsShow(!cams.open);
         });
+        // The key that stops a read ends a freestyle too, from the camera view it is watched in
+        document.addEventListener('keydown', (e) => {
+            if (!free.on || !cams.open || keyCapture || prompterActive() || osk.open || menuScope() || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.target.closest && e.target.closest('input, textarea, select')) return;
+            if (!(controls.keys.stop || []).includes(keyOf(e))) return;
+            e.preventDefault();
+            freeToggle();
+        });
         // The camera peek's key works on every screen, not only while reading
         document.addEventListener('keydown', (e) => {
             if (keyCapture || prompterActive() || osk.open || cams.open || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -5625,7 +5633,7 @@ Ready when you are."></textarea>
                         mxBtns(mxBtn('on-phone', lc.keySaved ? 'Change the key on a phone' : 'Save a key on a phone', 'lc-key')));
                 }
                 if (on) {
-                    out += mxCard('accounts', 'Transcripts online',
+                    out += mxCard('accounts', 'Transcripts',
                         mxSwitch('on-enabled', 'Send each read to ' + (on.service || 'AssemblyAI'), on.enabled) +
                         mxSay(on.detail || (on.enabled ? (on.status === 'ready' ? 'Ready' : on.status) : ''), on.enabled && on.status !== 'ready') +
                         mxPick('on-region', 'Where the audio is processed', on.region || 'us', [['us', 'United States'], ['eu', 'European Union']]) +

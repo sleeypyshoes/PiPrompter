@@ -21,6 +21,11 @@ EDGE = 0.3          # seconds outside the in and out points a word may sit
 Cue = tuple[float, float, str]      # start, end (seconds), text
 
 
+def without_fillers(text: str) -> str:
+    """What was said, its ums and uhs left out: nobody wants to read those."""
+    return " ".join(w for w in text.split() if _bare(w) not in FILLERS)
+
+
 def _bare(word: str) -> str:
     return "".join(c for c in word.lower() if c.isalnum())
 

@@ -321,6 +321,11 @@ class FreestyleRun:
         return None
 
     async def _accurate(self, master: dict[str, Any]) -> list[freestyle.Word] | None:
+        """The whole mic track, transcribed properly: online, or else by the accurate engine on this computer (None with neither)."""
+        words = await self._online(master)
+        return words if words is not None else await self.server.local_words.words(self.server.line_check.out_dir / master["file"])
+
+    async def _online(self, master: dict[str, Any]) -> list[freestyle.Word] | None:
         """The whole mic track through the online transcript, if it is on (None if not, or it failed)."""
         online = self.server.online
         if not online.active:
@@ -387,7 +392,7 @@ class FreestyleRun:
             sentence_of = await self._put_in(lines)
         takes = check.add_free_takes(lines, sentence_of, master, accurate)
         self.lines = len(takes)
-        self.detail = "" if accurate else "Rough words: the online transcript is off or couldn't be had"
+        self.detail = "" if accurate else "Rough words: no accurate transcript could be had"
         await s.broadcast({"type": "line_check_state", **check.state()})
         await s._scripts_changed()
         if accurate and check.director.can_ask():   # the rough words are not sure enough to cut by

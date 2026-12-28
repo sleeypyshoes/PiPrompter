@@ -48,7 +48,7 @@ from typing import Any
 
 import numpy as np
 
-from . import edl, follow, subtitles, takelogs, unlined
+from . import bestwords, edl, follow, subtitles, takelogs, unlined
 from .director import Director
 from .judge import (
     Heard,
@@ -132,7 +132,7 @@ def public(take: dict[str, Any]) -> dict[str, Any]:
     A take as the screens get it: without the per-word times, and with
     where in its sound to start playing (just before the first word).
     """
-    out = {k: v for k, v in take.items() if k != "words"}
+    out = {k: v for k, v in take.items() if k not in ("words", "earlier")}
     out["wordCount"] = len(take.get("words") or [])
     if take.get("audio") and take.get("exact"):
         out["audioFrom"] = 0.0          # cut by hand (correct.py): all of it plays, and nothing else
@@ -572,6 +572,7 @@ class LineCheck:
                        for s in ([] if self.quiet else self.unread_lines())],
             "passed": [{"sentence": s.index, "firstWord": s.first_raw, "lastWord": s.last_raw}
                        for s in self.unread_lines(passed=True)],
+            "ending": self.ending(),
             "file": str(self.file) if self.file else None,
             "cutlist": str(self.cutlist) if self.cutlist else None,
             "clips": self.clips(),
@@ -801,8 +802,14 @@ class LineCheck:
         Delete a line from the edit, or put it back: its takes, the recording and the script stay as they are, and it
         is saved with the recording. Read again, the new take is used. Returns whether there was such a line.
         """
-        if not isinstance(index, int) or isinstance(index, bool):
+        if not isinstance(index, int) or isinstance(index, bool) or not self.set_out(index, out):
             return False
+        self._save()
+        await self.notify({"type": "line_check_state", **self.state()})
+        return True
+
+    def set_out(self, index: int, out: bool) -> bool:
+        """The same, neither saved nor told yet."""
         takes = [r for r in self.results if r["sentence"] == index]
         if takes:
             for take in takes:
@@ -818,9 +825,19 @@ class LineCheck:
             self.passed = [p for p in self.passed if p != key] + ([key] if out else [])
         else:
             return False
-        self._save()
-        await self.notify({"type": "line_check_state", **self.state()})
         return True
+
+    def ending(self) -> dict[str, Any] | None:
+        """
+        Where whoever was talking in a freestyle says that they have finished: {lines (from there on, those still in the edit), says}.
+        What comes after isn't for the video, so it is offered to be left out. None if nobody said so, or it is out already.
+        """
+        from . import freestyle
+        free = [] if self.stale else [x for x in self.lines() if not x["retired"] and all(t.get("freestyle") for t in x["takes"])]
+        said = [[str(w[0]) for w in (x["best"] or x["takes"][-1]).get("words") or []] for x in free]
+        at = freestyle.signed_off(said)
+        left = [x["sentence"] for x in free[at:] if x["best"]] if at is not None else []
+        return {"lines": left, "says": " ".join(said[at or 0])} if left else None
 
     def unread_lines(self, passed: bool = False) -> list[Sentence]:
         """
@@ -1483,6 +1500,8 @@ class LineCheck:
         """Earlier goes at the line are in this take: start it at the last one."""
         ms = record["words"][cut][1]        # the last go began this long after the in-point
         record["cutGoes"] = " ".join(w[0] for w in record["words"][:cut])
+        # What was said stays known: the whole recording is gone by these words too (bestwords.py)
+        record["earlier"] = [[w, start - ms, end - ms] for w, start, end in record["words"][:cut]]
         record["words"] = [[w, start - ms, end - ms] for w, start, end in record["words"][cut:]]
         record["heard"] = " ".join(w[0] for w in record["words"])
         record["duration"] = round(max(0.0, record["duration"] - ms / 1000), 3)
@@ -2305,6 +2324,8 @@ class LineCheck:
         self.cutlist = self.out_dir / f"cutlist_{stamp}.csv"
         self.audio_dir = self.out_dir / f"audio_{stamp}"
         self._next_id = max((r["id"] for r in self.results), default=0) + 1
+        if bestwords.mend(self):
+            self._save()
         import wave
         for record in self.results:
             path = self.audio_file(record["id"])

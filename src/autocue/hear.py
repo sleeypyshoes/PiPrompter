@@ -83,6 +83,24 @@ def within(path: Path, tell: Callable[[dict[str, Any]], None]) -> None:
         del _told.tell
 
 
+async def apart(args: list[str], tell: Callable[[dict[str, Any]], None]) -> None:
+    """The same in a process of its own, and out of the prompter's way: `tell` is given each thing it says."""
+    from .conform.apart import _lower
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[1]), os.environ.get("PYTHONPATH", "")]))}
+    child = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", MODULE, *args, env=env, limit=1 << 22, stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, **({"preexec_fn": _lower} if os.name == "posix" else {}))
+    try:
+        assert child.stdout is not None
+        async for raw in child.stdout:
+            with contextlib.suppress(ValueError):
+                tell(json.loads(raw))
+        await child.wait()
+    finally:
+        if child.returncode is None:
+            child.kill()
+
+
 def best_model() -> Path | None:
     """The folder of the best speech model on this computer."""
     from .providers.vosk_provider import VoskProvider, model_folder
@@ -175,8 +193,19 @@ def words_of(tokens: list[str], starts: list[float], lasts: list[float], at: flo
     return out
 
 
+def names() -> list[str]:
+    """The person's own names and product words, to be spelt their way."""
+    from .config import load_config
+    from .ownwords import parse
+    with contextlib.suppress(ValueError):
+        return parse((load_config().get("online") or {}).get("names") or [])
+    return []
+
+
 def tell(words: list[Word]) -> None:
     """Says the words, a sentence or a stretch between two silences at a time."""
+    from .ownwords import spelt
+    words = [(str(w), a, b) for w, a, b in spelt(words, names())]
     line: list[Word] = []
     for word in words:
         if line and (word[1] - line[-1][2] > APART or re.search(r"[.?!]$", line[-1][0])):
@@ -277,7 +306,7 @@ def online(pieces: Callable[[int], Iterator[bytes]]) -> None:
     client = service.AssemblyAI(key, service.HOSTS.get(region, service.HOSTS["us"]))
 
     async def ask() -> list[Any]:
-        asking = asyncio.ensure_future(client.transcribe(recording, []))
+        asking = asyncio.ensure_future(client.transcribe(recording, names()))
         loop = asyncio.get_running_loop()
 
         def until_closed() -> None:

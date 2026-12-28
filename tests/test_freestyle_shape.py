@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from autocue import freestyle
 from autocue.judge import split_sentences
@@ -54,6 +55,68 @@ class TestShape:
 
     def test_nothing_said_is_no_lines(self):
         assert freestyle.shape([]) == []
+
+
+class TestAnAccurateTranscript:
+    """With full stops to go by, a sentence is one line."""
+
+    def test_a_pause_in_the_middle_of_a_sentence_does_not_end_it(self):
+        """Somebody stopped to think."""
+        words = said("You can go from filming to editing via an") + said("AI assistant. It is all in there.", start=6.5)
+        assert [freestyle.line_text(x["words"]) for x in freestyle.shape(words)] == \
+            ["You can go from filming to editing via an AI assistant.", "It is all in there."]
+
+    def test_a_full_stop_that_was_only_a_pause(self):
+        """The service puts one where somebody stopped, though no sentence ends so."""
+        words = said("I am a big fan of.") + said("Croissants and big pizzas. They are good.", start=5.0)
+        lines = freestyle.shape(words)
+        assert [freestyle.line_text(x["words"]) for x in lines] == ["I am a big fan of Croissants and big pizzas.", "They are good."]
+        assert lines[0]["words"][5][0] == "of"
+
+    def test_a_sentence_given_up_on_ends_and_says_so(self):
+        """After a long silence it wasn't gone on with. No full stop is made up for it."""
+        lines = freestyle.shape(said("And then we went to the") + said("Let me say that again now.", start=20.0))
+        assert len(lines) == 2 and freestyle.body_of(lines).startswith("And then we went to the\u2026\n")
+
+    def test_a_sentence_of_thirty_five_words_stays_whole(self):
+        """The prompter's own words are cut at thirty, having nothing better to go by."""
+        assert len(freestyle.shape(said(" ".join(["word"] * 35) + " end."))) == 1
+
+    def test_two_short_ones_in_a_line(self):
+        """A short sentence goes with the next as before, and reads as one."""
+        lines = freestyle.shape(said("Right then. The whole thing is here."))
+        assert freestyle.body_of(lines) == "Right then, the whole thing is here."
+
+    def test_still_one_sentence_a_line_to_the_parser(self):
+        """Also with one that was given up on."""
+        lines = freestyle.shape(said("Right. The first one is here. And then we went to the") + said("Next one, then. Done now, all of it.", start=20.0))
+        script = freestyle.script_of(lines, "Freestyle")
+        spoken = [s for s in split_sentences(render_script_with_word_indices(script)[2], False) if not s.header]
+        assert len(spoken) == len(lines)
+
+
+class TestSigningOff:
+    """`signed_off`: where somebody says that they have finished."""
+
+    TALK = ["We made a prompter for the studio.".split(), "It follows your voice as you read.".split(), "And it works on a tablet as well.".split()]
+
+    @pytest.mark.parametrize("end", ["I'm done now.", "Okay, I\u2019m finished.", "That's it.", "Right, that's a wrap, thank you.", "Stop recording now, please.", "OK, I think I'm done."])
+    def test_it_is_found(self, end):
+        """And everything after it goes with it."""
+        assert freestyle.signed_off([*self.TALK, end.split(), "Shall I check it for you?".split()]) == 3
+
+    @pytest.mark.parametrize("line", ["I'm done with the paint.", "That's it for the red one, now the blue.", "We're finished in the kitchen.", "Stop recording your voice on a phone."])
+    def test_talk_of_something_else(self, line):
+        assert freestyle.signed_off([*self.TALK, line.split()]) is None
+
+    def test_not_in_the_middle(self):
+        """More was said after it than could be somebody clearing up."""
+        assert freestyle.signed_off([self.TALK[0], "I'm done now.".split(), *(self.TALK * 4)]) is None
+
+    def test_it_is_a_line_of_its_own(self):
+        """Short as it is, it isn't put with the line beside it, or that would go too."""
+        lines = freestyle.shape(said("We made it all here in the studio. I'm done. So shall I check that for you?"))
+        assert [len(x["words"]) for x in lines] == [8, 2, 7]
 
 
 class TestScript:

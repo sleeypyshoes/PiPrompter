@@ -214,6 +214,7 @@ DEFAULT_CONFIG: Config = {
     "online": {
         "enabled": False,
         "region": "us",
+        "names": [],        # spelt just so in every transcript, online or not
     },
 
     # Cameras rolled when prompting starts and cut when it stops (see

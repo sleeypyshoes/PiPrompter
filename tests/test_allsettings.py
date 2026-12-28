@@ -47,7 +47,7 @@ class TestEverySetting:
         said = next(x for x in got["settings"] if x["id"] == "what_was_said")
         assert said["value"] is False and "What was said" in said["does"]
 
-    @pytest.mark.parametrize("setting", [x for x in allsettings.SETTINGS if x.id not in ("sound_profile", "share_with")], ids=lambda x: x.id)
+    @pytest.mark.parametrize("setting", [x for x in allsettings.SETTINGS if x.id not in ("sound_profile", "share_with", "accurate_here")], ids=lambda x: x.id)
     async def test_each_can_be_changed(self, server, setting, monkeypatch):  # noqa: F811
         """It says the new value afterwards, and what it was."""
         monkeypatch.setattr(allsettings.suite, "on_computer", lambda: False)

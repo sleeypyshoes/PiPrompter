@@ -35,6 +35,7 @@ from . import (
     debug_log,
     handover,
     multicam_link,
+    ownwords,
     podmix,
     projectfolder,
     shoot,
@@ -82,6 +83,7 @@ from .freestyle_run import TWICE, FreestyleRun
 from .ftpin import Inbox, addresses, main_address
 from .ingest import Footage, rolls
 from .linecheck import LineCheck
+from .localwords import LocalWords
 from .monitor import Monitor, playing_to
 from .monitor import inputs as bluetooth_mics
 from .monitor import label as input_label
@@ -666,6 +668,7 @@ class WebServer:
         self.online: Online = Online(self.broadcast)
         self.online.configure(load_config().get("online"))
         self.line_check.online = self.online
+        self.local_words = LocalWords(self._online_changed)
         # Cameras rolled with the prompter (off unless set up, or the camera of the device this is on)
         config = load_config()
         if recorders.for_our_own_camera(config):
@@ -1332,6 +1335,7 @@ class WebServer:
         self.app.router.add_get('/online', self._handle_online)
         self.app.router.add_post('/online', self._handle_online_save)
         self.app.router.add_post('/online/key', self._handle_online_key)
+        self.app.router.add_post('/online/here', self._handle_accurate_here)
         self.app.router.add_delete('/online/key', self._handle_online_key)
         self.app.router.add_post('/line-check', self._handle_line_check_save)
         self.app.router.add_post('/line-check/key', self._handle_line_check_key)
@@ -5099,15 +5103,26 @@ class WebServer:
     # ----------------------------------------------------------------- online
 
     async def _handle_online(self, request: web.Request) -> web.Response:
-        return web.json_response(self.online.state())
+        return web.json_response(self._online_state())
+
+    def _online_state(self) -> dict[str, Any]:
+        """How transcripts are made: the online one, the accurate one on this computer (`here`), and the names to be spelt just so."""
+        return {**self.online.state(), "here": self.local_words.state()}
+
+    async def _handle_accurate_here(self, _request: web.Request) -> web.Response:
+        """Download the accurate engine to this computer. It goes on by itself, and the pages are told how far it is."""
+        if not self.local_words.possible:
+            return web.json_response({"error": "The accurate engine can't be used on this machine"}, status=409)
+        self.local_words.get()
+        return await self._online_changed()
 
     async def _online_changed(self) -> web.Response:
-        state = self.online.state()
+        state = self._online_state()
         await self.broadcast({"type": "online_state", **state})
         return web.json_response(state)
 
     async def _handle_online_save(self, request: web.Request) -> web.Response:
-        """Switch the online transcript on or off, or change where it is processed."""
+        """Switch the online transcript on or off, change where it is processed, or the names every transcript is to spell just so."""
         try:
             data = await request.json()
         except ValueError:
@@ -5120,6 +5135,11 @@ class WebServer:
             current["enabled"] = bool(data["enabled"])
         if data.get("region") in online_keys.HOSTS:
             current["region"] = data["region"]
+        if "names" in data:
+            try:
+                current["names"] = ownwords.parse(data["names"])
+            except ValueError as e:
+                return web.json_response({"error": str(e)}, status=400)
         config["online"] = current
         if not save_config(config):
             return web.json_response({"error": "Couldn't save the settings"}, status=500)
@@ -5416,6 +5436,7 @@ class WebServer:
             "review_stop": self._on_review_stop_message,
             "delete_line": self._on_delete_line_message,
             "leave_out": self._on_leave_out_message,
+            "leave_out_end": self._on_leave_out_end_message,
             "good_take": self._on_good_take_message,
             "page_playing": self._on_page_playing_message,
             "sounding": self._on_sounding_message,
@@ -6553,6 +6574,12 @@ class WebServer:
             return
         behind = await self.edit_behind()
         await self.broadcast({"type": "left_out", "line": data.get("line"), "out": out, "behind": behind})
+
+    async def _on_leave_out_end_message(self, ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
+        """The end of a freestyle, from where somebody says that they have finished: out of the edit. Each line can be put back."""
+        end = self.line_check.ending()
+        for line in end["lines"] if end else []:
+            await self._on_leave_out_message(ws, {"line": line})
 
     async def _on_good_take_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
         """A line the prompter wants read again is good as it was read, or isn't after all (Assist.good)."""
