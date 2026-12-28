@@ -114,7 +114,7 @@ class TestTheBar:
         html = page()
         assert "#batt-float.cams { z-index: 9001;" in html          # the camera view is at 9000
         assert "box.classList.toggle('cams', cams.open);" in html
-        assert between(html, "async function camsShow(open) {", "// ----").count("battMirror();") == 2
+        assert between(html, "async function camsShow(open, sound) {", "// ----").count("battMirror();") == 3
 
     def test_a_notice_is_seen_over_the_camera_view(self):
         assert "z-index: 9600;" in page().split("#toasts {")[1].split("}")[0]
@@ -123,7 +123,7 @@ class TestTheBar:
 class TestNoFlashOnTheWayIn:
     def test_the_bar_is_not_lit_while_multicam_loads(self):
         html = page()
-        show = between(html, "async function camsShow(open) {", "// ----")
+        show = between(html, "async function camsShow(open, sound) {", "// ----")
         assert "padFocus(document.getElementById('cams-back'))" not in show
         assert "if (scope && scope.id === 'cams-bar' && cams.waiting) return;" in html
 
@@ -132,7 +132,7 @@ class TestNoFlashOnTheWayIn:
         body = between(html, "function camsNoFrame() {", "\n        }")
         assert "cams.waiting = cams.recordButton = false;" in body
         assert "padFocus(document.getElementById('cams-back'))" in body
-        assert between(html, "async function camsShow(open) {", "// ----").count("camsNoFrame();") == 2
+        assert between(html, "async function camsShow(open, sound) {", "// ----").count("camsNoFrame();") == 3         # one with no cameras at all, too
 
 
 class TestMulticamsRecordButton:
@@ -195,7 +195,7 @@ class TestTheReadyScreenRestsBehindIt:
         assert "setInterval(() => { if (!cams.open) renderStandby(); }, 2000);" in html
 
     def test_and_are_read_afresh_on_the_way_back(self):
-        closing = between(page(), "async function camsShow(open) {", "if (prompterActive())")
+        closing = between(page(), "async function camsShow(open, sound) {", "if (prompterActive())")
         assert closing.index("cams.open = false;") < closing.index("renderStandby();") < closing.index("footageLoad();")
 
 

@@ -61,6 +61,7 @@ class FreestyleRun:
         self.cut: float | None = None   # monotonic: stopped by voice, and the command began here (spoken.py)
         self._cut_at: float | None = None               # the same, in the mic track
         self.mode = "new"
+        self.sound_only = False         # this one is made with no cameras: asked for, or Record is set to sound only
         self.target = ""                # add: the freestyle's file (Freestyle/<name>.md)
         self._insert: dict[str, Any] | None = None     # insert: the line it goes before, as it read
         self.next_name = ""             # what the next one is to be called ("" is Freestyle with its date)
@@ -74,7 +75,7 @@ class FreestyleRun:
         return {"type": "freestyle", "on": self.on, "phase": self.phase, "by": self.by,
                 "started": round(self.started, 3), "marks": len(self.marks), "lines": self.lines,
                 "detail": self.detail, "captions": self.phrases[-CAPTIONS_SHOWN:],
-                "mode": self.mode, "recent": self.recent(), "insertAt": self.insert_line(),
+                "mode": self.mode, "sound": self.sound_only, "recent": self.recent(), "insertAt": self.insert_line(),
                 "next": self.next_name, "name": self.name, "last": self.stamp if self.made else ""}
 
     async def call(self, name: object, which: str = "") -> bool:
@@ -135,8 +136,11 @@ class FreestyleRun:
 
     # ------------------------------------------------------- start and stop
 
-    async def start(self, by: str = "prompter", mode: str = "new", target: str = "") -> bool:
-        """Begin a shoot. False if a read or another shoot is under way, or what it was to go into is gone."""
+    async def start(self, by: str = "prompter", mode: str = "new", target: str = "", sound: bool = False) -> bool:
+        """
+        Begin a shoot. sound: this one with no cameras, whatever Record is set to. False if a read or another shoot is
+        under way, or what it was to go into is gone.
+        """
         s = self.server
         if s.is_prompting or self.on or self.phase in ("transcribing", "tidying"):
             return False
@@ -172,7 +176,8 @@ class FreestyleRun:
             self.name, self.next_name = self.next_name, ""
             check.script_ref, check.script_name = None, self.name or "Freestyle"
         check.keep_master = True
-        check.record_as("video" if by == "multicam" else s.mode_now(), fresh=(mode == "new"))       # multicam is filming already
+        self.sound_only = by != "multicam" and (sound or s.mode_now() == "audio")       # multicam is filming already
+        check.record_as("audio" if self.sound_only else "video", fresh=(mode == "new"))
         check.start_session(fresh=(mode == "new"))
         self.made, self.stamp = None, check.stamp
         by_new = check.now() - before               # the recording has a clock of its own: they are put on it
@@ -186,10 +191,10 @@ class FreestyleRun:
         s.is_prompting = True
         s.start_prompting_requested = True
         s.loop_wake.set()
-        if by != "multicam":
+        if by != "multicam" and not self.sound_only:
             s._roll_soon(True)
         await s.broadcast({"type": "prompting_state", "prompting": True, "paused": False,
-                           "wordIndex": s.take_log.position, "freestyle": True})
+                           "wordIndex": s.take_log.position, "freestyle": True, "sound": self.sound_only})
         await s.broadcast({"type": "line_check_state", **check.state()})
         await self._tell()
         print(f"[FREE] Freestyle shoot started (by {by}, {mode})")
@@ -207,7 +212,7 @@ class FreestyleRun:
         s.is_prompting = False
         s.is_listening = False
         s.is_paused = False
-        if cameras:
+        if cameras and not self.sound_only:
             s._roll_soon(False)
         await s.broadcast({"type": "prompting_state", "prompting": False, "paused": False, "freestyle": True})
         self.phase = "transcribing"
@@ -236,7 +241,7 @@ class FreestyleRun:
         """The cameras were started or stopped in multicam itself: the shoot follows."""
         if on and not self.server.is_prompting and not self.server.room.on:     # a podcast is a shoot of its own, made by Studio
             await self.start("multicam")
-        elif not on and self.on:
+        elif not on and self.on and not self.sound_only:        # cameras that are no part of it
             await self.stop(cameras=False)
 
     async def mark(self, at: object = None) -> None:

@@ -1689,7 +1689,17 @@
         #cams-frame.mh.mv { transform: scale(-1, -1); }
         #cams-down { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; padding: 4vw;
             font-family: var(--ui-font); font-size: 2.4vw; color: var(--gg-text); }
-        #cams-down[hidden], #cams-frame[hidden] { display: none; }
+        #cams-down[hidden], #cams-frame[hidden], #cams-sound[hidden] { display: none; }
+        /* A freestyle with no cameras: how long it has run, and that the microphone hears it */
+        #cams-sound { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; padding: 0 4vw 14vh;
+            font-family: var(--ui-font); color: var(--gg-text); text-align: center; }
+        #cams-sound b { font-size: 9vw; line-height: 1; font-variant-numeric: tabular-nums; }
+        #cams-sound span { font-size: 2vw; }
+        #cams-sound .lvl { width: min(60vw, 100%); height: 2.4vh; }
+        #cams-sound.mh { transform: scaleX(-1); }
+        #cams-sound.mv { transform: scaleY(-1); }
+        #cams-sound.mh.mv { transform: scale(-1, -1); }
+        body.free-sound #cams-mirror { display: none; }
         #osk {
             position: fixed; inset: 0; z-index: 9500; display: flex; flex-direction: column; gap: 1.6vh;
             padding: 4vh 6vw 3vh; box-sizing: border-box; background: var(--gg-bg); color: var(--gg-text); font-family: var(--ui-font);
@@ -2240,6 +2250,8 @@ Ready when you are."></textarea>
         <div id="cams-stage">
             <iframe id="cams-frame" title="Cameras" allow="fullscreen" hidden></iframe>
             <div id="cams-down" data-gg-theme="dark" hidden></div>
+            <div id="cams-sound" data-gg-theme="dark" hidden><span id="cams-sound-is"></span><b id="cams-sound-time">0:00</b>
+                <div class="lvl"><div class="lvl-bar"></div><div class="lvl-peak"></div></div><span id="cams-sound-say"></span></div>
             <div id="cams-captions" data-gg-theme="dark"></div>
         </div>
         <div id="cams-foot" data-gg-theme="dark"><span id="cams-free-say"></span><span id="cams-say"></span></div>
@@ -2818,7 +2830,7 @@ Ready when you are."></textarea>
                     setTimeout(() => { soundSaid.show(); soundPick.fresh(); clearOffer.show(); clearPick.fresh(); quietMic.show(); }, 300);       // never over a read, and back after it
                     if (data.freestyle) {
                         // A freestyle shoot is not a read: it is watched in the camera view
-                        if (data.prompting) camsShow(true);
+                        if (data.prompting) camsShow(true, !!data.sound);
                         break;
                     }
                     if (data.prompting) camsShow(false);
@@ -5827,6 +5839,7 @@ Ready when you are."></textarea>
         // Audio mode has no footage to bring in: that is not in the menu
         function menuForMode() {
             document.getElementById('mx-footage').hidden = standby.mode === 'audio';
+            document.getElementById('sb-side-multicam').textContent = standby.mode === 'audio' ? 'Freestyle' : 'Multicam';
         }
         // The Microphone tile's small level: five times a second while the ready screen is looked at, and
         // at rest once nobody has touched anything for two minutes, so the microphone is not kept open all day
@@ -6568,7 +6581,7 @@ Ready when you are."></textarea>
         // A program of its own (port 8080 on the Pi). Shown as it is; the frame is emptied when closed,
         // so nothing is fetched or drawn behind the prompter. Mirrored like the text by default,
         // because the glass turns it round; its own choice is kept on this screen.
-        const cams = { open: false, state: null, ready: false, inFrame: false, wait: 0, waiting: false, recordButton: false, clean: false, recordInClean: false, told: '', since: 0, starting: 0 };
+        const cams = { open: false, state: null, ready: false, inFrame: false, wait: 0, waiting: false, recordButton: false, clean: false, recordInClean: false, told: '', since: 0, starting: 0, sound: false };
         // multicam has a record button to press now. Hiding its controls (its clean view) takes away the one in its row
         const camsTheirs = () => cams.recordButton && (!cams.clean || cams.recordInClean);
         // The controller inside multicam's page: its own pad.js takes these as messages
@@ -6899,8 +6912,10 @@ Ready when you are."></textarea>
             frame.classList.toggle('mv', v);
             // The captions are read in the glass, as the text is
             const cc = document.getElementById('cams-captions');
-            cc.classList.toggle('mh', !!s.mirrorHorizontal);
-            cc.classList.toggle('mv', !!s.mirrorVertical);
+            [cc, document.getElementById('cams-sound')].forEach(el => {
+                el.classList.toggle('mh', !!s.mirrorHorizontal);
+                el.classList.toggle('mv', !!s.mirrorVertical);
+            });
             document.getElementById('cams-mirror').textContent = CAMS_MIRROR_SAY[m];
             // The strip along the bottom is turned as the batteries in it are
             const foot = document.getElementById('cams-foot').classList;
@@ -6911,7 +6926,8 @@ Ready when you are."></textarea>
             localStorage.setItem('autocue.camsMirror', CAMS_MIRROR[(CAMS_MIRROR.indexOf(camsMirror()) + 1) % CAMS_MIRROR.length]);
             camsMirrorApply();
         }
-        async function camsShow(open) {
+        // sound: a freestyle with no cameras has the same view, with the time and the microphone's level for the pictures
+        async function camsShow(open, sound) {
             if (open) peekOff();
             const view = document.getElementById('cams-view'), frame = document.getElementById('cams-frame');
             const down = document.getElementById('cams-down'), say = document.getElementById('cams-say');
@@ -6932,7 +6948,25 @@ Ready when you are."></textarea>
                 return;
             }
             if (prompterActive()) { toast('Stop the read first', 'warning'); return; }
-            if (cams.open && frame.src) return;      // already showing
+            if (sound === undefined) sound = free.on ? !!free.sound : standby.mode === 'audio';
+            if (cams.open && (sound ? cams.sound : frame.src)) return;      // already showing
+            cams.sound = sound;
+            document.body.classList.toggle('free-sound', sound);
+            document.getElementById('cams-sound').hidden = !sound;
+            document.getElementById('cams-side-multicam').textContent = sound ? 'Freestyle' : 'Multicam';
+            if (sound) {
+                stickLend(false);
+                clearTimeout(cams.wait);
+                Object.assign(cams, { open: true, ready: false, inFrame: false, clean: false, told: '', state: null });
+                frame.removeAttribute('src');        // it may have been showing the cameras
+                frame.hidden = down.hidden = true;
+                view.hidden = false;
+                say.textContent = '';
+                battMirror();
+                camsMirrorApply();
+                camsNoFrame();
+                return;
+            }
             cams.open = cams.waiting = true;
             padFocus(null);
             freeRender();
@@ -7003,6 +7037,8 @@ Ready when you are."></textarea>
                 : free.phase === 'failed' ? (free.detail || "Couldn't make the lines") : '';
             document.getElementById('cams-cc').textContent = 'Captions: ' + (freeCc ? 'on' : 'off');
             document.getElementById('cams-cc').classList.toggle('on', freeCc);
+            document.getElementById('cams-sound-time').textContent = free.on ? freeClock() : '0:00';
+            document.getElementById('cams-sound-is').textContent = free.on ? 'Recording sound only' : 'Sound only. No cameras';
             camsRecordState();
             captionsRender();
         }
@@ -7073,7 +7109,7 @@ Ready when you are."></textarea>
                 (own ? b('free-own', name, 'on') : '') + b('free-type', own ? 'Change it…' : 'Type a name…') + '</div>' +
                 (now ? '' : '<span class="lab">Put it in</span><div class="row">' + b('free-proj', pjName(pj.current) + ' ▾') + '</div>' +
                     (free.last ? `<span class="lab">The last one: ${escapeHtml(free.name)}</span><div class="row">` + b('free-last-name', 'Name it…') + b('free-last-move', 'Move it…') + '</div>' : '') +
-                    '<div class="row">' + b('free-go', '● Record', 'go') + b('free-close', 'Back') + '</div>' +
+                    '<div class="row">' + b('free-go', '● Record', 'go') + (cams.sound || standby.mode === 'audio' ? '' : b('free-sound', '● Sound only, this time')) + b('free-close', 'Back') + '</div>' +
                     (choices.length ? '<span class="lab">Or record more of one you have</span>' + choices.map((c, i) => b('free-way-' + i, c.label)).join('') : '')) +
                 (now ? '<div class="row">' + b('free-close', 'Close') + '</div>' : '') +
                 '<span class="why">You can type the name on your phone too, under Freestyle.</span>';
@@ -7098,14 +7134,15 @@ Ready when you are."></textarea>
         }
         function freePickGo(b) {
             const pick = document.getElementById('free-pick');
-            const [, what, n] = (b ? b.id : '').match(/^free-(idea|way|own|type|proj|last-name|last-move|go|close)-?([0-9]*)$/) || [];
-            const start = (mode, target) => { freePickClose(); sendWs({ type: 'start_freestyle', mode, target }); camsStarting(); };
+            const [, what, n] = (b ? b.id : '').match(/^free-(idea|way|own|type|proj|last-name|last-move|go|sound|close)-?([0-9]*)$/) || [];
+            const start = (mode, target, sound) => { freePickClose(); sendWs({ type: 'start_freestyle', mode, target, ...(sound ? { sound } : {}) }); if (!sound) camsStarting(); };
             if (what === 'idea') sendWs({ type: 'freestyle_name', which: pick._which, name: pick._ideas[+n] });
             else if (what === 'type' || what === 'own') freeType(pick._which, freeNaming() ? free.name : free.next);
             else if (what === 'proj') pjOpen();
             else if (what === 'last-name') freeType('last', free.name);
             else if (what === 'last-move') pjOpen([{ stamp: free.last }], free.name);
             else if (what === 'go') start('new', '');
+            else if (what === 'sound') start('new', '', true);
             else if (what === 'way') { const c = pick._choices[+n]; start(c.mode, c.target); }
             else freePickClose();
         }
@@ -7117,7 +7154,7 @@ Ready when you are."></textarea>
         function freeCaptions() {
             freeCc = !freeCc;
             localStorage.setItem('autocue.captions', freeCc ? 'on' : 'off');
-            toast(!freeCc ? 'Captions off' : free.on ? 'Captions on, under the pictures' : 'Captions on: they show while you record', 'info', 'captions');
+            toast(!freeCc ? 'Captions off' : free.on ? cams.sound ? 'Captions on' : 'Captions on, under the pictures' : 'Captions on: they show while you record', 'info', 'captions');
             freeRender();
         }
         function freeReview() {
@@ -7894,8 +7931,8 @@ Ready when you are."></textarea>
         }
         setInterval(async () => {
             const inMenu = document.getElementById('mx-level'), shown = inMenu && inMenu.offsetParent !== null;
-            const floating = !document.getElementById('mon-float').hidden;
-            if (lvlBusy || (!shown && !floating)) return;
+            const floating = !document.getElementById('mon-float').hidden, alone = cams.open && cams.sound;
+            if (lvlBusy || (!shown && !floating && !alone)) return;
             lvlBusy = true;
             try {
                 const r = await fetch('/level', { cache: 'no-store' });
@@ -7904,6 +7941,10 @@ Ready when you are."></textarea>
                     lvlDraw(shown ? inMenu : null, l);
                     if (shown) document.getElementById('mx-level-say').textContent = lvlWords(l);
                     if (floating) lvlDraw(document.getElementById('mon-float'), l);
+                    if (alone) {
+                        lvlDraw(document.getElementById('cams-sound'), l);
+                        document.getElementById('cams-sound-say').textContent = lvlWords(l);
+                    }
                 }
             } catch (e) { /* the prompter is restarting */ }
             lvlBusy = false;

@@ -4370,7 +4370,12 @@ class WebServer:
         return bool(about) and (mode_of(about.get("mode")) == "audio" or bool((job.get("facts") or {}).get("no_camera")))
 
     def mode_now(self) -> str:
-        """Video or audio, for what is recorded next: a voiceover part of Studio's running order is sound only, whatever the mode."""
+        """
+        Video or audio, for what is recorded next: a voiceover part of Studio's running order is sound only, whatever the
+        mode. While a freestyle records it is that one's own.
+        """
+        if self.free.on:
+            return "audio" if self.free.sound_only else "video"
         film = self.projects.filming
         part = self.projects.part((self.projects.by_studio(film["project"]) or {}).get("id"), film["part"]) if film else None
         return "audio" if part is not None and part["kind"] == "voiceover" else self.mode
@@ -5902,7 +5907,7 @@ class WebServer:
     async def _on_start_freestyle_message(self, _ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
         await self.practice.end()
         self.bluetooth.stop_looking()
-        await self.free.start("prompter", str(data.get("mode") or "new"), str(data.get("target") or ""))
+        await self.free.start("prompter", str(data.get("mode") or "new"), str(data.get("target") or ""), data.get("sound") is True)
 
     async def _on_stop_freestyle_message(self, _ws: web.WebSocketResponse | None, _data: dict[str, object]) -> None:
         if self.free.on and self.free.clock() - self.free.mono < TWICE:

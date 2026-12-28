@@ -123,7 +123,7 @@
     let gone = false, heardTimer = 0;
     function say() {
         const [text, warn] = gone ? ['No connection to the prompter, reconnecting', true]
-            : freestyle ? ['Filming without a script', false]
+            : freestyle ? ['Recording without a script', false]
             : !words.length ? ['No script yet. Choose one on the remote', false]
             : !prompting ? ['Ready. Press Start on the remote', false]
             : !listening && how !== 'steady' ? ['Getting ready to listen', false]
