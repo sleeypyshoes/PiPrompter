@@ -1,7 +1,9 @@
 name: Windows and Mac apps
 # Builds and tests the installed apps on Windows, and on an Apple and an Intel Mac. The files are kept with the run. Run by hand
-# on main with "publish" ticked, it also releases the version in src/autocue/__init__.py, once all three have passed, and makes
-# its tag. A version that is out already is refused. What's new comes from packaging/release-notes.md.
+# on main with "publish" ticked, it also releases the version in src/autocue/__init__.py, and makes its tag. Windows goes out once
+# it has passed. GitHub is short of Macs, so their files are added when they have passed, and only then is the release marked as
+# the latest. If a Mac wasn't to be had, run the failed jobs of the same run again. A version that is out already is refused.
+# What's new comes from packaging/release-notes.md.
 on:
   workflow_dispatch:
     inputs:
@@ -105,7 +107,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [windows, mac]
+    needs: windows
     if: inputs.publish
     runs-on: ubuntu-latest
     permissions:
@@ -114,8 +116,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: piprompter-*
-          merge-multiple: true
+          name: piprompter-windows
           path: files
       - name: Publish, with the source of the FFmpeg inside
         env:
@@ -124,7 +125,32 @@ jobs:
           set -euo pipefail
           v=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/autocue/__init__.py)
           (cd files && for f in *.sha256; do tr -d '\r' < "$f" | sha256sum -c; done)
-          test "$(ls files/*.exe files/*.dmg | wc -l)" = 3
+          test "$(ls files/*.exe | wc -l)" = 1
           commit=$(sed -n 's/^FFMPEG, FFMPEG_COMMIT = .*"\([0-9a-f]\{40\}\)"$/\1/p' packaging/parts.py)
           curl -sSfL "https://github.com/FFmpeg/FFmpeg/archive/$commit.tar.gz" -o files/ffmpeg-source.tar.gz
-          gh release create "v$v" files/* --target "$GITHUB_SHA" --title "PiPrompter $v" --notes-file packaging/release-notes.md
+          gh release create "v$v" files/* --latest=false --target "$GITHUB_SHA" --title "PiPrompter $v" --notes-file packaging/release-notes.md
+
+  mac-release:
+    needs: [release, mac]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: piprompter-macos-*
+          merge-multiple: true
+          path: files
+      - name: Add the Mac files, and mark it as the latest unless a newer one is
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          v=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/autocue/__init__.py)
+          (cd files && for f in *.sha256; do tr -d '\r' < "$f" | sha256sum -c; done)
+          test "$(ls files/*.dmg | wc -l)" = 2
+          gh release upload "v$v" files/* --clobber
+          now=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [ "$(printf '%s\n' "$now" "v$v" | sort -V | tail -1)" = "v$v" ]; then gh release edit "v$v" --latest; fi
