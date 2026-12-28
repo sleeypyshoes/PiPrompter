@@ -15,7 +15,7 @@
 **Tablets**
 - An iPad's own microphone is called the iPad's, not "This phone's microphone".
 - On an iPad held sideways the remote shows one thing at a time, as it does upright, with the script in larger letters.
-- An edit that an iPad refused in an older version goes again by itself. Other old failures are shown in plain words.
+- An edit that an iPad refused in an older version goes again by itself. Other old failures are shown in plain words. One that can't be made now says why.
 
 **Projects**
 - New projects can be kept in a folder you choose in Studio. The ones you have stay where they are. It needs a Studio that offers the choice.
