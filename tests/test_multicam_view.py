@@ -132,7 +132,7 @@ class TestThePage:
         assert "'cams-open': () => { if (prompterActive()) { toast('Stop the read first', 'warning'); return; } menuBack(); camsShow(true); }," in html
 
     def test_it_points_at_the_engine_where_the_setting_says(self):
-        show = between(page(), "async function camsShow(open) {", "function standbyCheck(open) {")
+        show = between(page(), "async function camsShow(open, sound) {", "function standbyCheck(open) {")
         assert "fetch('/multicam', { cache: 'no-store' })" in show
         assert "frame.src = `${engineBase(st)}/?view=glass`;" in show
 
@@ -149,11 +149,11 @@ class TestThePage:
         assert "location.hostname" not in peek
 
     def test_closing_empties_the_frame_so_nothing_draws_behind_the_prompter(self):
-        show = between(page(), "async function camsShow(open) {", "function standbyCheck(open) {")
+        show = between(page(), "async function camsShow(open, sound) {", "function standbyCheck(open) {")
         assert "frame.removeAttribute('src');" in show
 
     def test_an_engine_that_is_not_running_is_said_plainly(self):
-        show = between(page(), "async function camsShow(open) {", "function standbyCheck(open) {")
+        show = between(page(), "async function camsShow(open, sound) {", "function standbyCheck(open) {")
         assert "down.textContent = (st && st.problem) || \"The multicam engine isn't running\";" in show
 
     def test_b_and_view_come_back_and_a_read_closes_it(self):
@@ -192,7 +192,7 @@ class TestTheControllerInsideMulticam:
 
     def test_ready_goes_in_up_at_the_top_reaches_the_bar_and_b_with_nothing_open_comes_back(self):
         html = page()
-        listener = between(html, "window.addEventListener('message', e => {", "async function camsShow(open) {")
+        listener = between(html, "window.addEventListener('message', e => {", "async function camsShow(open, sound) {")
         assert "camsEnter();" in listener
         assert "else if (d.edge === 'up') camsLeave();" in listener
         assert "else if (d.back || d.action === 'toast-close') { if (!offKeep() && !toastClose()) camsShow(false); }" in listener
@@ -212,7 +212,7 @@ class TestFreestyleOnTheScreens:
 
     def test_a_shoot_opens_the_camera_view_not_the_reading_view(self):
         html = page()
-        assert "if (data.freestyle) {" in html and "if (data.prompting) camsShow(true);" in html
+        assert "if (data.freestyle) {" in html and "if (data.prompting) camsShow(true, !!data.sound);" in html
 
     def test_the_controller_in_the_camera_view(self):
         """Menu records or stops, X marks, the right stick pressed shows or hides the captions."""

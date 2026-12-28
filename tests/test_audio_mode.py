@@ -332,3 +332,47 @@ class TestTheRemote:
             text = page(name).lower()
             assert "voiceover mode" not in text and "'voiceover', 'voiceover:" not in text, name
             assert 'value="voiceover"' not in text and "mode === 'voiceover'" not in text, name
+
+
+class TestASoundOnlyFreestyle:
+    """The cameras came up for a freestyle with Record on sound only, and there was no choosing it for one alone (28 Dec 2026)."""
+
+    @pytest.mark.parametrize("record, asked, sound_only", [("audio", False, True), ("video", True, True), ("video", False, False)])
+    async def test_it_says_so_rolls_nothing_and_leaves_record_as_it_was(self, server, record, asked, sound_only):
+        await server._handle_recorder_pair(Request({"address": ONE}))
+        await settle()
+        await server._handle_mode_save(Request({"mode": record}))
+        await settle()
+        server.sent.clear()
+        await server._on_start_freestyle_message(None, {"sound": asked})
+        if server._recorder_task is not None:
+            await server._recorder_task
+        assert server.cameras[ONE].recording is not sound_only
+        assert server.free.state()["sound"] is sound_only and server.line_check.mode == ("audio" if sound_only else "video")
+        assert next(m for m in server.sent if m["type"] == "prompting_state")["sound"] is sound_only
+        assert server.assist.now()["sound_only"] is sound_only
+        await server.free.stop()
+        await server._recorder_task if server._recorder_task is not None else None
+        assert server.mode == record == server.mode_now()
+        await server.recorder.close()
+
+    async def test_another_app_can_ask_for_one(self, server):
+        """Claude had to change Record and put it back."""
+        assert await server.spoken.do("freestyle", sound=True) == (True, "Recording sound only, without a script")
+        assert server.free.sound_only and server.mode == "video"
+        server.assist.starts_in = server.assist.view_in = 0
+        assert (await server.assist.begun())["sound_only"] is True       # so that it can be told from one too old to know
+        await server.free.stop()
+
+    async def test_cameras_stopped_in_multicam_do_not_end_it(self, server):
+        """They are no part of it."""
+        await server._on_start_freestyle_message(None, {"sound": True})
+        await server.free.cameras_recording(False)
+        assert server.free.on
+        await server.free.stop()
+
+    async def test_one_begun_in_multicam_is_filmed_whatever_record_says(self, server):
+        await server._handle_mode_save(Request({"mode": "audio"}))
+        await server.free.start("multicam")
+        assert server.line_check.mode == "video" and not server.free.sound_only
+        await server.free.stop(cameras=False)

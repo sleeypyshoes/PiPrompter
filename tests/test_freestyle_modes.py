@@ -110,4 +110,4 @@ class TestTheScreens:
         from pathlib import Path
         remote = (Path(__file__).parents[1] / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
         assert '<select id="free-way"' in remote
-        assert "if (send({ type: 'start_freestyle', mode, target: target || '' })) {" in remote
+        assert "const sent = send({ type: 'start_freestyle', mode, target: target || '', ...(sound ? { sound: true } : {}) });" in remote

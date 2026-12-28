@@ -2873,18 +2873,19 @@
         btn.classList.toggle('go', !free.on);
         $('free-mark').hidden = !free.on;
         say.classList.toggle('rec', free.on);
-        say.textContent = free.on ? `Recording ${freeClock()}` + (free.marks ? ` · ${free.marks} marked` : '')
+        say.textContent = free.on ? `${free.sound ? 'Recording sound only' : 'Recording'} ${freeClock()}` + (free.marks ? ` · ${free.marks} marked` : '')
             : free.phase === 'transcribing' ? 'Making the lines from what was said…'
             : free.phase === 'tidying' ? 'Claude is tidying the false starts…'
             : free.phase === 'done' ? `${free.lines} lines made: they are in the script view` + (free.detail ? ' (rough words)' : '')
             : free.phase === 'failed' ? (free.detail || "Couldn't make the lines")
-            : 'No script: the cameras and the mic, with captions';
+            : rec.mode === 'audio' ? 'No script: the mic alone, with captions' : 'No script: the cameras and the mic, with captions';
         $('free-hint').hidden = $('free-captions').hidden = !free.on;
         // How the next one starts: new, added to an earlier freestyle, or into the script before the line reached
         const way = $('free-way');
         way.hidden = btn.disabled || free.on;
         if (!way.hidden) {
             const opts = [['new|', 'New freestyle']];
+            if (rec.mode !== 'audio') opts.push(['new||sound', 'New freestyle, sound only']);
             (free.recent || []).slice(0, 6).forEach(r => opts.push(['add|' + r.filename, 'Add to: ' + r.title]));
             if (free.insertAt) opts.push(['insert|', free.insertAt.end ? 'Insert at the end of the script'
                 : 'Insert before: \u201c' + free.insertAt.text.slice(0, 40) + '\u201d']);
@@ -2908,7 +2909,7 @@
         camsBar();
         renderCaptions();
     }
-    $('free-way').addEventListener('change', () => { localStorage.setItem('autocue.freeWay', $('free-way').value); renderFree(); });
+    $('free-way').addEventListener('change', () => { if ($('free-way').value !== 'new||sound') localStorage.setItem('autocue.freeWay', $('free-way').value); renderFree(); });
     const freeCall = () => {
         const now = free.on || ['transcribing', 'tidying'].includes(free.phase), name = $('free-name').value.trim();
         if (name !== ((now ? free.name : free.next) || '')) send({ type: 'freestyle_name', which: now ? '' : 'next', name });
@@ -2955,8 +2956,10 @@
     function freeStart(way) {
         freeMarked.clear();
         freeCall();         // typed, and Record pressed straight away
-        const [mode, target] = (way || $('free-way').value || 'new|').split('|');
-        if (send({ type: 'start_freestyle', mode, target: target || '' })) {
+        const [mode, target, sound] = (way || $('free-way').value || 'new|').split('|');
+        const sent = send({ type: 'start_freestyle', mode, target: target || '', ...(sound ? { sound: true } : {}) });
+        if (sent && sound) $('free-way').value = 'new|';       // for that one: the next is as Record is set
+        if (sent && !sound && rec.mode !== 'audio') {
             mcam.starting = Date.now() + 4000;          // asked to start and not rolling yet: back as it was if it never does
             camsTell();
             setTimeout(camsTell, 4050);
