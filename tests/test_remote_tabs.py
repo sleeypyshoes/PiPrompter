@@ -25,7 +25,7 @@ SETTINGS = {        # by the names of GORILLAGEAR Studio's Settings, and in its 
     "Wi-Fi and devices": ["Wi-Fi", "Devices"],
     "Storage": ["Storage"],
     "After filming": ["Footage", "After filming", "Card reader", "Camera Wi-Fi", "Delivery", "Send to computer"],
-    "Accounts and AI": ["Google Drive", "Tidy with Claude", "Transcripts online", "Enhanced sound online"],
+    "Accounts and AI": ["Google Drive", "Tidy with Claude", "Transcripts", "Enhanced sound online"],
     "Prompter": ["Text", "Layout", "Glass", "Colours", "Phone or tablet as prompter", "Voice tracking", "Voice control", "What was said", "Speech model"],
     "Sound": ["Audio", "Sound check", "Sound cleaning"],
     "Cameras and lights": ["Mode", "Camera Control", "USB Webcam"],

@@ -626,7 +626,7 @@ class TestWhatARecordingIsOf:
         """Looking alone starts nothing; with listen it is begun, and the words are there the next time."""
         (tmp_path / "a.wav").write_bytes(b"sound")
         monkeypatch.setattr(server.line_check, "read_recording", lambda _s: {"name": "x"})
-        check = SimpleNamespace(audio_dir=tmp_path, masters=[{"file": "a.wav", "seconds": 2}], out_dir=tmp_path, lines=lambda: [])
+        check = SimpleNamespace(audio_dir=tmp_path, results=[], masters=[{"file": "a.wav", "seconds": 2}], out_dir=tmp_path, lines=lambda: [])
 
         async def check_of(_stamp):
             return check

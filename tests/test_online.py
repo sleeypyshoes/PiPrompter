@@ -688,7 +688,7 @@ class TestServerRoutes:
         from autocue.config import load_config
         state = body(await server._handle_online_save(FakeRequest({"enabled": True, "region": "eu", "junk": 1})))
         assert state["enabled"] is True and state["region"] == "eu" and state["status"] == "no key"
-        assert load_config()["online"] == {"enabled": True, "region": "eu"}
+        assert load_config()["online"] == {"enabled": True, "region": "eu", "names": []}
         assert body(await server._handle_online_save(FakeRequest({"region": "mars"})))["region"] == "eu"
         assert server.sent[-1]["type"] == "online_state"
         assert (await server._handle_online_save(FakeRequest())).status == 400

@@ -68,7 +68,7 @@ class Setting:
             if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
                 return value.lower()
             raise ValueError(f"{self.name}: a colour such as #ffffff")
-        if isinstance(value, str) and value.strip() and len(value) <= 300:
+        if isinstance(value, str) and value.strip() and len(value) <= 2000:
             return value.strip()
         raise ValueError(f"{self.name}: some words")
 
@@ -84,6 +84,16 @@ def _post(route: str, key: str) -> Write:
     async def write(server: WebServer, value: Any) -> web.Response:
         return await getattr(server, route)(asked({key: value}))        # type: ignore[no-any-return]
     return write
+
+
+async def _names(server: WebServer, value: Any) -> web.Response:
+    return await server._handle_online_save(asked({"names": [] if value.lower() == "none" else value}))
+
+
+async def _accurate_here(server: WebServer, value: Any) -> web.Response:
+    if not value:
+        return web.json_response({"error": "It can't be taken off from here. It isn't used while the online transcript is on"}, status=409)
+    return await server._handle_accurate_here(asked({}))
 
 
 def _look(key: str) -> tuple[Read, Write]:
@@ -253,6 +263,10 @@ SETTINGS: list[Setting] = [
     Setting("online_transcripts", "Accounts and AI", "Accurate transcript online", "Sends the sound of each read to AssemblyAI. It needs the person's key.", lambda s: s.online.settings["enabled"],
             _post("_handle_online_save", "enabled"), sends=True),
     Setting("transcripts_where", "Accounts and AI", "Where the audio is processed", "By AssemblyAI.", lambda s: s.online.settings["region"], _post("_handle_online_save", "region"), {"us": "United States", "eu": "European Union"}),
+    Setting("names_to_spell", "Accounts and AI", "Names and words to spell right", "Yours, with commas between them, or the word none: every transcript spells them this way. The whole list is replaced.",
+            lambda s: ", ".join(s.online.settings["names"]) or "none", _names, str),
+    Setting("accurate_here", "Accounts and AI", "Accurate words on this computer", "Downloads an engine (460 MB) that makes out recordings with no script here, with nothing sent anywhere. Once there it stays.",
+            lambda s: s.local_words.ready or s.local_words.getting, _accurate_here, there=lambda s: s.local_words.possible),
     _lines("tidy_by_itself", "Accounts and AI", "Tidy each line by itself", "Claude cuts repeated starts as the accurate words arrive. It needs the person's key, and sends the words.", "auto_tidy", sends=True),
 
     _battery("battery_from", "Read the battery from", "Where its level comes from.", "source", {"vlock_ble": "the V-lock battery, over Bluetooth", "ina219": "the wired monitor", "off": "nowhere"}),

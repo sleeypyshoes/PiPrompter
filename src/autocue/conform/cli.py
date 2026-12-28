@@ -22,6 +22,7 @@ from typing import Any
 from .. import shoot, suite
 from ..safefile import PART, write_safely
 from ..storage import own_folder
+from ..subtitles import without_fillers
 from . import cameras as bodies
 from . import cards as camera_cards
 from . import check, clocks, launcher, live, media, sync
@@ -1288,7 +1289,7 @@ def write(bundle: Path, out: Path, session: dict[str, Any], takes: list[dict[str
         rows = []
         for take_id, at in sorted(item.takes.items(), key=lambda x: x[1]):
             take = by_id[take_id]
-            text = (take.get("heard") or take.get("text") or "").strip()
+            text = without_fillers(take.get("heard") or take.get("text") or "")
             start = at + take.get("audioLead", 0.0)
             if text and not take.get("falseStart"):
                 rows.append((start, start + take.get("duration", 0.0), text))

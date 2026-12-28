@@ -38,6 +38,8 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from . import ownwords
+
 KEY_FILE = Path.home() / ".autocue-speech-key"
 HOSTS = {"us": "https://api.assemblyai.com", "eu": "https://api.eu.assemblyai.com"}
 # The most accurate first; the service falls back to the second for a
@@ -58,6 +60,7 @@ MAX_TERMS = 100
 DEFAULTS: dict[str, Any] = {
     "enabled": False,
     "region": "us",         # where the audio is processed: us or eu
+    "names": [],            # to be spelt just so, whichever engine it is (ownwords.py)
 }
 
 Word = tuple[str, int, int]                     # text, start ms, end ms (from the clip's start)
@@ -286,6 +289,10 @@ class Online:
         if merged["region"] not in HOSTS:
             merged["region"] = "us"
         merged["enabled"] = bool(merged["enabled"])
+        try:
+            merged["names"] = ownwords.parse(merged["names"])
+        except ValueError:
+            merged["names"] = []
         self.settings = merged
         self._has_key = key_saved(self.key_file)
         if not self.active:
@@ -321,7 +328,7 @@ class Online:
         await self.notify({"type": "online_state", **self.state()})
 
     def submit(self, pcm: bytes, sample_rate: int, terms: list[str], done: Done) -> bool:
-        """Queue a take's audio. False if it can't be taken (off, too short, too much waiting)."""
+        """Queue a take's audio. `terms`: names that may be in it, beside the person's own. False if it can't be taken (off, too short, too much waiting)."""
         key = load_key(self.key_file) if self.settings["enabled"] else None
         if (key is None or len(pcm) < MIN_CLIP * sample_rate * 2
                 or self._bytes + len(pcm) > MAX_WAITING_BYTES):
@@ -329,7 +336,7 @@ class Online:
         self.waiting += 1
         self._bytes += len(pcm)
         task = asyncio.ensure_future(self._run(
-            key, wav_bytes(pcm, sample_rate), len(pcm), terms[:MAX_TERMS], done))
+            key, wav_bytes(pcm, sample_rate), len(pcm), list(dict.fromkeys([*self.settings["names"], *terms]))[:MAX_TERMS], done))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return True
@@ -346,7 +353,9 @@ class Online:
                 try:
                     async with self._gate:
                         client = self.make_client(key, HOSTS[self.settings["region"]])
-                        result = await client.transcribe(wav, terms)
+                        text, words = await client.transcribe(wav, terms)
+                    right = [(str(w), a, b) for w, a, b in ownwords.spelt(words, self.settings["names"])]
+                    result = (" ".join(w[0] for w in right) if right != words else text), right
                     changed = bool(self.problem)
                     self.problem, self.offline = "", False
                     if changed:

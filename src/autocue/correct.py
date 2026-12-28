@@ -20,7 +20,7 @@ from typing import Any
 
 import numpy as np
 
-from . import follow
+from . import bestwords, follow
 from .judge import Heard, Sentence, choose_words, same_word
 from .linecheck import LineCheck, public
 from .safefile import write_safely
@@ -64,20 +64,24 @@ def goes(check: LineCheck, words: dict[str, list[Heard]]) -> list[Go]:
     out: list[Go] = []
     from .server import render_script_with_word_indices
     parsed = render_script_with_word_indices(check._text)[2]
+    known = bestwords.words_of(check.sentences)
     for run, said in words.items():
         first = min((r["firstWord"] for r in check.results if r.get("master") == run), default=0)
         reader = follow.Follower(parsed, at=first, clock=lambda: 0.0)
         reader._from = -1.0
         lines = {s.index: s.text for s in reader.sentences if not s.header and s.slots}
         stretch: list[Heard] = []
-        for i, word in enumerate(said):
+        aloud = bestwords.spoken(said, known)
+        for i, word in enumerate(aloud):
             stretch.append(word)
-            if i + 1 == len(said) or said[i + 1].start - word.end > SAME_BREATH:
+            if i + 1 == len(aloud) or aloud[i + 1].start - word.end > SAME_BREATH:
                 reader.hear(stretch, True)
                 stretch = []
         for visit in follow.visits(reader.words(), lines):
             begins, ends = visit.begins, visit.ends
-            own = [h for h in said if begins - 0.001 <= h.start < ends]
+            own = [h for h in said if begins - 0.001 <= h.start < ends or h.start < begins < h.end - 0.001]
+            if own:         # a number is one word, though only some of it was made out
+                begins, ends = min(begins, own[0].start), max(ends, own[-1].end)
             out.append(Go(run, visit.line, begins, ends, visit.read, own,
                           max((h.end for h in said if h.start < begins - 0.001), default=0.0),
                           min((h.start for h in said if h.start >= ends - 0.001), default=math.inf)))
@@ -150,6 +154,7 @@ def said_twice(line: Sentence, said: list[Heard]) -> list[dict[str, Any]]:
     Words said again within a take, where the script has them once: [{words, at, until}], the first go at them, from where it begins
     until the second does. What lies between the two goes with the first: it is the reader stopping, and finding the place again.
     """
+    said = bestwords.spoken(said, bestwords.words_of([line]))
     keys = [normalize_word(h.word) for h in said]
     script = [w for w, _slot in choose_words(line, keys)]
 
@@ -256,6 +261,10 @@ class Correction:
         began = float(master["started"]) if master.get("started") is not None else check.now() - end
         record = check.made_by_hand(line, began + start + lead, began + start + ended,
                                     [Heard(h.word, h.start - start - lead, h.end - start - lead, h.conf) for h in heard])
+        if heard and all(isinstance(h, bestwords.Sure) for h in heard):
+            record["online"] = "done"
+        if (old or next((r for r in check.results if r["sentence"] == line.index and r is not record), {})).get("freestyle"):
+            record["freestyle"] = True          # what was said is all the line there is
         if old is not None:
             record["text"] = old["text"]        # reworded since it was read: moving its ends doesn't change that
             if old.get("redo"):
@@ -298,9 +307,17 @@ class Correction:
         if not lost:
             raise Wrong(f"No words were heard there. The read runs from {a:.2f} to {b:.2f} seconds")
         if len(gone) == len(record["words"]):
-            raise Wrong("That is all of the line. Leave it out of the edit instead, or read it again")
+            raise Wrong("That is all of the line. Leave the line out of the edit instead (leave_out), or read it again")
         record["cut"] = record["cutByHand"] = sorted(gone)
         return lost
+
+    def leave_out(self, line: Sentence, out: bool) -> None:
+        """A whole line out of the edit, or back in it. Its takes, the recording and the script stay as they are."""
+        has = next((x for x in self.check.lines() if x["sentence"] == line.index), None)
+        gone = has["out"] if has else any(x.index == line.index for x in self.check.unread_lines(passed=True))
+        if gone == out:
+            raise Wrong("That line is out of the edit already" if out else "That line hasn't been left out of the edit")
+        self.check.set_out(line.index, out)
 
     def make_good(self, line: Sentence) -> None:
         """

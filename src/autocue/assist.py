@@ -27,13 +27,13 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from aiohttp import web
 
-from . import allsettings, correct, soundcheck, suite
+from . import allsettings, bestwords, correct, soundcheck, suite
 from .bin import Refused as BinRefused
 from .camera_access import HERE, clean_name
-from .conform.apart import _lower
 from .judge import Heard, align, choose_words, same_word, sentence_at
 from .linecheck import LineCheck
 from .review_player import pieces_from
+from .script_parser import normalize_word
 from .soundpage import Refused
 from .suite import one_program
 from .wavs import read_wav
@@ -81,10 +81,6 @@ def device_kind(agent: str, touch: bool) -> str:
     return next((name for word, name in kinds.items() if word in agent), "A device")
 
 
-def _plain(word: str) -> str:
-    return word.lower().strip(".,?!;:\"“”")
-
-
 def threes(text: str) -> set[tuple[str, ...]]:
     """Every three words in a row, to tell which script something was read from, whatever was misheard or left out."""
     words = re.sub(r"[^\w\s']", " ", text.lower()).split()
@@ -96,7 +92,8 @@ def compare(check: LineCheck, line: int, heard: list[Heard]) -> dict[str, Any]:
     A line of the script beside what was heard about there: {missed, changed, added, exact, right (how much of it was said, 0 to 1),
     said, at, ends}. Of words that go on before and after the line, only its own stretch counts.
     """
-    said = [_plain(h.word) for h in heard]
+    whole, heard = heard, bestwords.spoken(heard, bestwords.words_of([check.sentences[line]]))
+    said = [normalize_word(h.word) for h in heard]
     script = [w for w, _slot in choose_words(check.sentences[line], said)]
     pairs, _cost = align(script, said)
     missed: list[dict[str, Any]] = []
@@ -114,7 +111,7 @@ def compare(check: LineCheck, line: int, heard: list[Heard]) -> dict[str, Any]:
         else:
             changed.append({"script": script[s], "said": heard[h].word, **where})
     its = [h for _s, h in pairs if h is not None]
-    stretch = heard[min(its):max(its) + 1] if its else []
+    stretch = [h for h in whole if h.end > heard[min(its)].start and h.start < heard[max(its)].end] if its else []
     return {"missed": missed, "changed": changed, "added": added, "exact": not (missed or changed or added), "right": round(right / max(1, len(script)), 2),
             "said": " ".join(h.word for h in stretch), "at": round(stretch[0].start, 2) if stretch else None, "ends": round(stretch[-1].end, 2) if stretch else None}
 
@@ -376,6 +373,7 @@ class Assist:
         runs = self._runs(check)
         words = await asyncio.to_thread(self._kept, check.audio_dir / HEARD, runs) if check.audio_dir is not None and runs else None
         if words is not None:
+            words = bestwords.best(check, words)
             said = " ".join(h.word for name in runs for h in words[name])
         else:       # what was noted while it was read, if that was on
             said = " ".join(str(line["best"].get("heard") or "") for line in check.lines() if line["best"])
@@ -413,12 +411,13 @@ class Assist:
         where = correct.played(check)
         found = correct.goes(check, words) if words is not None else []
         read = {line["sentence"]: line for line in check.lines()}
+        passed = {x.index for x in check.unread_lines(passed=True)}
         for n, sentence in enumerate(shown, start=1):
             line = read.get(sentence.index)
             best = line["best"] if line else None
             entry: dict[str, Any] = {"line": n, "script": sentence.text, "takes": len(line["takes"]) if line else 0,
                                      "read_again": sentence.index in wanted, "why": self.why(line, sentence.index in wanted)}
-            if line and line["out"]:
+            if gone := line["out"] if line else sentence.index in passed:
                 entry["left_out"] = True
             if line and len(whole := [t for t in line["takes"] if not t.get("falseStart")]) > 1:
                 entry["reads"] = [{"take": t["take"], "seconds": t.get("duration"), "heard": t.get("heard") or "", "in_use": t is best} for t in whole]
@@ -437,7 +436,10 @@ class Assist:
                 if sound and run is not None and run.is_file():
                     with contextlib.suppress(OSError, ValueError):
                         entry["sound"] = {k: v for k, v in sound_of(run, begins, seconds).items() if k != "seconds"}
-            if words is not None:
+            free = bool(best and best.get("freestyle"))
+            if free:
+                entry["freestyle"] = True       # there was no script to get wrong, and saying a thing twice is how people talk
+            elif words is not None and not gone:
                 self._beside(check, sentence.index, best, words, entry, where)
                 self._cut_wrong(entry, correct.faults(check, found, sentence.index, best, where), found, sentence.index)
                 self._said_twice(entry, correct.said_twice(sentence, correct.said_in(best, words, where)) if best else [])
@@ -445,7 +447,10 @@ class Assist:
                 entry["marked_good"] = True         # a person has settled it: what the recogniser made of it is no matter
                 entry.pop("check", None)
             lines.append(entry)
-        return {"recording": stamp, "name": check.script_name if about.get("named") is None else about.get("name") or check.script_name,
+        ending = check.ending()
+        number = {sentence.index: n for n, sentence in enumerate(shown, start=1)}
+        return {**({"ending": {"lines": [number[x] for x in ending["lines"] if x in number], "says": ending["says"]}} if ending else {}),
+                "recording": stamp, "name": check.script_name if about.get("named") is None else about.get("name") or check.script_name,
                 "sound_only": self.server.sound_only(stamp), "script": about.get("script"), "for": about.get("for"), "runs": runs, "lines": lines,
                 "read_again": [x["line"] for x in lines if x["read_again"]], "seconds": round(sum(float(r["seconds"] or 0) for r in runs), 1)}
 
@@ -521,7 +526,8 @@ class Assist:
 
     async def words(self, stamp: str, check: LineCheck) -> tuple[dict[str, list[Heard]] | None, str]:
         """
-        What was said in each run of a recording, with how sure the recogniser is of each word. Made out once and kept.
+        What was said in each run of a recording, with how sure the recogniser is of each word. Made out once and kept. Where
+        there is an accurate transcript, its words are the ones given (bestwords.py).
         It is given a while; if that isn't enough it goes on by itself, and is there the next time it is asked for.
         """
         if check.audio_dir is None or not check.masters:
@@ -531,14 +537,15 @@ class Assist:
         kept, runs = check.audio_dir / HEARD, self._runs(check)
         have = await asyncio.to_thread(self._kept, kept, runs)
         if have is not None:
-            return have, ""
+            return bestwords.best(check, have), ""
         try:
             await asyncio.wait_for(asyncio.shield(self._begin(stamp, kept, runs)), 30.0)
         except asyncio.TimeoutError:
             return None, "Still being made out. Ask again in a minute"
         except RuntimeError as e:
             return None, str(e)
-        return await asyncio.to_thread(self._kept, kept, runs), ""
+        have = await asyncio.to_thread(self._kept, kept, runs)
+        return have and bestwords.best(check, have), ""
 
     @staticmethod
     def _runs(check: LineCheck) -> dict[str, Path]:
@@ -582,25 +589,13 @@ class Assist:
             if said.get("done"):
                 wrong[0] = ""
 
+        from . import hear
         if one_program():
-            from . import hear
             await asyncio.to_thread(hear.within, path, heard)
             if wrong[0]:
                 raise RuntimeError(wrong[0])
             return words
-        env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[1]), os.environ.get("PYTHONPATH", "")]))}
-        child = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "autocue.hear", str(path), env=env, limit=1 << 22, stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, **({"preexec_fn": _lower} if os.name == "posix" else {}))
-        try:
-            assert child.stdout is not None
-            async for raw in child.stdout:
-                with contextlib.suppress(ValueError):
-                    heard(json.loads(raw))
-            await child.wait()
-        finally:
-            if child.returncode is None:
-                child.kill()
+        await hear.apart([str(path)], heard)
         if wrong[0]:
             raise RuntimeError(wrong[0])
         return words
@@ -798,7 +793,8 @@ class Assist:
         Put takes right ({how}): "fit" to the words heard ({lines}, or all that were cut wrong), "times" ({line, start, end}, and
         {run} where there are several), "split" ({line, at, to: the line the rest belongs to}), "join" ({line, takes}), "cut" ({line, from,
         until}: what is said between them goes), "repeats" ({lines, or all}: the first go at words said twice goes), "flag" ({lines, again:
-        false for good as it is, whatever is thought wrong with it}), or "undo" ({undo: the code}). The recording and the takes there were are kept.
+        false for good as it is, whatever is thought wrong with it}), "leave_out" or "put_back" ({lines}: whole lines out of the edit, or in it
+        again), or "undo" ({undo: the code}). The recording and the takes there were are kept.
         """
         self._free()
         s, how = self.server, str(data.get("how") or "")
@@ -808,13 +804,13 @@ class Assist:
             raise Refused("Open the recording the line is in")
         await asyncio.to_thread(s.review_player.stop)
         act = {"fit": self._fit, "times": self._times, "split": self._split, "join": self._join, "flag": self._flag,
-               "cut": self._cut, "repeats": self._repeats}.get(how)
+               "cut": self._cut, "repeats": self._repeats, "leave_out": self._leave_out, "put_back": self._put_back}.get(how)
         try:
             if how == "undo":
                 correct.undo(check, str(data.get("undo") or ""))
                 out: dict[str, Any] = {"undone": True}
             elif act is None:
-                raise Refused("It can be fit, times, split, join, cut, repeats, flag or undo")
+                raise Refused("It can be fit, times, split, join, cut, repeats, leave_out, put_back, flag or undo")
             else:
                 words, why = await self.words(check.stamp or "", check)
                 change = correct.Correction(check, words)
@@ -845,7 +841,9 @@ class Assist:
                 out.append({"line": number, "take": best["take"], "at": round(a, 2), "ends": round(b, 2), "heard": best.get("heard") or "",
                             "read_again": bool(line["redo"] or line["retake"]), **({"left_out": " ".join(str(best["words"][i][0]) for i in best["cut"])}
                                                                                    if best.get("cut") else {})})
-        return out
+        gone = {x["sentence"] for x in check.lines() if x["out"]} | {x.index for x in check.unread_lines(passed=True)}
+        out += [{"line": n, "out_of_the_edit": True} for n, x in enumerate(shown, start=1) if x.index in lines and x.index in gone]
+        return sorted(out, key=lambda x: x["line"])
 
     @staticmethod
     def _seconds(data: dict[str, Any], *names: str) -> list[float]:
@@ -865,11 +863,14 @@ class Assist:
     def _fit(self, change: correct.Correction, data: dict[str, Any]) -> list[int]:
         check, where = change.check, correct.played(change.check)
         found, best = correct.goes(check, change.words), {x["sentence"]: x["best"] for x in check.lines() if not x["out"]}
+        gone = {x["sentence"] for x in check.lines() if x["out"]} | {x.index for x in check.unread_lines(passed=True)}
         asked, done = self._lines(data["lines"]) if data.get("lines") else [], []
         for line in asked or [x.index for x in check.sentences if not x.header and x.slots]:
-            if not asked and line not in best and line in {x.index for x in check.unread_lines(passed=True)}:
+            if not asked and line in gone:
                 continue            # it was taken out on purpose
             take = best.get(line)
+            if not asked and take and take.get("freestyle"):
+                continue            # it was made of the words that were said
             wrong = correct.faults(check, found, line, take, where)
             if wrong is None and asked:
                 go = correct.last_whole(found, line, *((where[take["id"]][0], where[take["id"]][1:]) if take and take["id"] in where else ()))
@@ -942,6 +943,16 @@ class Assist:
             best["redo"] = True
         return lines
 
+    def _leave_out(self, change: correct.Correction, data: dict[str, Any], out: bool = True) -> list[int]:
+        """Whole lines out of the edit."""
+        lines = self._lines(data.get("lines") or data.get("line"))
+        for line in lines:
+            change.leave_out(change.check.sentences[line], out)
+        return lines
+
+    def _put_back(self, change: correct.Correction, data: dict[str, Any]) -> list[int]:
+        return self._leave_out(change, data, out=False)
+
     def _cut(self, change: correct.Correction, data: dict[str, Any]) -> list[int]:
         """A stumble out of the middle of a take, or off its ends."""
         line = self._lines(data.get("line"))[0]
@@ -956,6 +967,8 @@ class Assist:
         asked = self._lines(data["lines"]) if data.get("lines") else None
         for line in check.lines():
             if line["best"] is None or line["out"] or line["retired"] or line["sentence"] not in (asked or [line["sentence"]]):
+                continue
+            if asked is None and line["best"].get("freestyle"):
                 continue
             sentence = check.sentences[line["sentence"]]
             twice = correct.said_twice(sentence, correct.said_in(line["best"], change.words, where))

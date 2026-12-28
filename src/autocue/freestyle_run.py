@@ -353,6 +353,8 @@ class FreestyleRun:
             return
         await self._tell()
         words = await self._accurate(master)
+        if words is None:
+            words = await s.local_words.words(check.out_dir / master["file"])
         accurate = words is not None
         if words is None:
             words = self._words
@@ -381,7 +383,7 @@ class FreestyleRun:
             sentence_of = await self._put_in(lines)
         takes = check.add_free_takes(lines, sentence_of, master, accurate)
         self.lines = len(takes)
-        self.detail = "" if accurate else "Rough words: the online transcript is off or couldn't be had"
+        self.detail = "" if accurate else "Rough words: no accurate transcript could be had"
         await s.broadcast({"type": "line_check_state", **check.state()})
         await s._scripts_changed()
         if accurate and check.director.can_ask():   # the rough words are not sure enough to cut by
