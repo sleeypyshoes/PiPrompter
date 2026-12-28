@@ -23,6 +23,23 @@
   // Studio's Settings, at one of its entries and, if named, at a setting there. False with a Studio that hasn't the one for all
   window.toStudioSettings = (settings, find = "") => { if (one) tell({ type: "studio-open", settings, find }); return one; };
 
+  // Studio's own window is an Edge or Chrome window, which would open web pages in itself. There Studio has them opened in the
+  // browser that the person uses. In a browser's tab, and with a Studio from before this, they open as from any page.
+  let links = false;
+  const usual = window.open.bind(window);
+  const handOver = (url) => {
+    let to;
+    try { to = new URL(url, location.href); } catch { return false; }
+    if (!links || !/^https?:$/.test(to.protocol)) return false;
+    tell({ type: "studio-link", url: to.href });
+    return true;
+  };
+  window.open = (url, name = "_blank", ...how) => (url && name === "_blank" && handOver(url) ? null : usual(url, name, ...how));
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest?.("a[target=_blank]");
+    if (a && !e.defaultPrevented && handOver(a.href)) e.preventDefault();
+  });
+
   // ---- only settings. use: root, the box that holds them; has, a list of { entry, name, words } for Studio's search;
   // show(entry); find(name), the element of one; over(), whether something lies over the page and needs room
   const measure = () => {
@@ -59,6 +76,7 @@
     const was = away;
     away = e.data.shown === false;
     if (was !== away) document.dispatchEvent(new Event("visibilitychange"));
+    if ("links" in e.data) links = e.data.links === true;
     if (e.data.settings) { one = true; page.classList.add("one-settings"); }
     if (only) {
       if (away) return;
