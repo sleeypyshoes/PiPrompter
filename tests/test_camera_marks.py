@@ -93,7 +93,7 @@ class FakeMulticam:
 def read():
     """A read of a script with marks before words 3, 10 and 60."""
     cam = FakeMulticam()
-    server = SimpleNamespace(parsed_script=SimpleNamespace(camera_marks=[(3, "Wide shot"), (10, "auto"), (60, "Main")]), is_prompting=True,
+    server = SimpleNamespace(parsed_script=SimpleNamespace(camera_marks=[(3, "Wide shot"), (10, "auto"), (60, "Main")], light_marks=[]), is_prompting=True,
                              is_paused=False, free=SimpleNamespace(on=False), recorder=SimpleNamespace(parts=[object(), cam]))
     return SimpleNamespace(server=server, cam=cam, marks=CameraMarks(server))
 
