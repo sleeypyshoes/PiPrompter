@@ -80,6 +80,30 @@ def copied(jobs: dict[str, dict[str, Any]], now: float) -> list[dict[str, Any]]:
     return recent or [r for r in rows if r["stamp"] == rows[0]["stamp"]]
 
 
+def off(row: dict[str, Any]) -> dict[str, Any] | None:
+    """
+    How a clip is got rid of from the list: {"word" on the button, "ask" before it is done, "send" to /footage/clip}.
+    What is ours goes in the recycle bin. A card is only ever read, so a clip on one is left there and not copied.
+    """
+    only = "This may be the only copy, if the camera's card has been wiped."
+    if row["state"] == "safe":
+        return {"word": "Delete", "ask": f"It goes in the recycle bin, where you can restore it. {only}",
+                "send": {"how": "clip", "stamp": row["stamp"], "key": row["key"]}}
+    if "coming" in row:
+        return {"word": "Stop", "ask": "What has come of it is thrown away. The clip stays on the camera, and isn't kept if the camera sends it again.",
+                "send": {"how": "stop", "account": row["account"], "file": row["coming"]}}
+    if row.get("part"):
+        return {"word": "Clear", "ask": "The part of it that came is thrown away. The camera can still send it again.",
+                "send": {"how": "clear", "name": row["name"]}}
+    if not row.get("id"):
+        return None
+    send = {"how": "leave", "id": row["id"], "stamp": row.get("stamp") or ""}
+    if row.get("ours"):
+        return {"word": "Delete", "ask": f"It goes in the recycle bin, where you can restore it. {only}", "send": send}
+    return {"word": "Stop" if row["state"] in ("arriving", "checking") else "Don't copy",
+            "ask": "It stays on the card, and isn't copied unless you ask for it.", "send": send}
+
+
 def live(copying: dict[str, Any] | None, now: float) -> list[dict[str, Any]]:
     """The clips of the recording being copied now: each is read in, then read back to be sure of it."""
     if not copying:
@@ -89,11 +113,12 @@ def live(copying: dict[str, Any] | None, now: float) -> list[dict[str, Any]]:
     speed = did / spent if spent >= 2 and did else 0.0      # of both passes, as the time left is
     rows, ahead = [], 0.0
     for clip in copying["clips"]:
-        if clip.get("kept"):
-            continue                                        # checked, and in the recording's own list
+        if clip.get("kept") or clip.get("stopped"):
+            continue                                        # checked, and in the recording's own list; or called off
         ahead += max(0, 2 * clip["size"] - clip["did"])
         begun = clip["did"] > 0
         rows.append({"name": clip["name"], "camera": clip["camera"], "size": clip["size"], "stamp": copying["stamp"],
+                     "id": clip.get("id", ""), "ours": bool(clip.get("ours")),
                      "state": "waiting" if not begun else "arriving" if clip["did"] < clip["size"] else "checking",
                      "done": round(clip["did"] / (2 * clip["size"]), 3) if clip["size"] else 0,
                      "speed": round(clip["speed"]) if begun and clip["speed"] else None,
@@ -144,7 +169,7 @@ def build(jobs: dict[str, dict[str, Any]], copying: dict[str, Any] | None, waiti
         failed = stage.get("state") == "failed"
         rows.append({**clip, "state": "failed" if failed else "waiting" if stage.get("asked") or stage.get("state") == "running" else "ready",
                      **({"why": stage.get("message") or "It stopped, with no reason given"} if failed else {})})
-    rows += [{"name": n, "camera": "Over Wi-Fi", "size": None, "state": "failed", "wifi": True, "why": "Cut off before the end: send it again"} for n in cut_off]
+    rows += [{"name": n, "camera": "Over Wi-Fi", "size": None, "state": "failed", "wifi": True, "part": True, "why": "Cut off before the end: send it again"} for n in cut_off]
     rows += [{**c, "state": "unmatched"} for c in unmatched]
     half = {(busy_with, c["key"]) for c in copying["clips"] if c.get("key") and not c.get("kept")} if copying else set()
     done = [r for r in copied(jobs, now) if (r["stamp"], r["key"]) not in half] if jobs else []
@@ -153,7 +178,7 @@ def build(jobs: dict[str, dict[str, Any]], copying: dict[str, Any] | None, waiti
     for row in rows:
         if row.get("stamp") in jobs:
             row["to"] = jobs[row["stamp"]].get("name") or "Untitled"
-        row["word"], row["about"] = WORDS[row["state"]], about(row)
+        row["word"], row["about"], row["off"] = WORDS[row["state"]], about(row), off(row)
     line, look = the_line(rows, card, paused, copying is not None, others)
     count = f"{len(done)} of {_plural(len(rows), 'clip')} in" if rows else ""
     return {"line": line, "look": look, "count": count, "rows": rows[:MOST], "more": max(0, len(rows) - MOST)}

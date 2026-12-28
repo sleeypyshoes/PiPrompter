@@ -59,6 +59,8 @@ AGAIN = re.compile(r"(C\d{4}(?:[SM]\d\d)?)_\d{1,3}$", re.IGNORECASE)    # C0001_
 TAKEN = CLIPS + SMALL + (".xml",)       # what is filed: RAW too, and the small copies some cameras make
 HELD = 3600.0                           # seconds a file that was cut off is left for the camera to carry on with
 STALLED = 5.0                           # seconds without a byte before an upload is given up for its camera, back again
+START = 4 << 20                         # bytes a clip stopped on its way is known by, if it is sent again
+LEAST = 1 << 20                         # and the fewest: the first few are the same in all of a camera's clips
 SETTLED = 10.0                          # seconds a file must lie untouched to count as arrived, when the camera never said so
 
 
@@ -135,6 +137,41 @@ def whole(path: Path | str) -> bool:
     return {b"moov", b"mdat"} <= found
 
 
+def beginning(path: Path | str) -> str:
+    """What the first part of a clip is known by, its length with it ("" if too little has come)."""
+    from .conform.cameras import _print
+    try:
+        size = min(START, os.path.getsize(path))
+        return f"{size}:{_print(Path(path), size)}" if size >= LEAST else ""
+    except OSError:
+        return ""
+
+
+def begins(path: Path | str, starts: set[tuple[int, str]]) -> bool:
+    """Whether a file begins as one of these clips does."""
+    from .conform.cameras import _print
+    try:
+        size = os.path.getsize(path)
+        return any(length <= size and _print(Path(path), length) == known for length, known in list(starts))
+    except OSError:
+        return False
+
+
+class Nowhere:
+    """In place of the file a clip is written to, once it isn't wanted: what comes of it is thrown away."""
+
+    closed = False
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def write(self, chunk: bytes) -> int:
+        return len(chunk)
+
+    def close(self) -> None:
+        self.closed = True
+
+
 def main_address() -> str:
     """The address this machine's own traffic leaves from ("" if there is no way out)."""
     with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -168,6 +205,7 @@ class Tray:
         self.last = 0.0                                     # when anything last arrived
         self.open: set[str] = set()                         # what is being received now
         self.cut_off: dict[str, float] = {}                 # what was cut off, and when
+        self.thrown: set[str] = set()                       # stopped by the person, and still being sent
         self.signed_in = 0                                  # sessions open now: their folders are not to be cleared away
         self.aside = self.folder / "incomplete"             # cut off, and its camera began again from the start
         self._lock = threading.RLock()                      # files are put away from the server's thread and the prompter's
@@ -269,6 +307,42 @@ class Tray:
             (self.aside / str(n)).mkdir(parents=True)
             os.replace(path, self.aside / str(n) / path.name)
 
+    def throw_away(self, path: Path) -> None:
+        """
+        A clip on its way isn't wanted. The camera is left to send it to the end, into nothing (Upload.handle_read): cut
+        off, it would only begin again, and the clips after it would wait.
+        """
+        with self._lock:
+            if str(path) in self.open:
+                self.thrown.add(str(path))
+            else:
+                path.unlink(missing_ok=True)
+                self.cut_off.pop(str(path), None)
+
+    def over(self, file: str) -> bool:
+        """The sending of a file has ended. True if it wasn't wanted, and nothing of it is kept."""
+        self.open.discard(file)
+        if file not in self.thrown:
+            return False
+        self.thrown.discard(file)
+        self.cut_off.pop(file, None)
+        with contextlib.suppress(OSError):
+            Path(file).unlink(missing_ok=True)
+        return True
+
+    def forget(self, name: str) -> int:
+        """Remove what came of a clip that was cut off. Returns how many files that was."""
+        gone = 0
+        with self._lock, contextlib.suppress(OSError):
+            for path in [*self.aside.glob("*/*"), *self.incoming.rglob("*")]:
+                if path.name == name and path.is_file() and str(path) not in self.open and (self.aside in path.parents or not whole(path)):
+                    path.unlink()
+                    self.cut_off.pop(str(path), None)
+                    gone += 1
+                    if self.aside in path.parents:
+                        path.parent.rmdir()
+        return gone
+
     def incomplete(self) -> list[str]:
         """The clips that were cut off and are not here whole: kept, and never filed as they are."""
         now, found = time.time(), []
@@ -317,7 +391,7 @@ class Tray:
         with contextlib.suppress(OSError):
             left = set(self.incomplete())
             return [(str(p), p.name, p.stat().st_size) for p in sorted(self.incoming.rglob("*"))
-                    if p.is_file() and p.suffix.lower() in CLIPS and (str(p) in self.open or p.name not in left)]
+                    if p.is_file() and p.suffix.lower() in CLIPS and str(p) not in self.thrown and (str(p) in self.open or p.name not in left)]
         return []
 
     def arriving(self) -> int:
@@ -360,6 +434,7 @@ class Inbox(Tray):
         self._thread: threading.Thread | None = None
         self._on = False
         self._trays: dict[str, Tray] = {}
+        self.unwanted: set[tuple[int, str]] = set()         # how the clips begin that the person stopped (beginning)
 
     # ------------------------------------------------------------ the account
 
@@ -515,10 +590,25 @@ class Inbox(Tray):
         class Upload(DTPHandler):
             timeout = 60                    # one that stalls and whose camera never comes back is given up too
             heard = 0.0                     # when a byte last came
+            looked = False                  # whether it has been seen to be a clip that was stopped before
 
             def handle_read(self) -> None:
                 self.heard = time.monotonic()
                 super().handle_read()
+                file = self.file_obj
+                if file is None or file.closed or isinstance(file, Nowhere):
+                    return
+                tray = self.cmd_channel._tray()
+                if not self.looked and inbox.unwanted and file.tell() >= START:
+                    self.looked = True
+                    file.flush()
+                    if begins(file.name, inbox.unwanted):
+                        tray.thrown.add(file.name)
+                if file.name in tray.thrown:
+                    file.close()
+                    self.file_obj = Nowhere(file.name)
+                    with contextlib.suppress(OSError):
+                        os.unlink(file.name)
 
             handle_read_event = handle_read
 
@@ -582,7 +672,8 @@ class Inbox(Tray):
                     tray = self._tray()
                     tray.signed_in = max(0, tray.signed_in - 1)
                     for file in self.taking:                # its data never came: nothing else will say so
-                        tray.open.discard(file)
+                        if tray.over(file):
+                            continue
                         tray.cut_off[file] = time.time()
                     self.taking = {}
                 here[:] = [entry for entry in here if entry[0] is not self]
@@ -609,7 +700,9 @@ class Inbox(Tray):
             def on_file_received(self, file: str) -> None:
                 tray = self._tray()
                 self.taking.pop(file, None)
-                tray.open.discard(file)
+                if tray.over(file):
+                    print(f"[FTP] {Path(file).name} was sent, but it had been stopped: not kept", flush=True)
+                    return
                 size = os.path.getsize(file) if os.path.exists(file) else 0
                 if not whole(file):
                     self.on_incomplete_file_received(file)
@@ -621,7 +714,8 @@ class Inbox(Tray):
             def on_incomplete_file_received(self, file: str) -> None:
                 tray = self._tray()
                 self.taking.pop(file, None)
-                tray.open.discard(file)
+                if tray.over(file):
+                    return
                 tray.cut_off[file] = time.time()
                 print(f"[FTP] {Path(file).name} was cut off before it was whole", flush=True)
 

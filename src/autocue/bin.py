@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -38,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 FILE = "bin.json"
 SCRIPTS = "scripts_deleted"         # beside the takes: the scripts that are archived or deleted
+CLIPS = "Deleted clips"             # beside the recordings, on their drive: the clips deleted one at a time
 DELETED, ARCHIVED = "deleted", "archived"
 STATES = (DELETED, ARCHIVED)
 PROJECTS = {".prproj", ".drp", ".fcpxmld", ".fcpbundle", ".sesx", ".aep"}       # an editor's own: never removed
@@ -103,7 +105,7 @@ class Bin:
     def __init__(self, server: WebServer) -> None:
         self.server = server
         self.folder = Path(server.takes_dir)
-        self.data: dict[str, Any] = {"version": 1, "recordings": {}, "scripts": {}, "projects": {}, "told": {}}
+        self.data: dict[str, Any] = {"version": 1, "recordings": {}, "scripts": {}, "projects": {}, "told": {}, "clips": {}}
         with contextlib.suppress(OSError, ValueError):
             was = json.loads((self.folder / FILE).read_text(encoding="utf-8"))
             if isinstance(was, dict):
@@ -112,6 +114,8 @@ class Bin:
         self._busy = asyncio.Lock()
         server.line_check.hidden = self.gone
         server.pipeline.hidden = self.gone
+        server.footage.moved_out = lambda: {i for c in self.data["clips"].values() if not c.get("files") for i in c.get("ids") or ()}
+        server.footage.binned = lambda: {i for c in self.data["clips"].values() for i in c.get("ids") or ()}
         routes = server.app.router
         routes.add_get("/bin", self._handle)
         routes.add_post("/bin", self._handle_do)
@@ -191,6 +195,105 @@ class Bin:
             await self.server.pipeline.drop(stamp)
             if check.stamp == stamp and check.results and not self.server.is_prompting:
                 check.close()
+
+    # --------------------------------------------------------------- clips
+
+    async def delete_clip(self, ask: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+        """
+        A clip out of the Footage list, as its row said (footlist.off). Returns what is said of it, and what undoes it.
+        One with a recording to itself takes that with it. Raises Refused.
+        """
+        server, footage, how = self.server, self.server.footage, str(ask.get("how") or "")
+        stamp, key, ident = (str(ask.get(k) or "") for k in ("stamp", "key", "id"))
+        if how == "stop":
+            name = Path(str(ask.get("file") or "")).name
+            if why := footage.stop_coming(str(ask.get("account") or ""), str(ask.get("file") or "")):
+                raise Refused(why)
+            return f"{name} was stopped", None
+        if how == "clear":
+            if why := footage.clear_cut_off(str(ask.get("name") or "")):
+                raise Refused(why)
+            return f"{ask['name']} was cleared", None
+        job = server.pipeline.jobs.get(stamp)
+        if job is not None and not self.gone(stamp) and footage.alone(stamp, ident, key) and (key in (job["facts"].get("footage") or {}) if key else ident):
+            other = [s for s, st in job["stages"].items() if s != "ingest" and st["state"] == "running"]
+            if other or server.copying_out.get(stamp) or (server._recording_now() and stamp == server.line_check.stamp):
+                raise Refused("Something is being done with it: wait for that, then delete it")
+            name = Path(key).name if key else next((r["name"] for r in footage.coming()["rows"] if r.get("id") == ident), "The clip")
+            await self.put_recording(stamp)
+            await self._put_away([stamp])
+            footage._look_for_strays()
+            return f"{name} is in the recycle bin", {"recording": stamp}
+        if how == "clip":
+            bid = secrets.token_hex(6)
+            place = Path(server.media_dir) / CLIPS / bid
+            why, kept = footage.take_out(stamp, key, place)
+            if why:
+                raise Refused(why)
+            kept["place"] = str(place)
+            kept["in"] = str((job or {}).get("name") or "")
+        elif how == "leave":
+            why, about = footage.leave(ident)
+            if why:
+                raise Refused(why)
+            if not about["ours"]:
+                return f"{about['name']} stays on the card and isn't copied", {"take": ident}
+            bid = secrets.token_hex(6)          # it lies where it came in, and is only left out
+            kept = {"name": about["name"], "camera": about["camera"], "ids": [ident], "bytes": about["bytes"], "files": about["files"]}
+        else:
+            raise Refused("That wasn't understood")
+        self.data["clips"][bid] = {**kept, "at": round(time.time() * 1000), "state": DELETED}
+        self._save()
+        return f"{kept['name']} is in the recycle bin", {"clip": bid}
+
+    async def undo_clip(self, back: dict[str, Any]) -> None:
+        if "recording" in back:
+            await self.restore_recording(back["recording"])
+        elif "clip" in back:
+            self.restore_clip(back["clip"])
+        elif "take" in back:
+            self.server.footage.allow([back["take"]])
+        await self.server.footage.scan()
+
+    def restore_clip(self, bid: str) -> None:
+        about, footage = self.data["clips"].get(bid), self.server.footage
+        if about is None:
+            raise Refused("That clip isn't in the bin any more")
+        if about.get("files"):
+            if not Path(about["files"][0]).is_file():
+                raise Refused("That clip isn't on this machine any more")
+            footage.allow(about["ids"])
+            footage._look_for_strays()
+        else:
+            if self.gone(about["stamp"]):
+                raise Refused("The session it was in is deleted too: restore that first")
+            place = Path(about["place"])
+            if why := footage.put_in(about, place):
+                raise Refused(why)
+            shutil.rmtree(place, ignore_errors=True)        # its empty folders
+        del self.data["clips"][bid]
+        self._save()
+
+    def _clip_for_good(self, bid: str) -> int:
+        """A deleted clip's files, gone. It is still not wanted, so a card doesn't bring it back. Returns the bytes freed."""
+        about, freed = self.data["clips"][bid], 0
+        place = Path(about.get("place") or self.folder / CLIPS / bid)
+        if about.get("files"):
+            paths = [Path(f) for f in about["files"]]
+            if cameras.fingerprint(paths[0]) not in about["ids"]:
+                paths = []                              # another clip lies there now
+        else:
+            paths = [place / (its.get("folder") or "") / name for name, its in about["clips"]]
+        for path in reversed(paths):                    # the clip itself last: with it still there, this can be tried again
+            with contextlib.suppress(FileNotFoundError):
+                size = path.stat().st_size
+                path.unlink()
+                freed += size
+        if not about.get("files"):
+            shutil.rmtree(place, ignore_errors=True)
+        del self.data["clips"][bid]
+        self._save()
+        return freed
 
     # ------------------------------------------------------------- scripts
 
@@ -382,6 +485,9 @@ class Bin:
         for stamp, r in self.data["recordings"].items():
             if not r.get("with"):
                 out.append({**self._about(stamp), "kind": "recording", "id": stamp, "at": r["at"], "state": r["state"]})
+        for bid, c in self.data["clips"].items():
+            if not c.get("files") or Path(c["files"][0]).is_file():
+                out.append({"kind": "clip", "id": bid, "name": c["name"], "at": c["at"], "state": c["state"], "bytes": c["bytes"], "in": c.get("in") or ""})
         return sorted(out, key=lambda e: -e["at"])
 
     async def _handle(self, _request: web.Request) -> web.Response:
@@ -424,6 +530,9 @@ class Bin:
         clips = {footage / str(f.get("in") or "") / str(f.get("folder") or "") / Path(key).name
                  for key, f in (facts.get("footage") or {}).items() if isinstance(f, dict)}
         sid = self.id_of(stamp)
+        # Its clips aren't to come back from the card, as clips of no session. What a camera sent of them and was not filed yet goes too
+        unwanted = await asyncio.to_thread(server.footage.idents, stamp)
+        sent = [files for ident in unwanted for card, files in [server.footage.files_of(ident)] if card is not None and card.get("inbox")]
 
         def remove() -> tuple[int, list[str]]:
             size = storage.size(media / f"audio_{stamp}") or 0 if (media / f"audio_{stamp}").exists() else 0
@@ -431,8 +540,16 @@ class Bin:
             if root is None or root not in footage.parents:         # clips from before they were kept in the shoot folder
                 more, also = for_good(footage, clips)
                 freed, left = freed + more, left + also
+            for path in [p for files in sent for p in files]:
+                with contextlib.suppress(OSError):
+                    more = path.stat().st_size
+                    path.unlink()
+                    freed += more
             return freed + size, left
         freed, left = await asyncio.to_thread(remove)
+        server.footage.refuse(unwanted)
+        for bid in [b for b, c in self.data["clips"].items() if c.get("stamp") == stamp]:
+            freed += self._clip_for_good(bid)
         server.line_check.delete_recording(stamp)
         server.projects.put_recording(stamp, "")
         self.data["recordings"].pop(stamp, None)
@@ -450,6 +567,10 @@ class Bin:
                 raise Refused("It isn't in the recycle bin")
             self.forget_script(which)
             return out
+        if kind == "clip":
+            if which not in self.data["clips"]:
+                raise Refused("It isn't in the recycle bin")
+            return {**out, "freed": self._clip_for_good(which)}
         if kind == "recording":
             stamp = self.stamp_of(which)
             if not stamp:
@@ -513,6 +634,8 @@ class Bin:
                         out = {**await self.restore_script(which)}
                     elif kind == "project":
                         await self.restore_project(which)
+                    elif kind == "clip":
+                        self.restore_clip(which)
                     elif kind == "recording" and self.data["recordings"].pop(which, None):
                         self._save()
                     else:
