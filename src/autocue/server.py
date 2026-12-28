@@ -2477,7 +2477,7 @@ class WebServer:
                 said, back = await self.bin.delete_clip(data)
                 self._clip_undo = {"say": said, "at": round(time.time(), 3), "back": back}
             elif data["do"] == "take":
-                self.footage.allow([str(data.get("id") or "")])
+                self.footage.let_in(str(data.get("id") or ""))
                 self._clip_undo = None         # what it said of the clip is no longer so
                 await self.footage.scan()
             else:

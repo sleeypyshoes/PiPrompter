@@ -20,7 +20,7 @@ MOST = 40
 
 
 WORDS = {"arriving": "Arriving", "checking": "Checking", "waiting": "Waiting its turn", "ready": "Not copied yet",
-         "safe": "Copied and safe", "unmatched": "Not matched yet", "failed": "Failed"}
+         "safe": "Copied and safe", "unmatched": "Not matched yet", "failed": "Failed", "stopped": "Not kept"}
 FILING = "Filing"        # for one that is on this machine already, and is only being put in its session: nothing is arriving
 
 
@@ -97,6 +97,12 @@ def off(row: dict[str, Any]) -> dict[str, Any] | None:
     if row["state"] == "safe":
         return {"word": "Delete", "ask": f"It goes in the recycle bin, where you can restore it. {only}",
                 "send": {"how": "clip", "stamp": row["stamp"], "key": row["key"]}}
+    if row["state"] == "stopped":
+        if row.get("let"):
+            return {"word": "Clear", "ask": "It is taken off this list. It isn't here unless the camera sends it.", "no": "Leave it",
+                    "send": {"how": "forget", "id": row["id"], "name": row["name"]}}
+        return {"word": "Let it in", "no": "Leave it", "send": {"do": "take", "id": row["id"]},
+                "ask": "After this, send it again from the camera and it is kept." if row.get("wifi") else "It is copied from the card."}
     if "coming" in row:
         return {"word": "Stop", "ask": "What has come of it is thrown away. The clip stays on the camera, and isn't kept if the camera sends it again.",
                 "send": {"how": "stop", "account": row["account"], "file": row["coming"]}}
@@ -110,6 +116,22 @@ def off(row: dict[str, Any]) -> dict[str, Any] | None:
         return {"word": "Delete", "ask": f"It goes in the recycle bin, where you can restore it. {only}", "send": send}
     return {"word": "Stop" if row["state"] in ("arriving", "checking") else "Don't copy",
             "ask": "It stays on the card, and isn't copied unless you ask for it.", "send": send}
+
+
+def stopped(left: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The clips the person stopped or left out, each with what has become of it: none of them is here."""
+    rows = []
+    for clip in left:
+        if not clip.get("wifi"):
+            why = "Not copied. It is only on the card"
+        elif clip.get("let"):
+            why = "Not here yet: send it again from the camera"
+        elif clip.get("again"):
+            why = f"Sent again at {datetime.fromtimestamp(clip['again']).strftime('%H:%M')}, and not kept, as you had stopped it"
+        else:
+            why = "You stopped it, so it isn't here"
+        rows.append({**clip, "camera": "Over Wi-Fi" if clip.get("wifi") else clip.get("say") or "On the card", "size": None, "state": "stopped", "why": why})
+    return rows
 
 
 def live(copying: dict[str, Any] | None, now: float) -> list[dict[str, Any]]:
@@ -158,6 +180,12 @@ def the_line(rows: list[dict[str, Any]], card: bool, paused: bool, copying: bool
     if strays := of("unmatched"):
         on_card = card and any(not r.get("wifi") for r in strays)
         return f"Say where {_plural(len(strays), 'clip')} {'belongs' if len(strays) == 1 else 'belong'}" + (", leave the card in until then" if on_card else ""), "ask"
+    if lost := of("stopped"):
+        # Never "safe" with one of these: it isn't here, and somebody may wipe the card it is on
+        rest = "The rest is copied. " if of("safe") else ""
+        if not any(r.get("wifi") for r in lost):        # the person said so, and may take the card out: with this known
+            return f"{rest}{_plural(len(lost), 'clip')} you didn't copy {'is' if len(lost) == 1 else 'are'} only on the card", "ok"
+        return f"{rest}{_plural(len(lost), 'clip')} you stopped {'is' if len(lost) == 1 else 'are'} not here", "ask"
     if card and others:
         return f"{'Your sessions are copied. ' if rows else ''}{_plural(others, 'clip')} on the card {'is' if others == 1 else 'are'} in no session", "ok"
     if card:
@@ -167,7 +195,7 @@ def the_line(rows: list[dict[str, Any]], card: bool, paused: bool, copying: bool
 
 def build(jobs: dict[str, dict[str, Any]], copying: dict[str, Any] | None, waiting: list[dict[str, Any]], unmatched: list[dict[str, Any]],
           receiving: list[dict[str, Any]], cut_off: list[str], card: bool, paused: bool = False, now: float | None = None,
-          others: int = 0) -> dict[str, Any]:
+          others: int = 0, left: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     now = time.time() if now is None else now
     rows = live(copying, now)
     rows += [{**r, "wifi": True, "state": "arriving"} for r in receiving]
@@ -184,7 +212,9 @@ def build(jobs: dict[str, dict[str, Any]], copying: dict[str, Any] | None, waiti
     half = {(busy_with, c["key"]) for c in copying["clips"] if c.get("key") and not c.get("kept")} if copying else set()
     done = [r for r in copied(jobs, now) if (r["stamp"], r["key"]) not in half] if jobs else []
     seen = {(r.get("stamp"), r["name"], r["camera"]) for r in done}
-    rows = [r for r in rows if (r.get("stamp"), r["name"], r["camera"]) not in seen or r["state"] not in ("waiting", "ready")] + done
+    out = stopped(left or [])
+    rows = [r for r in rows if (r.get("stamp"), r["name"], r["camera"]) not in seen or r["state"] not in ("waiting", "ready")] + \
+        [r for r in out if r.get("wifi")] + done + [r for r in out if not r.get("wifi")]
     for row in rows:
         if row.get("stamp") in jobs:
             row["to"] = jobs[row["stamp"]].get("name") or "Untitled"

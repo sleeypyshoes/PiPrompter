@@ -147,14 +147,14 @@ def beginning(path: Path | str) -> str:
         return ""
 
 
-def begins(path: Path | str, starts: set[tuple[int, str]]) -> bool:
-    """Whether a file begins as one of these clips does."""
+def begins(path: Path | str, starts: set[tuple[int, str]]) -> tuple[int, str] | None:
+    """Which of these clips a file begins as, if any."""
     from .conform.cameras import _print
     try:
         size = os.path.getsize(path)
-        return any(length <= size and _print(Path(path), length) == known for length, known in list(starts))
+        return next(((length, known) for length, known in list(starts) if length <= size and _print(Path(path), length) == known), None)
     except OSError:
-        return False
+        return None
 
 
 class Nowhere:
@@ -435,6 +435,9 @@ class Inbox(Tray):
         self._on = False
         self._trays: dict[str, Tray] = {}
         self.unwanted: set[tuple[int, str]] = set()         # how the clips begin that the person stopped (beginning)
+        self.awaited: set[tuple[int, str]] = set()          # and those let in after all, that the camera is to send again
+        self.turned_away: dict[tuple[int, str], float] = {}     # the stopped ones it sent again, and when
+        self.arrived: set[tuple[int, str]] = set()          # those of either that are here whole after all
 
     # ------------------------------------------------------------ the account
 
@@ -599,11 +602,12 @@ class Inbox(Tray):
                 if file is None or file.closed or isinstance(file, Nowhere):
                     return
                 tray = self.cmd_channel._tray()
-                if not self.looked and inbox.unwanted and file.tell() >= START:
+                if not self.looked and file.name not in tray.thrown and inbox.unwanted and file.tell() >= START:
                     self.looked = True
                     file.flush()
-                    if begins(file.name, inbox.unwanted):
+                    if again := begins(file.name, inbox.unwanted):
                         tray.thrown.add(file.name)
+                        inbox.turned_away[again] = time.time()
                 if file.name in tray.thrown:
                     file.close()
                     self.file_obj = Nowhere(file.name)
@@ -707,6 +711,9 @@ class Inbox(Tray):
                 if not whole(file):
                     self.on_incomplete_file_received(file)
                     return
+                known = inbox.unwanted | inbox.awaited
+                if known and (it := begins(file, known)):
+                    inbox.arrived.add(it)
                 went = tray.file(Path(file))
                 print(f"[FTP] Received {Path(file).name}, {size / 1e6:.1f} MB"
                       + ("" if went else " (not a clip: left where the camera put it)"), flush=True)
