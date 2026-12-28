@@ -419,8 +419,11 @@ class Spoken:
 
     # ------------------------------------------------------------------ doing
 
-    async def do(self, what: str, began: float | None = None) -> tuple[bool, str]:
-        """One of the commands that needs no answer, as its button does it. Whether it did, and what to tell the person."""
+    async def do(self, what: str, began: float | None = None, sound: bool = False) -> tuple[bool, str]:
+        """
+        One of the commands that needs no answer, as its button does it. Whether it did, and what to tell the person.
+        sound: a freestyle with no cameras, whatever Record is set to.
+        """
         s = self.server
         no: Any = None                  # the page that pressed it: none
         s.last_activity = time.monotonic()
@@ -461,8 +464,8 @@ class Spoken:
         if what == "freestyle":
             if s.is_prompting:
                 return False, "Stop the read first"
-            await s._on_start_freestyle_message(None, {})
-            return (True, "Recording without a script") if s.free.on else (False, "Still working on the last one. Try again in a moment")
+            await s._on_start_freestyle_message(None, {"sound": sound})
+            return (True, "Recording sound only, without a script" if s.free.sound_only else "Recording without a script") if s.free.on else (False, "Still working on the last one. Try again in a moment")
         return False, "That isn’t one of the commands"
 
     async def _start(self, told: str = "Starting") -> tuple[bool, str]:
@@ -562,7 +565,10 @@ class Spoken:
         return web.json_response(self.state())
 
     async def _handle_control(self, request: web.Request) -> web.Response:
-        """The same commands for the suite's other apps: {"do": one of PHRASES}, and {"do": "new_project", "name": …}."""
+        """
+        The same commands for the suite's other apps: {"do": one of PHRASES}, and {"do": "new_project", "name": …}. With
+        {"do": "freestyle", "sound_only": true} that one is made with no cameras, and Record stays as it is set.
+        """
         data = await self._body(request)
         what = str(data.get("do") or "")
         more: dict[str, Any] = {}
@@ -579,7 +585,7 @@ class Spoken:
             done, told = await self.undo()
         elif what in PHRASES and what not in QUESTIONS:
             self.server.line_check.note_press("asked by another app", did=what)
-            done, told = await self.do(what)
+            done, told = await self.do(what, sound=data.get("sound_only") is True)
             if done and (what == "start" or what == "freestyle" or what == "top"):
                 more = await self.server.assist.begun()     # said to have begun only once sound is being kept
             elif done and what == "stop":

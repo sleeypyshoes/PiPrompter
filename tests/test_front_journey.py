@@ -56,6 +56,19 @@ class TestFromTheTileToStart:
           pjOpen(); out.push(on()); pjClose(); document.querySelector('#sb-list .sb-script').click(); out.push(on());""")
         assert got == ["sb-script", "pj-to-b", "sb-start"]
 
+    async def test_a_sound_only_freestyle_shows_the_microphone_and_no_cameras(self, tmp_path, monkeypatch):
+        """The camera pane came up, and the screen said Multicam (28 Dec 2026). A filmed one after it has the cameras again."""
+        got = await self.look(tmp_path, monkeypatch, """const shown = id => document.getElementById(id).getClientRects().length > 0, name = () => document.getElementById('cams-side-multicam').textContent;
+          const asked = []; const real_ = window.fetch; window.fetch = (u, o) => { if (u === '/multicam') asked.push(u); return real_(u, o); };
+          camsShow(true); await wait(500); out.push(shown('cams-sound'), name(), asked.length); freePickOpen(); document.getElementById('free-sound').click();
+          out.push(sent.find(m => m.type === 'start_freestyle').sound); await wait(1500);
+          out.push(free.on, free.sound, shown('cams-sound'), shown('cams-frame'), shown('cams-down'), shown('cams-mirror'), name(), document.getElementById('cams-sound-is').textContent,
+            document.getElementById('cams-sound-say').textContent.length > 0, document.getElementById('cams-rec').textContent.includes('Stop'), asked.length);
+          camsShow(false); Object.assign(free, { on: false }); standby.mode = 'video'; camsShow(true, false); await wait(500); out.push(shown('cams-sound'), name(), asked.length);
+          camsShow(false); standby.mode = 'audio'; menuForMode(); camsShow(true); await wait(300); out.push(shown('cams-sound'), document.getElementById('sb-side-multicam').textContent, asked.length);""")
+        assert got == [False, "Multicam", 1, True, True, True, True, False, False, False, "Freestyle", "Recording sound only", True, True, 1,
+                       False, "Multicam", 2, True, "Freestyle", 2]
+
     async def test_with_the_cameras_off_the_sound_page_is_there_at_once(self, tmp_path, monkeypatch):
         """The page was all but empty, with the sound a press further on (25 Dec 2026)."""
         got = await self.look(tmp_path, monkeypatch, """Object.defineProperty(window, 'MODE', { get: () => standby.mode }); const sound = () => soundShown() && document.getElementById('sb-sound').parentElement.id;
