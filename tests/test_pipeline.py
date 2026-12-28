@@ -555,3 +555,48 @@ class TestWhatWentWrong:
         assert in_words(OSError("The drive has gone")) == "The drive has gone"
         assert in_words(RuntimeError("No sound")) == "No sound"
         assert in_words(ValueError()) == "ValueError"
+
+
+class TestFailuresFromAnOlderVersion:
+    """What a failure kept on the disk says and does after an update."""
+
+    APP = "[Errno 2] No such file or directory: '/private/var/containers/Bundle/Application/E43A/Studio.app/Studio'"
+
+    @staticmethod
+    def kept(tmp_path, said):
+        stages = {"clean": {"state": "done"}, "ingest": {"state": "done"}, "conform": {"state": "failed", "asked": True, "message": said}}
+        (tmp_path / "jobs.json").write_text(json.dumps({"jobs": {A: {"name": "New script", "stages": stages}}}))
+        return Pipeline(tmp_path)
+
+    async def test_an_edit_an_ipad_refused_goes_again_by_itself(self, tmp_path, monkeypatch):
+        """The edit could never be made in that version: the update makes it, with nothing to press."""
+        monkeypatch.setenv("GORILLAGEAR_ONE_PROGRAM", "1")
+        made = asyncio.Event()
+
+        async def conform(job, q):
+            made.set()
+            return "Ready"
+        q = self.kept(tmp_path, self.APP)
+        q.sync(RECS)
+        q.register("conform", conform)
+        q.start()
+        try:
+            await asyncio.wait_for(made.wait(), 2)
+            await asyncio.sleep(0.05)
+            assert q.jobs[A]["stages"]["conform"]["state"] == "done"
+        finally:
+            await q.stop()
+
+    def test_elsewhere_it_stays_failed_in_plain_words(self, tmp_path, monkeypatch):
+        """On a computer the same words mean something else, so nothing starts by itself."""
+        monkeypatch.delenv("GORILLAGEAR_ONE_PROGRAM", raising=False)
+        stage = self.kept(tmp_path, self.APP).jobs[A]["stages"]["conform"]
+        assert (stage["state"], stage["message"]) == ("failed", "Studio couldn't be found")
+
+    def test_other_failures_wait_for_the_person(self, tmp_path, monkeypatch):
+        """A missing clip, or no room, is not put right by an update."""
+        monkeypatch.setenv("GORILLAGEAR_ONE_PROGRAM", "1")
+        for said, now in (("[Errno 2] No such file or directory: '/x/C0001.MP4'", "C0001.MP4 couldn't be found"),
+                          ("[Errno 28] No space left on device", "There is no room left to work in"), ("No sound", "No sound")):
+            stage = self.kept(tmp_path, said).jobs[A]["stages"]["conform"]
+            assert (stage["state"], stage["message"]) == ("failed", now)
