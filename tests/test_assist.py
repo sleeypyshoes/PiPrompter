@@ -370,6 +370,31 @@ class TestScripts:
             assert (await do(server, "delete_script", **ref))[0] == 409
         assert (await do(server, "restore_script", before="../scripts/Facts.md"))[0] == 409
 
+    async def test_into_another_project_and_back(self, server):
+        """A script goes into a project by its id here or in Studio, and says where it was. The file doesn't move."""
+        ref = await save(server)
+        server.projects.from_studio([{"id": "s1", "name": "Pizza", "parts": []}])
+        here = server.projects.by_studio("s1")["id"]
+        status, said = await do(server, "put_script", filename="Facts.md", project="s1")
+        assert status == 200 and (said["project"], said["was"]) == (here, "")
+        assert server.projects.of_script(ref) == here and (server.saved_dir / "Facts.md").exists()
+        assert (await do(server, "put_script", filename="Facts.md"))[1]["was"] == here
+        assert server.projects.of_script(ref) == ""
+        assert (await do(server, "put_script", filename="Facts.md", project="nope"))[0] == 409
+        assert (await do(server, "put_script", filename="../x.md", project="s1"))[0] == 409
+
+    async def test_copied(self, server):
+        """A copy has the same words. It is in the same project, unless another is given."""
+        ref, pid = await save(server), server.projects.make("Old one")
+        server.projects.put_script(ref, pid)
+        status, said = await do(server, "copy_script", filename="Facts.md")
+        assert status == 200 and said["filename"] == "Facts copy.md" and server.projects.of_script(said) == pid
+        assert (server.saved_dir / "Facts copy.md").read_text(encoding="utf-8") == SCRIPT
+        other = server.projects.make("Another")
+        assert server.projects.of_script((await do(server, "copy_script", filename="Facts.md", project=other))[1]) == other
+        assert server.projects.of_script((await do(server, "copy_script", filename="Facts.md", project=""))[1]) == ""
+        assert (await do(server, "copy_script", filename="gone.md"))[0] == 409
+
     async def test_not_the_one_being_read(self, server):
         ref = await save(server)
         await server._handle_script_open(Request(ref))

@@ -2971,14 +2971,30 @@ class WebServer:
     async def _handle_scripts(self, _request: web.Request) -> web.Response:
         """The scripts there are, by project, and the one on screen."""
         found, projects = self._get_sample_scripts(), self.projects.state()
+        listed = [s for group in ("saved", "extras", "samples") for s in found[group]]
+        words = await asyncio.to_thread(self._count_words, listed)
         return web.json_response({
             "projects": [{"id": p["id"], "name": p["name"], "studio": p.get("studio") or "", "archived": bool(p.get("archived"))} for p in projects["projects"]],
             "current": projects["current"],
             "scripts": [{"title": s["title"], "filename": s["filename"], "source": s["source"], "path": s["path"],
-                         "project": s.get("project", ""), "edited": s["edited"], "read": s["read"]}
-                        for group in ("saved", "extras", "samples") for s in found[group]],
+                         "project": s.get("project", ""), "edited": s["edited"], "read": s["read"], "words": n}
+                        for s, n in zip(listed, words, strict=True)],
             "loaded": self._loaded_script_info(), "prompting": self.is_prompting or self.free.on,
         }, headers={"Cache-Control": "no-store"})
+
+    def _count_words(self, listed: list[dict[str, Any]]) -> list[int]:
+        """How many words each script has. One is only read again once it was edited."""
+        was, self._words = getattr(self, "_words", {}), {}
+        for s in listed:
+            key = (s["source"], s["filename"], s["edited"])
+            if key not in was:
+                try:
+                    text = self._load_sample_script(s["filename"], s["source"]) or ""
+                except (OSError, UnicodeDecodeError):       # gone since, or no text
+                    text = ""
+                was[key] = sum(any(c.isalnum() for c in w) for w in text.split())       # not a heading's # or a list's dash
+            self._words[key] = was[key]
+        return [self._words[s["source"], s["filename"], s["edited"]] for s in listed]
 
     async def _handle_script_add(self, request: web.Request) -> web.Response:
         """Save a new script: {name, text, project?, folder?, part?, edited?}. With a part, it is that part's script. Never over one that is there, and what is on screen stays there.
@@ -3960,11 +3976,15 @@ class WebServer:
         await self._scripts_changed()
 
     async def _on_copy_script_message(self, ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
-        """A saved copy of any script in the list. What is on screen stays as it is."""
-        filename, source = str(data.get("filename") or ""), str(data.get("source") or "")
+        ref = await self.copy_script(str(data.get("filename") or ""), str(data.get("source") or ""))
+        if ref and ws is not None:
+            await ws.send_json({"type": "script_copied", **ref})
+
+    async def copy_script(self, filename: str, source: str, project: str | None = None) -> dict[str, str] | None:
+        """A saved copy of any script in the list, in the same project or in the one given. What is on screen stays as it is."""
         text = self._load_sample_script(filename, source)
         if text is None:
-            return
+            return None
         mine = self._saved_file(filename) if source == "saved" else None
         try:
             self.saved_dir.mkdir(parents=True, exist_ok=True)
@@ -3972,11 +3992,14 @@ class WebServer:
             target.write_text(text, encoding="utf-8", newline="\n")
         except OSError as e:
             logger.warning("Couldn't copy the script: %s", e)
-            return
-        self._label_like(target, {"filename": filename, "source": source})
+            return None
+        ref = self._saved_ref(target)
+        if project is None:
+            self._label_like(target, {"filename": filename, "source": source})
+        else:
+            self.projects.put_script(ref, project)
         await self._scripts_changed()
-        if ws is not None:
-            await ws.send_json({"type": "script_copied", **self._saved_ref(target)})
+        return ref
 
     async def _handle_timeline(self, request: web.Request) -> web.Response:
         """The takes to use, in script order, for the remote's playback bar."""

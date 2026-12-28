@@ -293,7 +293,8 @@ They can also ask how things are, which is how GORILLAGEAR Studio's connector wo
 what is on the screen and whether the sound is being recorded, `GET /assist/sound` for the microphone and its level, `GET
 /assist/look` for the text, and `GET /assist/recording/{id}?words=1&sound=1` for what a read is like, line by line: what to read
 again, and the words said beside the script. `POST /assist/do` clears the prompter, starts the retakes, and edits or deletes a
-script, always keeping the one that was.
+script, always keeping the one that was. `put_script` puts one in another project, by its id here or in Studio, and
+`copy_script` makes another of it.
 
 ### Listening to finished recordings
 
