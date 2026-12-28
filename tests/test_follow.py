@@ -2,6 +2,7 @@
 import asyncio
 import json
 
+import numpy as np
 import pytest
 
 import autocue.main as main_mod
@@ -364,3 +365,130 @@ class TestAShortLineReadAgain:
     async def test_a_line_that_is_nearer_is_not_taken_for_it(self, tmp_path):
         self.SCRIPT = "Is it rolling?\n\nIs it rolling?\n\nHe is rolling."
         assert (1, False) not in (await self.redo(tmp_path, "he's rolling")).takes()
+
+
+class TestTheFirstLineBadlyHeard:
+    """28 Dec 2026: "So this is GORILLAGEAR Studio" was heard as other words, taken for an ad lib, and its sound went to the next line's take."""
+    FIRST = "So this is GORILLAGEAR Studio."
+    TEXT = "\n\n".join([FIRST, LINES[1], LINES[2], LINES[3]])
+    NEXT = "nobody expected the ferry to carry a piano"
+
+    @pytest.mark.parametrize("name", ["go willingly a", "go really a", "gorilla gear", "guerrilla gear"])
+    def test_it_has_a_take_of_its_own(self, name):
+        """The words are those the recogniser made of it that day, and two it might."""
+        found = said(self.TEXT, (1, f"so this is {name} studio"), (6, self.NEXT))
+        assert [(v.line, v.read) for v in found] == [(0, True), (1, True)]
+        assert found[0].begins == pytest.approx(1.0) and found[0].ends < 6 and found[1].said[0].start == pytest.approx(6.0)
+
+    def test_a_false_start_of_the_next_line_is_not_put_in_it(self):
+        found = said(self.TEXT, (1, "so this is go willingly a studio"), (5, "body expected true"), (8, self.NEXT))
+        assert found[0].line == 0 and found[0].ends < 5
+        assert [v.line for v in found if v.read] == [0, 1]
+
+    @pytest.mark.parametrize("talk", ["okay so this is good are we ready", "is this thing on", "so this is the one with the ferry", "studio"])
+    def test_talk_before_the_read_is_no_line(self, talk):
+        assert 0 not in [v.line for v in said(self.TEXT, (1, talk), (6, self.NEXT))]
+
+    def test_nor_is_it_when_the_reader_was_put_further_on(self):
+        """Lines above where the reader was put were not asked for."""
+        follower = Follower(parse_script(self.TEXT), clock=lambda: 0.0)
+        follower.jump(follower.sentences[1].first_raw)
+        follower._from = -1.0
+        for at, text in ((1, "so this is go willingly a studio"), (6, self.NEXT)):
+            follower.hear([Heard(w, at + i * 0.4, at + i * 0.4 + 0.3) for i, w in enumerate(text.split())], True)
+        assert [v.line for v in visits(follower.words(), {s.index: s.text for s in follower.sentences})] == [1]
+
+    async def test_it_is_logged(self, tmp_path):
+        read = Read(tmp_path, self.TEXT)
+        for line in ("so this is go willingly a studio", LINES[1], LINES[2]):
+            await read.say(line)
+        await read.check.end_session(None)
+        assert read.takes() == [(0, False), (1, False), (2, False)]
+        assert read.check.results[0]["heard"] == "so this is go willingly a studio"
+        assert read.check.results[1]["heard"] == self.NEXT
+
+    async def test_read_again_from_the_top(self, tmp_path):
+        """The second run is a read of its own, though the first one's words are still known."""
+        read = Read(tmp_path, self.TEXT)
+        for _ in range(2):
+            for line in ("so this is go really a studio", LINES[1]):
+                await read.say(line)
+            read.follower.jump(0)
+            read.t += 2
+        await read.check.end_session(None)
+        assert read.takes() == [(0, False), (1, False)] * 2
+
+    async def test_read_again_alone(self, tmp_path):
+        """With no line after it to tell it by."""
+        read = Read(tmp_path, self.TEXT)
+        await read.say("so this is go willingly a studio")
+        await read.check.end_session(None)
+        assert read.takes() == [(0, False)]
+
+    async def test_talk_alone_is_no_take(self, tmp_path):
+        read = Read(tmp_path, self.TEXT)
+        await read.say("okay so this is good are we ready to go")
+        await read.check.end_session(None)
+        assert (0, False) not in read.takes()
+
+    def test_between_two_lines_it_is_found_beside_a_stumble(self):
+        text = "\n\n".join([LINES[1], self.FIRST, LINES[3]])
+        found = said(text, (1, self.NEXT), (6, "so this is go willingly a studio"), (10, "sorry one moment that lorry is loud"),
+                     (15, "every village along the river keeps its own calendar"))
+        assert [(v.line, v.read) for v in found] == [(0, True), (1, True), (2, True)] and found[1].ends < 10
+
+
+class TestALineInTheNextOnesSound:
+    """The accurate words of a take show the line before it, word for word: that line gets its take from there."""
+    TEXT = "\n\n".join(["So this is GORILLAGEAR Studio.", LINES[1], LINES[2]])
+    RATE = 16000
+
+    async def take(self, tmp_path, words, line=1, begins=4.0, before=None):
+        """A take of `line` in a clip of ten seconds, whose own first word is `begins` seconds in; then its accurate words come."""
+        read = Read(tmp_path, self.TEXT)
+        check = read.check
+        if before is not None:
+            await before(check, read)
+        spoken = [(w, round(1000 * (0.5 + 0.4 * i + (0.5 if i >= 5 else 0))), round(1000 * (0.8 + 0.4 * i + (0.5 if i >= 5 else 0)))) for i, w in enumerate(words.split())]
+        record = check._record(check.sentences[line], [], 100 + begins, 108.0)
+        sound = (np.arange(10 * self.RATE) // 10).astype("<i2")
+        check._keep_audio(record, sound.tobytes(), self.RATE, begins)
+        record.update(master="audio/run_01.wav", masterAt=20.0)
+        await check._said_online(record, -begins, (check.results, check.file, check.cutlist), (words, spoken))
+        return check, record
+
+    async def test_it_gets_its_take(self, tmp_path):
+        check, record = await self.take(tmp_path, "So this is GORILLAGEAR Studio. Nobody expected the ferry to carry a piano.", begins=3.0)
+        first = next(r for r in check.results if r["sentence"] == 0)
+        assert first["heard"] == "So this is GORILLAGEAR Studio." and not first["falseStart"] and first["online"] == "done"
+        assert record["heard"] == "Nobody expected the ferry to carry a piano." and "cutGoes" not in record
+        assert 0 not in [s.index for s in check.unread_lines(passed=True)]
+        # The same seconds of the run: its first word is half a second into the clip, which is 20 into the run
+        assert first["masterAt"] + first["audioLead"] == pytest.approx(20.5) and first["duration"] == pytest.approx(1.9)
+        assert record["masterAt"] + record["audioLead"] == pytest.approx(23.0)
+        assert first["masterAt"] + first["audioLength"] < 23.0
+        assert first["at"] < record["at"] - record["duration"]
+
+    async def test_with_an_earlier_go_at_its_own_line_between_them(self, tmp_path):
+        check, record = await self.take(tmp_path, "So this is GORILLAGEAR Studio. Nobody expected the- Nobody expected the ferry to carry a piano.")
+        assert [r["heard"] for r in check.results if r["sentence"] == 0] == ["So this is GORILLAGEAR Studio."]
+        assert record["heard"] == "Nobody expected the ferry to carry a piano." and record["cutGoes"] == "Nobody expected the-"
+
+    async def test_two_lines(self, tmp_path):
+        check, record = await self.take(tmp_path, "So this is GORILLAGEAR Studio. Nobody expected the ferry to carry a piano. "
+                                        "Engineers measured the bridge twice because the first answer looked wrong.", line=2)
+        assert [(r["sentence"], r["heard"].split()[0]) for r in check.results] == [(2, "Engineers"), (0, "So"), (1, "Nobody")]
+        assert record["heard"].startswith("Engineers measured")
+
+    @pytest.mark.parametrize("words", ["So this is good. Nobody expected the ferry to carry a piano.", "Studio. Nobody expected the ferry to carry a piano.",
+                                       "Nobody expected the ferry to carry a piano."])
+    async def test_an_ad_lib_stays_with_the_take(self, tmp_path, words):
+        check, record = await self.take(tmp_path, words)
+        assert len(check.results) == 1 and record["heard"] == words
+
+    async def test_a_line_with_a_take_from_then_keeps_it(self, tmp_path):
+        """Read again meanwhile, it is not given an older read."""
+        async def read_it(check, _read):
+            check._record(check.sentences[0], [], 105.0, 109.0)
+        check, record = await self.take(tmp_path, "So this is GORILLAGEAR Studio. Nobody expected the ferry to carry a piano.", before=read_it)
+        assert len(check.results) == 2 and record["heard"].startswith("So this is")
