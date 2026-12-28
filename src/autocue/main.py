@@ -374,7 +374,8 @@ class AutocueApp:
             return
         if server.is_paused:
             return
-        follower.quiet(server.redos[server.redo_at] if server.redos is not None else None)
+        if server.redos is None or server.redo_line is not None:    # not once a run's last line is read: nothing is left to go on to
+            follower.quiet(server.redo_line)
         place = follower.news()
         if place is not None:
             await server.mover.heard(place.on)

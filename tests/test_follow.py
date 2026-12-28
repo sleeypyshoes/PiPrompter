@@ -194,6 +194,25 @@ def test_no_words_no_visits():
 
 
 class TestInTheApp:
+    async def test_the_moment_after_the_last_line_of_a_retake_run_is_no_fault(self, running):
+        """The run is one past its last line until the prompter stops: the main loop still turns, and finds nothing to look up."""
+        s = running.server
+        s.script_text = TEXT
+        s._render = None
+        await s._render_and_broadcast_script()
+        running.transcriber, running.listener = object(), type("L", (), {"stop": lambda self: None, "words": lambda self, *a: []})()
+        running._sync_listener()
+        s.is_prompting = True
+        s.line_check.start_session()
+        s.redos, s.redo_at = [0], 1
+        await running._follow_tick()
+        assert s.redo_line is None and s._retakes()["at"] == 1 and s._retakes()["spans"] == []
+        s.redo_at = 0
+        await running._follow_tick()
+        assert s.redo_line == 0
+        s.redos = None
+        assert s.redo_line is None
+
     async def test_the_smooth_way_needs_no_line_check_and_pause_holds_it(self, running):
         s = running.server
         s.script_text = TEXT
