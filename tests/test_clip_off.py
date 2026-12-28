@@ -194,7 +194,7 @@ class TestStoppedWhileCopying:
                 assert arriving[0]["off"]["word"] == "Stop"
                 stopped.append(arriving[0]["name"])
                 await rig.bin.delete_clip(arriving[0]["off"]["send"])
-                assert row(rig, stopped[0]) is None
+                assert row(rig, stopped[0])["state"] == "stopped"
         rig.footage.moved_on = moved_on
         await copied(rig)
         other = {"C0004.MP4": "C0005.MP4", "C0005.MP4": "C0004.MP4"}[stopped[0]]
@@ -220,7 +220,7 @@ class TestStoppedWhileCopying:
         card = files(tmp_path / "a74")
         assert row(rig, "C0003.MP4")["off"]["word"] == "Don't copy"
         said, back = await off(rig, "C0003.MP4")
-        assert "stays on the card" in said and row(rig, "C0003.MP4") is None and not rig.bin.listed()
+        assert "stays on the card" in said and row(rig, "C0003.MP4")["why"] == "Not copied. It is only on the card" and not rig.bin.listed()
         await rig.bin.undo_clip(back)
         assert row(rig, "C0003.MP4")["state"] == "unmatched" and files(tmp_path / "a74") == card
 
@@ -275,20 +275,39 @@ class TestOverWifi:
         r = await until(arriving)
         assert r["off"]["word"] == "Stop"
         await wifi.bin.delete_clip(r["off"]["send"])
-        assert row(wifi, "C0001.MP4") is None
+        assert row(wifi, "C0001.MP4")["why"] == "You stopped it, so it isn't here"
         await asyncio.to_thread(sock.sendall, data[5 * MB:])
         sock.close()
         assert ftp.voidresp().startswith("226")                 # the camera is satisfied, and goes on to its next
+        wifi.footage._look_at_whats_arriving()
+        assert "again" not in row(wifi, "C0001.MP4")["why"]     # that was the sending that was stopped, not another
         await send(box, "C0001.MP4", data)                      # and again, whole
         await send(box, "C0001_1.MP4", data)
         await wifi.footage.scan()
-        assert not list(box.folder.rglob("*.MP4")) and not wifi.footage.coming()["rows"]
-        assert [c["say"] for c in wifi.footage.left()] == ["Stopped on its way over Wi-Fi"]
+        assert not list(box.folder.rglob("*.MP4")) and len(wifi.footage.coming()["rows"]) == 1
+        wifi.footage._look_at_whats_arriving()
+        told = row(wifi, "C0001.MP4")                           # it is said, and nothing is called safe
+        assert told["word"] == "Not kept" and told["why"].startswith("Sent again at ") and told["off"]["word"] == "Let it in"
+        assert wifi.footage.coming()["line"] == "1 clip you stopped is not here" and wifi.footage.coming()["look"] == "ask"
+        assert json.loads(wifi.footage._refused_file.read_text())[told["id"]]["again"]      # also after a restart
         await send(box, "C0001.MP4", film(t.T0 + 60, 30.0, 9 * MB))
         assert len(list(box.folder.rglob("C0001.MP4"))) == 1    # another clip, whatever it is called
-        wifi.footage.allow([wifi.footage.left()[0]["id"]])
+        wifi.footage.let_in(told["id"])
+        waits = next(r for r in wifi.footage.coming()["rows"] if r["state"] == "stopped")
+        assert "send it again" in waits["why"] and "safe" not in wifi.footage.coming()["line"]
         await send(box, "C0001.MP4", data)
         assert len(list(box.folder.rglob("C0001.MP4"))) == 2
+        wifi.footage._look_at_whats_arriving()
+        assert not wifi.footage.left() and not wifi.footage.refused     # here, so no longer listed as missing
+
+    async def test_let_in_and_then_not_wanted(self, wifi):
+        """One that was let in but never sent can be taken off the list, and the camera may still send it."""
+        wifi.footage.refuse({"start:4194304:abc": {"name": "C0001.MP4", "camera": ""}})
+        wifi.footage.let_in("start:4194304:abc")
+        r = row(wifi, "C0001.MP4")
+        assert r["off"]["word"] == "Clear" and not wifi.footage.inbox.unwanted and wifi.footage.inbox.awaited
+        await wifi.bin.delete_clip(r["off"]["send"])
+        assert row(wifi, "C0001.MP4") is None and not wifi.footage.refused
 
     async def test_too_little_to_know_it_by(self, wifi):
         """The first bytes are alike in every clip of a camera: it is not stopped by those, or others would be too."""

@@ -21,8 +21,8 @@ def clip(size=100, at=NOW - 60, proxy=False):
     return {"size": size, "in": "ILCE-7M4", "from": "Card", "proxy": proxy, "at": at}
 
 
-def build(jobs, copying=None, waiting=(), unmatched=(), receiving=(), cut_off=(), card=True, paused=False):
-    return footlist.build(jobs, copying, list(waiting), list(unmatched), list(receiving), list(cut_off), card, paused, NOW)
+def build(jobs, copying=None, waiting=(), unmatched=(), receiving=(), cut_off=(), card=True, paused=False, left=()):
+    return footlist.build(jobs, copying, list(waiting), list(unmatched), list(receiving), list(cut_off), card, paused, NOW, left=list(left))
 
 
 class TestTheLine:
@@ -64,6 +64,14 @@ class TestTheLine:
         got = build({}, cut_off=["C0009.MP4"], card=False)
         assert got["rows"][0]["state"] == "failed" and "send it again" in got["rows"][0]["why"]
         assert build({}, cut_off=["C0009.MP4"], card=True)["line"] == "1 clip didn't copy"      # the card has nothing to do with it
+
+    def test_a_stopped_clip_is_never_called_safe(self):
+        """With the rest copied, the line says what isn't here, and each such clip has its row."""
+        jobs = {A: job("TEST FTP", footage={"ILCE-7M4/C0004.MP4": clip()})}
+        got = build(jobs, left=[{"id": "start:1:a", "name": "C0006.MP4", "wifi": True}], card=False)
+        assert got["line"] == "The rest is copied. 1 clip you stopped is not here" and got["look"] == "ask" and got["count"] == "1 of 2 clips in"
+        got = build(jobs, left=[{"id": "1:a", "name": "C0006.MP4", "say": "On Card"}], card=True)
+        assert got["line"] == "The rest is copied. 1 clip you didn't copy is only on the card" and got["rows"][-1]["word"] == "Not kept"
 
     def test_over_wifi_the_size_is_not_known_until_it_is_here(self):
         got = build({}, receiving=[{"name": "C0001.MP4", "camera": "A7 IV", "size": None, "got": 5_000_000, "speed": 12_000_000}], card=False)

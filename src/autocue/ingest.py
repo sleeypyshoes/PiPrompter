@@ -613,7 +613,7 @@ class Footage:
             del self.cards[dev]
 
     def state(self) -> dict[str, Any]:
-        return {**self.settings, "problem": self.problem, "check": CHECK, "unmatched": self.unmatched, "older": self.older, "list": self.coming(), "left": self.left(),
+        return {**self.settings, "problem": self.problem, "check": CHECK, "unmatched": self.unmatched, "older": self.older, "list": self.coming(),
                 "wifi": self.inbox.state() if self.inbox is not None else None,
                 "cards": [{k: v for k, v in card.items() if k not in ("ours", "account", "uuid", "maker")} for card in self.cards.values()]}
 
@@ -624,10 +624,11 @@ class Footage:
         shown = {s: j for s, j in self.pipeline.jobs.items() if not self.pipeline.hidden(s)}      # not those in the bin or the Archive
         return footlist.build(shown, self.copying, self.waiting, self.unmatched, self.receiving, sorted(set(cut_off)),
                               any(not c.get("inbox") for c in self.cards.values()), self.pipeline.busy(),
-                              others=sum(row["clips"] for row in self.older))
+                              others=sum(row["clips"] for row in self.older), left=self.left())
 
     def _look_at_whats_arriving(self) -> None:
         """How much of each file coming over Wi-Fi is here, and how fast it comes."""
+        self._hear_of_the_stopped()
         now, rows, seen = time.monotonic(), [], {}
         if self.inbox is not None and self.settings["ftp"] and self.inbox.running:
             for _ident, about, tray in self.inbox.trays():
@@ -843,7 +844,32 @@ class Footage:
 
     def _tell_the_inbox(self) -> None:
         if self.inbox is not None:
-            self.inbox.unwanted = {(int(size), print_) for k in self.refused if k.startswith("start:") for size, print_ in [k[6:].split(":")]}
+            starts = {(int(size), print_): about for k, about in self.refused.items() if k.startswith("start:") for size, print_ in [k[6:].split(":")]}
+            self.inbox.unwanted = {start for start, about in starts.items() if not about.get("let")}
+            self.inbox.awaited = {start for start, about in starts.items() if about.get("let")}
+
+    def _hear_of_the_stopped(self) -> None:
+        """What the inbox has seen of the clips that were stopped: sent again and not kept, or here after all."""
+        if self.inbox is None or not (self.inbox.turned_away or self.inbox.arrived):
+            return
+        again, self.inbox.turned_away = self.inbox.turned_away, {}
+        for (size, print_), at in again.items():
+            if about := self.refused.get(f"start:{size}:{print_}"):
+                about["again"] = round(at)
+        here, self.inbox.arrived = self.inbox.arrived, set()
+        for size, print_ in here:
+            self.refused.pop(f"start:{size}:{print_}", None)
+        self._keep_refused()
+
+    def let_in(self, ident: str) -> None:
+        """A clip that was left out is wanted after all. One stopped over Wi-Fi isn't here, and is listed until it is."""
+        about = self.refused.get(ident)
+        if about is not None and ident.startswith("start:"):
+            about.pop("again", None)
+            about.update(let=True, at=round(time.time()))
+            self._keep_refused()
+        else:
+            self.allow([ident])
 
     def _forget_the_stopped(self) -> None:
         """One stopped on its way is known only by how it begins: after some days it may come again."""
@@ -862,7 +888,8 @@ class Footage:
 
     def allow(self, idents: list[str]) -> None:
         """They are wanted after all."""
-        if any([self.refused.pop(i, None) for i in idents]):
+        were = [self.refused.pop(i, None) for i in idents]
+        if any(were):
             self._keep_refused()
 
     def _refused_on(self, folder: Path) -> list[list[tuple[Path, str]]]:
@@ -878,10 +905,10 @@ class Footage:
         return found
 
     def left(self) -> list[dict[str, Any]]:
-        """The clips that aren't taken and could be: on a card that is in, or stopped on their way over Wi-Fi."""
+        """The clips that aren't here and could be: stopped on their way over Wi-Fi, or left on a card that is in."""
         binned = self.binned()
-        return [{"id": k, "name": about.get("name") or "A clip", "say": "Stopped on its way over Wi-Fi"} for k, about in self.refused.items()
-                if k.startswith("start:")] + [row for row in self.left_out if row["id"] not in binned and row["id"] in self.refused]
+        return [{"id": k, "name": about.get("name") or "A clip", "wifi": True, "let": bool(about.get("let")), "again": about.get("again")}
+                for k, about in self.refused.items() if k.startswith("start:")] + [row for row in self.left_out if row["id"] not in binned and row["id"] in self.refused]
 
     def files_of(self, ident: str) -> tuple[dict[str, Any] | None, list[Path]]:
         """Where a clip lies now, by what is in it: (its card, the clip and its proxy and sidecar)."""
@@ -930,8 +957,8 @@ class Footage:
         start = ftpin.beginning(path)
         if not start:
             return "Too little of it has come to know it by: try again in a moment"
+        tray.throw_away(path)               # first, or this sending of it could be taken for another
         self.refuse({f"start:{start}": {"name": row["name"], "camera": row["camera"]}})
-        tray.throw_away(path)
         self._look_at_whats_arriving()
         return ""
 

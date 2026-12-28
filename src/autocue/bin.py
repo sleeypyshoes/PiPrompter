@@ -214,6 +214,9 @@ class Bin:
             if why := footage.clear_cut_off(str(ask.get("name") or "")):
                 raise Refused(why)
             return f"{ask['name']} was cleared", None
+        if how == "forget":
+            footage.allow([ident])
+            return f"{ask.get('name') or 'The clip'} is off the list", None
         job = server.pipeline.jobs.get(stamp)
         if job is not None and not self.gone(stamp) and footage.alone(stamp, ident, key) and (key in (job["facts"].get("footage") or {}) if key else ident):
             other = [s for s, st in job["stages"].items() if s != "ingest" and st["state"] == "running"]

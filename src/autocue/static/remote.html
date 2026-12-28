@@ -558,7 +558,7 @@
     .fl-top { display: flex; align-items: baseline; gap: 10px; }
     .fl-top .nm { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
     .fl-top .st { flex: none; font-size: 13px; color: var(--gg-muted); }
-    .fl.safe .st { color: var(--gg-ok); } .fl.failed .st, .fl .why { color: var(--gg-error-text); } .fl.unmatched .st, .fl.ready .st { color: var(--gg-warn); }
+    .fl.safe .st { color: var(--gg-ok); } .fl.failed .st, .fl .why { color: var(--gg-error-text); } .fl.unmatched .st, .fl.ready .st, .fl.stopped .st { color: var(--gg-warn); }
     .fl .ab { font-size: 13px; color: var(--gg-muted); margin-top: 2px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
     .fl .bar { height: 6px; border-radius: 3px; background: var(--gg-line); margin-top: 6px; overflow: hidden; }
     .fl .bar i { display: block; height: 100%; border-radius: 3px; background: var(--gg-accent); transition: width .6s linear; }
@@ -1572,7 +1572,6 @@
                 <button class="small-btn" id="fl-eject" type="button" hidden>Eject the card</button></div>
             <div id="fl-undo" role="status"></div>
             <div id="fl-rows"></div>
-            <div id="fl-left"></div>
             <div id="fl-older"></div>
             <div class="note">Every clip coming in, from a card or over Wi-Fi. In the wrong session? Choose the right one: the clip is moved, not copied again, and nothing is lost. Don't want one? Stop it or delete it: nothing on a card or in a camera is changed.</div>
 
@@ -5778,7 +5777,7 @@
                 choose(`data-stray="${flAttr(r.id)}" data-dev="${flAttr(r.dev)}"`, parts ? `What ${r.name} is for` : `Which session ${r.name} belongs to`, '', 'Choose…', '<option value="new">None of these: on its own</option>') + '</div>';
             else if (r.to) html += `<div class="fl-to"><span>In ${escapeHtml(r.to)}</span>` + (r.state === 'safe' ?
                 choose(`data-filed="${flAttr(r.key)}" data-stamp="${flAttr(r.stamp)}"`, `Move ${r.name} to`, r.stamp, 'Move to…', '<option value="new">None of these: on its own</option>') : '') + '</div>';
-            if (r.off) html += '<div class="fl-off">' + (flAsk === key ? `<p>${escapeHtml(r.off.ask)}</p><button class="small-btn" type="button" data-keep>Keep it</button>` +
+            if (r.off) html += '<div class="fl-off">' + (flAsk === key ? `<p>${escapeHtml(r.off.ask)}</p><button class="small-btn" type="button" data-keep>${escapeHtml(r.off.no || 'Keep it')}</button>` +
                 `<button class="small-btn armed" type="button" data-off="${flAttr(JSON.stringify(r.off.send))}" aria-label="${flAttr(`${r.off.word}: ${r.name}`)}">${escapeHtml(r.off.word)}</button>`
                 : `<button class="small-btn" type="button" data-ask="${flAttr(key)}" aria-label="${flAttr(`${r.off.word}: ${r.name}`)}">${escapeHtml(r.off.word)}</button>`) + '</div>';
             let el = [...box.children].find(x => x.dataset.key === key);
@@ -5788,10 +5787,8 @@
             if (box.children[n] !== el) box.insertBefore(el, box.children[n] || null);
         });
         [...box.children].forEach(x => { if (!seen.has(x.dataset.key)) x.remove(); });
-        const undo = footage.undo, left = footage.left || [];
+        const undo = footage.undo;
         dvPut('fl-undo', !undo ? '' : `<div class="row"><span class="lbl">${escapeHtml(undo.say)}</span>${undo.back ? `<button class="small-btn" type="button" data-undo="${undo.at}">Undo</button>` : ''}</div>`);
-        dvPut('fl-left', !left.length ? '' : '<div class="note">Not taken, as you stopped or deleted them. One sent over Wi-Fi has to be sent again from the camera.</div>' +
-            left.map(c => `<div class="row"><span class="lbl">${escapeHtml(c.name)}. ${escapeHtml(c.say)}</span><button class="small-btn" type="button" data-take="${flAttr(c.id)}" aria-label="Take ${flAttr(c.name)} after all">Take it after all</button></div>`).join(''));
         const older = footage.older || [];
         dvPut('fl-older', !older.length ? '' : `<div class="note">On the card, in no session: filmed without the prompter. ${parts ? 'Say what it is for and it is copied into that part. ' : ''}Copy makes a shoot of its own, and nothing on the card is changed.</div>` +
             older.map(o => `<div class="row"><span class="lbl">${escapeHtml(o.about)}</span>${parts ? `<select data-bring-to="${flAttr(o.key)}" aria-label="What is ${flAttr(o.about)} for?"><option value="">What is it for?</option>${parts}</select>` : ''}<button class="small-btn" type="button" data-bring="${flAttr(o.key)}">Copy</button></div>`).join(''));
@@ -5811,14 +5808,14 @@
         flAsk = '';
         await fetchJobs(); renderClips();
     });
-    ['fl-undo', 'fl-left'].forEach(id => $(id).addEventListener('click', async e => {
+    $('fl-undo').addEventListener('click', async e => {
         const b = e.target.closest('button');
         if (!b) return;
         b.disabled = true;
-        await footagePost('/footage/clip', b.dataset.take ? { do: 'take', id: b.dataset.take } : { do: 'undo', at: Number(b.dataset.undo) });
+        await footagePost('/footage/clip', { do: 'undo', at: Number(b.dataset.undo) });
         b.disabled = false;
         await fetchJobs(); renderClips();
-    }));
+    });
     $('fl-older').addEventListener('click', async e => {
         const b = e.target.closest('[data-bring]');
         if (!b) return;
