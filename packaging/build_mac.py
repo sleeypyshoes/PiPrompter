@@ -36,6 +36,17 @@ def run(*command, **more) -> None:
     subprocess.run([str(c) for c in command], check=True, **more)
 
 
+def disk_image(*command):
+    """Run hdiutil, and again if it fails: macOS may still be looking through new files, and says "Resource busy" or "temporarily unavailable"."""
+    for go in range(5):
+        try:
+            return run("hdiutil", *command)
+        except subprocess.CalledProcessError:
+            if go == 4:
+                raise
+            time.sleep(10)
+
+
 def selftest(program: Path, version: str) -> None:
     said = BUILD / "selftest.json"
     said.unlink(missing_ok=True)
@@ -106,16 +117,9 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         run("ditto", app, Path(tmp) / app.name)
         os.symlink("/Applications", Path(tmp) / "Applications")
-        for go in range(5):             # macOS may still be looking through the new files, and says "Resource busy"
-            try:
-                run("hdiutil", "create", "-volname", "PiPrompter", "-srcfolder", tmp, "-format", "UDZO", "-ov", image)
-                break
-            except subprocess.CalledProcessError:
-                if go == 4:
-                    raise
-                time.sleep(10)
+        disk_image("create", "-volname", "PiPrompter", "-srcfolder", tmp, "-format", "UDZO", "-ov", image)
     with tempfile.TemporaryDirectory() as tmp:
-        run("hdiutil", "attach", image, "-nobrowse", "-readonly", "-mountpoint", Path(tmp) / "image")
+        disk_image("attach", image, "-nobrowse", "-readonly", "-mountpoint", Path(tmp) / "image")
         try:
             run("ditto", Path(tmp) / "image" / app.name, Path(tmp) / app.name)
         finally:
