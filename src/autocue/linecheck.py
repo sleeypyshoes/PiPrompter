@@ -72,6 +72,9 @@ LEAD = 10.0         # and this long before the prompter entered it (after an
                     # ad-lib the prompter can be late finding its place)
 UNSEEN = 20.0       # how far back to look for a sentence nobody saw begin
 JUMP_SETTLE = 1.5   # seconds after a manual move before sentences count again
+SAME_WORDS = 0.9    # the accurate words are a line's when they are this much like it, letter for letter
+MINE_LEFT = 0.6     # and what is left must still be this much like the take's own line
+GIVEN_ROOM = 0.25   # seconds kept either side of a line found in the take after it
 SAID = 60.0         # words said this long before a line are kept with its take
 ENDING_PAUSE = 0.3  # seconds: a pause this long ends a line's ad-libbed ending
 RESTART_MIN = 3     # words into a line before going back counts as a restart
@@ -316,6 +319,32 @@ def trimmed(take: dict[str, Any], spans: list[tuple[float, float, list[int]]] | 
             words.append([text, round((a / 1000 - start + at) * 1000), round((b / 1000 - start + at) * 1000)])
         at += end - start
     return {**take, "words": words, "duration": round(at, 3)}
+
+
+def said_before(line: str, own: str, words: list[str]) -> tuple[int, int] | None:
+    """
+    Where in the accurate words of a take the line before its own was said, all of it: (its first word, the one after its last).
+    `own`: the take's own line, which must still be there after it. The last place, if it was said twice.
+    """
+    want, keys = "".join(said_keys(line)), ["".join(said_keys(w)) for w in words]
+    count = len(said_keys(line))
+    if count < 2:
+        return None                 # a word on its own is found in any ad lib
+
+    def like(a: str, b: str) -> float:
+        return SequenceMatcher(None, a, b, autojunk=False).ratio()
+    best: tuple[float, int, int] | None = None
+    for i in range(len(keys)):
+        for j in range(i + max(1, count - 2), min(len(keys), i + count + 2) + 1):
+            alike = like(want, "".join(keys[i:j]))
+            if alike >= SAME_WORDS and (best is None or alike >= best[0]):
+                best = (alike, i, j)
+    if best is None:
+        return None
+    mine = "".join(said_keys(own))
+    if mine and like(mine, "".join(keys[best[2]:])) < max(MINE_LEFT, like(mine, "".join(keys[best[1]:]))):
+        return None                 # those words are the take's own line, or part of it
+    return best[1], best[2]
 
 
 def last_go(line: str, words: list[str]) -> int:
@@ -1129,7 +1158,7 @@ class LineCheck:
             if sentence is None or sentence.header:
                 continue
             read = visit.read
-            if visit.share < follow.WHOLE and (visit.again or (
+            if visit.share < follow.WHOLE and not visit.whole and (visit.again or (
                     (visit.words[-1].cut or not visit.closed) and visit.words[-1].k < visit.words[-1].of - 3)):
                 read = False        # begun afresh, or left (a stop, a jump, a pause) before its end
             if not read and not visit.given_up and visit.hits < follow.STRAY_HITS:
@@ -1490,12 +1519,74 @@ class LineCheck:
                 self._keep_last_go(record, cut)
         results, file, cutlist = session
         if results is self.results:
+            if result is not None:
+                await self._give_back(record)
             self._fit_takes()
             if result is not None and self.settings.get("auto_tidy"):
                 self._tidy_soon()
         self._save(results, file, cutlist)
         if results is self.results:     # else a new session has begun: the files are right
             await self.notify({"type": "line_updated", "line": public(record)})
+
+    async def _give_back(self, record: dict[str, Any]) -> None:
+        """
+        The lines just before a take's own that are in its sound, word for word, and have no take: each gets one, cut from that
+        sound. The prompter's own recogniser hadn't made them out (a name in them, mostly), so they were taken for an ad lib.
+        """
+        words = [*(record.get("earlier") or []), *record["words"]]
+        if record.get("freestyle") or record["falseStart"] or not record.get("audio") or not words:
+            return
+        began = record.get("at", 0.0) - record["duration"]
+        upto, made = len(words), []
+        for index in range(record["sentence"] - 1, max(-1, record["sentence"] - 4), -1):
+            line = self.sentences[index] if index < len(self.sentences) else None
+            if line is None or line.header:
+                break
+            if any(r["sentence"] == index and usable(r) and r.get("at", 0.0) > began + words[0][1] / 1000 for r in self.results):
+                break               # it has one, from then or since
+            found = said_before(line.text, record["text"] if not made else "", [w[0] for w in words[:upto]])
+            if found is None:
+                break
+            made.append((line, *found))
+            upto = found[0]
+        if not made:
+            return
+        from .wavs import read_wav
+        lead, takes = float(record.get("audioLead") or 0.0), []
+        for line, i, j in reversed(made):
+            first, last = lead + words[i][1] / 1000, lead + words[j - 1][2] / 1000
+            low = lead + words[i - 1][2] / 1000 if i else 0.0
+            high = lead + words[j][1] / 1000
+            a, b = max(0.0, first - GIVEN_ROOM, min(first, (low + first) / 2)), min(last + GIVEN_ROOM, max(last, (last + high) / 2))
+            try:
+                rate, sound = await asyncio.to_thread(read_wav, self.out_dir / record["audio"], a, b - a)
+            except (OSError, ValueError) as e:
+                print(f"[TAKE] couldn't read the sound of a take: {e}")
+                return
+            takes.append((line, i, j, a, first, last, rate, (np.clip(sound, -1.0, 1.0) * 32767).astype("<i2").tobytes()))
+        if not any(r is record for r in self.results):
+            return                  # another recording has begun meanwhile
+        for line, i, j, a, first, last, rate, pcm in takes:
+            said = [Heard(str(w), lead + x / 1000 - first, lead + y / 1000 - first, 1.0) for w, x, y in words[i:j]]
+            take = self._record(line, said, 0.0, last - first)
+            ended = began + last - lead
+            take.update(at=round(ended, 3), time=datetime.fromtimestamp(ended).isoformat(timespec="milliseconds"), online="done",
+                        startTimecode=timecode(began + first - lead, self.fps), timecode=timecode(ended, self.fps))
+            self._keep_audio(take, pcm, rate, first - a)
+            if record.get("master") and record.get("masterAt") is not None:
+                take.update(master=record["master"], masterAt=round(record["masterAt"] + a, 4))
+            await self._publish(take)
+        # What is left of the take begins after them
+        before, end = len(record.get("earlier") or []), made[0][2]
+        if end > before:
+            self._keep_last_go(record, end - before)
+            record.pop("cutGoes")
+        else:
+            record["cutGoes"] = " ".join(w[0] for w in words[end:before])
+            if not record["cutGoes"]:
+                record.pop("cutGoes")
+        if not self.in_session:         # the screens were told at the end of the read which lines have no take
+            await self.notify({"type": "line_check_state", **self.state()})
 
     def _keep_last_go(self, record: dict[str, Any], cut: int) -> None:
         """Earlier goes at the line are in this take: start it at the last one."""
