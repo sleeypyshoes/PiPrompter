@@ -145,13 +145,28 @@ class TestEachRecordingSaysItsMode:
         assert server.sound_only(check.stamp) is True
         assert server.sound_only("2001-01-01_00-00-00") is False
 
-    async def test_switching_with_a_recording_open_marks_it_too(self, server):
+    @pytest.mark.parametrize("made, then", [("audio", "video"), ("video", "audio")])
+    async def test_switching_afterwards_leaves_the_open_recording_as_it_was_made(self, server, made, then):
+        """A sound-only freestyle became a filmed one when Record was put back, and was given other shoots' clips (28 Dec 2026)."""
         check = server.line_check
+        await server._handle_mode_save(Request({"mode": made}))
         await read_a_line(server)
-        assert server.sound_only(check.stamp) is False
-        await server._handle_mode_save(Request({"mode": "audio"}))
+        await server._on_stop_prompting_message(None, {})
+        await server._handle_mode_save(Request({"mode": then}))
+        check._save()
         check.settle()
-        assert server.sound_only(check.stamp) is True
+        assert server.mode == then and server.sound_only(check.stamp) is (made == "audio")
+
+    @pytest.mark.parametrize("runs, sound_only", [(("audio", "audio"), True), (("audio", "video"), False), (("video", "audio"), False)])
+    async def test_a_recording_carried_on_is_sound_only_if_every_run_is(self, server, runs, sound_only):
+        """One filmed run has clips to come, whatever the others are."""
+        check = server.line_check
+        for mode in runs:
+            await server._handle_mode_save(Request({"mode": mode}))
+            await read_a_line(server)
+            await server._on_stop_prompting_message(None, {})
+        check.settle()
+        assert server.sound_only(check.stamp) is sound_only
 
     async def test_a_recording_from_the_day_it_was_called_voiceover_is_sound_only(self, server):
         check = server.line_check

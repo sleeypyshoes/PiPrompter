@@ -155,6 +155,51 @@ class TestChoosing:
         (media / f"session_{STAMP}.json").write_text(json.dumps({"events": []}), encoding="utf-8")
         assert len(footage.wanted(STAMP, {"mount": str(tmp_path / "card")})) == 8
 
+    @staticmethod
+    def evening(tmp_path, mode):
+        """28 Dec 2026, by its own times: an interview of two recordings, a sound-only freestyle, a filmed one. The camera is 41.7 s ahead."""
+        folder = make_card(tmp_path / "card", {"C0008": SHOT + 28 + 41.7, "C0009": SHOT + 79 + 41.7, "C0010": SHOT + 1321 + 41.7}, proxies=False)
+        media = tmp_path / "media"
+        media.mkdir()
+
+        def studio(began, ended):       # an interview's cameras: Studio rolls them, and only multicam tells of it
+            return [{"t": began, "camera": "multicam", "event": "recording_started", "confirmed": {"4f": "then"}},
+                    {"t": ended, "camera": "A7IV", "event": "stopped"}, {"t": ended, "camera": "multicam", "event": "recording_stopped"}]
+        for stamp, how, events, takes in (
+                ("2026-12-28_04-05-49", "video", studio(SHOT, SHOT + 28), (5, 26)), ("2026-12-28_04-06-21", "video", studio(SHOT + 32, SHOT + 79), (40, 75)),
+                ("2026-12-28_04-22-49", mode, [], (1032, 1064)),
+                ("2026-12-28_04-26-33", "video", [{"t": SHOT + 1245, "camera": "A7IV", "event": "roll_sent"}, {"t": SHOT + 1321, "camera": "A7IV", "event": "stopped"}], (1250, 1315))):
+            (media / f"session_{stamp}.json").write_text(json.dumps({"mode": how, "events": events}), encoding="utf-8")
+            (media / f"lines_{stamp}.jsonl").write_text("".join(json.dumps({"at": SHOT + t}) + "\n" for t in takes), encoding="utf-8")
+        footage = Footage(Pipeline(media), media, None, FakeVolumes())
+        footage.pipeline.sync([{"stamp": p.stem[8:], "name": "x"} for p in media.glob("session_*.json")])
+        assert footage.offset(folder) == pytest.approx(41.7, abs=.5)
+        return footage, {"mount": str(tmp_path / "card"), "dev": "sdb1", "name": "A7IV"}
+
+    @pytest.mark.parametrize("mode", ["audio", "video"])
+    def test_a_recording_no_camera_filmed_takes_no_other_recordings_clips(self, tmp_path, mode):
+        """
+        Three clips went with a sound-only freestyle, and its edit failed for them. Nor do they go with one that has the
+        cameras on and none rolling; and each recording of an interview has its own clip alone.
+        """
+        footage, card = self.evening(tmp_path, mode)
+        found = {stamp[11:16]: [p.stem for p, sub in footage.wanted(stamp, card) if p.suffix == ".MP4"] for stamp in footage.pipeline.jobs}
+        assert found == {"04-05": ["C0008"], "04-06": ["C0009"], "04-22": [], "04-26": ["C0010"]}
+
+    def test_a_camera_started_by_hand_still_has_its_clip_found(self, tmp_path):
+        """The clip it was filming at the takes, by its clock as the other recordings tell it, and only that one."""
+        footage, card = self.evening(tmp_path, "video")
+        extra = tmp_path / "card" / "PRIVATE" / "M4ROOT" / "CLIP" / "C0011.MP4"
+        extra.write_bytes(b"x")
+        os.utime(extra, (SHOT + 1066 + 41.7,) * 2)
+        assert [p.stem for p, _ in footage.wanted("2026-12-28_04-22-49", card)] == ["C0011"]
+
+    def test_a_clip_is_not_put_with_a_sound_only_recording_by_hand(self, tmp_path):
+        """It would never be copied: the footage of such a recording is left out."""
+        footage, _card = self.evening(tmp_path, "audio")
+        footage.unmatched = [{"dev": "sdb1", "id": "one", "name": "C0008.MP4", "written": SHOT, "seconds": 5}]
+        assert "sound only" in footage.pick("sdb1", "one", "2026-12-28_04-22-49")
+
     def test_a_run_with_sound_and_no_take_keeps_its_clip(self, tmp_path):
         """A line read again, its words not made out: its clip was left on the card as nobody's (28 Dec 2026, the times are that shoot's)."""
         first, again = (SHOT, SHOT + 33.9), (SHOT + 45.6, SHOT + 53.2)
