@@ -63,6 +63,7 @@ class TestTheLine:
         assert got["line"] == "1 clip didn't copy, leave the card in" and got["rows"][0]["why"].startswith("C0002.MP4 did not copy")
         got = build({}, cut_off=["C0009.MP4"], card=False)
         assert got["rows"][0]["state"] == "failed" and "send it again" in got["rows"][0]["why"]
+        assert build({}, cut_off=["C0009.MP4"], card=True)["line"] == "1 clip didn't copy"      # the card has nothing to do with it
 
     def test_over_wifi_the_size_is_not_known_until_it_is_here(self):
         got = build({}, receiving=[{"name": "C0001.MP4", "camera": "A7 IV", "size": None, "got": 5_000_000, "speed": 12_000_000}], card=False)

@@ -371,6 +371,19 @@ class TestTheRoute:
         for body in ({"how": "clip", "stamp": "x", "key": "y"}, {"how": "leave", "id": "1:2"}, {"how": "stop"}, {"how": "clear"}, {}):
             assert (await rig._handle_footage_clip(Request({"do": "delete", **body}))).status == 409
 
+    async def test_taken_after_all_it_is_no_longer_said_to_be_left(self, rig, tmp_path):
+        """The line with Undo goes, as what it says of the clip isn't so any more."""
+        class Request:
+            def __init__(self, body):
+                self.body = body
+
+            async def json(self):
+                return self.body
+        rig._clip_undo = {"say": "C0004.MP4 stays on the card and isn't copied", "at": time.time(), "back": None}
+        assert rig._footage_state()["undo"]
+        got = await rig._handle_footage_clip(Request({"do": "take", "id": "1:2"}))
+        assert got.status == 200 and json.loads(got.text)["undo"] is None
+
     def test_both_screens_have_the_button(self):
         """The remote and the prompter's own menu draw what the server says."""
         static = Path(server_module.__file__).parent / "static"

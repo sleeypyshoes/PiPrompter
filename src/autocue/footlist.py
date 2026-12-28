@@ -142,7 +142,7 @@ def the_line(rows: list[dict[str, Any]], card: bool, paused: bool, copying: bool
     if moving:
         return "Still coming in over Wi-Fi, leave the camera on", "busy"
     if failed := of("failed"):
-        return f"{_plural(len(failed), 'clip')} didn't copy" + (", leave the card in" if card else ""), "ask"
+        return f"{_plural(len(failed), 'clip')} didn't copy" + (", leave the card in" if card and any(not r.get("wifi") for r in failed) else ""), "ask"
     if ready := of("ready"):
         return f"{_plural(len(ready), 'clip')} not copied yet" + (", leave the card in" if card else ""), "ask"
     if strays := of("unmatched"):
