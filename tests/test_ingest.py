@@ -155,6 +155,25 @@ class TestChoosing:
         (media / f"session_{STAMP}.json").write_text(json.dumps({"events": []}), encoding="utf-8")
         assert len(footage.wanted(STAMP, {"mount": str(tmp_path / "card")})) == 8
 
+    def test_a_run_with_sound_and_no_take_keeps_its_clip(self, tmp_path):
+        """A line read again, its words not made out: its clip was left on the card as nobody's (28 Dec 2026, the times are that shoot's)."""
+        first, again = (SHOT, SHOT + 33.9), (SHOT + 45.6, SHOT + 53.2)
+        folder = make_card(tmp_path / "card", {"C0005": first[1] + 41, "C0006": again[1] + 41}, proxies=False)
+        media = tmp_path / "media"
+        media.mkdir()
+        events = [e for rolled, stopped in (first, again) for e in ({"t": rolled, "camera": "A", "event": "roll_sent"}, {"t": stopped, "camera": "A", "event": "stopped"})]
+
+        def wanted(seconds):
+            (media / f"session_{STAMP}.json").write_text(json.dumps({"events": events, "masters": [
+                {"file": "run_01.wav", "started": first[0], "seconds": 33.2}, {"file": "run_02.wav", "started": again[0], "seconds": seconds}]}), encoding="utf-8")
+            footage = Footage(Pipeline(media), media, None, FakeVolumes())
+            footage.pipeline.sync([{"stamp": STAMP, "name": "x"}])
+            return [p.name for p, _ in footage.wanted(STAMP, {"mount": str(tmp_path / "card")}) if p.suffix == ".MP4"]
+        (media / f"lines_{STAMP}.jsonl").write_text(json.dumps({"id": 1, "at": SHOT + 30}) + "\n", encoding="utf-8")
+        assert card_at(tmp_path / "card") == folder
+        assert wanted(6.6) == ["C0005.MP4", "C0006.MP4"]
+        assert wanted(2.0) == ["C0005.MP4"]                 # Start pressed by mistake: left for the person to say
+
     async def test_a_copy_is_read_back_and_keeps_its_time(self, tmp_path):
         source = tmp_path / "a.mp4"
         source.write_bytes(os.urandom(100_000))
@@ -485,3 +504,76 @@ class TestThisDevicesOwnCamera:
         finally:
             await jobs.stop()
         assert footage.own is None and not footage.cards
+
+
+class TestAWebcamOfThisComputer:
+    """What Multicam filmed with webcams: a folder for each, which it notes in the suite's shared folder."""
+
+    @staticmethod
+    def _webcams(tmp_path, monkeypatch, *cameras):
+        monkeypatch.setenv("GORILLAGEAR_STUDIO_DIR", str(tmp_path / "suite"))
+        (tmp_path / "suite").mkdir()
+        said = {}
+        for ident, name in cameras:
+            where = tmp_path / "Videos" / name
+            where.mkdir(parents=True)
+            said[str(where)] = {"id": ident, "name": name, "folder": str(where)}
+        (tmp_path / "suite" / "webcams.json").write_text(json.dumps({"cameras": said}), encoding="utf-8")
+        monkeypatch.setattr(ingest, "clip_seconds", lambda path: 100.0)
+
+    @staticmethod
+    def _film(tmp_path, camera, name, ended):
+        film = tmp_path / "Videos" / camera / name
+        film.write_bytes(os.urandom(200_000))
+        os.utime(film, (ended, ended))
+        return film
+
+    async def _filed(self, folder, **settings):
+        jobs, footage = TestThisDevicesOwnCamera._footage(folder, **settings)
+        try:
+            await footage.scan()
+            await settle(lambda: jobs.jobs[STAMP]["stages"]["ingest"]["state"] == "done")
+        finally:
+            await jobs.stop()
+        return jobs, footage
+
+    async def test_two_of_them_go_to_the_session_each_under_its_name(self, tmp_path, monkeypatch):
+        """Both cameras' films of the session are filed by when they ran, with looking for cards and Wi-Fi turned off."""
+        self._webcams(tmp_path, monkeypatch, ("cam-1", "Desk"), ("cam-2", "Overhead"))
+        folder = tmp_path / "recordings"
+        make_recording(folder, STAMP, SHOT)
+        make_recording(folder, OTHER, SHOT + 5 * 3600)
+        films = [self._film(tmp_path, "Desk", "a.mov", SHOT + 125), self._film(tmp_path, "Overhead", "a.mov", SHOT + 126)]
+        contents = [film.read_bytes() for film in films]
+        jobs, footage = await self._filed(folder, card=False, ftp=False)
+        notes = ingest.cameras.notes(footage.target(STAMP))
+        for name, ident, film, content in zip(("Desk", "Overhead"), ("cam-1", "cam-2"), films, contents, strict=True):
+            assert (footage.target(STAMP) / name / "a.mov").read_bytes() == content and not film.exists()
+            assert (notes[name]["id"], notes[name]["multicam"]) == (f"webcam:{ident}", ident)
+        assert not jobs.jobs[OTHER]["facts"].get("footage")
+
+    async def test_films_of_no_session_and_unfinished_ones_stay_where_they_are(self, tmp_path, monkeypatch):
+        """A film made without the prompter is the person's own, and one still being written isn't touched."""
+        self._webcams(tmp_path, monkeypatch, ("cam-1", "Desk"))
+        folder = tmp_path / "recordings"
+        make_recording(folder, STAMP, SHOT)
+        self._film(tmp_path, "Desk", "a.mov", SHOT + 125)
+        other, going = self._film(tmp_path, "Desk", "b.mov", SHOT + 9000), self._film(tmp_path, "Desk", "c.mov.part", SHOT + 125)
+        _jobs, footage = await self._filed(folder)
+        assert other.exists() and going.exists()
+        assert [p.name for p in (footage.target(STAMP) / "Desk").iterdir() if p.suffix != ".json"] == ["a.mov"]
+        await footage.scan()
+        [row] = footage.unmatched
+        assert (row["name"], row["camera"]) == ("b.mov", "Desk") and "wifi" not in row
+
+    @pytest.mark.parametrize("said", ["", "[]", '{"cameras": 3}', '{"cameras": {"a": 1, "b": {"name": "x"}, "c": {"folder": "/nowhere"}}}'])
+    async def test_a_note_that_says_nothing_useful_is_no_matter(self, tmp_path, monkeypatch, said):
+        """A damaged note, or a folder that has gone, leaves everything else working."""
+        self._webcams(tmp_path, monkeypatch)
+        (tmp_path / "suite" / "webcams.json").write_text(said, encoding="utf-8")
+        jobs, footage = TestThisDevicesOwnCamera._footage(tmp_path)
+        try:
+            await footage.scan()
+        finally:
+            await jobs.stop()
+        assert not footage.cards

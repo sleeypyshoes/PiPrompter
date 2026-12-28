@@ -374,7 +374,8 @@ class AutocueApp:
             return
         if server.is_paused:
             return
-        follower.quiet(server.redos[server.redo_at] if server.redos is not None else None)
+        if server.redos is None or server.redo_line is not None:    # not once a run's last line is read: nothing is left to go on to
+            follower.quiet(server.redo_line)
         place = follower.news()
         if place is not None:
             await server.mover.heard(place.on)
@@ -1200,7 +1201,8 @@ class AutocueApp:
             return
         lost = await asyncio.to_thread(suite.no_shoots)
         # The sessions, and the projects' own folders beside them (projectfolder.py)
-        for folder in (os.path.abspath(Path(self.server.media_dir) / name) for name in ("sessions", projectfolder.ROOT)):
+        media = Path(self.server.media_dir)
+        for folder in (os.path.abspath(f) for f in (media / "sessions", *reversed(projectfolder.places(media)))):
             config = load_config()
             told = (config.get("suite") or {}).get("shoots_listed") or []
             if not await asyncio.to_thread(suite.list_shoots, Path(folder), folder in told and not lost) or folder in told:
