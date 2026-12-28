@@ -22,13 +22,14 @@ import errno
 import json
 import logging
 import os
+import re
 import threading
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from . import jobslist
+from . import jobslist, suite
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +61,19 @@ def in_words(e: Exception) -> str:
     what = {errno.ENOENT: "couldn't be found", errno.EACCES: "couldn't be opened: it isn't allowed",
             errno.EPERM: "couldn't be opened: it isn't allowed"}.get(e.errno, "couldn't be read or written")
     return f"{name or 'Something it needs'} {what}"
+
+
+def reworded(said: str) -> tuple[str, bool]:
+    """
+    A failure kept from before in_words, in its words, and whether it goes again by itself: on an iPad the edit was a program
+    of its own, which iOS refuses. That is put right, and the failure would otherwise stay on the screen after the update.
+    """
+    raw = re.match(r"\[Errno (\d+)\] ([^:]*)(?:: '(.*)')?", said)
+    if raw is None:
+        return said, False
+    number, what, name = int(raw[1]), raw[2], raw[3]
+    return in_words(OSError(number, what, name) if name else OSError(number, what)), \
+        suite.one_program() and number == errno.ENOENT and Path(name or "").parent.suffix == ".app"
 
 
 class NotYet(Exception):
@@ -205,6 +219,10 @@ class Pipeline:
                 if stage["state"] == "running":
                     # It was cut off by a restart: it goes again, and carries on from what it had done
                     stage.update(state="waiting", asked=True, message="Carrying on after a restart")
+                elif stage["state"] == "failed":
+                    stage["message"], again = reworded(str(stage["message"]))
+                    if again:
+                        stage.update(state="waiting", asked=True, progress=None, message="Trying again after an update")
                 stages[name] = stage
             if BESIDE not in (job.get("stages") or {}) and stages["conform"]["state"] in OVER:
                 stages[BESIDE].update(state="skipped", message="Made before there was a sync")      # not all of them at once, after an update
