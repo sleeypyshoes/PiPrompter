@@ -295,6 +295,20 @@ class TestRedos:
         await server.send_position(sentence.first_raw, 0, 0, 1.0, False)
         await server.send_position(sentence.last_raw, 0, 0, 1.0, False)
 
+    async def test_a_run_of_retakes_says_which_line_is_the_one_to_read(self, server):
+        """The line log is told, so that a short line badly heard still counts (follow.Asked)."""
+        server.redo_pause = 0.0
+        await server._on_script_message(None, {"text": self.SCRIPT})
+        await server.start_redos([0, 2])
+        asked = server.line_check._asked
+        assert [a.line for a in asked] == [0] and asked[0].until == float("inf")
+        await server.redo_from(1)
+        assert [a.line for a in asked] == [0, 1]
+        await server._redo_next()
+        assert [a.line for a in asked][-1] == server.redo_line
+        await server._on_stop_prompting_message(None, {})
+        assert all(a.until < float("inf") for a in asked) and server.redo_line is None
+
     async def test_flagged_lines_are_redone_in_one_run(self, server):
         server.redo_pause = 0.0
         await server._on_script_message(None, {"text": self.SCRIPT})

@@ -843,6 +843,21 @@ class TestMadeApart:
         with pytest.raises(RuntimeError, match="not found"):
             await apart.make(tmp_path / "nothing.zip", edits=tmp_path / "edits", say=said.append)
 
+    async def test_inside_the_app_a_job_over_at_once_still_says_what_went_wrong(self, tmp_path, monkeypatch):
+        """Its thread may have ended before anyone waits for it."""
+        import threading
+
+        from autocue.conform import apart
+
+        async def at_once(work):
+            thread = threading.Thread(target=work)
+            thread.start()
+            thread.join()
+        monkeypatch.setenv("GORILLAGEAR_ONE_PROGRAM", "1")
+        monkeypatch.setattr(apart.asyncio, "to_thread", at_once)
+        with pytest.raises(RuntimeError, match="not found"):
+            await apart.make(tmp_path / "nothing.zip", edits=tmp_path / "edits", say=lambda _line: None)
+
     async def test_inside_the_app_it_rests_while_recording_and_stops_when_told(self, session, tmp_path, monkeypatch):
         """A thread can't be held still from outside: it waits where it next says something."""
         import asyncio

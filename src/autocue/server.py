@@ -5871,6 +5871,7 @@ class WebServer:
         self._roll_soon(False)
         if self.redos is not None:
             self.redos = None
+            self.line_check.note_asked(None)
             await self.broadcast({"type": "redos", "lines": [], "index": 0, "done": True})
         await self.broadcast({"type": "prompting_state", "prompting": False, "paused": False})
         logger.info("Stop prompting requested")
@@ -6205,6 +6206,11 @@ class WebServer:
     # the prompter goes to the first, and as each is finished to the next,
     # then stops. Each new take replaces the old one in its place.
 
+    @property
+    def redo_line(self) -> int | None:
+        """The line to read now in a run of retakes. None with no run on, and once the last is read and the prompter is about to stop."""
+        return self.redos[self.redo_at] if self.redos is not None and self.redo_at < len(self.redos) else None
+
     async def _on_start_redos_message(self, ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
         lines = self.line_check.redo_lines()
         if not lines or self.is_prompting or self.line_check.stale:
@@ -6218,6 +6224,7 @@ class WebServer:
         self._redo_since = time.monotonic()
         self.take_log.position = check.sentences[lines[0]].first_raw
         await self._on_start_prompting_message(ws, data or {})
+        check.note_asked(self.redo_line)
         await self.broadcast({"type": "redos", "lines": lines, "index": 0, "done": False})
 
     def _end_moved(self, word_index: int) -> None:
@@ -6283,6 +6290,7 @@ class WebServer:
         else:
             self.redos = [*self.redos[:self.redo_at], line, *self.redos[self.redo_at:]]
         await self._on_redo_message(None, {"wordIndex": self.line_check.sentences[line].first_raw})  # type: ignore[arg-type]
+        self.line_check.note_asked(line)
         self._redo_since = time.monotonic()
         await self.broadcast({"type": "redos", "lines": self.redos, "index": self.redo_at, "done": False})
 
@@ -6300,6 +6308,7 @@ class WebServer:
                 return
             await self._on_jump_to_message(
                 None, {"wordIndex": check.sentences[self.redos[self.redo_at]].first_raw, "noted": True})
+            check.note_asked(self.redo_line)
             self._redo_since = time.monotonic()
             await self.broadcast({"type": "redos", "lines": self.redos, "index": self.redo_at, "done": False})
         finally:
@@ -6354,7 +6363,7 @@ class WebServer:
             lines = [] if check.stale else check.asked_again() if check.quiet else check.redo_lines()
         return {"type": "retakes", "running": running,
                 "spans": [[sentences[n].first_raw, sentences[n].last_raw] for n in lines if 0 <= n < len(sentences)],
-                "at": self.redo_at + 1 if running else 0,
+                "at": min(self.redo_at + 1, len(self.redos or [])) if running else 0,
                 "of": len(self.redos or []) if running else len(lines)}
 
     # ------------------------------------------------ the read played back here

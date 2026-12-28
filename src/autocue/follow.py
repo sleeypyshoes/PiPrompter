@@ -41,6 +41,7 @@ APART = 0.8             # a pause this long is not inside what was badly heard
 BREATH = 0.35           # and this much ends it, once about half of what is missing has been said
 OPENING = 6             # a line begun again is known by its first two words, or by a first one of this many letters
 GO = 6                  # and by so many words sounding something like it
+ASKED_LIKE = 0.7        # a short line that was asked for again was read if what was said sounds this much like it
 SHORT = 3               # a line of so few words is looked for word by word
 # When what is said can't be made out, the place would stand still for ever
 PAST = 0.8              # seconds of quiet, after which words in another language are over...
@@ -309,11 +310,42 @@ def _like(visit_text: str, words: list[Word]) -> float:
     return SequenceMatcher(None, script, said, autojunk=False).ratio() if script and said else 0.0
 
 
-def visits(words: list[Word], lines: dict[int, str] | None = None) -> list[Visit]:
+@dataclass
+class Asked:
+    """A line the reader was asked to read again, and when it was the one in hand."""
+    line: int
+    text: str
+    since: float
+    until: float = math.inf
+
+
+def _asked_for(v: Visit, words: list[Word], asked: list[Asked], lines: dict[int, str]) -> bool:
+    """
+    A line of two or three words with only one of them made out is a chance match, unless it is the line that was asked for
+    just then, all that was said in that breath sounds like it, and no other line about as short is as near.
+    """
+    last = v.words[-1]
+    if last.of > SHORT or not any(a.line == v.line and a.text == v.text and a.since <= v.start <= a.until for a in asked):
+        return False
+    i = next(n for n, w in enumerate(words) if w is v.words[0])
+    j = next(n for n, w in enumerate(words) if w is last) + 1
+    while i > 0 and not words[i - 1].cut and words[i].start - words[i - 1].end < APART:
+        i -= 1
+    while j < len(words) and not words[j - 1].cut and words[j].start - words[j - 1].end < APART:
+        j += 1
+    said = words[i:j]
+    like = _like(v.text, said)
+    return (last.of - 1 <= len(said) <= last.of + 1 and like >= ASKED_LIKE
+            and all(_like(text, said) < like for line, text in lines.items()
+                    if line != v.line and text != v.text and len(text.split()) <= len(said) + 1))
+
+
+def visits(words: list[Word], lines: dict[int, str] | None = None, asked: list[Asked] | None = None) -> list[Visit]:
     """
     The words put together into reads of lines, in the order they were read. A
     line begun afresh is a read of its own. `lines`: the script's lines, to
-    find ones that were read between two others and hardly made out.
+    find ones that were read between two others and hardly made out. `asked`:
+    the lines asked for again, of which less need be made out.
     """
     runs: list[Visit] = []
     at: list[int] = []              # where in `words` each began
@@ -343,7 +375,9 @@ def visits(words: list[Word], lines: dict[int, str] | None = None) -> list[Visit
             v.words.pop()           # a word that should have been the script's and wasn't: not an end
         while v.words and not v.words[0].hit:
             v.words.pop(0)
-        if not v.words or (v.hits < STRAY_HITS and v.share < STRAY) or all(w.loose for w in v.words if w.hit):
+        if v.words and asked and v.share < STRAY and _asked_for(v, words, asked, lines or {}):
+            v.guessed = True
+        if not v.words or (not v.guessed and v.hits < STRAY_HITS and v.share < STRAY) or all(w.loose for w in v.words if w.hit):
             continue
         last = kept[-1] if kept else None
         if (last is not None and last.line == v.line and last.text == v.text and not last.again and not last.closed

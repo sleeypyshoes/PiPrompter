@@ -84,6 +84,7 @@ async def _here(wanted: dict[str, Any], heard: Callable[[dict[str, Any]], None],
             job(wanted, tell)
     try:
         await asyncio.to_thread(work)
+        await asyncio.sleep(0)      # a job over at once: what it said last is still waiting its turn to be heard
     except asyncio.CancelledError:
         stopped.set()
         raise

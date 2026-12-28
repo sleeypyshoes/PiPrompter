@@ -523,6 +523,7 @@ class LineCheck:
         self._logged_to = 0.0                 # smooth: reads that began before this are logged
         self._look_from = 0.0                 # and the last of them began here
         self._next_look = 0.0
+        self._asked: list[follow.Asked] = []  # the lines of a run of retakes, and when each was the one to read
 
     # --------------------------------------------------------------- settings
 
@@ -748,6 +749,14 @@ class LineCheck:
             left = shutil.disk_usage(self.out_dir if self.out_dir.is_dir() else self.out_dir.parent).free
             if left < NEARLY_FULL and self.nearly_full is not None:
                 self.nearly_full(left)
+
+    def note_asked(self, line: int | None) -> None:
+        """In a run of retakes this is the line to read now (None: the run is over)."""
+        now = self.clock()
+        if self._asked:
+            self._asked[-1].until = min(self._asked[-1].until, now)
+        if line is not None and 0 <= line < len(self.sentences):
+            self._asked.append(follow.Asked(line, self.sentences[line].text, now))
 
     def finish_line(self) -> None:
         """
@@ -1080,7 +1089,8 @@ class LineCheck:
             return
         self._next_look = now + 0.5
         words = self.placed(max(self._cursor, self._look_from))
-        for visit in follow.visits(words, {s.index: s.text for s in self.sentences if not s.header and s.slots}):
+        for visit in follow.visits(words, {s.index: s.text for s in self.sentences if not s.header and s.slots},
+                                   self._asked):
             if visit.begins < self._logged_to:
                 continue
             if not flush and (not visit.closed or now < visit.ends + follow.SETTLED or not all(w.final for w in visit.said)):
