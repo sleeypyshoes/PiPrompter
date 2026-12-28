@@ -300,6 +300,13 @@ class TestBluetoothMics:
         assert monitor.label("bluetooth_mic_AABBCCDDEE01", [HEADSET]) == "Bluetooth: Jabra Evolve"
         assert monitor.label("USB Advanced Audio Device: Audio (hw:1,0)", [HEADSET]) == "USB Advanced Audio Device: Audio (hw:1,0)"
 
+    def test_a_tablets_own_mic_isnt_called_a_phones(self, monkeypatch):
+        """It is shown by what the device is, and still remembered by the name the app gives it."""
+        monkeypatch.setenv("GORILLAGEAR_DEVICE", "iPad")
+        assert monitor.label("This phone's microphone", []) == "This iPad's microphone"
+        monkeypatch.delenv("GORILLAGEAR_DEVICE")
+        assert monitor.label("This phone's microphone", []) == "This phone's microphone"
+
     def test_a_headset_is_also_an_output_with_its_mic_in_use(self, tmp_path):
         found = {o["id"]: o for o in monitor.outputs([HEADSET], monitor.bluetooth_links(LISTED), proc(tmp_path))}
         assert found["bt:AA:BB:CC:DD:EE:01"]["ready"] is False         # not connected for music now
