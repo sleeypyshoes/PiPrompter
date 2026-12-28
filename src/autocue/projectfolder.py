@@ -78,6 +78,23 @@ def _free(parent: Path, name: str) -> Path:
     return parent / free
 
 
+DEEPEST = 8  # how many folders inside each other are looked into for a project's folder
+
+
+def _found(place: Path, deep: int = 1) -> Iterator[Path]:
+    """
+    Every project's folder in a place, however deep in folders of the
+    person's own (a show, with a folder for each series). Such a folder
+    is any that is no project's and no recording's: nothing marks it.
+    Nothing inside a project's folder or a recording is looked for.
+    """
+    for folder in _dirs(place):
+        if (folder / PROJECT).is_file():
+            yield folder
+        elif deep < DEEPEST and not (folder / "shoot.json").is_file():
+            yield from _found(folder, deep + 1)
+
+
 def places(media: Path) -> list[Path]:
     """
     The folders the projects' own folders are in. The first is where a new
@@ -101,7 +118,7 @@ def project_dir(media: Path, project: str, name: str = "", make: bool = False) -
     """The folder of one of Studio's projects, by its id. `make`: made, called `name`, if there is none."""
     roots = places(media)
     for root in roots:
-        for folder in _dirs(root):
+        for folder in _found(root):
             if _read(folder / PROJECT, "project").get("id") == project:
                 return folder
     if not make or not project:
@@ -152,8 +169,9 @@ def under(media: Path, root: Path) -> tuple[str, str]:
             parts = Path(root).resolve().relative_to(place.resolve()).parts
         except (OSError, ValueError):
             continue
-        if len(parts) == 3:
-            return parts[0], parts[1]
+        # The project's folder can be in folders of the person's own, so it is found by what it holds, not by how deep it is
+        if 3 <= len(parts) <= DEEPEST + 2 and (Path(root).parent.parent / PROJECT).is_file():
+            return parts[-3], parts[-2]
     return "", ""
 
 
@@ -213,11 +231,10 @@ def homes(media: Path) -> Iterator[Path]:
     """Every folder recordings are kept in: the sessions folder, then each part's (and each Unsorted)."""
     yield Path(media) / "sessions"
     for place in places(media):
-        for project in _dirs(place):
-            if (project / PROJECT).is_file():
-                for each in _dirs(project):
-                    if each.name not in (EDIT, SCRIPTS):
-                        yield each
+        for project in _found(place):
+            for each in _dirs(project):
+                if each.name not in (EDIT, SCRIPTS):
+                    yield each
 
 
 def _mark(path: Path) -> list[int]:
@@ -227,7 +244,7 @@ def _mark(path: Path) -> list[int]:
 
 def projects(media: Path) -> list[Path]:
     """Each project's own folder under the media folder: the ones that say which project they are."""
-    return [f for place in places(media) for f in _dirs(place) if _read(f / PROJECT, "project").get("id")]
+    return [f for place in places(media) for f in _found(place) if _read(f / PROJECT, "project").get("id")]
 
 
 def about(folder: Path) -> dict[str, str]:
