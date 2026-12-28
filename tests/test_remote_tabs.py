@@ -83,7 +83,7 @@ SEEN = """(() => {
   const v = e => { if (!e || !e.checkVisibility({checkVisibilityCSS: true})) return false; const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
   const names = e => [...e.children].filter(v).map(c => c.id || c.className);
   const out = {};
-  const wide = innerWidth >= 1000;
+  const wide = innerWidth >= 1120;
   for (const view of wide ? ['read', 'cams', 'read'] : ['read', 'free', 'cams', 'review', 'scripts', 'settings']) {
     document.querySelector(`nav button[data-view="${view}"]`).click();
     out[view] = Object.fromEntries([...document.querySelectorAll('main > .tab')].filter(v).map(t => [t.id, names(t)]));
@@ -183,6 +183,19 @@ class TestInABrowser:
         assert "preview-wrap" in seen["read"]["tab-live"] and "free-box" not in seen["read"]["tab-live"]
         assert seen["free"]["tab-live"] == ["free-box"] and "controls" not in seen["review"]["tab-live"]
         self.settings(seen)
+
+    @pytest.mark.parametrize("width, height", [(668, 1057), (1037, 668), (1098, 760)], ids=["iPad mini", "iPad mini on its side", "11 inch iPad on its side"])
+    async def test_a_tablet_shows_one_thing_at_a_time(self, width, height):
+        """Beside Studio's menu an iPad hasn't the width for three columns (28 Dec 2026: "really messy, really cramped")."""
+        shown = await look(width, height, script="""(() => {
+          const out = {};
+          for (const v of ['read', 'scripts', 'review', 'settings']) {
+            document.querySelector(`nav button[data-view="${v}"]`).click();
+            out[v] = [...document.querySelectorAll('main > .tab')].filter(t => t.checkVisibility()).map(t => [t.id, Math.round(t.getBoundingClientRect().width)]);
+          }
+          return JSON.stringify(out);
+        })()""")
+        assert shown == {"read": [["tab-live", width]], "scripts": [["tab-scripts", width]], "review": [["tab-live", width]], "settings": [["tab-settings", width]]}
 
     async def test_a_computer_has_the_scripts_and_the_settings_beside_the_reading(self):
         seen = await look(1440, 900)

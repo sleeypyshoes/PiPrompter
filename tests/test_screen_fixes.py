@@ -198,7 +198,7 @@ class TestSideMargin:
 class TestTheRemoteOnAPhone:
     """Remote 6 to 10."""
 
-    PHONE = "@media (max-width: 999px) {"
+    PHONE = "@media (max-width: 1119px) {"
 
     def phone(self) -> str:
         remote = page("remote.html")
