@@ -41,12 +41,30 @@ def strip_frontmatter(text: str) -> str:
 # never read, counted or matched: in the HTML it is an element with nothing in it, which the screens draw a label in.
 # "[language: Spanish]" says that what comes next, to the end of the paragraph or "[language: English]", is in another language,
 # whose words the recogniser doesn't have (other_language.py).
-SCRIPT_MARK = re.compile(r"\[[ \t]*(?:camera|language)[ \t]*:[ \t]*([^\[\]\n]{1,60}?)[ \t]*\]", re.IGNORECASE)
+# "[lights: Thunderstorm]" brings on a look saved in multicam, "[lights: Thunderstorm, 4 seconds]" over that long, and "[flash]" is one
+# burst of light that goes back to how it was.
+SCRIPT_MARK = re.compile(r"\[[ \t]*(?:(?:camera|language|lights)[ \t]*:[ \t]*([^\[\]\n]{1,60}?)|flash)[ \t]*\](?!\()", re.IGNORECASE)
+_SECONDS = re.compile(r"^(.+?)[ \t]*,[ \t]*(?:over[ \t]+)?(\d{1,3}(?:\.\d+)?)[ \t]*(?:s|secs?|seconds?)$", re.IGNORECASE)
+LONGEST_FADE = 60.0     # seconds, as multicam has it
+
+
+@dataclass(frozen=True)
+class LightMark:
+    """What the lights do at a word: a look by its name, coming over some seconds, or one flash (no name)."""
+    at: int
+    look: str = ""
+    seconds: float = 0.0
+
+
+def light_mark(at: int, said: str) -> LightMark:
+    """From what is typed after "lights:"."""
+    m = _SECONDS.match(said)
+    return LightMark(at, m.group(1), min(LONGEST_FADE, float(m.group(2)))) if m else LightMark(at, said)
 _HELD = re.compile("\ue000(\\d+)\ue001")       # stands in for one while Markdown is at work
 
 
 def strip_camera_marks(text: str) -> str:
-    """The script without its marks, for a camera or a language."""
+    """The script without its marks, for a camera, a language or the lights."""
     return SCRIPT_MARK.sub("", text)
 
 
@@ -141,6 +159,8 @@ class ParsedScript:
     camera_marks: list[tuple[int, str]] = field(default_factory=list)
     # Languages: the raw token each begins at, and its name ("" where the paragraph of one ends)
     languages: list[tuple[int, str]] = field(default_factory=list)
+    # What the lights do, and the raw token each stands before
+    light_marks: list[LightMark] = field(default_factory=list)
 
     @property
     def total_raw_tokens(self) -> int:
@@ -446,6 +466,7 @@ class HTMLTextExtractor(HTMLParser):
         self.in_header: bool = False  # Track if we're currently inside a header tag
         self.camera_marks: list[tuple[int, str]] = []   # the word each stands before, and its camera
         self.languages: list[tuple[int, str]] = []
+        self.light_marks: list[LightMark] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Track when we enter a header tag."""
@@ -458,6 +479,11 @@ class HTMLTextExtractor(HTMLParser):
             language = dict(attrs).get("data-language")
             if language:
                 self.languages.append((len(self.tokens), language))
+            lights = dict(attrs).get("data-lights")
+            if lights:
+                self.light_marks.append(light_mark(len(self.tokens), lights))
+            if "data-flash" in dict(attrs):
+                self.light_marks.append(LightMark(len(self.tokens)))
 
     def handle_endtag(self, tag: str) -> None:
         """Track when we exit a header tag."""
@@ -489,8 +515,9 @@ def render_markdown(text: str) -> str:
     marks: list[tuple[str, str]] = []
 
     def hold(m: re.Match[str]) -> str:
-        kind = "camera" if m.group(0).lstrip("[ \t").lower().startswith("camera") else "language"
-        marks.append((kind, re.sub(r"\\([*_`\\])", r"\1", m.group(1))))      # typed on the remote, those come escaped
+        said = m.group(0).lstrip("[ \t").lower()
+        kind = next(k for k in ("camera", "language", "lights", "flash") if said.startswith(k))
+        marks.append((kind, re.sub(r"\\([*_`\\])", r"\1", m.group(1) or "Flash")))      # typed on the remote, those come escaped
         return f"\ue000{len(marks) - 1}\ue001"
 
     out = md.convert(SCRIPT_MARK.sub(hold, re.sub("[\ue000\ue001]", "", text)))
@@ -528,6 +555,7 @@ def parse_script(text: str, rendered_html: str | None = None) -> ParsedScript:
     is_header_flags: list[bool]
     camera_marks: list[tuple[int, str]] = []
     languages: list[tuple[int, str]] = []
+    light_marks: list[LightMark] = []
     if rendered_html:
         extractor: HTMLTextExtractor = HTMLTextExtractor()
         extractor.feed(rendered_html)
@@ -535,6 +563,7 @@ def parse_script(text: str, rendered_html: str | None = None) -> ParsedScript:
         is_header_flags = extractor.is_header_tokens
         camera_marks = extractor.camera_marks
         languages = extractor.languages
+        light_marks = extractor.light_marks
     else:
         # Fallback to raw text parsing (no header detection)
         tokens = []
@@ -655,6 +684,7 @@ def parse_script(text: str, rendered_html: str | None = None) -> ParsedScript:
         speakable_to_raw=speakable_to_raw,
         camera_marks=camera_marks,
         languages=languages,
+        light_marks=light_marks,
     )
 
 

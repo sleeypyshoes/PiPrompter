@@ -25,9 +25,10 @@
         font-size: 13px;
     }
     header .title { color: var(--gg-accent-text); font-weight: 700; flex: 1; }
-    /* [camera: Wide] and [language: Spanish]: a small label before the words it belongs to, never read */
+    /* [camera: Wide], [language: Spanish], [lights: Dawn] and [flash]: a small label before the words it belongs to, never read */
     .language-mark::before { content: attr(data-language) !important; }
-    .camera-mark::before, .language-mark::before { content: attr(data-camera); font: 600 11px var(--gg-font); color: var(--gg-muted); border: 1px solid currentColor;
+    .lights-mark::before { content: '\2600\FE0E  ' attr(data-lights) !important; } .flash-mark::before { content: '\26A1\FE0E  Flash' !important; }
+    .camera-mark::before, .language-mark::before, .lights-mark::before, .flash-mark::before { content: attr(data-camera); font: 600 11px var(--gg-font); color: var(--gg-muted); border: 1px solid currentColor;
         border-radius: 6px; padding: 1px 6px; margin-right: 6px; vertical-align: middle; white-space: nowrap; }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--gg-rec); display: inline-block; }
     .dot.ok { background: var(--gg-ok); }

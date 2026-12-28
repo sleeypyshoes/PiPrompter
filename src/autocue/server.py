@@ -110,6 +110,7 @@ from .script_diff import remap_index
 from .script_parser import (
     ParsedScript,
     RawToken,
+    light_mark,
     parse_script,
     render_markdown,
     strip_camera_marks,
@@ -1271,6 +1272,8 @@ class WebServer:
         self.app.router.add_get('/recorder', self._handle_recorder)
         self.app.router.add_get('/multicam', self._handle_multicam)
         self.app.router.add_post('/multicam', self._handle_multicam_save)
+        self.app.router.add_get('/light-marks', self._handle_light_marks)
+        self.app.router.add_post('/light-marks/try', self._handle_try_light_mark)
         self.app.router.add_get('/camera-access', self.camera_access.handle_get)
         self.app.router.add_post('/camera-access', self.camera_access.handle_post)
         self.app.router.add_post('/phone/join', self.camera_access.handle_join)
@@ -1971,6 +1974,22 @@ class WebServer:
         """Whether the multicam engine is running, on which port, and its cameras."""
         st, phones = await asyncio.gather(multicam_link.status(self.multicam_url), multicam_link.phones_on(self.multicam_url))
         return web.json_response({**st, "phones": phones}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_light_marks(self, _request: web.Request) -> web.Response:
+        """The looks that "[lights: ...]" in a script can name; null when multicam doesn't answer."""
+        return web.json_response({"looks": await multicam_link.looks(self.multicam_url)}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_try_light_mark(self, request: web.Request) -> web.Response:
+        """Do what a mark does, before recording: {lights: what it says} or {flash: true}."""
+        data = await self._recorder_body(request)
+        said = (data or {}).get("lights")
+        if data is None or not (data.get("flash") is True or (isinstance(said, str) and said.strip())):
+            return web.json_response({"error": "Bad request"}, status=400)
+        if self.is_prompting and not self.is_paused:
+            return web.json_response({"error": "Not during a read: the script does it by itself"}, status=409)
+        mark = light_mark(0, "" if data.get("flash") is True else str(said).strip())
+        problem = await multicam_link.light_cue(self.multicam_url, mark.look, mark.seconds, flash=not mark.look)
+        return web.json_response({"error": problem} if problem else {"ok": True}, status=502 if problem else 200)
 
     async def _handle_multicam_save(self, request: web.Request) -> web.Response:
         """The prompter's own settings about multicam: {review_pictures: true or false}."""

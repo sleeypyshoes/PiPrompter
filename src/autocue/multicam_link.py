@@ -239,6 +239,33 @@ async def script_camera(url: str, camera_id: str | None, timeout: float = TIMEOU
         return ""
 
 
+async def light_cue(url: str, look: str = "", seconds: float = 0.0, flash: bool = False, timeout: float = TIMEOUT) -> str:
+    """Bring on a look saved in multicam, by its name, or flash the lights once. "" if it did, else why not. Never raises."""
+    try:
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session,
+                    session.post(f"{url}/api/lights/cue", json={"flash": True} if flash else {"look": look, "seconds": seconds},
+                                 headers=key_headers(url), allow_redirects=False) as r):
+            if r.status == 200:
+                return ""
+            if r.status in (404, 405):
+                return "This Multicam is too old for light marks: update it"
+            data = await r.json(content_type=None) if r.status == 400 else None
+            return str((data or {}).get("error") or "Multicam didn't do it")
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError, AttributeError):
+        return "Multicam isn't running"
+
+
+async def looks(url: str, timeout: float = TIMEOUT) -> list[str] | None:
+    """The names of the looks saved in multicam. None if it doesn't answer. Never raises."""
+    try:
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session,
+                    session.get(f"{url}/api/lights", headers=key_headers(url), allow_redirects=False) as r):
+            data = await r.json(content_type=None) if r.status == 200 else None
+            return [str(x["name"]) for x in data.get("looks") or [] if isinstance(x, dict) and x.get("name")] if isinstance(data, dict) else None
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+        return None
+
+
 async def picture(url: str, camera_id: str, timeout: float = 3.0) -> tuple[bytes, float | None, bool] | None:
     """
     A camera's newest picture (JPEG), how old it is in seconds where multicam

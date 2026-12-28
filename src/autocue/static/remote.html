@@ -142,11 +142,14 @@
     #preview::after { content: ""; display: block; height: 60%; }
     #preview h1, #preview h2, #preview h3 { font-size: 1.1em; color: var(--gg-accent-text); margin: 1.2em 0 .4em; }
     #preview p, #preview li { margin: 0 0 .8em; }
-    /* [camera: Wide] and [language: Spanish]: a small label before the words it belongs to, never read */
+    /* [camera: Wide], [language: Spanish], [lights: Dawn] and [flash]: a small label before the words it belongs to, never read */
     .language-mark::before { content: attr(data-language) !important; }
-    .camera-mark::before, .language-mark::before { content: attr(data-camera); font: 600 0.42em var(--gg-font); color: var(--gg-muted); border: 1px solid currentColor;
+    .lights-mark::before { content: '\2600\FE0E  ' attr(data-lights) !important; } .flash-mark::before { content: '\26A1\FE0E  Flash' !important; }
+    .camera-mark::before, .language-mark::before, .lights-mark::before, .flash-mark::before { content: attr(data-camera); font: 600 0.42em var(--gg-font); color: var(--gg-muted); border: 1px solid currentColor;
         border-radius: 0.5em; padding: 0.15em 0.5em; margin-right: 0.15em; vertical-align: middle; white-space: nowrap; }
     .camera-mark.unknown::before { color: var(--gg-warn); content: 'No camera called ' attr(data-camera); }
+    .lights-mark.unknown::before { color: var(--gg-warn); content: 'No look called ' attr(data-look) !important; }
+    .lights-mark, .flash-mark { cursor: pointer; }
     #preview .word { border-radius: 3px; padding: 0 1px; }
     #preview .word.past { color: var(--gg-muted); }
     #preview .word.current { background: var(--gg-accent); color: var(--gg-on-accent); }
@@ -1388,6 +1391,7 @@
                 <button type="button" data-cmd="heading" title="Heading">H</button>
                 <button type="button" data-cmd="list" title="Bullet list">•≡</button>
                 <select id="edit-camera" title="Cut to a camera when the reader gets here, while multicam's Auto chooses" aria-label="Camera mark" hidden></select>
+                <select id="edit-lights" title="Change the lights when the reader gets here. Tap a mark in the script to try it" aria-label="Light mark" hidden></select>
                 <span class="grow" id="edit-status">Editing: changes go live as you type</span>
                 <button type="button" id="edit-done">Done</button>
             </div>
@@ -2200,6 +2204,29 @@
         pick.hidden = !cams.length;
         if (pick._html !== options) pick.innerHTML = pick._html = options;
     }
+    // [lights: Dawn] and [flash]: the looks are multicam's, and only when it has said them is one called unknown
+    let looks = null, looksAt = 0;
+    const lookOf = said => said.replace(/^(.+?)[ \t]*,[ \t]*(?:over[ \t]+)?\d{1,3}(?:\.\d+)?[ \t]*(?:s|secs?|seconds?)$/i, '$1');
+    async function lightMarks(ask) {
+        if (ask && Date.now() - looksAt > 5000) {
+            looksAt = Date.now();
+            looks = await fetch('/light-marks', { cache: 'no-store' }).then(r => r.json()).then(d => d.looks).catch(() => null) || null;
+        }
+        const plain = s => String(s).trim().replace(/\s+/g, ' ').toLowerCase(), names = (looks || []).map(plain);
+        document.querySelectorAll('#preview .lights-mark').forEach(el => {
+            el.dataset.look = lookOf(el.dataset.lights);
+            el.classList.toggle('unknown', !!looks && !names.includes(plain(el.dataset.look)) && !names.includes(plain(el.dataset.lights)));
+            el.title = 'Tap to try it';
+        });
+        document.querySelectorAll('#preview .flash-mark').forEach(el => { el.title = 'Tap to try it'; });
+        const pick = $('edit-lights'), options = '<option value="">Lights</option>' + (looks || []).map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option><option value="${escapeHtml(n)}, 3 seconds">${escapeHtml(n)}, over 3 seconds</option>`).join('') + '<option value="flash" data-flash="1">One flash</option>';
+        pick.hidden = !looks;
+        if (pick._html !== options) pick.innerHTML = pick._html = options;
+    }
+    async function tryLights(el) {
+        const flashing = el.classList.contains('flash-mark');
+        if (await recRequest('/light-marks/try', flashing ? { flash: true } : { lights: el.dataset.lights })) flash(flashing ? 'Flashed the lights' : `Lights: ${lookOf(el.dataset.lights)}`);
+    }
     function setScriptHtml(html) {
         latestHtml = html || '';
         document.body.classList.toggle('no-script', !html && !state.loadedScript);
@@ -2221,6 +2248,7 @@
         }
         shownIndex = -1;
         cameraMarks();
+        lightMarks(!!preview.querySelector('.lights-mark'));
         highlight(state.wordIndex, true);
         renderTitle();
         renderReading();
@@ -2415,6 +2443,8 @@
     preview.addEventListener('click', e => {
         const play = e.target.closest('.play');
         if (play) { playTake(parseInt(play.dataset.id, 10)); return; }
+        const lit = e.target.closest('.lights-mark, .flash-mark');
+        if (lit) { tryLights(lit); return; }
         if (editing) return;
         const use = e.target.closest('.said-use');
         if (use) { useSaid(parseInt(use.dataset.id, 10)); return; }
@@ -2506,6 +2536,7 @@
         }
         preview.focus({ preventScroll: true });
         $('edit-status').textContent = 'Editing: changes go live as you type';
+        lightMarks(true);
     }
 
     function stopEditing() {
@@ -2579,13 +2610,15 @@
         const s = getSelection();
         if (editing && s.rangeCount && preview.contains(s.anchorNode)) caret = s.getRangeAt(0).cloneRange();
     });
-    $('edit-camera').addEventListener('change', e => {
-        const name = e.target.value;
+    $('edit-camera').addEventListener('change', e => putMark(e, name => ['camera', name]));
+    $('edit-lights').addEventListener('change', e => putMark(e, (name, option) => option.dataset.flash ? ['flash', 'Flash'] : ['lights', name]));
+    function putMark(e, what) {
+        const name = e.target.value, [kind, said] = what(name, e.target.selectedOptions[0]);
         e.target.value = '';
         if (!editing || !name || !caret || !preview.contains(caret.startContainer)) return;
         const mark = document.createElement('span');
-        mark.className = 'camera-mark';
-        mark.dataset.camera = name;
+        mark.className = kind + '-mark';
+        mark.dataset[kind] = said;
         mark.contentEditable = 'false';
         caret.collapse(true);
         caret.insertNode(mark);
@@ -2594,7 +2627,8 @@
         getSelection().removeAllRanges();
         getSelection().addRange(caret);
         preview.dispatchEvent(new Event('input'));
-    });
+        lightMarks();
+    }
     $('edit-done').addEventListener('mousedown', e => e.preventDefault());
     $('edit-done').addEventListener('click', stopEditing);
 
@@ -2705,6 +2739,8 @@
         if (node.nodeType !== 1) return '';
         if (node.classList.contains('said')) return '';     // a note of ours, not script
         if (node.dataset.camera) return `[camera: ${node.dataset.camera}]`;
+        if (node.dataset.lights) return `[lights: ${node.dataset.lights}]`;
+        if (node.classList.contains('flash-mark')) return '[flash]';
         if (node.dataset.language) return `[language: ${node.dataset.language}]`;
         // A line shown as it was said. Left alone, the script keeps its own
         // words (hidden beside it); edited, the new wording takes their place

@@ -5,6 +5,8 @@ to that camera when the reader gets to the words after it.
 Only while multicam's Auto chooses the camera: it goes on by itself after
 the marked shot. Whether a mark is followed is multicam's to say (it isn't
 when a person has just chosen a camera, or that camera has no picture).
+"[lights: Thunderstorm]" and "[flash]" do the same for the lights in
+multicam (LightMarks), whether or not its Auto is on.
 The marks themselves are found by script_parser.
 """
 
@@ -14,7 +16,10 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
+from . import multicam_link
+
 if TYPE_CHECKING:
+    from .script_parser import LightMark
     from .server import WebServer
 
 logger = logging.getLogger(__name__)
@@ -41,16 +46,19 @@ class CameraMarks:
         self.server = server
         self._last: int | None = None
         self._telling: set[asyncio.Task[Any]] = set()
+        self.lights = LightMarks(server)
 
     def begin(self, word: int) -> None:
         """A read starts here."""
         self._last = None
+        self.lights.begin()
         self.reached(word)
 
     def reached(self, word: int) -> None:
         """The next word to read. Cuts for the mark that was just come to, if there is one."""
         server, last = self.server, self._last
         self._last = word
+        self.lights.reached(word)
         marks = server.parsed_script.camera_marks if server.parsed_script else []
         if not marks or not server.is_prompting or server.is_paused or server.free.on:
             return
@@ -71,3 +79,53 @@ class CameraMarks:
         task = asyncio.ensure_future(multicam.script_camera(None if camera == AUTO else camera))
         self._telling.add(task)
         task.add_done_callback(self._telling.discard)
+
+
+class LightMarks:
+    """
+    The lights as the script has them at each place. A look belongs to all the words after its mark, so reading a line again
+    from further up, or starting in the middle, brings back the look of that place. A flash is only for its own word.
+    """
+
+    def __init__(self, server: WebServer) -> None:
+        self.server = server
+        self._last: int | None = None
+        self._look: LightMark | None = None         # the mark whose look is on
+        self._flashed: int | None = None            # the flash the reader is still near
+        self._telling: set[asyncio.Task[Any]] = set()
+
+    def begin(self) -> None:
+        """A read is about to start."""
+        self._last = self._look = self._flashed = None
+
+    def reached(self, word: int) -> None:
+        """The next word to read."""
+        server = self.server
+        marks = server.parsed_script.light_marks if server.parsed_script else []
+        if not marks or not server.is_prompting or server.is_paused or server.free.on:
+            return
+        last, self._last = self._last, word
+        look = next((m for m in reversed(marks) if m.look and m.at <= word), None)
+        # The place can hop a few words back and on again while a line is heard: that is still the same place
+        hopped = last is not None and last - NEAR <= word < last
+        if look != self._look and not hopped:
+            self._look = look
+            if look is not None:        # come to by reading, it takes its time; anywhere else it should be on already
+                self._tell(look=look.look, seconds=look.seconds if word - NEAR <= look.at else 0.0)
+        if self._flashed is not None and word < self._flashed - NEAR:
+            self._flashed = None
+        reading = last is not None and last <= word <= last + FAR
+        flash = next((m.at for m in reversed(marks) if not m.look and (last < m.at <= word if reading else m.at == word)), None)
+        if flash is not None and flash != self._flashed:
+            self._flashed = flash
+            self._tell(flash=True)
+
+    def _tell(self, **cue: Any) -> None:
+        task = asyncio.ensure_future(self._cue(cue))
+        self._telling.add(task)
+        task.add_done_callback(self._telling.discard)
+
+    async def _cue(self, cue: dict[str, Any]) -> None:
+        problem = await multicam_link.light_cue(self.server.multicam_url, **cue)
+        if problem:
+            logger.warning("light mark %r: %s", cue.get("look") or "flash", problem)
