@@ -165,6 +165,13 @@ class TestInStudio:
             assert text.index('src="/in-studio.js"') == text.index("<script") + len("<script ")
             assert any(".in-studio" in line and hidden in line and "display: none" in line for line in text.splitlines())
 
+    def test_web_links_are_handed_to_studios_own_window(self):
+        """Only once Studio has said so: in any browser's tab a link opens as usual. Studio's windows.test.mjs presses them."""
+        from pathlib import Path
+        text = (Path(srv.__file__).parent / "static" / "in-studio.js").read_text(encoding="utf-8")
+        assert "let links = false;" in text and "links = e.data.links === true" in text
+        assert '"studio-link"' in text and "if (!links || " in text
+
     def test_studio_may_start_it_with_no_window(self):
         """The manifest says so: Studio's page shows only an app that does."""
         from pathlib import Path
