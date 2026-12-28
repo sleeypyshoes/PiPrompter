@@ -162,6 +162,15 @@ def own_folder(edits: Path, name: str, stamp: str) -> Path:
     return edits / each
 
 
+def given(folder: Path, stamp: str) -> Path | None:
+    """The shoot folder a recording was given by another app, as an interview by link has one that Studio made (interview.py)."""
+    try:
+        into = json.loads((folder / f"session_{stamp}.json").read_text(encoding="utf-8")).get("into")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return Path(into) if isinstance(into, str) and into and Path(into).is_dir() else None
+
+
 def edit_folder(folder: Path, stamp: str) -> Path | None:
     """
     The session folder made for a recording (named by its date, time and script), if there is one: with the sessions,
@@ -174,7 +183,7 @@ def edit_folder(folder: Path, stamp: str) -> Path | None:
         near = [p for home in homes(folder) if home.is_dir() for p in sorted(home.iterdir()) if p.is_dir() and p.name.startswith(start)]
         said = {p: whose(p) for p in near}
         # Two made in the same minute begin alike: the one with this recording's own file in it
-        return next((p for p in near if stamp in said[p]), None) or \
+        return next((p for p in near if stamp in said[p]), None) or given(folder, stamp) or \
             next((p for p in near if not said[p] and p.name.startswith(start + " ")), None)
     except OSError:
         return None
@@ -291,6 +300,9 @@ def clear(folder: Path | str, stamp: str, part: str) -> int:
     root, footage = where["edit"], where["footage"]
     if part == "edit" and root is not None and root.exists():
         return _clear_edit(folder, stamp, root)
+    if part == "all" and root is not None and root.exists() and given(folder, stamp) == root:
+        freed += _clear_edit(folder, stamp, root)       # what the guest and the host recorded is in it too, and isn't ours
+        where["edit"] = None
     for name, at in where.items():
         if part in (name, "all") and at is not None and at.exists():
             freed += size(at) or 0
