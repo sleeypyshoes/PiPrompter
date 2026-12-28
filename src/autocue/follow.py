@@ -13,7 +13,7 @@ import math
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from itertools import pairwise
@@ -88,6 +88,7 @@ class Visit:
     surely: bool = False    # and the recogniser will not take that back
     guessed: bool = False   # read between two others, and badly heard
     own: list[Word] = field(default_factory=list)       # what was said of the line itself, its badly heard ends too
+    whole: bool = False     # all of the line, by how what was said sounds
     given_up: bool = False  # a go at the line that was left for the next one
 
     @property
@@ -396,7 +397,13 @@ def visits(words: list[Word], lines: dict[int, str] | None = None, asked: list[A
     upto = 0                        # words before this are spoken for
     for n, v in enumerate(kept):
         a, b = place[id(v.words[0])], place[id(v.words[-1])] + 1
-        if lines and out and not out[-1].again and v.line - out[-1].line > 1:
+        began = _began(words, upto, a)
+        if lines and began is not None:
+            # Where the reader was put, before anything was made out: a line there may have been badly heard too
+            for g in _breaths(words[began[0]:a], range(began[1], v.line), lines):
+                out.append(g)
+                upto = place[id(g.said[-1])] + 1
+        elif lines and out and not out[-1].again and v.line - out[-1].line > 1:
             for g in _between(words, upto, a, out[-1].line, v.line, lines):
                 out.append(g)
                 upto = place[id(g.said[-1])] + 1
@@ -412,7 +419,27 @@ def visits(words: list[Word], lines: dict[int, str] | None = None, asked: list[A
         v.own, v.said = words[first:last], words[a:b]
         out.append(v)
         upto = b
+    if lines and upto < len(words):
+        # And after the last one made out, or with none at all: the line that comes next
+        began = _began(words, upto, len(words))
+        line = began[1] if began is not None else out[-1].line + 1 if out and out[-1].read and not out[-1].again else None
+        if line is not None:
+            for g in _breaths(words[began[0] if began is not None else upto:], range(line, line + 1), lines):
+                g.closed = g.said[-1].cut
+                out.append(g)
     return out
+
+
+def _began(words: list[Word], low: int, high: int) -> tuple[int, int] | None:
+    """Did the reader start, or get put somewhere, among these words? The first word said there, and the first line that can have been read."""
+    if low >= high:
+        return None
+    at = next((i for i in range(high - 1, low - 1, -1) if i and words[i - 1].cut), 0 if low == 0 else None)
+    if at is None:
+        return None
+    w = words[at]
+    # Waiting at the last word of a line: for the one after it
+    return at, w.line if w.k == 0 and (w.of > 1 or w.line == 0) else w.line + 1
 
 
 def _lead(words: list[Word], low: int, first: int) -> int:
@@ -482,7 +509,7 @@ def _between(words: list[Word], low: int, high: int, before: int, after: int, li
         return short
     whole = " ".join(lines[n] for n in missed)
     if _like(whole, talk) < MISHEARD:
-        return []
+        return _breaths(talk, missed, lines)
     out, i = [], 0
     share = len(talk) / max(1, len(whole.split()))
     for n in missed:
@@ -492,6 +519,46 @@ def _between(words: list[Word], low: int, high: int, before: int, after: int, li
             out.append(Visit(n, lines[n], part, part, closed=True, guessed=True))
         i += count
     return out
+
+
+def _breaths(talk: list[Word], missed: Iterable[int], lines: dict[int, str]) -> list[Visit]:
+    """
+    Lines said in a breath of their own, or a few, with a name or so in them that was not made out ("this is go willingly a studio"
+    for "This is GORILLAGEAR Studio"). At least half of a line's words are there in their order, and the whole sounds like it.
+    """
+    missed = [n for n in missed if n in lines]
+    if not talk or not missed or len(missed) > 3:
+        return []
+    starts = [i for i, w in enumerate(talk) if i == 0 or talk[i - 1].cut or w.start - talk[i - 1].end >= BREATH]
+    out, low = [], 0
+    for n in missed:
+        want = [w for w in (normalize_word(x) for x in lines[n].split()) if w]
+        found: tuple[float, int, int] | None = None
+        for x, a in enumerate(starts):
+            for b in [*starts[x + 1:], len(talk)]:
+                part = talk[a:b]
+                if a < low or len(part) > SPREAD * len(want) + 2 or any(w.cut for w in part[:-1]):
+                    continue
+                if _in_order(want, part) < READ * len(want):
+                    continue
+                like = _like(lines[n], part)
+                if like >= MISHEARD and (found is None or like >= found[0] - 0.05):      # said twice: the last go, unless it is worse
+                    found = (like, a, b)
+        if found is not None:
+            part = talk[found[1]:found[2]]
+            out.append(Visit(n, lines[n], part, part, closed=True, guessed=True, own=part, whole=True))
+            low = found[2]
+    return out
+
+
+def _in_order(want: list[str], said: list[Word]) -> int:
+    """How many of a line's words were said, one after the other."""
+    best = [0] * (len(want) + 1)
+    for w in said:
+        heard, last = normalize_word(w.word), 0
+        for k, x in enumerate(want, 1):
+            last, best[k] = best[k], max(best[k], best[k - 1], last + 1 if same_word(x, heard) else 0)
+    return best[-1]
 
 
 def _short(talk: list[Word], missed: list[int], lines: dict[int, str]) -> list[Visit]:
