@@ -710,6 +710,14 @@ class LineCheck:
 
     # --------------------------------------------------------------- sessions
 
+    def record_as(self, mode: str, fresh: bool = False) -> None:
+        """
+        What the run about to start is: "video", or "audio" (sound only). Called before start_session. A new recording is
+        that. One carried on is sound only just as long as all of its runs are: one with a filmed run has clips to come.
+        """
+        if fresh or self.file is None or self.stale or mode != "audio":
+            self.mode = mode
+
     def start_session(self, fresh: bool = False) -> None:
         """
         Prompting started. It carries on the recording in hand (stopping

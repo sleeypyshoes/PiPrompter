@@ -1723,7 +1723,8 @@ class WebServer:
                 raise NotYet(f"Waiting for {whose} {'clip' if len(e.cameras) == 1 else 'clips'}. The edit is made as soon as "
                              f"{'it is' if len(e.cameras) == 1 else 'they are'} in. Press Make edit to make it without", e.cameras,
                              until=last + CLIPS_WAIT if alone else None) from e
-            raise
+            # It is shown away from the recording too, and may be of another one than the person has in mind
+            raise cli.Missing(str(e).replace("No edit made:", f"No edit made of “{job['name']}”:", 1), e.cameras) from e
         finally:
             bundle.unlink(missing_ok=True)
         cams = ("\nTHE CAMERAS\n\n" + "".join(f"Camera {letter} is the {model}.\n" for letter, model in sorted(which.items())) +
@@ -4985,8 +4986,11 @@ class WebServer:
             self.line_check.configure(takes)
         if not save_config(config):
             return web.json_response({"error": "Couldn't save the settings"}, status=500)
-        self.mode = self.line_check.mode = data["mode"]
-        self.line_check._save()         # the recording open is now this mode's
+        self.mode = data["mode"]
+        if self.line_check.file is None:
+            # A recording that is open stays what it was made as. It became this mode's, and one made as sound only was
+            # then given other recordings' clips (28 Dec 2026)
+            self.line_check.mode = self.mode
         await self._recorder_restart()
         return web.json_response({"mode": self.mode})
 
@@ -5873,7 +5877,7 @@ class WebServer:
             self.take_log.position = 0
         if self.redos is None and not self._opened_by_hand:
             self._fresh_for_part()
-        self.line_check.mode = self.mode_now()
+        self.line_check.record_as(self.mode_now())
         self.line_check.start_session()
         self.line_check.note_press("start", word=self.take_log.position)
         self._roll_soon(True)
