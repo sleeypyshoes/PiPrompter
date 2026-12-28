@@ -360,6 +360,8 @@ class TestASoundOnlyFreestyle:
         """Claude had to change Record and put it back."""
         assert await server.spoken.do("freestyle", sound=True) == (True, "Recording sound only, without a script")
         assert server.free.sound_only and server.mode == "video"
+        server.assist.starts_in = server.assist.view_in = 0
+        assert (await server.assist.begun())["sound_only"] is True       # so that it can be told from one too old to know
         await server.free.stop()
 
     async def test_cameras_stopped_in_multicam_do_not_end_it(self, server):

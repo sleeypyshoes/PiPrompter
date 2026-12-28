@@ -75,7 +75,7 @@ def test_only_its_own_frame_may_ask_and_every_way_out_ends_the_loan():
     assert ask in listener and PAGE.count("stickLend(d.on") == 1
     ready = listener[listener.index("if (d.ready) {"):]
     assert ready.index("stickLend(false, true);") < ready.index("cams.ready = true;") and "padStick: true" in ready
-    shut = PAGE[PAGE.index("async function camsShow(open)"):]
+    shut = PAGE[PAGE.index("async function camsShow(open, sound)"):]
     assert shut.index("stickLend(false);") < shut.index("cams.open = false;")
     gone = PAGE[PAGE.index("'gamepaddisconnected'"):]
     assert "if (!Array.from(navigator.getGamepads()).some(Boolean)) stickLend(false);" in gone[:250]

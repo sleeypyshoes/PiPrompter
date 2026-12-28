@@ -294,7 +294,7 @@ class Assist:
         warn = [] if not cameras["wanted"] or cameras["connected"] else ["No camera is connected, so this is sound only"]
         if quiet := s.quiet_mic.says():
             warn.append(quiet)
-        return {"sound": now["sound"], "script": now["script"], "problems": now["problems"], "warnings": warn, "doing": now["doing"]}
+        return {"sound": now["sound"], "sound_only": now["sound_only"], "script": now["script"], "problems": now["problems"], "warnings": warn, "doing": now["doing"]}
 
     # ------------------------------------------------------------- the microphone
 
