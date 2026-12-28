@@ -59,6 +59,9 @@ Linux with appropriate audio dependencies installed.
   marks them by hand, up to the end of the paragraph or `[language: English]`
 - **Camera marks** - `[camera: Wide]` (or its number, `[camera: 2]`) before some words cuts multicam to that
   camera when you reach them, while its Auto chooses the camera; `[camera: auto]` hands back to it. Never read or counted
+- **Light marks** - `[lights: Thunderstorm]` before some words brings on that look, saved in multicam's Lights, when you
+  reach them; `[lights: Thunderstorm, 4 seconds]` fades it in, and `[flash]` is one burst of light that goes back to how
+  it was. A read that starts further up or down gets the look of that place. Tap a mark on the remote to try it
 - **Fully local & private** - no cloud services, all processing on your device
 - **Configurable display** - font size, colors, line count, etc.
 - **Web-based UI** - works on any browser, easy to put on a separate monitor
