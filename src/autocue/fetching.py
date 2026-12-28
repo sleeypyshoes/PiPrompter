@@ -202,7 +202,7 @@ class Fetching:
 
     def _once(self, pi: str, wanted: str, loop: asyncio.AbstractEventLoop | None) -> None:
         server = self.server
-        base = Path(server.media_dir) / projectfolder.ROOT
+        base = projectfolder.places(Path(server.media_dir))[0]
         base.mkdir(parents=True, exist_ok=True)
         said = pull.asked(pi, ask=True)
         self._set(reached=True)

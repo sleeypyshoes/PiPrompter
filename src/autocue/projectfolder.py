@@ -15,6 +15,10 @@ its timelines point at the files in it.
 A folder is known by the id in its small file, not by its name, so that
 a project or part that is renamed, or put in another place in the
 order, keeps the folder it was made with. Studio reads the same files.
+
+Where the projects are kept can be chosen in Studio (places): new ones
+are then made there, somewhere easy to find, and the ones made in
+Projects before stay where they are and are still found.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from . import suite
 from .safefile import write_safely
 
 ROOT = "Projects"
@@ -73,14 +78,35 @@ def _free(parent: Path, name: str) -> Path:
     return parent / free
 
 
+def places(media: Path) -> list[Path]:
+    """
+    The folders the projects' own folders are in. The first is where a new
+    one is made: the place chosen in Studio (the suite's shoots.json says it
+    under "projects"), if one is, and otherwise Projects beside the sessions.
+    Projects is always among them, for the projects that were made there.
+    """
+    own = Path(media) / ROOT
+    chosen = suite.read(suite.shared_folder() / "shoots.json").get("projects")
+    if not isinstance(chosen, str) or not chosen.strip() or not Path(chosen).is_absolute():
+        return [own]
+    there = Path(chosen)
+    try:
+        same = there.resolve() == own.resolve()
+    except OSError:
+        same = False
+    return [own] if same else [there, own]
+
+
 def project_dir(media: Path, project: str, name: str = "", make: bool = False) -> Path | None:
     """The folder of one of Studio's projects, by its id. `make`: made, called `name`, if there is none."""
-    root = Path(media) / ROOT
-    for folder in _dirs(root):
-        if _read(folder / PROJECT, "project").get("id") == project:
-            return folder
+    roots = places(media)
+    for root in roots:
+        for folder in _dirs(root):
+            if _read(folder / PROJECT, "project").get("id") == project:
+                return folder
     if not make or not project:
         return None
+    root = roots[0]
     folder = _free(root, safe(name))
     folder.mkdir(parents=True)
     write_safely(folder / PROJECT, json.dumps({"format": "project", "version": VERSION, "id": project, "name": str(name or "")}, indent=2, ensure_ascii=False))
@@ -121,11 +147,14 @@ def home(media: Path, filmed: object, number: int = 0) -> Path | None:
 
 def under(media: Path, root: Path) -> tuple[str, str]:
     """(Its project's folder, its part's folder) for a recording's folder in Projects, as they are called: ("", "") for any other."""
-    try:
-        parts = Path(root).resolve().relative_to((Path(media) / ROOT).resolve()).parts
-    except (OSError, ValueError):
-        return "", ""
-    return (parts[0], parts[1]) if len(parts) == 3 else ("", "")
+    for place in places(media):
+        try:
+            parts = Path(root).resolve().relative_to(place.resolve()).parts
+        except (OSError, ValueError):
+            continue
+        if len(parts) == 3:
+            return parts[0], parts[1]
+    return "", ""
 
 
 def said(root: Path) -> dict[str, Any] | None:
@@ -183,11 +212,12 @@ def fetched(base: Path, told: object, make: bool = False) -> Path | None:
 def homes(media: Path) -> Iterator[Path]:
     """Every folder recordings are kept in: the sessions folder, then each part's (and each Unsorted)."""
     yield Path(media) / "sessions"
-    for project in _dirs(Path(media) / ROOT):
-        if (project / PROJECT).is_file():
-            for each in _dirs(project):
-                if each.name not in (EDIT, SCRIPTS):
-                    yield each
+    for place in places(media):
+        for project in _dirs(place):
+            if (project / PROJECT).is_file():
+                for each in _dirs(project):
+                    if each.name not in (EDIT, SCRIPTS):
+                        yield each
 
 
 def _mark(path: Path) -> list[int]:
@@ -197,7 +227,7 @@ def _mark(path: Path) -> list[int]:
 
 def projects(media: Path) -> list[Path]:
     """Each project's own folder under the media folder: the ones that say which project they are."""
-    return [f for f in _dirs(Path(media) / ROOT) if _read(f / PROJECT, "project").get("id")]
+    return [f for place in places(media) for f in _dirs(place) if _read(f / PROJECT, "project").get("id")]
 
 
 def about(folder: Path) -> dict[str, str]:

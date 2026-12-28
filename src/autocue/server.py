@@ -99,6 +99,7 @@ from .projects import Projects
 from .prompter_screens import PrompterScreens, for_a_screen
 from .providers import download_model_with_progress, get_all_available_models, is_model_downloaded
 from .qr import qr_svg
+from .quietmic import QuietMic
 from .remote_access import AT_HOME, AT_HOME_MESSAGES, PinGate, make_gate
 from .review_player import ReviewPlayer, pieces_from
 from .room import Refused as RoomRefused
@@ -439,6 +440,9 @@ class Screen(web.WebSocketResponse):
         self.follows = False    # a phone camera's: it hears the script and the place, and is never listened to
         self.prompter = False   # a phone or tablet that is a prompter (prompter_screens.py)
         self.showing: dict[str, Any] | None = None      # what it says is on it (assist.py)
+        self.agent = ""         # the browser it is, in its own words
+        self.touch = False      # it is worked with a finger
+        self.remote_seen = -99.0        # when a remote last said that it is in view
         self.mended = ""        # the script it was sent again, as it showed another
 
     async def prepare(self, request: web.BaseRequest) -> Any:
@@ -719,6 +723,7 @@ class WebServer:
         self.cameras_page = CamerasPage(self, Path(takes_dir) / "camera_tests")     # and the one for the cameras (camerapage.py)
         self.cameras_page.tests.runs = lambda: [run for p in Path(self.media_dir).glob("session_*.json") for run in rolls(p)]
         self.footage.tests = self.cameras_page.tests
+        self.quiet_mic = QuietMic(self)     # the last read was quiet: said before the next
         self.sound_page = SoundPage(self)   # the page where all of it is set up (soundpage.py)
         self.pauses = Pauses()              # whether somebody is speaking, for multicam's Auto
         self.room = Room()                  # a microphone for each of several people, for Studio's podcasts
@@ -2214,6 +2219,7 @@ class WebServer:
     async def _on_here_message(self, ws: Any, data: dict[str, Any]) -> None:
         """A remote is open and in view (it says so every few seconds): uploads go easy on the Wi-Fi meanwhile."""
         self.remote_seen = time.monotonic()
+        ws.remote_seen, ws.touch = self.remote_seen, data.get("touch") is True
 
     async def _handle_recordings(self, request: web.Request) -> web.Response:
         """Every recording kept on the prompter, the latest first."""
@@ -4446,6 +4452,7 @@ class WebServer:
         out of date (see _edit_out_of_date).
         """
         stamp = self.line_check.stamp
+        self.quiet_mic.ended()
         self.pipeline.sync(self._recordings_into())
         self._shoot_folder_soon(stamp)
         changed = self._cleans_itself(stamp) and not self.pipeline.ask(stamp, "clean")
@@ -5112,6 +5119,7 @@ class WebServer:
         state = self.line_check.state()
         await self.broadcast({"type": "line_check_state",
                               **{k: v for k, v in state.items() if k != "results"}})
+        await self.quiet_mic.tell()          # the gain may have been turned
         return web.json_response(state)
 
     async def _handle_line_check_save(self, request: web.Request) -> web.Response:
@@ -5212,6 +5220,7 @@ class WebServer:
         ws = Screen()
         ws.follows = self.camera_access.follows(request)
         ws.here = request.remote in ("127.0.0.1", "::1")
+        ws.agent = request.headers.get("User-Agent", "")
         ws.away = self.gate is not None and self.gate.is_public(request)
         ws.prompter = not ws.follows and self.prompters.wants(request)
         prepare_start = time.time()
@@ -5259,6 +5268,7 @@ class WebServer:
                 "profiles": self.profiles.state(),
                 "clean_check": self.clean_check.state(),
                 "clearing": self.clearing_page.told(),
+                "quietMic": self.quiet_mic.state(),
                 "practice": self.practice.state(),
                 "voiceControl": {"on": self.spoken.on},
                 "sounding": self.sounding,
@@ -5861,6 +5871,7 @@ class WebServer:
         self._roll_soon(False)
         if self.redos is not None:
             self.redos = None
+            self.line_check.note_asked(None)
             await self.broadcast({"type": "redos", "lines": [], "index": 0, "done": True})
         await self.broadcast({"type": "prompting_state", "prompting": False, "paused": False})
         logger.info("Stop prompting requested")
@@ -6195,6 +6206,11 @@ class WebServer:
     # the prompter goes to the first, and as each is finished to the next,
     # then stops. Each new take replaces the old one in its place.
 
+    @property
+    def redo_line(self) -> int | None:
+        """The line to read now in a run of retakes. None with no run on, and once the last is read and the prompter is about to stop."""
+        return self.redos[self.redo_at] if self.redos is not None and self.redo_at < len(self.redos) else None
+
     async def _on_start_redos_message(self, ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
         lines = self.line_check.redo_lines()
         if not lines or self.is_prompting or self.line_check.stale:
@@ -6208,6 +6224,7 @@ class WebServer:
         self._redo_since = time.monotonic()
         self.take_log.position = check.sentences[lines[0]].first_raw
         await self._on_start_prompting_message(ws, data or {})
+        check.note_asked(self.redo_line)
         await self.broadcast({"type": "redos", "lines": lines, "index": 0, "done": False})
 
     def _end_moved(self, word_index: int) -> None:
@@ -6273,6 +6290,7 @@ class WebServer:
         else:
             self.redos = [*self.redos[:self.redo_at], line, *self.redos[self.redo_at:]]
         await self._on_redo_message(None, {"wordIndex": self.line_check.sentences[line].first_raw})  # type: ignore[arg-type]
+        self.line_check.note_asked(line)
         self._redo_since = time.monotonic()
         await self.broadcast({"type": "redos", "lines": self.redos, "index": self.redo_at, "done": False})
 
@@ -6290,6 +6308,7 @@ class WebServer:
                 return
             await self._on_jump_to_message(
                 None, {"wordIndex": check.sentences[self.redos[self.redo_at]].first_raw, "noted": True})
+            check.note_asked(self.redo_line)
             self._redo_since = time.monotonic()
             await self.broadcast({"type": "redos", "lines": self.redos, "index": self.redo_at, "done": False})
         finally:
@@ -6344,7 +6363,7 @@ class WebServer:
             lines = [] if check.stale else check.asked_again() if check.quiet else check.redo_lines()
         return {"type": "retakes", "running": running,
                 "spans": [[sentences[n].first_raw, sentences[n].last_raw] for n in lines if 0 <= n < len(sentences)],
-                "at": self.redo_at + 1 if running else 0,
+                "at": min(self.redo_at + 1, len(self.redos or [])) if running else 0,
                 "of": len(self.redos or []) if running else len(lines)}
 
     # ------------------------------------------------ the read played back here

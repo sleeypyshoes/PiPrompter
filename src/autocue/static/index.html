@@ -2276,6 +2276,7 @@ Ready when you are."></textarea>
     <script src="/one-sound.js"></script>
     <script src="/sound-pick.js"></script>
     <script src="/clearing.js"></script>
+    <script src="/quiet-mic.js"></script>
     <script src="/show-me.js"></script>
     <script src="/studio-home.js"></script>
     <script src="/script-folders.js"></script>
@@ -2658,7 +2659,7 @@ Ready when you are."></textarea>
             if (!ws || ws.readyState !== WebSocket.OPEN) return;
             const reading = prompterActive(), at = prompterView.current, words = prompterView.wordEls;
             const near = words.slice(Math.max(0, at), Math.max(0, at) + 14).filter(Boolean).map(el => el.textContent.trim()).join(' ');
-            ws.send(JSON.stringify({ type: 'showing', key: reading ? prompterView.key || '' : htmlKey, reading, line: reading ? near : '',
+            ws.send(JSON.stringify({ type: 'showing', touch: navigator.maxTouchPoints > 1, key: reading ? prompterView.key || '' : htmlKey, reading, line: reading ? near : '',
                                      seen: !document.hidden && document.documentElement.getClientRects().length > 0 }));
         }
         setInterval(showing, 2500);
@@ -2675,6 +2676,7 @@ Ready when you are."></textarea>
                     if (data.profiles) mx.profiles = data.profiles;
                     if (data.soundcheck) checkRender(data.soundcheck);
                     if (data.camerasPage) { camsPage.state(data.camerasPage); readStrip(); }
+                    quietMic.set(data.quietMic);
                     if (data.clean_check) soundSaid.set(data.clean_check.waiting);
                     if (data.clearing) clearArrived(data.clearing);
                     if (data.practice) showMe.arrived(data.practice);
@@ -2812,7 +2814,7 @@ Ready when you are."></textarea>
 
                 // Started or stopped from another screen, e.g. the phone remote
                 case 'prompting_state':
-                    setTimeout(() => { soundSaid.show(); soundPick.fresh(); clearOffer.show(); clearPick.fresh(); }, 300);       // never over a read, and back after it
+                    setTimeout(() => { soundSaid.show(); soundPick.fresh(); clearOffer.show(); clearPick.fresh(); quietMic.show(); }, 300);       // never over a read, and back after it
                     if (data.freestyle) {
                         // A freestyle shoot is not a read: it is watched in the camera view
                         if (data.prompting) camsShow(true);
@@ -3032,6 +3034,9 @@ Ready when you are."></textarea>
                 case 'cleaning':
                     mx.data.cleaning = data;
                     mxRender('cleaning');
+                    break;
+                case 'quiet_mic':
+                    quietMic.set(data);
                     break;
                 case 'clearing':
                     clearArrived(data);
@@ -4797,6 +4802,7 @@ Ready when you are."></textarea>
             if (pjPop) { pjClose(); return; }
             if (soundPick.isOpen()) { soundPick.back(); return; }
             if (clearPick.isOpen()) { clearPick.close(); return; }
+            if (quietMic.card.offsetParent && quietMic.close()) return;
             if (clearOffer.card.offsetParent && clearOffer.close()) return;
             if (soundSaid.card.offsetParent && soundSaid.close()) return;
             if (editOpen()) { lineEditClose(false); return; }
@@ -6556,7 +6562,7 @@ Ready when you are."></textarea>
             renderFootage();
         }
         // ---- The sound check: the room tone, a line read, heard raw and clean (enhanced from the phone, as it costs credit)
-        let check = null, checkAudio = null, camsPage = null, soundPage = null, soundPick = null, soundSaid = null, clearPick = null, clearOffer = null;
+        let check = null, checkAudio = null, camsPage = null, soundPage = null, soundPick = null, soundSaid = null, clearPick = null, clearOffer = null, quietMic = null;
         // ---- The cameras: the multicam engine's page, full screen ----
         // A program of its own (port 8080 on the Pi). Shown as it is; the frame is emptied when closed,
         // so nothing is fetched or drawn behind the prompter. Mirrored like the text by default,
@@ -7682,6 +7688,7 @@ Ready when you are."></textarea>
             if (padNav.el) padFocus(document.getElementById('cl-close'));
         }
         clearOffer = ClearOffer(document.getElementById('snd-said-at'), { reading: () => prompterActive() || !!free.on || clearPick.isOpen(), toast, changed: () => { toastPlace(); if (padNav.el && !padShown(padNav.el)) padFocus(padDefault(menuScope(), padItems(menuScope()))); } });
+        quietMic = QuietMic(document.getElementById('snd-said-at'), { reading: () => prompterActive() || !!free.on, toast, changed: () => { toastPlace(); if (padNav.el && !padShown(padNav.el)) padFocus(padDefault(menuScope(), padItems(menuScope()))); } });
         let backups = {};
         function clearArrived(d) {
             const was = backups;

@@ -5,6 +5,7 @@ before stays where it is.
 """
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -97,6 +98,57 @@ class TestProjectFolder:
         (home.parent / "Edit").mkdir()
         (tmp_path / "Projects" / "Holiday" / "Day 1").mkdir(parents=True)
         assert list(projectfolder.homes(tmp_path)) == [tmp_path / "sessions", home, loose]
+
+
+def choose(place: object) -> None:
+    """Studio's choice of where projects are kept, as it writes it for the whole suite."""
+    shared = Path(os.environ["GORILLAGEAR_STUDIO_DIR"])
+    shared.mkdir(parents=True, exist_ok=True)
+    said = str(place) if isinstance(place, Path) else place
+    (shared / "shoots.json").write_text(json.dumps({"version": 1, "folders": [], "projects": said}), encoding="utf-8")
+
+
+class TestWhereProjectsAreKept:
+    def test_a_new_project_is_made_in_the_place_chosen_in_studio(self, tmp_path):
+        """Somewhere easy to find, not inside the prompter's own folder."""
+        chosen = tmp_path / "Videos" / "GORILLAGEAR Studio"
+        choose(chosen)
+        home = projectfolder.home(tmp_path / "takes", FOR, 2)
+        assert home == chosen / "Potato history" / "2 The famine"
+        assert not (tmp_path / "takes" / "Projects").exists()
+
+    def test_a_project_made_before_stays_where_it_is(self, tmp_path):
+        """Its timelines point into its folder, so choosing a place moves nothing, and its next part goes beside the first."""
+        media = tmp_path / "takes"
+        first = projectfolder.home(media, FOR, 2)
+        choose(tmp_path / "Videos")
+        assert projectfolder.home(media, FOR, 2) == first
+        assert projectfolder.home(media, {**FOR, "part": "p3", "part_name": "After"}, 3) == first.parent / "3 After"
+        assert not (tmp_path / "Videos").exists()
+
+    def test_both_places_are_looked_in(self, tmp_path):
+        """Recordings, projects and the names of a recording's folders are found in the old place and the new."""
+        media = tmp_path / "takes"
+        old = projectfolder.home(media, FOR, 1)
+        choose(tmp_path / "Videos")
+        new = projectfolder.home(media, {"project": "s2", "part": "q1", "project_name": "Bikes", "part_name": "Intro"}, 1)
+        assert new == tmp_path / "Videos" / "Bikes" / "1 Intro"
+        assert list(projectfolder.homes(media)) == [media / "sessions", new, old]
+        assert projectfolder.projects(media) == [new.parent, old.parent]
+        assert projectfolder.under(media, new / "2026-12-28 Take") == ("Bikes", "1 Intro")
+        assert projectfolder.under(media, old / "2026-12-28 Take") == ("Potato history", "1 The famine")
+        assert projectfolder.under(media, media / "sessions" / "x") == ("", "")
+
+    @pytest.mark.parametrize("said", ["", "   ", "Videos/here", 7, None, ["/a"]])
+    def test_a_choice_that_is_no_whole_path_is_not_used(self, tmp_path, said):
+        """Anything but a full path leaves the projects where they have always been."""
+        choose(said)
+        assert projectfolder.places(tmp_path) == [tmp_path / "Projects"]
+
+    def test_choosing_the_old_place_is_one_place(self, tmp_path):
+        """The same folder isn't looked through twice."""
+        choose(tmp_path / "Projects")
+        assert projectfolder.places(tmp_path) == [tmp_path / "Projects"]
 
 
 class TestARecordingMadeInItsPartsFolder:

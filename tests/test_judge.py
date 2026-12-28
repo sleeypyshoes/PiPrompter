@@ -943,7 +943,8 @@ class TestServerRoutes:
         saved = load_config()["line_check"]
         assert saved["enabled"] is True and "junk" not in saved
         assert "line_check" in server.apply_requested
-        assert server.sent[-1]["type"] == "line_check_state" and "results" not in server.sent[-1]
+        told = [m for m in server.sent if m["type"] == "line_check_state"][-1]
+        assert "results" not in told
         assert (await server._handle_line_check_save(FakeRequest())).status == 400
 
     @pytest.mark.asyncio

@@ -1963,6 +1963,7 @@
 <script src="/one-sound.js"></script>
 <script src="/sound-pick.js"></script>
 <script src="/clearing.js"></script>
+<script src="/quiet-mic.js"></script>
 <script src="/show-me.js"></script>
 <script src="/studio-home.js"></script>
 <script src="/script-folders.js"></script>
@@ -7028,6 +7029,7 @@
     const readingNow = () => state.prompting || !!(free && free.on), flashAs = (t, level) => flash(t, level === 'error' ? 'ng' : level === 'warning' ? 'warning' : '');
     const clearPick = ClearPick($('clr-pop'), { pre: 'cl', button: 'small-btn', toast: flashAs, busy: readingNow, opened: () => clearOffer.show(), closed: () => { clearOffer.show(); scheduleRecordings(); if (stored) fetchStorage(); } });
     const clearOffer = ClearOffer($('toasts'), { reading: () => readingNow() || clearPick.isOpen(), toast: flashAs, changed: toastPlace });
+    const quietMic = QuietMic($('toasts'), { reading: readingNow, toast: flashAs, changed: toastPlace });
     let backups = {};
     function clearArrived(d) {
         const was = backups;
@@ -7227,6 +7229,7 @@
                 if (data.freestyle) renderFree(data.freestyle);
                 if (data.soundcheck) renderSoundCheck(data.soundcheck);
                 if (data.profiles) renderProfiles(data.profiles);
+                quietMic.set(data.quietMic);
                 if (data.clean_check) soundSaid.set(data.clean_check.waiting);
                 if (data.clearing) clearArrived(data.clearing);
                 if (data.practice) showMe.arrived(data.practice);
@@ -7314,7 +7317,7 @@
                 renderCaptions(data.phrases || []);
                 break;
             case 'prompting_state':
-                setTimeout(() => { soundSaid.show(); soundPick.fresh(); clearOffer.show(); clearPick.fresh(); }, 300);       // never over a read, and back after it
+                setTimeout(() => { soundSaid.show(); soundPick.fresh(); clearOffer.show(); clearPick.fresh(); quietMic.show(); }, 300);       // never over a read, and back after it
                 if (data.freestyle) { renderFree(); break; }     // a shoot is not a read: the script view stays as it was
                 if (data.prompting && fromGlass) { toScreen(); break; }     // the read has to show somewhere
                 if (data.prompting) $('done-bar').hidden = true;
@@ -7430,6 +7433,9 @@
                 break;
             case 'clean_check':
                 soundSaid.set(data.waiting);
+                break;
+            case 'quiet_mic':
+                quietMic.set(data);
                 break;
             case 'clearing':
                 clearArrived(data);
@@ -7553,7 +7559,7 @@
 
     // Tell the prompter this remote is open and in view: a big upload then
     // leaves the Wi-Fi room for it, and goes back to full speed after
-    function here() { if (document.visibilityState === 'visible') send({ type: 'here' }); }
+    function here() { if (document.visibilityState === 'visible') send({ type: 'here', touch: navigator.maxTouchPoints > 1 }); }
     setInterval(here, 10000);
     document.addEventListener('visibilitychange', here);
 
