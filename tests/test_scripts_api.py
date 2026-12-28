@@ -49,6 +49,17 @@ class TestScriptsApi:
         assert (saved / "Intro.md").read_text(encoding="utf-8") == "First"
         assert (saved / "Intro 2.md").read_text(encoding="utf-8") == "Second"
 
+    async def test_how_many_words(self, prompter):
+        """Each script says how many words it has, not counting the marks of a heading or a list, and again once it is edited."""
+        done = await (await prompter.post("/scripts", json={"name": "Count", "text": "# A title\n\n- one two\n- three", "edited": 1_700_000_000})).json()
+
+        async def words():
+            told = await (await prompter.get("/scripts")).json()
+            return next(s["words"] for s in told["scripts"] if s["filename"] == done["filename"])
+        assert await words() == 5
+        await prompter.post("/assist/do", json={"do": "edit_script", "filename": done["filename"], "text": "Only three words"})
+        assert await words() == 3
+
     async def test_a_copy_keeps_the_date_its_words_were_changed(self, prompter):
         """A script copied from another machine says when it was last edited there, in the file and in the list."""
         await prompter.post("/scripts", json={"name": "Copied", "text": "Words", "edited": 1_700_000_000})

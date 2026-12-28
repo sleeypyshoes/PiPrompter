@@ -2971,14 +2971,30 @@ class WebServer:
     async def _handle_scripts(self, _request: web.Request) -> web.Response:
         """The scripts there are, by project, and the one on screen."""
         found, projects = self._get_sample_scripts(), self.projects.state()
+        listed = [s for group in ("saved", "extras", "samples") for s in found[group]]
+        words = await asyncio.to_thread(self._count_words, listed)
         return web.json_response({
             "projects": [{"id": p["id"], "name": p["name"], "studio": p.get("studio") or "", "archived": bool(p.get("archived"))} for p in projects["projects"]],
             "current": projects["current"],
             "scripts": [{"title": s["title"], "filename": s["filename"], "source": s["source"], "path": s["path"],
-                         "project": s.get("project", ""), "edited": s["edited"], "read": s["read"]}
-                        for group in ("saved", "extras", "samples") for s in found[group]],
+                         "project": s.get("project", ""), "edited": s["edited"], "read": s["read"], "words": n}
+                        for s, n in zip(listed, words, strict=True)],
             "loaded": self._loaded_script_info(), "prompting": self.is_prompting or self.free.on,
         }, headers={"Cache-Control": "no-store"})
+
+    def _count_words(self, listed: list[dict[str, Any]]) -> list[int]:
+        """How many words each script has. One is only read again once it was edited."""
+        was, self._words = getattr(self, "_words", {}), {}
+        for s in listed:
+            key = (s["source"], s["filename"], s["edited"])
+            if key not in was:
+                try:
+                    text = self._load_sample_script(s["filename"], s["source"]) or ""
+                except (OSError, UnicodeDecodeError):       # gone since, or no text
+                    text = ""
+                was[key] = sum(any(c.isalnum() for c in w) for w in text.split())       # not a heading's # or a list's dash
+            self._words[key] = was[key]
+        return [self._words[s["source"], s["filename"], s["edited"]] for s in listed]
 
     async def _handle_script_add(self, request: web.Request) -> web.Response:
         """Save a new script: {name, text, project?, folder?, part?, edited?}. With a part, it is that part's script. Never over one that is there, and what is on screen stays there.
