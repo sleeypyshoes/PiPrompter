@@ -122,6 +122,7 @@ class PrompterScreens:
         id_ = data.get("id")
         if not isinstance(id_, str) or not SCREEN_ID.fullmatch(id_):
             return
+        ws.touch = data.get("touch") is True
         access = self.server.camera_access
         device = access.device(access.screens.get(ws, ""))
         size = _number(data.get("shown"), *SIZES)

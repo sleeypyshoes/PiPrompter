@@ -46,8 +46,11 @@ STOCK_LINE = "The quick brown fox jumps over the lazy dog, and then the morning 
 # The warnings, as the handover gives them
 QUIET_SPEECH = -24.0    # speech under this (dBFS, its loud moments) wants the mic turned up
 TARGET_SPEECH = -18.0   # what "turn it up about N dB" aims for
+GOOD = (-18.0, -6.0)    # where the peaks of a voice should be: marked on the Sound page, and never called quiet
+PEAK_AIM = -8.0         # turned up no further than this for its loudest moment, or the next read is too loud
 NOISY_GAP = 30.0        # less than this between speech and noise is a noisy room
 HOT_PEAK = -3.0         # peaks over this: too loud
+GAIN_MOST = 24.0        # the most the prompter's own gain can be, in decibels
 HUM = "Turn the mic away from the computer or fan. Cleaning takes some of it out, but not all"
 NO_SPEECH = 6.0         # the line less than this over the room: no speech at all
 
@@ -77,6 +80,13 @@ def levels(path: Path, skip: float = 0.0) -> dict[str, Any]:
     return out
 
 
+def how_much_up(speech: float | None, peak: float | None) -> int:
+    """How many decibels louder a voice should be, or 0. One whose peaks are where the Sound page wants them is loud enough."""
+    if speech is None or speech >= QUIET_SPEECH or (peak is not None and peak >= GOOD[0]):
+        return 0
+    return max(0, round(min(TARGET_SPEECH - speech, PEAK_AIM - peak if peak is not None else GAIN_MOST)))
+
+
 def warnings(room: dict[str, Any] | None, line: dict[str, Any], tones: list[float]) -> list[str]:
     """What the reader is told after a sound check, plainly. Nothing when all is well."""
     out = []
@@ -85,8 +95,8 @@ def warnings(room: dict[str, Any] | None, line: dict[str, Any], tones: list[floa
     if speech is None or (room and room.get("average") is not None and speech - room["average"] < NO_SPEECH):
         # The line is no louder than the room: nobody spoke, or the mic is off or muted
         return ["No speech was heard. Is the mic on, and was the line read?"]
-    if speech is not None and speech < QUIET_SPEECH:
-        out.append(f"Turn the mic up about {round(TARGET_SPEECH - speech)} dB")
+    if up := how_much_up(speech, peak):
+        out.append(f"Turn the mic up about {up} dB")
     if peak is not None and peak > HOT_PEAK:
         out.append("Too loud: turn the mic down")
     if speech is not None and floor is not None and speech - floor < NOISY_GAP:
@@ -115,7 +125,7 @@ def verdict(result: dict[str, Any], warned: list[str] | None = None) -> dict[str
     if said("Too loud"):
         return {"good": False, "say": "You're too loud", "do": "Turn the input level down, or move back a little", "gain": 0}
     if said("Turn the mic up"):
-        more = min(24, max(1, round(TARGET_SPEECH - speech)))
+        more = min(int(GAIN_MOST), max(1, how_much_up(speech, line.get("peak"))))
         return {"good": False, "say": "You're too quiet", "do": "Move closer, or turn the input level up, then test again", "gain": more}
     if said("The room is noisy"):
         if tones:

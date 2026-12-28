@@ -370,12 +370,12 @@ class TestGoingEasyOnTheWiFi:
         from autocue import server as srv
         server = srv.WebServer(takes_dir=str(tmp_path / "takes"), media_dir=str(tmp_path / "ssd"))
         assert server.delivery.eased() is False
-        await server._on_here_message(None, {"type": "here"})
+        await server._on_here_message(srv.Screen(), {"type": "here"})
         assert server.delivery.eased() is True
         server.remote_seen = time.monotonic() - 60          # the remote was closed a minute ago
         assert server.delivery.eased() is False
 
     def test_the_remote_says_it_is_open_only_while_in_view(self):
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
-        assert "if (document.visibilityState === 'visible') send({ type: 'here' });" in page
+        assert "if (document.visibilityState === 'visible') send({ type: 'here', touch: navigator.maxTouchPoints > 1 });" in page
         assert "setInterval(here, 10000);" in page

@@ -210,7 +210,7 @@
     // ------------------------------------------------------- the connection
     let ws = null, heardAt = 0, retry = null, goneTimer = null;
     function send(d) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(d)); }
-    function tellScreen() { send({ type: 'screen', id, name: deviceName(), look, shown: size(), ready: started && !document.hidden, awake: awake() }); }
+    function tellScreen() { send({ type: 'screen', touch: navigator.maxTouchPoints > 1, id, name: deviceName(), look, shown: size(), ready: started && !document.hidden, awake: awake() }); }
     function connect() {
         clearTimeout(retry); retry = null;
         const mine = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?as=prompter');

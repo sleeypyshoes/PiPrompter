@@ -29,7 +29,7 @@ from aiohttp import web
 
 from . import allsettings, correct, soundcheck, suite
 from .bin import Refused as BinRefused
-from .camera_access import HERE
+from .camera_access import HERE, clean_name
 from .conform.apart import _lower
 from .judge import Heard, align, choose_words, same_word, sentence_at
 from .linecheck import LineCheck
@@ -54,6 +54,7 @@ FEW = 5                     # threes of words under which a recording is too sho
 FITS = 0.6                  # how much of a line has to be heard in one place for that to be the line
 ASK_FOR = 600               # seconds a question of an AI stands, as in Studio (requests.go)
 SHOWN_FOR = 6.0             # seconds since a screen last said what it shows, after which it isn't believed
+REMOTE_FOR = 25.0           # and since a remote last said that it is in view, which it does every ten
 
 # What may be set of how the script looks: the name here, the setting's own, and what it may be
 LOOK: dict[str, tuple[str, Any]] = {
@@ -64,6 +65,20 @@ LOOK: dict[str, tuple[str, Any]] = {
 def key_of(html: str) -> str:
     """Which script a screen shows: what it is given with the script, and says again once that is what is on it."""
     return hashlib.sha1((html or "").encode("utf-8")).hexdigest()[:12]
+
+
+def device_kind(agent: str, touch: bool) -> str:
+    """What a browser says it runs on, as deviceName() in camera-access.js has it. An iPad says that it is a Mac, one worked with a finger."""
+    if re.search(r"GorillagearTV/|\bAFT[A-Z0-9]+\b|\bGoogle TV\b|\bAndroid TV\b|SMART-TV|Web0S", agent):
+        return "TV"
+    if "iPhone" in agent:
+        return "iPhone"
+    if "iPad" in agent or ("Macintosh" in agent and touch):
+        return "iPad"
+    if "Android" in agent:
+        return "Android phone" if "Mobile" in agent else "Android tablet"
+    kinds = {"Windows": "Windows computer", "Macintosh": "Mac", "CrOS": "Chromebook", "Linux": "Linux computer"}
+    return next((name for word, name in kinds.items() if word in agent), "A device")
 
 
 def _plain(word: str) -> str:
@@ -179,13 +194,31 @@ class Assist:
             said = getattr(ws, "showing", None)
             if said is not None and not ws.closed:
                 fresh = now - said["heard"] < SHOWN_FOR
-                out.append({"in_view": said["seen"], "reading_view": said["reading"], "right_script": said["key"] == key_of(self.server.script_html),
-                            "line": said["line"], "answering": fresh})
+                out.append({**self._device(ws), "in_view": said["seen"], "reading_view": said["reading"], "right_script": said["key"] == key_of(self.server.script_html),
+                            "line": said["line"], "answering": fresh, "awake": said["seen"] and fresh})
+            elif (tablet := self.server.prompters.known.get(ws)) is not None and not ws.closed:
+                # A phone or tablet that is a prompter: the server moves its script, so it has the right one
+                out.append({**self._device(ws), "name": tablet["name"], "in_view": tablet["ready"], "reading_view": True, "right_script": True,
+                            "line": "", "answering": True, "awake": tablet["ready"], "stays_awake": tablet["awake"]})
         return out
+
+    def _device(self, ws: Any) -> dict[str, Any]:
+        """What a screen is: the name it has on the list of devices, if it is there, and its kind."""
+        access = self.server.camera_access
+        kind = device_kind(getattr(ws, "agent", ""), getattr(ws, "touch", False))
+        known = access.device(access.screens.get(ws, "")) if not getattr(ws, "here", False) else None
+        return {"name": "This computer" if getattr(ws, "here", False) else clean_name(known["name"]) if known and known.get("name") else kind, "type": kind}
+
+    def remotes(self) -> list[dict[str, Any]]:
+        """The remotes that are open: none of them shows the script to read from."""
+        now = time.monotonic()
+        return [{**self._device(ws), "awake": now - ws.remote_seen < REMOTE_FOR} for ws in list(self.server.websockets)
+                if getattr(ws, "remote_seen", -99.0) > 0 and getattr(ws, "showing", None) is None and not ws.closed]
 
     async def seen(self, ws: Any, data: dict[str, Any]) -> None:
         """A screen says what is on it. One with another script than it should have is given the right one again."""
         s, key = self.server, str(data.get("key") or "")
+        ws.touch = data.get("touch") is True
         ws.showing = {"key": key, "line": " ".join(str(data.get("line") or "").split())[:300], "reading": data.get("reading") is True,
                       "seen": data.get("seen") is True, "heard": time.monotonic()}
         right = key_of(s.script_html)
@@ -231,7 +264,9 @@ class Assist:
             problems.append("A screen still shows another script")
         if s.is_prompting and not self._in_view():
             problems.append("The prompter isn't in view on any screen: open it in Studio, or on the tablet that shows the script")
-        return {"doing": doing, "sound": sound, "script": self._script(), "screens": screens, "sound_only": s.mode_now() == "audio",
+        if doing == "stopped" and (quiet := s.quiet_mic.says()):
+            problems.append(quiet)
+        return {"doing": doing, "sound": sound, "script": self._script(), "screens": screens, "remotes": self.remotes(), "sound_only": s.mode_now() == "audio",
                 "cameras": self._cameras(), "filming": s.projects.filmed_for(), "playing": self.playing(), "problems": problems}
 
     def _cameras(self) -> dict[str, Any]:
@@ -257,6 +292,8 @@ class Assist:
         now = self.now()
         cameras = now["cameras"]
         warn = [] if not cameras["wanted"] or cameras["connected"] else ["No camera is connected, so this is sound only"]
+        if quiet := s.quiet_mic.says():
+            warn.append(quiet)
         return {"sound": now["sound"], "script": now["script"], "problems": now["problems"], "warnings": warn, "doing": now["doing"]}
 
     # ------------------------------------------------------------- the microphone
@@ -274,7 +311,8 @@ class Assist:
         told = {"now": level["now"], "peak": level["peak"], "average": level["average"], "clipping": level["clipping"], "says": level.get("state", ""),
                 "advice": level.get("say", ""), "heard": level["open"]}
         return {"microphone": page["mic"], "microphones": [{"id": m["index"], "name": m["name"], "chosen": m["on"]} for m in page["mics"]],
-                "level": told, "locked": page["locked"], "problem": self.trouble if not level["open"] else ""}
+                "level": told, "locked": page["locked"], "problem": self.trouble if not level["open"] else "",
+                "last_recording": s.quiet_mic.says() or "Nothing to say about its level"}
 
     async def _handle_sound(self, _request: web.Request) -> web.Response:
         return web.json_response(await self._sound(3.0), headers={"Cache-Control": "no-store"})
