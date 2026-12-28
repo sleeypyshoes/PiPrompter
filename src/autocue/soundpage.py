@@ -32,6 +32,7 @@ from .mixer import Mixer
 from .monitor import AUDIO_KINDS, playing_to
 from .monitor import label as input_label
 from .monitor import outputs as sound_outputs
+from .soundcheck import GOOD
 
 if TYPE_CHECKING:
     from .server import WebServer
@@ -46,7 +47,6 @@ SILENT = -80.0          # under this is nothing at all: a mic that is switched o
 QUIET = -24.0           # a voice whose peaks stay under this wants turning up
 LOUD = -3.0             # and over this, turning down
 SPEAKING = 10.0         # a voice stands this far over the room
-GOOD = (-18.0, -6.0)    # where the peaks of a voice should be: marked on the page
 
 
 def db(value: float) -> float:
@@ -394,6 +394,7 @@ class SoundPage:
             raise Refused("Couldn't save the settings")
         self.server.apply_requested.add("audio")
         self.server.ear = Ear()
+        await self.server.quiet_mic.tell()
         await self.server.broadcast({"type": "audio_device_updated", "success": True, "deviceIndex": to, "channel": config.get("audio_channel")})
 
     async def _do_name(self, to: Any) -> None:
@@ -419,6 +420,8 @@ class SoundPage:
         if not card or not await asyncio.to_thread(self.mixer.set_input, card, _level(to)):
             raise Refused("This microphone has no input level here. Set it on the microphone")
         self.server.ear = Ear()                 # judged afresh at the new level
+        self.server.quiet_mic.forget()
+        await self.server.quiet_mic.tell()
 
     async def _do_gain(self, to: Any) -> None:
         """The prompter's own trim, in decibels, for a microphone whose adapter has no level."""

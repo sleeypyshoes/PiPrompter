@@ -395,7 +395,7 @@ class TestTheVerdict:
         assert found["say"] == say and found["do"] and found["good"] is (not warned)
 
     def test_how_much_louder(self):
-        assert verdict({"line": {**self.LINE, "speech": -30.0}, "warnings": ["Turn the mic up about 12 dB"]})["gain"] == 12
+        assert verdict({"line": {**self.LINE, "speech": -30.0, "peak": -20.0}, "warnings": ["Turn the mic up about 12 dB"]})["gain"] == 12
         assert verdict({}) is None
 
     async def test_unplugged_in_the_middle(self, tmp_path):
