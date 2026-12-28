@@ -7,6 +7,10 @@
 **Retakes**
 - Reading lines again no longer ends with "Something went wrong (IndexError: list index out of range)".
 - A very short line that you read again now counts, even if only one of its words was made out.
+- A camera clip stays with its recording when no line in it could be made out, instead of waiting on the card for you to say what it is.
+
+**Lights in a script**
+- Change the lights at a word: `[lights: Thunderstorm]` brings on a look you saved in Cameras, `[lights: Thunderstorm, 4 seconds]` fades it in, and `[flash]` is one burst of light. The marks are never read out or counted. Tap one on the remote to try it. It needs Multicam 0.39.0.
 
 **Tablets**
 - An iPad's own microphone is called the iPad's, not "This phone's microphone".
