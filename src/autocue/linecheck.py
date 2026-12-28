@@ -474,6 +474,7 @@ class LineCheck:
         self._tidy_task: asyncio.Future[None] | None = None
         self.tidy_wait = 2.0                    # seconds after accurate words arrive before tidying by itself
         # What the recorder did, for syncing the cameras' clips with the takes
+        self.into = ""                              # the shoot folder it belongs in, when another app made that (an interview)
         self.events: list[dict[str, Any]] = []      # {"t": wall-clock seconds, "camera": name, "event": ...}
         self.held: Callable[[], Iterable[str]] = tuple       # recordings whose sound must not be cleared away yet
         self.cleared: Callable[[str], bool] = lambda stamp: False      # one whose files are only on Google Drive now: never carried on with
@@ -749,7 +750,7 @@ class LineCheck:
         self.cutlist = self.out_dir / f"cutlist_{stamp}.csv"
         self.audio_dir = self.out_dir / f"audio_{stamp}"
         self.project, self._unlabelled = self.project_for(self.script_ref), stamp
-        self.film = self.film_now()
+        self.film, self.into = self.film_now(), ""
         for folder in prune_audio(self.out_dir, float(self.settings["audio_mb"]), self.audio_dir, self.held(),
                                   self.sent(), self._began[0], self._sure):
             print(f"[TAKE] Made room: removed the sound of an old session that was sent ({folder.name})")
@@ -1405,8 +1406,8 @@ class LineCheck:
             self.clock_moved = round(moved, 1)
 
     def _film_note(self) -> dict[str, Any]:
-        """For the session file: the part it was filmed for."""
-        return {"for": self.film} if self.film else {}
+        """For the session file: the part it was filmed for, and the shoot folder it was given."""
+        return {**({"for": self.film} if self.film else {}), **({"into": self.into} if self.into else {})}
 
     def _clock_note(self) -> dict[str, Any]:
         """For the session file: that the clock was not known to be right, or was moved while this was recorded."""
@@ -2281,6 +2282,7 @@ class LineCheck:
         self.masters = []
         self._peaks = {}
         self.file = self.cutlist = self.audio_dir = self.film = None
+        self.into = ""
         self._began, self.clock_moved, self._sure = None, 0.0, True
         self.stale = False
         self.in_session = False
@@ -2315,6 +2317,7 @@ class LineCheck:
         self.own_name = str(about.get("name") or "") if about.get("named") else ""
         self.mode = "audio" if about.get("mode") in ("audio", "voiceover") else "video"       # until it is read again
         self.film = about["for"] if isinstance(about.get("for"), dict) else None
+        self.into = str(about.get("into") or "")
         self.passed = [str(p) for p in about.get("passed") or []]
         self._sure = about.get("clockSure") is not False
         self.clock_moved = float(about.get("clockMoved") or 0.0)

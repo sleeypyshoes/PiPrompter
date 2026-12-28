@@ -895,6 +895,7 @@ class Multicam:
         # Told when the cameras start or stop recording without the prompter asking (REC ALL
         # pressed on multicam's own page or a phone): the server starts or ends a freestyle shoot
         self.on_record: Callable[[bool], Awaitable[None]] | None = None
+        self.record_source = ""         # who had multicam record, as it says ("interview" is Studio's call by link)
         self._any: bool | None = None           # any camera recording, at the last reading (None: not read yet)
         # A mark made in multicam (its Mark button on a phone, its own controller): the time it was
         # made, in seconds since 1970 on multicam's clock
@@ -959,6 +960,7 @@ class Multicam:
                     self._any = now
                     # With the live feed up, its own events say so (sooner); this is the fallback
                     if was is not None and now != was and self.on_record is not None and not self.live and not self.testing:
+                        self.record_source = ""
                         await self.on_record(now)
             except asyncio.CancelledError:
                 raise
@@ -1074,6 +1076,7 @@ class Multicam:
             elif self._busy or self.testing or asyncio.get_running_loop().time() < self._quiet_until:
                 return                          # an older multicam: the prompter's own, by its timing
             self._any = started
+            self.record_source = str(m.get("source") or "")
             if self.on_record is not None:
                 await self.on_record(started)
         elif kind == "take":

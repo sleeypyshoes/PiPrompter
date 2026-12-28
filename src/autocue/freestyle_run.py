@@ -136,10 +136,10 @@ class FreestyleRun:
 
     # ------------------------------------------------------- start and stop
 
-    async def start(self, by: str = "prompter", mode: str = "new", target: str = "", sound: bool = False) -> bool:
+    async def start(self, by: str = "prompter", mode: str = "new", target: str = "", sound: bool = False, call: Any = None) -> bool:
         """
         Begin a shoot. sound: this one with no cameras, whatever Record is set to. False if a read or another shoot is
-        under way, or what it was to go into is gone.
+        under way, or what it was to go into is gone. call: the interview by link it is of (interview.py).
         """
         s = self.server
         if s.is_prompting or self.on or self.phase in ("transcribing", "tidying"):
@@ -148,13 +148,15 @@ class FreestyleRun:
         await s._review_stop_for_read()
         check = s.line_check
         self._insert = None
+        heard_of = self._take_so_far(check.events) if by == "multicam" and call is not None else []
         if mode == "add":
             names = {r["filename"] for r in self.recent()}
+            in_hand = call is not None and check.stamp == call.stamp and (check.script_ref or {}).get("filename") == target
             target = target if target in names else (self.recent()[0]["filename"] if names else "")
             path = s.saved_dir / target if target else None
             if path is None or not path.is_file():
                 mode = "new"
-            else:
+            elif not in_hand:
                 # Its script on screen with its recording, which carries on
                 await s._open_script(path.read_text(encoding="utf-8"), target, "saved", carry_on=True)
         if mode == "insert":
@@ -171,15 +173,22 @@ class FreestyleRun:
         self.mode, self.target = mode, (target if mode == "add" else "")
         before = check.now()
         kept = self._take_so_far(check.events) if by == "multicam" and mode == "new" else []
+        if heard_of and not any(e in check.events for e in heard_of):
+            kept = heard_of                 # an interview's recording, opened again
         if mode == "new":
             check.close()
-            self.name, self.next_name = self.next_name, ""
+            if call is not None:
+                self.name = call.name
+            else:
+                self.name, self.next_name = self.next_name, ""
             check.script_ref, check.script_name = None, self.name or "Freestyle"
         check.keep_master = True
         self.sound_only = by != "multicam" and (sound or s.mode_now() == "audio")       # multicam is filming already
         check.record_as("audio" if self.sound_only else "video", fresh=(mode == "new"))
         check.start_session(fresh=(mode == "new"))
         self.made, self.stamp = None, check.stamp
+        if call is not None:
+            check.into, call.stamp = str(call.folder), check.stamp
         by_new = check.now() - before               # the recording has a clock of its own: they are put on it
         check.events.extend({**e, "t": round(e["t"] + by_new, 3)} if abs(by_new) > 0.5 else e for e in kept)
         self.on, self.phase, self.by, self.detail = True, "recording", by, ""
@@ -240,7 +249,11 @@ class FreestyleRun:
     async def cameras_recording(self, on: bool) -> None:
         """The cameras were started or stopped in multicam itself: the shoot follows."""
         if on and not self.server.is_prompting and not self.server.room.on:     # a podcast is a shoot of its own, made by Studio
-            await self.start("multicam")
+            call = self.server.interview if getattr(self.server.recorder, "record_source", "") == "interview" else None
+            if call is not None and call.script:            # Record pressed again in the same call: the same recording carries on
+                await self.start("multicam", "add", call.script, call=call)
+            else:
+                await self.start("multicam", call=call)
         elif not on and self.on and not self.sound_only:        # cameras that are no part of it
             await self.stop(cameras=False)
 
@@ -382,6 +395,8 @@ class FreestyleRun:
             target.write_text(text, encoding="utf-8", newline="\n")
             ref = s._saved_ref(target)
             self.made, self.name = ref, target.stem
+            if s.interview is not None and s.interview.stamp == check.stamp:
+                s.interview.script = ref["filename"]
             s.projects.put_script(ref, check.project)
             s.script_text = text
             s._set_loaded(ref["filename"], "saved")

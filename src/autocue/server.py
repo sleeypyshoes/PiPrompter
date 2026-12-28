@@ -34,6 +34,7 @@ from . import (
     __version__,
     debug_log,
     handover,
+    interview,
     multicam_link,
     ownwords,
     podmix,
@@ -82,6 +83,7 @@ from .fetching import there as fetching_there
 from .freestyle_run import TWICE, FreestyleRun
 from .ftpin import Inbox, addresses, main_address
 from .ingest import Footage, rolls
+from .interview import Interview
 from .linecheck import LineCheck
 from .localwords import LocalWords
 from .monitor import Monitor, playing_to
@@ -738,6 +740,7 @@ class WebServer:
         self.ear = Ear()                    # what the mic sounds like, in words
         # The level meter in the remote: wanted while one has asked lately
         self.meter_until = 0.0
+        self.interview: Interview | None = None         # the call by link that is on in Studio
         self.lent_until = 0.0           # Studio has the microphone until then (_handle_lend)
         self.meter_since = 0.0
         self._levels: list[tuple[float, float, float]] = []    # (when, peak, mean square) of each chunk lately
@@ -1244,6 +1247,7 @@ class WebServer:
         self.app.router.add_get('/api/quit', self._handle_quit)
         self.app.router.add_post('/api/quit', self._handle_quit)
         self.app.router.add_post('/api/lend-microphone', self._handle_lend)
+        self.app.router.add_post('/api/interview', self._handle_interview)
         self.app.router.add_get('/api/room', self._handle_room)
         self.app.router.add_post('/api/room/{what}', self._handle_room_do)
         self.app.router.add_get('/remote-qr.svg', self._handle_remote_qr)
@@ -2094,6 +2098,17 @@ class WebServer:
                 break
             await asyncio.sleep(0.05)
         return web.json_response({"free": self.audio_idle()})
+
+    async def _handle_interview(self, request: web.Request) -> web.Response:
+        """{folder, name}: the interview by link that Multicam's cameras are about to record with (interview.py). An empty folder: it is over."""
+        if not self._from_studio(request):
+            return web.json_response({"error": "Only Studio on this computer can do that"}, status=403)
+        asked = await self._recorder_body(request) or {}
+        try:
+            self.interview = interview.told(self.interview, asked.get("folder"), self.clean_name(asked.get("name")))
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response({"interview": self.interview is not None})
 
     async def _handle_room(self, request: web.Request) -> web.Response:
         """For Studio's podcast page: the devices with microphones, how loud each person is and who is talking. Asking keeps them on."""

@@ -60,7 +60,7 @@ def make(folder: Path, stamp: str, template: Path | None = None, home: Callable[
     edits = root.parent if root is not None else (home(stamp, about) if home is not None else None) or folder / "sessions"
     if root is None:
         root = storage.own_folder(edits, wanted, stamp)
-    elif root.name != wanted and untouched(root) and stamp in storage.whose(root):
+    elif root.name != wanted and storage.given(folder, stamp) != root and untouched(root) and stamp in storage.whose(root):
         better = storage.own_folder(edits, wanted, stamp)       # renamed before anything was done with it
         if not better.exists():
             with contextlib.suppress(OSError):
