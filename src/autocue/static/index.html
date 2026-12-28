@@ -5221,16 +5221,21 @@ Ready when you are."></textarea>
             // The parts of the project it could be for, the likeliest first (the server's footage "for")
             const parts = (f.for || []).map(o => [o.to, 'For ' + o.name]);
             const card = (f.cards || []).find(c => !c.inbox);
-            return `<div class="fl-line ${l.look}">${mxE(l.line)}</div>` + mxSay(l.count) + (card && l.look === 'ok' ? mxBtns(mxBtn('ft-eject', 'Eject the card', card.dev)) : '') +
+            return `<div class="fl-line ${l.look}">${mxE(l.line)}</div>` + mxSay(l.count) + (f.undo ? mxSay(f.undo.say) + (f.undo.back ? mxBtns(mxBtn('ft-undo', 'Undo', f.undo.at)) : '') : '') + (card && l.look === 'ok' ? mxBtns(mxBtn('ft-eject', 'Eject the card', card.dev)) : '') +
                 l.rows.slice(0, 12).map((r, n) => `<div class="fl ${r.state}"><div class="fl-top"><span>${mxE(r.name)}</span><span class="st">${mxE(r.word)}</span></div>` +
                     `<div class="ab">${mxE(r.about)}${r.why ? '. ' + mxE(r.why) : ''}</div>` +
                     (r.done != null && r.state !== 'waiting' ? `<div class="sb-bar"><i style="width: ${Math.round(r.done * 100)}%"></i></div>` : '') +
                     (r.state === 'unmatched' ? mxClipTo(n, parts.length ? 'What is it for?' : 'Which session?', { do: 'pick', dev: r.dev, id: r.id }, [['', 'Choose'], ...parts, ...names, ['new', 'None of these: on its own']])
                         : r.state === 'safe' ? mxClipTo(n, 'In ' + r.to, { do: 'move', stamp: r.stamp, key: r.key }, [['', 'Move to'], ...names.filter(([s]) => s !== r.stamp), ['new', 'None of these: on its own']])
-                        : r.to ? `<div class="ab">In ${mxE(r.to)}</div>` : '') + '</div>').join('') +
+                        : r.to ? `<div class="ab">In ${mxE(r.to)}</div>` : '') + (r.off ? mxClipOff(r.off) : '') + '</div>').join('') +
                 (l.rows.length + l.more > 12 ? mxSay(`And ${l.rows.length + l.more - 12} more: see them on the phone remote`) : '') +
                 ((f.older || []).length ? mxSub('On the card, in no session') + mxSay(parts.length ? 'Filmed without the prompter. Say what it is for and it is copied into that part. Copy makes a shoot of its own. Nothing on the card is changed.' : 'Filmed without the prompter. Copy makes a shoot of its own, and nothing on the card is changed.') +
                     f.older.slice(0, 8).map((o, i) => mxFact('Shoot', o.about) + (parts.length ? mxClipTo('older-' + i, 'What is it for?', { do: 'bring', key: o.key }, [['', 'Choose'], ...parts]) : '') + mxBtns(mxBtn('ft-bring', parts.length ? 'Copy as a shoot of its own' : 'Copy', o.key))).join('') : '');
+        };
+        // Stop, clear or delete a clip: the first press says what that does, the second does it
+        const mxClipOff = off => {
+            const send = JSON.stringify(off.send), sure = mx.armed === 'ft-off:' + send;
+            return (sure ? mxSay(off.ask) : '') + mxBtns(mxBtn('ft-off', off.word, send));
         };
         const mxClipTo = (n, label, body, options) => mxPick('ft-clip', label, '', options).replace('id="mx-ft-clip"', `id="mx-ft-clip-${n}" data-clip="${mxE(JSON.stringify(body))}"`);
         const mxBtns = (...buttons) => `<div class="mx-btns">${buttons.filter(Boolean).join('')}</div>`;
@@ -5710,6 +5715,8 @@ Ready when you are."></textarea>
             'cam-pair': arg => mxPost('cameras', '/recorder/pair', { address: arg }, 'Pairing: confirm on the camera if it asks (up to a minute)'),
             'cam-forget': arg => { if (mxArmed('cam-forget:' + arg, 'cameras')) mxPost('cameras', '/recorder/forget', { address: arg }); },
             'ft-bring': arg => mxPost('footage', '/footage/clip', { do: 'bring', key: arg }),
+            'ft-off': arg => { if (mxArmed('ft-off:' + arg, 'footage')) mxPost('footage', '/footage/clip', { do: 'delete', ...JSON.parse(arg) }); },
+            'ft-undo': arg => mxPost('footage', '/footage/clip', { do: 'undo', at: Number(arg) }),
             'ft-eject': arg => mxPost('footage', '/footage/eject', { dev: arg }),
             'dl-signin': () => mxPost('accounts', '/delivery/signin'),
             'dl-signout': () => { if (mxArmed('dl-signout:', 'accounts')) mxPost('accounts', '/delivery/signout'); },

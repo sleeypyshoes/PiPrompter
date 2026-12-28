@@ -613,6 +613,7 @@ class WebServer:
                                         refresh=lambda: self.pipeline.sync(self._recordings_into()),
                                         inbox=Inbox(Path(self.media_dir) / "ftp_inbox"), home=self.shoots.clips)
         self.footage.filed = self._clips_filed
+        self._clip_undo: dict[str, Any] | None = None       # the clip last deleted from the list, and what brings it back
         self.footage.own_camera = lambda: next((str(c["id"]) for c in getattr(self.recorder, "cameras", None) or []
                                                     if isinstance(c, dict) and c.get("driver") == "device"), "")
         self.footage.configure(load_config().get("footage"))
@@ -2326,7 +2327,8 @@ class WebServer:
     def _footage_state(self) -> dict[str, Any]:
         """What comes in from the cameras, and what is done with it by itself."""
         state, choices = self.footage.state(), self._footage_for()
-        return {**state, "anysync": self.syncing.state(), **self._after(), "for": choices, "ask": self._footage_ask(state, choices)}
+        return {**state, "anysync": self.syncing.state(), **self._after(), "for": choices, "ask": self._footage_ask(state, choices),
+                "undo": self._clip_undo if self._clip_undo and time.time() - self._clip_undo["at"] < 300 else None}
 
     @staticmethod
     def _footage_ask(state: dict[str, Any], choices: list[dict[str, str]]) -> dict[str, str] | None:
@@ -2443,14 +2445,18 @@ class WebServer:
         """
         A clip put with a recording by hand: {"do": "pick", "dev", "id", "to"} for one not matched yet,
         {"do": "move", "stamp", "key", "to"} for one that went to the wrong recording (moved, not copied again),
-        {"do": "bring", "key"} for all that was filmed in one go and is in no recording, as a shoot of its own.
+        {"do": "bring", "key"} for all that was filmed in one go and is in no recording, as a shoot of its own,
+        {"do": "delete", ...} for one that isn't wanted (its row says what to send: footlist.off), {"do": "undo", "at"} to
+        have the last of those back, and {"do": "take", "id"} for one that was left out before.
         """
         try:
             data = await request.json()
         except ValueError:
             data = None
-        if not isinstance(data, dict) or data.get("do") not in ("pick", "move", "bring"):
+        if not isinstance(data, dict) or data.get("do") not in ("pick", "move", "bring", "delete", "undo", "take"):
             return web.json_response({"error": "Bad request"}, status=400)
+        if data["do"] in ("delete", "undo", "take"):
+            return await self._footage_clip_off(data)
         to = str(data.get("to") or "")
         # "It is for this part": to is "part:<project here>:<Studio's part>", or "project:<project here>" with no part chosen
         place = self._footage_place(to) if to.startswith(("part:", "project:")) and data["do"] in ("pick", "bring") else None
@@ -2463,6 +2469,27 @@ class WebServer:
             return web.json_response({"error": problem}, status=409)
         await self._footage_changed()
         await self._jobs_changed()
+        return web.json_response(self._footage_state())
+
+    async def _footage_clip_off(self, data: dict[str, Any]) -> web.Response:
+        try:
+            if data["do"] == "delete":
+                said, back = await self.bin.delete_clip(data)
+                self._clip_undo = {"say": said, "at": round(time.time(), 3), "back": back}
+            elif data["do"] == "take":
+                self.footage.allow([str(data.get("id") or "")])
+                self._clip_undo = None         # what it said of the clip is no longer so
+                await self.footage.scan()
+            else:
+                last = self._clip_undo
+                if not last or not last["back"] or last["at"] != data.get("at"):
+                    raise BinRefused("That can't be undone any more")
+                await self.bin.undo_clip(last["back"])
+                self._clip_undo = None
+        except (BinRefused, OSError) as e:
+            return web.json_response({"error": str(e) if isinstance(e, BinRefused) else f"The disk couldn't be written to: {e.strerror or e}"}, status=409)
+        await self.broadcast({"type": "line_check_state", **self.line_check.state()})
+        await self._footage_changed()
         return web.json_response(self._footage_state())
 
     async def _handle_footage_wifi(self, request: web.Request) -> web.Response:
