@@ -35,6 +35,7 @@ from . import (
     debug_log,
     handover,
     multicam_link,
+    ownwords,
     podmix,
     projectfolder,
     shoot,
@@ -45,7 +46,6 @@ from . import (
 from . import battery as batteries
 from . import director as director_keys
 from . import online as online_keys
-from . import ownwords
 from . import recorder as recorders
 from .assist import Assist, key_of
 from .audio import base_name, device_name, find_input, input_devices, rescan_devices

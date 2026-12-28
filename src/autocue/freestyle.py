@@ -40,9 +40,9 @@ THOUGHT = 4.0       # seconds of silence in the middle of a sentence after which
 WHOLE, ENOUGH = 50, 35      # words of a sentence at most, and from how many a comma will do to end the line
 
 # No sentence ends at one of these: the service puts a full stop there when somebody stops to think
-UNFINISHED = frozenset("a an the and or but of my your our their because if".split())
+UNFINISHED = frozenset(["a", "an", "the", "and", "or", "but", "of", "my", "your", "our", "their", "because", "if"])
 # Words that lose their capital when they no longer begin a sentence. Any other may be a name
-SMALL = frozenset("a an the and or but so it we you he she they this that these those there then now if when what how in on at to for with".split())
+SMALL = frozenset(["a", "an", "the", "and", "or", "but", "so", "it", "we", "you", "he", "she", "they", "this", "that", "these", "those", "there", "then", "now", "if", "when", "what", "how", "in", "on", "at", "to", "for", "with"])
 # Said to nobody watching: the reader has finished. A whole line, or it is something being talked about ("I'm done with the paint")
 FINISHED = re.compile(
     r"^(?:(?:ok|okay|right|alright|all right|so|well|and|yeah|yep|great|cool|no|um|uh) )*"

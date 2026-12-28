@@ -316,6 +316,11 @@ class FreestyleRun:
         return None
 
     async def _accurate(self, master: dict[str, Any]) -> list[freestyle.Word] | None:
+        """The whole mic track, transcribed properly: online, or else by the accurate engine on this computer (None with neither)."""
+        words = await self._online(master)
+        return words if words is not None else await self.server.local_words.words(self.server.line_check.out_dir / master["file"])
+
+    async def _online(self, master: dict[str, Any]) -> list[freestyle.Word] | None:
         """The whole mic track through the online transcript, if it is on (None if not, or it failed)."""
         online = self.server.online
         if not online.active:
@@ -354,8 +359,6 @@ class FreestyleRun:
             return
         await self._tell()
         words = await self._accurate(master)
-        if words is None:
-            words = await s.local_words.words(check.out_dir / master["file"])
         accurate = words is not None
         if words is None:
             words = self._words

@@ -15,7 +15,7 @@ import re
 from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from .judge import Heard, Sentence, same_word
 from .script_parser import get_all_expansions, normalize_word, strip_surrounding_punctuation
