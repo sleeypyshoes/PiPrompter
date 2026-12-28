@@ -155,6 +155,25 @@ class TestChoosing:
         (media / f"session_{STAMP}.json").write_text(json.dumps({"events": []}), encoding="utf-8")
         assert len(footage.wanted(STAMP, {"mount": str(tmp_path / "card")})) == 8
 
+    def test_a_run_with_sound_and_no_take_keeps_its_clip(self, tmp_path):
+        """A line read again, its words not made out: its clip was left on the card as nobody's (28 Dec 2026, the times are that shoot's)."""
+        first, again = (SHOT, SHOT + 33.9), (SHOT + 45.6, SHOT + 53.2)
+        folder = make_card(tmp_path / "card", {"C0005": first[1] + 41, "C0006": again[1] + 41}, proxies=False)
+        media = tmp_path / "media"
+        media.mkdir()
+        events = [e for rolled, stopped in (first, again) for e in ({"t": rolled, "camera": "A", "event": "roll_sent"}, {"t": stopped, "camera": "A", "event": "stopped"})]
+
+        def wanted(seconds):
+            (media / f"session_{STAMP}.json").write_text(json.dumps({"events": events, "masters": [
+                {"file": "run_01.wav", "started": first[0], "seconds": 33.2}, {"file": "run_02.wav", "started": again[0], "seconds": seconds}]}), encoding="utf-8")
+            footage = Footage(Pipeline(media), media, None, FakeVolumes())
+            footage.pipeline.sync([{"stamp": STAMP, "name": "x"}])
+            return [p.name for p, _ in footage.wanted(STAMP, {"mount": str(tmp_path / "card")}) if p.suffix == ".MP4"]
+        (media / f"lines_{STAMP}.jsonl").write_text(json.dumps({"id": 1, "at": SHOT + 30}) + "\n", encoding="utf-8")
+        assert card_at(tmp_path / "card") == folder
+        assert wanted(6.6) == ["C0005.MP4", "C0006.MP4"]
+        assert wanted(2.0) == ["C0005.MP4"]                 # Start pressed by mistake: left for the person to say
+
     async def test_a_copy_is_read_back_and_keeps_its_time(self, tmp_path):
         source = tmp_path / "a.mp4"
         source.write_bytes(os.urandom(100_000))

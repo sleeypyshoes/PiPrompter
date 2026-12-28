@@ -92,17 +92,23 @@ def runs(session: Path, lines: Path) -> list[tuple[float, float]]:
     """
     The runs of a recording that have takes in them, as (rolled, stopped)
     by the Pi's clock: from what the cameras were told and said, kept in
-    the session file. Empty if no camera was rolled by the prompter.
+    the session file. One with no take counts too if its sound was kept
+    and is longer than a start pressed by mistake: the words may not have
+    been made out. Empty if no camera was rolled by the prompter.
     """
     found = rolls(session)
-    takes = []
+    takes, kept = [], []
+    with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
+        kept = [(float(m["started"]), float(m["started"]) + float(m["seconds"])) for m in json.loads(session.read_text(encoding="utf-8")).get("masters") or []
+                if isinstance(m, dict) and m.get("started") and (m.get("seconds") or 0) >= unlined.SHORTEST]
     with contextlib.suppress(OSError):
         for line in lines.read_text(encoding="utf-8").splitlines():
             with contextlib.suppress(ValueError):
                 at = json.loads(line).get("at")
                 if isinstance(at, (int, float)):
                     takes.append(float(at))
-    return sorted({run for run in found if any(run[0] - 2 <= at <= run[1] + 5 for at in takes)})
+    return sorted({run for run in found if any(run[0] - 2 <= at <= run[1] + 5 for at in takes)
+                   or any(began < run[1] and run[0] < ended for began, ended in kept)})
 
 
 _LENGTHS: dict[tuple[str, int, float], float | None] = {}
