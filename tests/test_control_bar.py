@@ -30,14 +30,14 @@ STATES = """(async () => {
   $('pause-btn').click(); await until(() => !state.paused);
   await steady(true); look('steady'); await steady(false);
   $('start-btn').click(); await until(() => !state.prompting && !document.body.classList.contains('reading'));
-  if (innerWidth < 1000) document.querySelector('nav button[data-view="free"]').click();
+  if (innerWidth < 1120) document.querySelector('nav button[data-view="free"]').click();
   await wait(200); look('before a freestyle');
   $('free-btn').click(); await until(() => free.on && document.body.classList.contains('filming')); look('freestyle');
   await wait(1200); $('free-btn').click(); await until(() => !free.on);
   return JSON.stringify(out);
 })()"""
 
-SIZES = [(360, 740), (412, 915), (667, 375), (844, 390), (820, 1180), (1024, 700), (1180, 820), (1440, 900), (1920, 1080)]
+SIZES = [(360, 740), (412, 915), (667, 375), (844, 390), (668, 1057), (820, 1180), (1024, 700), (1037, 668), (1180, 820), (1440, 900), (1920, 1080)]
 
 
 def rows(buttons):
@@ -57,7 +57,7 @@ def where(buttons, but=()):
 async def test_the_bar_in_every_state(tmp_path, monkeypatch, width, height):
     states = await seen(tmp_path, monkeypatch, "/remote", width, height, STATES)
     assert len(states) == 7
-    wide = width >= 1000
+    wide = width >= 1120
     for name, buttons in states.items():
         ids = {b["id"] for b in buttons}
         for b in buttons:

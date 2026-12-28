@@ -6,7 +6,7 @@ the buttons are a slim row, the keys are behind a "?", and nothing lies over the
 from pathlib import Path
 
 PAGE = (Path(__file__).parents[1] / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
-WIDE = PAGE[PAGE.index("    @media (min-width: 1000px) {"):PAGE.index("</style>")]
+WIDE = PAGE[PAGE.index("    @media (min-width: 1120px) {"):PAGE.index("</style>")]
 
 
 def test_the_rows_over_the_script_share_one_and_lie_on_none_of_it():
@@ -32,7 +32,7 @@ def test_the_freestyles_box_folds_by_itself_once_one_is_made_and_is_left_as_it_w
 
 def test_the_keys_are_behind_a_question_mark():
     assert '<div class="keys" id="keys" hidden>' in PAGE and "$('keys').hidden = !$('keys').hidden;" in PAGE
-    phone = PAGE[:PAGE.index("    @media (min-width: 1000px) {")]
+    phone = PAGE[:PAGE.index("    @media (min-width: 1120px) {")]
     assert ".side-tabs, .keys, #keys-btn, #free-fold { display: none; }" in phone
 
 
