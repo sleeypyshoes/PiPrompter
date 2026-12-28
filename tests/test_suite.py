@@ -182,7 +182,7 @@ class TestStudioKnowsWhereTheSessionsAre:
         """The first app to need the list makes it, in the form Studio reads."""
         assert suite.list_shoots(tmp_path / "media" / "sessions")
         assert json.loads((studio / "shoots.json").read_text(encoding="utf-8")) == {
-            "version": 1, "folders": [str(tmp_path / "media" / "sessions")]}
+            "version": 1, "projects_known": True, "folders": [str(tmp_path / "media" / "sessions")]}
 
     def test_a_relative_folder_is_written_in_full(self, studio, tmp_path, monkeypatch):
         """Studio passes over a folder that isn't written in full."""
@@ -196,7 +196,20 @@ class TestStudioKnowsWhereTheSessionsAre:
         (studio / "shoots.json").write_text(json.dumps({"version": 1, "folders": ["/one", "/two"], "later": {"a": 1}}))
         assert suite.list_shoots(tmp_path / "sessions")
         assert json.loads((studio / "shoots.json").read_text()) == {
-            "version": 1, "folders": ["/one", "/two", str(tmp_path / "sessions")], "later": {"a": 1}}
+            "version": 1, "projects_known": True, "folders": ["/one", "/two", str(tmp_path / "sessions")],
+            "later": {"a": 1}}
+
+    def test_studio_is_told_this_prompter_looks_where_projects_are_kept(self, studio, tmp_path):
+        """Studio chooses no place for projects until the prompter has said it looks there, even with its folder listed."""
+        studio.mkdir()
+        own = str(tmp_path / "sessions")
+        (studio / "shoots.json").write_text(json.dumps({"version": 1, "folders": [own], "projects": "/videos"}))
+        assert suite.list_shoots(tmp_path / "sessions")
+        assert json.loads((studio / "shoots.json").read_text()) == {
+            "version": 1, "folders": [own], "projects": "/videos", "projects_known": True}
+        before = (studio / "shoots.json").stat().st_mtime_ns
+        assert suite.list_shoots(tmp_path / "sessions")
+        assert (studio / "shoots.json").stat().st_mtime_ns == before, "it was written again with nothing to say"
 
     def test_another_spelling_of_it_is_not_added_again(self, studio, tmp_path):
         """A slash at the end is the same folder."""

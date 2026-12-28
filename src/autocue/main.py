@@ -1200,7 +1200,8 @@ class AutocueApp:
             return
         lost = await asyncio.to_thread(suite.no_shoots)
         # The sessions, and the projects' own folders beside them (projectfolder.py)
-        for folder in (os.path.abspath(Path(self.server.media_dir) / name) for name in ("sessions", projectfolder.ROOT)):
+        media = Path(self.server.media_dir)
+        for folder in (os.path.abspath(f) for f in (media / "sessions", *reversed(projectfolder.places(media)))):
             config = load_config()
             told = (config.get("suite") or {}).get("shoots_listed") or []
             if not await asyncio.to_thread(suite.list_shoots, Path(folder), folder in told and not lost) or folder in told:
