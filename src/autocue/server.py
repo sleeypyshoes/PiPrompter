@@ -2073,7 +2073,7 @@ class WebServer:
         listing = "devices" in request.query
         if listing and self.audio_idle():
             rescan_devices()        # does nothing while the room's are open
-        devices = [{"name": d["name"], "label": base_name(d["name"]), "inputs": d["channels"]} for d in input_devices()] if listing else None
+        devices = [{"name": d["name"], "label": base_name(input_label(d["name"], [])), "inputs": d["channels"]} for d in input_devices()] if listing else None
         return web.json_response({**self.room.state(renew=True), "mix": self.room_mix, **({} if devices is None else {"devices": devices})}, headers={"Cache-Control": "no-store"})
 
     async def _handle_room_do(self, request: web.Request) -> web.Response:
@@ -6129,7 +6129,7 @@ class WebServer:
                 "status": "ok",
                 "devices": device_list,
                 "selected": selected,
-                "selectedName": names.get(base_name(name or "")) or name,
+                "selectedName": names.get(base_name(name or "")) or input_label(name or "", paired) or name,
                 # The chosen mic is unplugged
                 "missing": bool(name) and selected is None,
             })

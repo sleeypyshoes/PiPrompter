@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import re
 import shutil
 import time
@@ -145,8 +146,13 @@ def inputs(paired: list[dict[str, Any]]) -> list[dict[str, str]]:
             for p in paired if p.get("kind") in AUDIO_KINDS]
 
 
+OWN_MIC = "This phone's microphone"      # what the phone app calls it, on a tablet too: the name it is remembered by
+
+
 def label(name: str, paired: list[dict[str, Any]]) -> str:
-    """How an input is shown: a Bluetooth mic by its device's name, any other as it is."""
+    """How an input is shown: a Bluetooth mic by its device's name, a phone's or tablet's own by what it is, any other as it is."""
+    if name == OWN_MIC:
+        return f"This {os.environ.get('GORILLAGEAR_DEVICE', '').strip() or 'phone'}'s microphone"
     for mic in inputs(paired):
         if mic["name"] == name:
             return mic["label"]

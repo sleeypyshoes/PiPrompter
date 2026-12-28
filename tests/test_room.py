@@ -250,6 +250,13 @@ class TestStudiosWay:
         said = json.loads((await server._handle_room(studio_asks("", method="GET", query={"devices": "1"}))).text)
         assert said["devices"] == [{"name": BOX, "label": "Four Input Box: USB Audio", "inputs": 4}]
 
+    async def test_an_ipads_own_microphone(self, server, monkeypatch):
+        """It is shown as the iPad's, and chosen by the name it has always had."""
+        monkeypatch.setenv("GORILLAGEAR_DEVICE", "iPad")
+        monkeypatch.setattr(srv, "input_devices", lambda: [{"index": 0, "name": "This phone's microphone", "channels": 1}])
+        said = json.loads((await server._handle_room(studio_asks("", method="GET", query={"devices": "1"}))).text)
+        assert said["devices"] == [{"name": "This phone's microphone", "label": "This iPad's microphone", "inputs": 1}]
+
     async def test_never_in_a_read(self, server):
         """The read keeps its microphone."""
         server.is_prompting = True
