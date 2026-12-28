@@ -172,6 +172,7 @@ class FreestyleRun:
             self.name, self.next_name = self.next_name, ""
             check.script_ref, check.script_name = None, self.name or "Freestyle"
         check.keep_master = True
+        check.record_as("video" if by == "multicam" else s.mode_now(), fresh=(mode == "new"))       # multicam is filming already
         check.start_session(fresh=(mode == "new"))
         self.made, self.stamp = None, check.stamp
         by_new = check.now() - before               # the recording has a clock of its own: they are put on it

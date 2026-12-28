@@ -112,6 +112,31 @@ def runs(session: Path, lines: Path) -> list[tuple[float, float]]:
                    or any(began < run[1] and run[0] < ended for began, ended in kept)})
 
 
+def sound_alone(session: Path) -> bool:
+    """Whether a recording was made as sound only: no camera was filming it, so no clip is its own whatever the time says."""
+    try:
+        about = json.loads(session.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(about, dict) and about.get("mode") in ("audio", "voiceover")
+
+
+def during(parts: list[Path], lines: Path, offset: float) -> bool:
+    """Whether a clip was being filmed at one of a recording's takes, by a camera whose clock is `offset` ahead."""
+    try:
+        ended = max(p.stat().st_mtime for p in parts) - offset
+        said = lines.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    began = ended - (whole_seconds(parts) or 1.0)
+    for line in said:
+        with contextlib.suppress(ValueError):
+            at = json.loads(line).get("at")
+            if isinstance(at, (int, float)) and began - NEAR <= at <= ended + NEAR:
+                return True
+    return False
+
+
 _LENGTHS: dict[tuple[str, int, float], float | None] = {}
 
 
@@ -203,17 +228,24 @@ def of_this_clock(parts: list[Path], session: Path, lines: Path) -> bool:
 
 
 def rolls(session: Path) -> list[tuple[float, float]]:
-    """Every time a camera was rolled and stopped in a recording, as (rolled, stopped) by the Pi's clock."""
+    """
+    Every time a camera was rolled and stopped in a recording, as (rolled, stopped) by the Pi's clock. An interview's
+    cameras are rolled by Studio, not from here: then only multicam says when, and which cameras it was sure of.
+    """
     try:
         about = json.loads(session.read_text(encoding="utf-8"))
         events = about.get("events") or []
     except (OSError, ValueError, AttributeError):
+        return []
+    if about.get("mode") in ("audio", "voiceover"):
         return []
     if about.get("unlined") and not events:         # from before those were kept with it: the cameras roll with the run
         return [(float(m["started"]), float(m["started"]) + float(m["seconds"])) for m in about.get("masters") or []
                 if isinstance(m, dict) and m.get("started") and m.get("seconds")]
     found: list[tuple[float, float]] = []
     began: dict[str, float] = {}
+    whole: list[tuple[float, float]] = []
+    since: float | None = None
     for event in events:
         if not isinstance(event, dict) or not isinstance(event.get("t"), (int, float)):
             continue
@@ -222,7 +254,12 @@ def rolls(session: Path) -> list[tuple[float, float]]:
             began.setdefault(camera, float(event["t"]))
         elif what in ("stopped", "stop_sent") and camera in began:
             found.append((began.pop(camera), float(event["t"])))
-    return found
+        elif what == "recording_started" and event.get("confirmed"):
+            since = float(event["t"])
+        elif what == "recording_stopped" and since is not None:
+            whole.append((since, float(event["t"])))
+            since = None
+    return found + [w for w in whole if not any(run[0] < w[1] and w[0] < run[1] for run in found)]
 
 
 def clock_offset(stops: list[Any], written: list[float], lengths: list[float | None] | None = None, sure: bool = False) -> float | None:
@@ -804,15 +841,25 @@ class Footage:
 
     def _by_time(self, stamp: str, folder: Path, shot: tuple[float, float]) -> list[tuple[Path, str]]:
         """The files on a card that are a recording's by when they were written."""
+        if sound_alone(self.folder / f"session_{stamp}.json"):
+            return []
         if self._ours(folder):
             session, lines = self.folder / f"session_{stamp}.json", self.folder / f"lines_{stamp}.jsonl"
             return [(clip, "") for parts in recordings(sorted_out(folder)[0], clip_seconds) if of_this_clock(parts, session, lines) for clip in parts]
         offset = self.offset(folder, stamp)
         stops = runs(self.folder / f"session_{stamp}.json", self.folder / f"lines_{stamp}.jsonl")
         found = choose(folder, shot, self.settings["proxies"], stops, offset)
-        if offset is not None or not found:
+        if not found or (offset is not None and stops):
             return found
-        # With nothing to tell the camera's clock by, a clip written within the hour might be any of the recordings
+        if offset is not None:
+            # The camera's clock is known and nothing was heard of it rolling (it was started by hand): what it was filming
+            # at the takes. None: the clock may have been put right since, so it is judged as one that is not known
+            lines = self.folder / f"lines_{stamp}.jsonl"
+            then = {cameras.root(kept_as(path)) for parts in recordings([p for p, sub in found if not sub and p.suffix.lower() in VIDEO], clip_seconds)
+                    if during(parts, lines, offset) for path in parts}
+            if then:
+                return [(path, sub) for path, sub in found if cameras.root(kept_as(path)) in then]
+        # With nothing sure to tell the camera's clock by, a clip written within the hour might be any of the recordings
         # made then: it goes with this one only if no other is as likely. Else it waits to be told whose it is
         rivals = [w for s in self.pipeline.jobs if s != stamp and (w := window(self.folder / f"lines_{s}.jsonl")) is not None]
         sure = {cameras.root(kept_as(path)) for path, sub in found if not sub and path.suffix.lower() != ".xml" and
@@ -1067,6 +1114,8 @@ class Footage:
             return "That session is gone"
         if self.pipeline.jobs[to]["facts"].get("cleared"):
             return CLEARED
+        if sound_alone(self.folder / f"session_{to}.json"):
+            return "That session was recorded as sound only, so it takes no clips"
         facts = self.pipeline.jobs[to].setdefault("facts", {})
         facts["picked"] = sorted({*(facts.get("picked") or ()), ident})
         facts["not_here"] = [i for i in facts.get("not_here") or () if i != ident]

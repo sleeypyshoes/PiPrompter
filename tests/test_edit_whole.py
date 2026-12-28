@@ -164,7 +164,8 @@ class TestOnThePrompter:
         queue.start()
         queue.ask(A, "conform")
         await over()
-        assert job["stages"]["conform"]["state"] == "failed" and "A7III" in job["stages"]["conform"]["message"]
+        assert job["stages"]["conform"]["state"] == "failed"
+        assert job["stages"]["conform"]["message"] == "No edit made of “First”: the A7III recorded"          # it says of which
         assert not sent and "session" not in job["facts"]
         queue.ask(A, "conform")
         await over()
