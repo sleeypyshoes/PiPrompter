@@ -151,6 +151,51 @@ class TestWhereProjectsAreKept:
         assert projectfolder.places(tmp_path) == [tmp_path / "Projects"]
 
 
+class TestProjectsInFoldersOfThePersonsOwn:
+    """Suhail, 28 Dec 2026: projects in folders, and folders in folders, such as a show with a project for each episode."""
+
+    def test_a_project_moved_into_a_folder_is_still_found(self, tmp_path):
+        """Its recordings go on being made in it, and no second folder is made for it."""
+        home = projectfolder.home(tmp_path, FOR, 2)
+        show = tmp_path / "Projects" / "The show" / "Series one"
+        show.mkdir(parents=True)
+        shutil.move(str(home.parent), str(show / "Episode one"))
+        assert projectfolder.project_dir(tmp_path, "s1") == show / "Episode one"
+        assert projectfolder.home(tmp_path, FOR, 2) == show / "Episode one" / "2 The famine"
+        assert projectfolder.projects(tmp_path) == [show / "Episode one"]
+        assert show / "Episode one" / "2 The famine" in list(projectfolder.homes(tmp_path))
+
+    def test_what_its_recordings_folders_are_called(self, tmp_path):
+        """A recording in a part of a project in a folder is still called by its project and part."""
+        home = projectfolder.home(tmp_path, FOR, 2)
+        show = tmp_path / "Projects" / "The show"
+        show.mkdir()
+        shutil.move(str(home.parent), str(show / "Episode one"))
+        assert projectfolder.under(tmp_path, show / "Episode one" / "2 The famine" / "A recording") == ("Episode one", "2 The famine")
+        assert projectfolder.under(tmp_path, show / "Not a project" / "Folder" / "A recording") == ("", "")
+
+    def test_it_is_looked_for_eight_folders_deep_and_no_deeper(self, tmp_path):
+        """Deep enough for anyone's folders, without reading a whole drive."""
+        deep = tmp_path / "Projects" / "a" / "b" / "c" / "d" / "e" / "f" / "g"
+        for folder, pid in ((deep / "Eight", "eight"), (deep / "h" / "Nine", "nine")):
+            folder.mkdir(parents=True)
+            (folder / "project.json").write_text(json.dumps({"format": "project", "version": 1, "id": pid}), encoding="utf-8")
+        assert projectfolder.projects(tmp_path) == [deep / "Eight"]
+
+    def test_nothing_is_looked_for_inside_a_project_a_recording_or_a_hidden_folder(self, tmp_path):
+        """A copy of a project kept inside another, or put aside under a dot name, is not a second project."""
+        home = projectfolder.home(tmp_path, FOR, 2)
+        project = home.parent
+        text = (project / "project.json").read_text(encoding="utf-8").replace("s1", "s9")
+        recording = tmp_path / "Projects" / "A recording"
+        for inside in (project / "Scripts" / "Copy", recording / "Copy", tmp_path / "Projects" / ".old copies" / "Copy"):
+            inside.mkdir(parents=True)
+            (inside / "project.json").write_text(text, encoding="utf-8")
+        (recording / "shoot.json").write_text("{}", encoding="utf-8")
+        assert projectfolder.projects(tmp_path) == [project]
+        assert projectfolder.project_dir(tmp_path, "s9") is None
+
+
 class TestARecordingMadeInItsPartsFolder:
     def test_it_is_made_where_its_home_says(self, tmp_path):
         """The whole shoot folder, with its index and session files, is in the part's folder from the start."""
