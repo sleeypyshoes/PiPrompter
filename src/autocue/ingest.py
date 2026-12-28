@@ -862,7 +862,8 @@ class Footage:
 
     def allow(self, idents: list[str]) -> None:
         """They are wanted after all."""
-        if any([self.refused.pop(i, None) for i in idents]):
+        gone = [self.refused.pop(i, None) for i in idents]         # all of them, before any is asked about
+        if any(gone):
             self._keep_refused()
 
     def _refused_on(self, folder: Path) -> list[list[tuple[Path, str]]]:
@@ -968,9 +969,10 @@ class Footage:
             return False
         have = facts.get("footage") or {}
         group = set(self._group(stamp, key)) if key in have else set()
-        if key and not ident:
-            ident = cameras.fingerprint(self.target(stamp) / have[key].get("in", "") / (have[key].get("folder") or "") / Path(key).name) if group else ""
-        return set(have) <= group and set(facts.get("picked") or ()) <= {ident}
+        # One that was moved here is known by its proxy too
+        its = {ident} | {cameras.fingerprint(self.target(stamp) / have[k].get("in", "") / (have[k].get("folder") or "") / Path(k).name)
+                         for k in group if Path(k).suffix.lower() != ".xml"}
+        return set(have) <= group and set(facts.get("picked") or ()) <= its
 
     def take_out(self, stamp: str, key: str, to: Path) -> tuple[str, dict[str, Any]]:
         """
@@ -1419,6 +1421,8 @@ class Footage:
         """
         jobs = self.pipeline.jobs
         if to == "new" and stamp in jobs:
+            if key in (jobs[stamp]["facts"].get("footage") or {}) and self.alone(stamp, key=key):
+                return "It is on its own already"
             to = self._its_own(stamp, key)
         if stamp not in jobs or to not in jobs or stamp == to:
             return "That session is gone" if stamp != to else "It is in that session already"

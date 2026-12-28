@@ -200,6 +200,22 @@ class TestSaidByHand:
         assert len(made) == 1 and held(queue, made[0]) == ["ILCE-7M4/C0003.MP4", "ILCE-7M4/C0003S03.MP4"] and not held(queue, NIGHT)
         assert footage.move(NIGHT, "ILCE-7M4/C0009.MP4", "new") and len(queue.jobs) == 3       # nothing made for a clip not there
 
+    async def test_one_alone_in_a_session_made_for_clips_stays_there(self, rig):
+        """It would only leave an empty session behind, as "Shoot 28 Dec 2026 01.59" was left (28 Dec 2026)."""
+        queue, footage = await self.wrongly_filed(rig)
+
+        def refresh():
+            queue.sync([{"stamp": p.stem[8:], "name": p.stem[8:]} for p in footage.folder.glob("session_*.json")])
+        footage.refresh = refresh
+        assert footage.move(NIGHT, "ILCE-7M4/C0003.MP4", "new") == ""
+        made = next(s for s in queue.jobs if s not in (NIGHT, TEST))
+        assert footage.move(made, "ILCE-7M4/C0003.MP4", "new") == "It is on its own already" and len(queue.jobs) == 3 and held(queue, made)
+        # With another beside it there is something to take it out of, and it can always go to a session there is
+        queue.jobs[made]["facts"]["footage"]["ILCE-7M4/C0008.MP4"] = {**queue.jobs[made]["facts"]["footage"]["ILCE-7M4/C0003.MP4"]}
+        assert not footage.alone(made, key="ILCE-7M4/C0003.MP4")
+        del queue.jobs[made]["facts"]["footage"]["ILCE-7M4/C0008.MP4"]
+        assert footage.move(made, "ILCE-7M4/C0003.MP4", TEST) == ""
+
     async def test_another_clip_of_the_name_is_never_written_over(self, rig):
         queue, footage = await self.wrongly_filed(rig)
         there = footage.target(TEST) / "ILCE-7M4" / "C0003.MP4"
