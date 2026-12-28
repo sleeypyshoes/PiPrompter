@@ -699,9 +699,9 @@ class Assist:
         return data if isinstance(data, dict) else {}
 
     async def _handle_do(self, request: web.Request) -> web.Response:
-        """{"do": clear, line, redo, use_take, correct, play, edit_script, delete_script or restore_script, ...}: each a method below."""
+        """{"do": clear, line, redo, use_take, correct, play, edit_script, put_script, copy_script, delete_script or restore_script, ...}: each a method below."""
         data = await self._body(request)
-        act = {"clear": self.clear, "line": self.to_line, "redo": self.redo, "use_take": self.use_take, "correct": self.correct, "play": self.play, "edit_script": self.edit_script, "delete_script": self.delete_script,
+        act = {"clear": self.clear, "line": self.to_line, "redo": self.redo, "use_take": self.use_take, "correct": self.correct, "play": self.play, "edit_script": self.edit_script, "put_script": self.put_script, "copy_script": self.copy_script, "delete_script": self.delete_script,
                "restore_script": self.restore_script, "delete_project": self.delete_project,
                "restore_project": self.restore_project}.get(str(data.get("do")))
         if act is None:
@@ -1152,6 +1152,38 @@ class Assist:
     @staticmethod
     def _newest(folder: Path) -> Path:
         return max(folder.glob("*.md"), key=lambda p: p.stat().st_ctime)
+
+    def _project(self, data: dict[str, Any]) -> str:
+        """The project that is named, by its id here or in Studio. "" for none."""
+        asked, projects = str(data.get("project") or ""), self.server.projects
+        found = projects.get(asked) or projects.by_studio(asked)
+        if asked and found is None:
+            raise Refused("There's no project with that id")
+        return found["id"] if found else ""
+
+    def _listed(self, data: dict[str, Any]) -> dict[str, str]:
+        """A script in the lists: {filename, source}."""
+        ref = {"filename": str(data.get("filename") or ""), "source": str(data.get("source") or "saved")}
+        if ref["source"] not in ("saved", "extras", "samples") or self.server._load_sample_script(**ref) is None:
+            raise Refused("There's no script like that")
+        return ref
+
+    async def put_script(self, data: dict[str, Any]) -> dict[str, Any]:
+        """A script into another project, or into none. Only its label changes: the file stays where it is. `was` is the project it was in."""
+        s, ref, to = self.server, self._listed(data), self._project(data)
+        was = s.projects.of_script(ref)
+        if not s.projects.put_script(ref, to):
+            raise Refused("That script can't be put in a project")
+        await s._projects_changed()
+        return {**ref, "project": to, "was": was}
+
+    async def copy_script(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Another of a script, saved here: in the same project, or in the one given ("" for none)."""
+        ref = self._listed(data)
+        made = await self.server.copy_script(**ref, project=self._project(data) if "project" in data else None)
+        if made is None:
+            raise Refused("The script couldn't be copied")
+        return {**made, "title": Path(made["filename"]).stem}
 
     async def delete_script(self, data: dict[str, Any]) -> dict[str, Any]:
         s, target = self.server, self._mine(data)
