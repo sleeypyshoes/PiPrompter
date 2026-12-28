@@ -28,6 +28,7 @@ APP = "piprompter"
 API = 1                         # goes up when what this app's messages say changes
 WAIT = 2.0                      # seconds for another app to let go of a shared file: the start waits for it
 MANIFEST = Path(__file__).with_name("suite-app.json")
+KNOWN = "projects_known"
 
 
 def shared_folder() -> Path:
@@ -230,8 +231,12 @@ def list_shoots(folder: Path, told: bool = False) -> bool:
                 raise ValueError("it isn't a list of folders")
             removed = there.get("removed", [])
             off = isinstance(removed, list) and _spelling(own) in [_spelling(f) for f in removed if isinstance(f, str)]
-            if _spelling(own) not in map(_spelling, folders) and not off and not told:
-                write_safely(path, json.dumps({**there, "version": version, "folders": [*folders, own]}, indent=1))
+            add = _spelling(own) not in map(_spelling, folders) and not off and not told
+            # "projects_known" tells Studio that this prompter looks for projects in the place chosen there
+            # (the line "projects", see projectfolder.places). Studio chooses no place until it has seen it.
+            if add or there.get(KNOWN) is not True:
+                write_safely(path, json.dumps({**there, "version": version, KNOWN: True,
+                                               "folders": [*folders, own] if add else folders}, indent=1))
     except (OSError, ValueError) as e:
         print(f"[SUITE] couldn't add the sessions to {path.name}, so it was left as it is: {e}")
         return False
