@@ -119,8 +119,11 @@ class Lists:
         listed = steps(job, self.stages, expected, manual)
         if not root or not listed:
             return
-        said = {"steps": listed, "notes": notes(job, self.stages)}
-        plain = json.dumps({"steps": [{k: v for k, v in s.items() if k != "progress"} for s in listed], "notes": said["notes"]})
+        # When every file of it was last found in the Drive, in milliseconds. 0 if never, or if it has changed since
+        backed_up = facts.get("backed_up") or 0
+        backed_up = round(backed_up * 1000) if backed_up > (facts.get("changed") or 0) else 0
+        said = {"steps": listed, "notes": notes(job, self.stages), "backed_up": backed_up}
+        plain = json.dumps({"steps": [{k: v for k, v in s.items() if k != "progress"} for s in listed], "notes": said["notes"], "backed_up": backed_up})
         running, now = any(s["state"] == "running" for s in listed), time.monotonic()
         first = root not in self._last
         if self._last.get(root) == plain and not (running and now - self._at.get(root, 0.0) >= beat):
@@ -137,7 +140,7 @@ class Lists:
         was = suite.read(root / NAME)
         if isinstance(was.get("version"), int) and was["version"] > VERSION:
             return                          # a newer version's: left alone
-        if unless_same and (was.get("steps"), was.get("notes")) == (whole["steps"], whole["notes"]):
+        if unless_same and (was.get("steps"), was.get("notes"), was.get("backed_up") or 0) == (whole["steps"], whole["notes"], whole["backed_up"]):
             return                          # as it was before this start: nothing has happened to it
         kept = {k: v for k, v in was.items() if k not in whole}
         try:

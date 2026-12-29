@@ -275,6 +275,7 @@ class Pipeline:
         stamps = {str(r["stamp"]): str(r.get("name") or "Untitled") for r in recordings}
         into = {str(r["stamp"]): str(r.get("into") or "") for r in recordings}
         part = {str(r["stamp"]): str(r.get("part") or "") for r in recordings}
+        changed = {str(r["stamp"]): 0 if r.get("cleared") else r.get("updated") or 0 for r in recordings}       # clearing one isn't a change
         before = json.dumps(self.jobs, sort_keys=True)
         for stamp, name in stamps.items():
             job = self.jobs.setdefault(stamp, {"stamp": stamp, "name": name, "link": "", "facts": {}, "notes": {},
@@ -293,6 +294,9 @@ class Pipeline:
             # the folder never moves
             if part.get(stamp):
                 facts["part"] = part[stamp]
+            # When it last changed, for one that was found whole in the Drive: a change since then isn't in there
+            if facts.get("backed_up"):
+                facts["changed"] = changed.get(stamp, 0)
         for stamp in [s for s in self.jobs if s not in stamps]:
             if not any(st["state"] == "running" for st in self.jobs[stamp]["stages"].values()):
                 del self.jobs[stamp]
