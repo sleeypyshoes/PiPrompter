@@ -298,7 +298,8 @@ class TestBluetoothMics:
              "pcm": "bluealsa:DEV=AA:BB:CC:DD:EE:01,PROFILE=sco"},
         ]
         assert monitor.label("bluetooth_mic_AABBCCDDEE01", [HEADSET]) == "Bluetooth: Jabra Evolve"
-        assert monitor.label("USB Advanced Audio Device: Audio (hw:1,0)", [HEADSET]) == "USB Advanced Audio Device: Audio (hw:1,0)"
+        assert monitor.label("USB Advanced Audio Device: Audio (hw:1,0)", [HEADSET]) == monitor.ADAPTER
+        assert monitor.label("USB PnP Sound Device: Audio (hw:1,0)", []) == "USB PnP Sound Device: Audio (hw:1,0)"      # may be a real mic
 
     def test_a_tablets_own_mic_isnt_called_a_phones(self, monkeypatch):
         """It is shown by what the device is, and still remembered by the name the app gives it."""
@@ -335,12 +336,12 @@ class TestBluetoothMics:
         monkeypatch.setattr(server, "_paired_sound", paired)
         monkeypatch.setattr("autocue.server.rescan_devices", lambda: None)
         monkeypatch.setattr("autocue.server.input_devices", lambda: [
-            {"index": 1, "name": "USB Advanced Audio Device: Audio (hw:1,0)", "channels": 1},
+            {"index": 1, "name": "USB Advanced Audio Device: Audio (hw:1,0)", "channels": 2},
             {"index": 6, "name": "bluetooth_mic_AABBCCDDEE01", "channels": 128}])
         monkeypatch.setattr(server, "audio_idle", lambda: True)
         found = body(await server._handle_get_audio_devices(None))["devices"]
         assert found[1] == {"index": 6, "name": "bluetooth_mic_AABBCCDDEE01", "channels": 1, "label": "Bluetooth: Jabra Evolve"}
-        assert found[0]["label"] == found[0]["name"]
+        assert found[0]["label"] == monitor.ADAPTER and found[0]["channels"] == 2
         assert "pcm.bluetooth_mic_AABBCCDDEE01" in monitor.ASOUNDRC.read_text(encoding="utf-8")
 
     def test_both_screens_show_them_by_name(self):

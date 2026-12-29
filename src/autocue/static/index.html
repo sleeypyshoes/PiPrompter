@@ -5905,8 +5905,9 @@ Ready when you are."></textarea>
         // at rest once nobody has touched anything for two minutes, so the microphone is not kept open all day
         let tileEar = '', tileAsking = false, tileTouched = Date.now(), tileDrop = 0;
         ['pointerdown', 'keydown'].forEach(e => window.addEventListener(e, () => { tileTouched = Date.now(); }, true));
+        // Home and a part's own page have no level to show (gl-next, gl-start), but say "Check the mic" before Start is pressed
         function tileWanted() {
-            return !document.hidden && !prompterActive() && !missingAudioName && audioDevices.length > 0 && Date.now() - tileTouched < 120000 && ['sb-mic-level', 'sb-cp-level', 'gl-level'].some(id => (document.getElementById(id) || { getClientRects: () => [] }).getClientRects().length > 0);
+            return !document.hidden && !prompterActive() && !missingAudioName && audioDevices.length > 0 && Date.now() - tileTouched < 120000 && ['sb-mic-level', 'sb-cp-level', 'gl-level', 'gl-next', 'gl-start'].some(id => (document.getElementById(id) || { getClientRects: () => [] }).getClientRects().length > 0);
         }
         async function tileLevel() {
             const boxes = ['sb-mic-level', 'sb-cp-level', 'gl-level'].map(id => document.getElementById(id)).filter(Boolean), on = tileWanted();
@@ -5962,7 +5963,7 @@ Ready when you are."></textarea>
             // The microphone: what is wrong with it, or its name
             const mic = audioDevices.find(d => d.index === currentAudioDevice);
             const micGone = !!missingAudioName || !audioDevices.length;
-            const micBad = micGone || tileEar === 'No sound' || tileEar === 'Too loud', micLow = !micGone && tileEar === 'Too quiet';
+            const micBad = micGone || tileEar === 'No sound' || tileEar === 'Too loud', micWaits = !micGone && tileEar === 'Waiting for a mic', micLow = micWaits || !micGone && tileEar === 'Too quiet';
             set('sb-mic', missingAudioName ? 'Not plugged in' : !audioDevices.length ? 'No mic. Scroll by hand'
                 : (micBad || micLow ? tileEar + ': ' : '') + (mic ? micShort(mic) : 'System default') + (voiceOn ? ' · Hey Studio on' : ''), micBad);
             dot('sb-mic-dot', micBad ? 'bad' : micLow ? 'warn' : '');
@@ -5978,7 +5979,7 @@ Ready when you are."></textarea>
                 : issues.length ? camSay(issues[0] + (issues.length > 1 ? `  +${issues.length - 1}` : ''), 'bad')
                 : camSay(many + (levels.length ? `, ${cams.length > 1 ? 'lowest ' : ''}${Math.min(...levels)}%` : ''), '');
             // The two in a word: what needs looking at, else what the next read records
-            set('sb-ready', micBad ? 'Check the mic' : cam === 'bad' ? 'Check cameras' : cam === 'off' ? 'Sound only' : 'Ready');
+            set('sb-ready', micBad || micWaits ? 'Check the mic' : cam === 'bad' ? 'Check cameras' : cam === 'off' ? 'Sound only' : 'Ready');
             // Lines that want a retake
             const redo = retakes.running ? 0 : (retakes.of || 0);
             const redos = document.getElementById('sb-redos');
@@ -7520,7 +7521,7 @@ Ready when you are."></textarea>
             ear.asking = true;
             try {
                 const l = await (await fetch('/level')).json(), s = l.missing ? 'No sound' : l.state || '';
-                ear.say = !s || s === 'Listening' ? null : { say: s === 'Working' ? 'good' : s.toLowerCase(), state: s === 'Working' ? '' : s === 'Too quiet' ? 'warn' : 'bad' };
+                ear.say = !s || s === 'Listening' ? null : { say: s === 'Working' ? 'good' : s.toLowerCase(), state: s === 'Working' ? '' : s === 'Too quiet' || s === 'Waiting for a mic' ? 'warn' : 'bad' };
                 readStrip();
             } catch (e) { /* the next one */ }
             ear.asking = false;
@@ -7994,6 +7995,7 @@ Ready when you are."></textarea>
         function lvlWords(l) {
             return l.missing ? "No microphone: it isn't connected, or couldn't be opened"
                 : !l.open ? 'Opening the microphone…'
+                : l.state === 'Waiting for a mic' ? 'Waiting for a mic: is one plugged in and switched on?'
                 : l.clipping ? 'Clipping: far too loud. Turn the mic down'
                 : l.peak < -85 ? 'Silent: is the transmitter on and unmuted?'
                 : l.peak < -36 ? `Very quiet (peaks ${Math.round(l.peak)} dB)`
