@@ -343,7 +343,7 @@ def pull(pi: str, edits: Path, stamp: str | None = None, say: Callable[[str], No
         say("Not in the folder (named by a timeline): " + ", ".join(sorted(missing)))
     for name, where in sorted(unsure.items()):
         say(f"There is more than one {name} and nothing says which a timeline means, so none was chosen: " + ", ".join(where))
-    if session.get("home") and root.parent.parent.parent == edits:
+    if session.get("home") and projectfolder.above(root.parent).parent == edits:
         suite.list_shoots(edits)        # GORILLAGEAR Studio on this computer then lists it under its project and part
     return root
 
@@ -375,7 +375,7 @@ def pull_extras(pi: str, edits: Path, about: dict[str, Any], say: Callable[[str]
     unsorted = projectfolder.fetched(edits, {"project": about, "part": None}, make=True)
     if unsorted is None:
         return None
-    root = unsorted.parent
+    root = projectfolder.above(unsorted)
     try:
         before = json.loads((root / MARK).read_text(encoding="utf-8"))
     except (OSError, ValueError):
