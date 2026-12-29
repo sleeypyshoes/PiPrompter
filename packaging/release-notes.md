@@ -1,20 +1,20 @@
-## What's new in 0.42.0
+## What's new in 0.43.0
 
-**A mark in your script can set a colour or an animation**, such as `[lights: blue, 40%]` or `[lights: breathe, red and blue on Shelf strip, 3 seconds]`. Before, it could only use a look you had saved. The remote's **Lights** list offers them, and says why if one can't be done. It needs Multicam 0.42.0.
+**It knows the new project folders in Studio.** A new project in GORILLAGEAR Studio 0.30.0 has a folder for each editor at the top: Premiere, DaVinci Resolve and Final Cut Pro. PiPrompter no longer takes one of those for a part of the project.
 
-**The low battery message says whose battery it is.** It names the Raspberry Pi, so it can't be taken for the battery of the laptop or phone you're holding.
+**"Open in Premiere" opens the right project.** In a recording made for a part, it opens that part's cut from the project's own Premiere folder. A recording that has a Premiere project inside it still opens that one first.
 
-**For the next Studio:** when Claude, or another AI, puts a script on the prompter, it comes up on the screens and is checked to be showing before a read starts.
+**Parts can sit in a Recordings folder.** If you tidy a project's parts into a folder called Recordings, they are still found, and new recordings still go to the right part.
 
-Tried with automatic tests and a made-up LED strip. Not tried yet on real lights or a real Raspberry Pi.
+Tried with automatic tests. Not tried yet with a real project in Premiere, or on a real Raspberry Pi.
 
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
 
-**Windows:** download **PiPrompter-Setup-0.42.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
+**Windows:** download **PiPrompter-Setup-0.43.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
 
-**Mac** (macOS 11 or newer): open **PiPrompter-0.42.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.42.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
+**Mac** (macOS 11 or newer): open **PiPrompter-0.43.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.43.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
 
 It opens in a Google Chrome or Microsoft Edge window, so it needs one of them. Your settings, scripts and recordings are in a folder called PiPrompter in your own folder, and removing the app leaves them there. It doesn't update itself yet: install the new version over the old one.
 
