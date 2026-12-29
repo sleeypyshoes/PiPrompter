@@ -1809,7 +1809,7 @@
             <div class="row"><span class="lbl">Google account</span>
                 <button class="small-btn" id="dl-signin" type="button">Sign in</button>
                 <button class="small-btn" id="dl-signout" type="button" hidden>Sign out</button></div>
-            <div class="row"><input type="text" id="dl-client-id" placeholder="Google client ID" autocomplete="off" style="flex: 1; min-width: 0;">
+            <div class="row" id="dl-client-row"><input type="text" id="dl-client-id" placeholder="Google client ID" autocomplete="off" style="flex: 1; min-width: 0;">
                 <input type="password" id="dl-client-secret" placeholder="Client secret" autocomplete="off" style="width: 9em;">
                 <button class="small-btn" id="dl-client-save" type="button">Save</button></div>
             <details class="note" id="dl-client-how">
@@ -6073,6 +6073,8 @@
         $('dl-signout').hidden = !d.signedIn;
         $('dl-code-row').hidden = !d.signin;
         if (d.signin) { $('dl-url').textContent = d.signin.url.replace(/^https?:\/\//, ''); $('dl-code').textContent = d.signin.code; }
+        // With the Google client the prompter comes with, there is nothing to set up: only Sign in
+        $('dl-client-row').hidden = $('dl-client-how').hidden = !!d.clientSaved && !d.clientOwn;
         if (!d.clientSaved && !d.signedIn && !$('dl-client-how').dataset.seen) { $('dl-client-how').open = true; $('dl-client-how').dataset.seen = '1'; }
         $('dl-client-id').placeholder = d.clientSaved ? 'Client saved. Paste a new ID to replace it' : 'Google client ID';
         const wrong = d.problem || (!d.rclone ? 'rclone is not installed on the prompter yet'

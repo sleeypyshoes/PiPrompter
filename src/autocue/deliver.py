@@ -46,7 +46,27 @@ EMAIL = re.compile(r"[^@\s,;<>\"']+@[^@\s,;<>\"']+\.[^@\s,;<>\"']+")
 ROLES = ("reader", "writer")
 SCOPE = "https://www.googleapis.com/auth/drive.file"
 CONFIG = Path.home() / ".autocue-rclone.conf"       # rclone's settings, the sign-in among them
-CLIENT = Path.home() / ".autocue-drive-client"      # the Google client this prompter signs in as
+CLIENT = Path.home() / ".autocue-drive-client"      # a Google client of the person's own, if they saved one
+# The Google client the prompter comes with, so nobody has to make one: {"id", "secret"}.
+# Google counts an app of this kind (TVs and limited input devices) as unable to keep a secret.
+OURS: dict[str, str] | None = None
+
+
+def client_of(kept: Path) -> dict[str, str] | None:
+    """The Google client to sign in as: the person's own if one is saved, else the one it comes with."""
+    try:
+        own = json.loads(Path(kept).read_text(encoding="utf-8"))
+        return {"id": str(own["id"]), "secret": str(own["secret"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return dict(OURS) if OURS else None
+
+
+def own_client(kept: Path) -> bool:
+    try:
+        own = json.loads(Path(kept).read_text(encoding="utf-8"))
+        return bool(own["id"] and own["secret"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 DESTINATIONS = ("none", "drive")
 DEFAULTS: dict[str, Any] = {
     "destination": "none",      # where recordings are sent: nowhere, or Google Drive
@@ -180,11 +200,7 @@ class Delivery:
         return [found] if found else None
 
     def _client(self) -> dict[str, str] | None:
-        try:
-            kept = json.loads(self.client.read_text(encoding="utf-8"))
-            return {"id": str(kept["id"]), "secret": str(kept["secret"])}
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
+        return client_of(self.client)
 
     def signed_in(self) -> bool:
         try:
@@ -195,6 +211,7 @@ class Delivery:
     def state(self) -> dict[str, Any]:
         """For the screens. Never the client's secret, nor the sign-in."""
         return {**self.settings, "rclone": self._command() is not None, "clientSaved": self._client() is not None,
+                "clientOwn": own_client(self.client),   # false with a client: it is the one the prompter comes with
                 "signedIn": self.signed_in(), "problem": self.problem,
                 "signin": {k: self.signin[k] for k in ("code", "url", "until")} if self.signin else None}
 

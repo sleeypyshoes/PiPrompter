@@ -31,7 +31,7 @@ from typing import Any
 
 import aiohttp
 
-from .deliver import CLIENT, CONFIG, GOOGLE
+from .deliver import CLIENT, CONFIG, GOOGLE, client_of
 
 logger = logging.getLogger(__name__)
 
@@ -68,11 +68,7 @@ class Drive:
             return None
 
     def _client(self) -> dict[str, str] | None:
-        try:
-            kept = json.loads(self.client.read_text(encoding="utf-8"))
-            return {"id": str(kept["id"]), "secret": str(kept["secret"])}
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
+        return client_of(self.client)
 
     async def _headers(self, http: aiohttp.ClientSession) -> dict[str, str]:
         refresh, client = self._refresh(), self._client()

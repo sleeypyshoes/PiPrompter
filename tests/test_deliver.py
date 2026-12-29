@@ -353,6 +353,21 @@ class TestSending:
         for needle in ('id="dl-dest"', "case 'delivery':", "/delivery/signin", 'id="dl-code"', 'type="password" id="dl-client-secret"'):
             assert needle in page
 
+    def test_the_client_it_comes_with_needs_no_set_up(self, tmp_path, monkeypatch):
+        """With a Google client built in, Sign in works with nothing saved, and a person's own client still wins."""
+        from autocue import deliver
+        from autocue.cloud import Drive
+        kept = tmp_path / "client"
+        assert deliver.client_of(kept) is None and deliver.own_client(kept) is False
+        monkeypatch.setattr(deliver, "OURS", {"id": "ours.apps.googleusercontent.com", "secret": "ours-secret"})
+        assert deliver.client_of(kept) == {"id": "ours.apps.googleusercontent.com", "secret": "ours-secret"}
+        assert deliver.own_client(kept) is False
+        assert Drive(config=tmp_path / "conf", client=kept)._client()["id"] == "ours.apps.googleusercontent.com"
+        kept.write_text(json.dumps({"id": "mine.apps.googleusercontent.com", "secret": "my-own-secret"}), encoding="utf-8")
+        assert deliver.client_of(kept)["id"] == "mine.apps.googleusercontent.com" and deliver.own_client(kept) is True
+        page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
+        assert "$('dl-client-row').hidden = $('dl-client-how').hidden = !!d.clientSaved && !d.clientOwn;" in page
+
     def test_the_remote_says_where_a_google_client_comes_from(self):
         """Beside the client ID and secret boxes: the steps, each with its link to Google's own pages."""
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")

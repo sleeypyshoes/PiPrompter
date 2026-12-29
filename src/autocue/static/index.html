@@ -5640,7 +5640,7 @@ Ready when you are."></textarea>
                     let body = mxSay(wrong || (v.signedIn ? 'Signed in to Google Drive' : v.signin ? 'Waiting for the code to be typed in' : 'Not signed in'), !!wrong);
                     if (v.signin) body += mxFact('On a phone, open ' + v.signin.url.replace(/^https?:[/][/]/, '') + ' and type', v.signin.code);
                     out += mxCard('accounts', 'Google Drive', body + mxBtns(v.signedIn ? mxBtn('dl-signout', 'Sign out') : (v.clientSaved ? mxBtn('dl-signin', 'Sign in') : ''),
-                        mxBtn('on-phone', v.clientSaved ? 'Change the Google client on a phone' : 'Save the Google client on a phone', 'dl-client-id')));
+                        v.clientSaved && !v.clientOwn ? '' : mxBtn('on-phone', v.clientSaved ? 'Change the Google client on a phone' : 'Save the Google client on a phone', 'dl-client-id')));
                 }
                 if (lc) {
                     out += mxCard('accounts', 'Tidy with Claude',
