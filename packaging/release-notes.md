@@ -1,24 +1,20 @@
-## What's new in 0.41.0
+## What's new in 0.42.0
 
-**Clips coming in can be stopped, cleared or deleted**, on the remote and in the prompter's menu, under Footage. Each asks first.
+**A mark in your script can set a colour or an animation**, such as `[lights: blue, 40%]` or `[lights: breathe, red and blue on Shelf strip, 3 seconds]`. Before, it could only use a look you had saved. The remote's **Lights** list offers them, and says why if one can't be done. It needs Multicam 0.42.0.
 
-- **Stop** a clip that is still arriving, or choose **Don't copy** for one on a card. It stays in the list as "Not kept", where you can let it in after all, and the prompter doesn't call everything safe while it is there. One stopped over Wi-Fi is forgotten after a week. The card and the camera aren't changed.
-- **Clear** one that was cut off.
-- **Delete** one that is copied. It goes in the recycle bin, where you can restore it. The next Studio, after 0.27.0, shows it there by name.
+**The low battery message says whose battery it is.** It names the Raspberry Pi, so it can't be taken for the battery of the laptop or phone you're holding.
 
-**Moving a clip to a new session of its own now asks first**, and a clip that is already on the machine says Filing, not Arriving.
+**For the next Studio:** when Claude, or another AI, puts a script on the prompter, it comes up on the screens and is checked to be showing before a read starts.
 
-**For the next Studio:** each script says how many words it has, Studio can copy a script or put it in another project, and a project's folder is found inside folders of your own.
-
-Tried with automatic tests and made-up clips. Not tried yet with a real camera sending over Wi-Fi.
+Tried with automatic tests and a made-up LED strip. Not tried yet on real lights or a real Raspberry Pi.
 
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
 
-**Windows:** download **PiPrompter-Setup-0.41.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
+**Windows:** download **PiPrompter-Setup-0.42.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
 
-**Mac** (macOS 11 or newer): open **PiPrompter-0.41.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.41.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
+**Mac** (macOS 11 or newer): open **PiPrompter-0.42.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.42.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
 
 It opens in a Google Chrome or Microsoft Edge window, so it needs one of them. Your settings, scripts and recordings are in a folder called PiPrompter in your own folder, and removing the app leaves them there. It doesn't update itself yet: install the new version over the old one.
 
