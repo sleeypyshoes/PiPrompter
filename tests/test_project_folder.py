@@ -220,7 +220,7 @@ class TestARecordingMadeInItsPartsFolder:
             return projectfolder.home(tmp_path, about["for"], 2)
 
         root = shootfolder.make(tmp_path, STAMP, home=home)
-        assert root == tmp_path / "Projects" / "Potato history" / "Recordings" / "2 The famine" / "2026-12-04 1000 Show"
+        assert root == tmp_path / "Projects" / "Potato history" / "Recordings" / "2 The famine" / "Take 1 (4 Dec 2026)"
         assert (root / "shoot.json").is_file() and (root / "Misc" / "Session" / f"session_{STAMP}.json").is_file()
         assert asked == [(STAMP, FOR)] and not (tmp_path / "sessions").exists()
 
@@ -241,13 +241,19 @@ class TestARecordingMadeInItsPartsFolder:
         assert projectfolder.above(old) == tmp_path / "sessions"
 
     def test_renamed_before_anything_was_done_it_stays_in_its_part(self, tmp_path):
-        """The folder takes the script's new name, in the same place."""
+        """A take is called by its number, so its folder is the same one, and what is in no part takes the new name."""
         recorded(tmp_path, **{"for": FOR})
         home = projectfolder.home(tmp_path, FOR, 2)
         first = shootfolder.make(tmp_path, STAMP, home=lambda stamp, about: home)
         recorded(tmp_path, name="Famine", **{"for": FOR})
-        root = shootfolder.make(tmp_path, STAMP, home=lambda stamp, about: home)
-        assert root == home / "2026-12-04 1000 Famine" and not first.exists()
+        assert shootfolder.make(tmp_path, STAMP, home=lambda stamp, about: home) == first and first.is_dir()
+        loose = projectfolder.home(tmp_path, {"project": "s1"})
+        later = "2026-12-05_11-30-00"
+        recorded(tmp_path, stamp=later)
+        before = shootfolder.make(tmp_path, later, home=lambda stamp, about: loose)
+        recorded(tmp_path, stamp=later, name="Famine")
+        root = shootfolder.make(tmp_path, later, home=lambda stamp, about: loose)
+        assert root == loose / "2026-12-05 1130 Famine" and not before.exists()
 
     def test_with_no_home_it_goes_with_the_sessions(self, tmp_path):
         """A home that answers None changes nothing."""
@@ -506,3 +512,53 @@ class TestPartsInARecordingsFolder:
         assert projectfolder.above(home) == project
         (home / "A recording").mkdir()
         assert home / "A recording" not in list(projectfolder.homes(tmp_path))
+
+
+class TestTakes:
+    """Suhail, 28 Dec 2026: "2026-12-28 0434 PiPrompter Pro intro" means nothing to him. In a part's folder of a
+    project laid out with Recordings, a recording's folder is the part's next take, with its day."""
+
+    @staticmethod
+    def filmed(media: Path, stamp: str, home: Path) -> Path:
+        """A recording of that stamp, made in `home`."""
+        recorded(media, stamp=stamp, **{"for": FOR})
+        return shootfolder.make(media, stamp, home=lambda _stamp, _about: home)
+
+    def test_each_recording_of_a_part_is_its_next_take(self, tmp_path):
+        """Numbered as they are made, each with the day it was filmed."""
+        part = projectfolder.home(tmp_path, FOR, 2)
+        first = self.filmed(tmp_path, "2026-12-28_04-34-00", part)
+        second = self.filmed(tmp_path, "2026-12-28_04-34-20", part)
+        third = self.filmed(tmp_path, "2027-01-02_09-00-00", part)
+        assert [p.name for p in (first, second, third)] == ["Take 1 (28 Dec 2026)", "Take 2 (28 Dec 2026)", "Take 3 (2 Jan 2027)"]
+
+    def test_it_is_found_again_and_made_once(self, tmp_path):
+        """By the session file in it: its name no longer says when it was."""
+        part = projectfolder.home(tmp_path, FOR, 2)
+        first = self.filmed(tmp_path, "2026-12-28_04-34-00", part)
+        second = self.filmed(tmp_path, "2026-12-28_04-34-20", part)
+        assert storage.edit_folder(tmp_path, "2026-12-28_04-34-00") == first
+        assert storage.edit_folder(tmp_path, "2026-12-28_04-34-20") == second
+        assert self.filmed(tmp_path, "2026-12-28_04-34-00", part) == first
+        assert sorted(p.name for p in part.iterdir() if p.is_dir()) == ["Take 1 (28 Dec 2026)", "Take 2 (28 Dec 2026)"]
+        assert projectfolder.under(tmp_path, first) == ("Potato history", "2 The famine")
+
+    def test_a_take_taken_away_does_not_give_its_number_to_the_next(self, tmp_path):
+        """The next is one more than the highest there, so two folders are never the same take."""
+        part = projectfolder.home(tmp_path, FOR, 2)
+        self.filmed(tmp_path, "2026-12-28_04-34-00", part)
+        second = self.filmed(tmp_path, "2026-12-28_05-00-00", part)
+        shutil.rmtree(part / "Take 1 (28 Dec 2026)")
+        assert self.filmed(tmp_path, "2026-12-28_06-00-00", part).name == "Take 3 (28 Dec 2026)" and second.is_dir()
+
+    def test_what_is_in_no_part_or_no_project_is_called_as_before(self, tmp_path):
+        """Take 1 of nothing would say less than the date, time and name."""
+        loose = projectfolder.home(tmp_path, {"project": "s1"})
+        assert self.filmed(tmp_path, "2026-12-28_04-34-00", loose).name == "2026-12-28 0434 Show"
+        recorded(tmp_path, stamp="2026-12-28_05-00-00")
+        assert shootfolder.make(tmp_path, "2026-12-28_05-00-00") == tmp_path / "sessions" / "2026-12-28 0500 Show"
+
+    def test_a_project_laid_out_the_first_way_keeps_its_names(self, tmp_path):
+        """Nothing in an older project changes until it is tidied."""
+        _project, part = TestPartsInARecordingsFolder.first_way(tmp_path)
+        assert self.filmed(tmp_path, "2026-12-28_04-34-00", part).name == "2026-12-28 0434 Show"

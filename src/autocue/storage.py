@@ -171,6 +171,15 @@ def given(folder: Path, stamp: str) -> Path | None:
     return Path(into) if isinstance(into, str) and into and Path(into).is_dir() else None
 
 
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def take_day(stamp: str) -> str:
+    """The day in a take's folder name, "Take 2 (28 Dec 2026)", for a recording of that stamp."""
+    when = re.match(r"(\d{4})-(\d\d)-(\d\d)", stamp)
+    return f"{int(when.group(3))} {MONTHS[int(when.group(2)) - 1]} {when.group(1)}" if when and 1 <= int(when.group(2)) <= 12 else stamp
+
+
 def edit_folder(folder: Path, stamp: str) -> Path | None:
     """
     The session folder made for a recording (named by its date, time and script), if there is one: with the sessions,
@@ -182,8 +191,11 @@ def edit_folder(folder: Path, stamp: str) -> Path | None:
         from .projectfolder import homes
         near = [p for home in homes(folder) if home.is_dir() for p in sorted(home.iterdir()) if p.is_dir() and p.name.startswith(start)]
         said = {p: whose(p) for p in near}
+        # A take in a part's folder (shootfolder.take) is called by its number and its day: that day's are looked into
+        day = f"({take_day(stamp)})"
+        takes = (p for home in homes(folder) if home.is_dir() for p in sorted(home.iterdir()) if p.is_dir() and p.name.startswith("Take ") and p.name.endswith(day))
         # Two made in the same minute begin alike: the one with this recording's own file in it
-        return next((p for p in near if stamp in said[p]), None) or given(folder, stamp) or \
+        return next((p for p in near if stamp in said[p]), None) or next((p for p in takes if stamp in whose(p)), None) or given(folder, stamp) or \
             next((p for p in near if not said[p] and p.name.startswith(start + " ")), None)
     except OSError:
         return None
