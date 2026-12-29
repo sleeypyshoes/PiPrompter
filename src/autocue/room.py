@@ -345,6 +345,14 @@ class Room:
         camera = self.wide if both else self.people[self.talker.who]["camera"] or self.wide
         return {} if not camera else {"camera": camera, **({"wide": self.wide} if self.wide else {})}
 
+    def loudest(self) -> dict[str, Any]:
+        """For the level meters (server.level): whoever is loudest now."""
+        now, live = time.monotonic(), self.mics is not None
+        level = float(max(self._levels, default=-100.0)) if live else -100.0
+        hot = live and any(now - at < 2.0 for at in self._clipped)
+        return {"open": live, "now": level, "average": level, "peak": level, "clipping": hot, "missing": not live, "lent": False,
+                "state": "Too loud" if hot else "Working" if live else "No sound", "say": self.problem}
+
     def state(self, renew: bool = False) -> dict[str, Any]:
         """For Studio's page. renew: somebody still needs it open."""
         now = time.monotonic()

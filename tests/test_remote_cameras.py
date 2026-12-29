@@ -294,3 +294,20 @@ class TestTheAddress:
             connect = refuse
         monkeypatch.setattr(ftpin.socket, "socket", Shut)
         assert server._remote_url(self.ask(8000, "10.42.0.1:8000")) == "http://10.42.0.1:8000/remote"
+
+
+class TestBesideTheScript:
+    """29 Dec 2026, tried for real: the cameras could be seen beside the script and nothing done with them."""
+
+    def test_multicam_is_told_that_it_is_beside_a_script(self):
+        """It then has live switching and each camera's settings in reach there (multicam 0.50). On its own page it is told that too."""
+        out = run("""const on = new Set(['cams-beside']); document.body.classList = { toggle(n, x) { if (x) on.add(n); else on.delete(n); }, contains: n => on.has(n) };
+            answer = NOW; await camsCheck(); says({ type: 'multicam-pad', ready: true }); camsPlain(); camsPlain(); on.add('cams-open'); camsPlain();
+            return posted.map(p => p[0]).filter(m => 'side' in m).map(m => m.side);""")
+        assert out == [True, False]
+
+    def test_room_is_made_for_a_cameras_settings(self):
+        out = run("""const on = new Set(); document.body.classList = { toggle(n, x) { if (x) on.add(n); else on.delete(n); }, contains: n => on.has(n) };
+            answer = NOW; await camsCheck(); says({ type: 'multicam-settings', on: true }); const a = on.has('cams-set');
+            says({ type: 'multicam-settings', on: false }); return [a, on.has('cams-set')];""")
+        assert out == [True, False]

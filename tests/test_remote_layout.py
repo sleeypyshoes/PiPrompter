@@ -62,7 +62,7 @@ class TestOnePage:
 
     async def test_their_own_page_has_them_whole(self, tmp_path, monkeypatch):
         """Multicam's controls are put away beside the script, and given back there if they were out."""
-        got = await self.look(tmp_path, monkeypatch, """const told = []; Object.defineProperty(document.getElementById('cam-frame'), 'contentWindow', { value: { postMessage: m => told.push(m.on) } }); mcam.origin = 'http://x'; mcam.ready = true; mcam.clean = false;
+        got = await self.look(tmp_path, monkeypatch, """const told = []; Object.defineProperty(document.getElementById('cam-frame'), 'contentWindow', { value: { postMessage: m => { if ('on' in m) told.push(m.on); } } }); mcam.origin = 'http://x'; mcam.ready = true; mcam.clean = false;
           camsBeside(true); out.push(...told); mcam.clean = true; hit('cams-wide'); out.push(vis('tab-live')); Object.assign(mcam, { origin: 'http://x', ready: true, clean: true }); camsPlain(); out.push(...told); hit('cams-wide'); out.push(vis('tab-live'));""")
         assert got == [True, False, True, False, True]
 

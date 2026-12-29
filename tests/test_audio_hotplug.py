@@ -253,6 +253,15 @@ class TestLevelMeter:
         s.note_level(bytes(3200))
         assert s.level()["missing"] is False and s.level()["peak"] == -100.0 and s.level()["open"] is True
 
+    async def test_a_mic_studio_has_for_a_moment_is_not_missing(self, tmp_path):
+        """The meter on the remote says so, not that there is no microphone."""
+        import time
+        s = self.server(tmp_path)
+        await s._handle_level(None)
+        s.meter_since -= 5
+        s.lent_until = time.monotonic() + 5
+        assert s.level()["missing"] is False and s.level()["lent"] is True
+
     async def test_the_mic_is_opened_for_the_meter_and_closed_after(self, app):
         app.transcriber = None                  # not prompting
         noted = []

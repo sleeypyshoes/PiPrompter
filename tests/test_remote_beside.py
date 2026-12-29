@@ -1,0 +1,71 @@
+"""
+The remote with the cameras beside the script (29 Dec 2026, from Suhail's first real try of it): the line between the two is
+dragged, A− and A+ size the text on this page, and the sound's level is always in sight.
+"""
+
+import pytest
+from tests.test_text_fits import seen
+
+START = """(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms)), $ = id => document.getElementById(id), out = {};
+  for (let i = 0; i < 100 && !document.querySelector('#preview .word'); i++) await wait(100);
+  const at = id => { const r = $(id).getBoundingClientRect(); return { x: r.left, y: r.top, w: Math.round(r.width), h: Math.round(r.height), right: r.right, bottom: r.bottom }; };
+"""
+DRAG = START + """
+  if (!document.body.classList.contains('cams-beside')) camsBeside(true);
+  $('cams-drag').setPointerCapture = () => {};
+  const up = innerHeight > innerWidth && innerWidth < 1120, big = () => up ? at('tab-cams').h : at('tab-cams').w;
+  const ev = (type, x, y) => $('cams-drag').dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: 1 }));
+  const drag = by => { const r = at('cams-drag'); ev('pointerdown', r.x + 5, r.y + 5); ev('pointermove', r.x + 5 - (up ? 0 : by), r.y + 5 + (up ? by : 0)); ev('pointerup', 0, 0); };
+  const key = k => $('cams-drag').dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  await wait(200); const first = big();
+  drag(60); out.by = big() - first; out.kept = parseFloat(localStorage.getItem(up ? 'pp-cams-h' : 'pp-cams-w')) > 0;
+  const c = at('tab-cams'), l = at('tab-live'); out.meet = Math.abs(up ? c.bottom - l.y : l.right - c.x) < 2;
+  drag(5000); const s = at('start-btn'), t = at('tab-live'); out.start = s.w > 0 && s.x >= t.x - 1 && s.right <= t.right + 1 && s.bottom <= t.bottom + 1;
+  drag(-5000); out.least = big(); const least = big(); key(up ? 'ArrowDown' : 'ArrowLeft'); out.key = big() > least;
+  key('Enter'); out.back = big() === first && !localStorage.getItem(up ? 'pp-cams-h' : 'pp-cams-w');
+  return JSON.stringify(out); })()"""
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (1024, 768), (768, 1024), (390, 844), (844, 390)])
+async def test_the_line_between_the_script_and_the_cameras_is_dragged(tmp_path, monkeypatch, width, height):
+    """Either side, kept on this device, never so far that Start is out of reach. The arrow keys move it, Enter puts it back."""
+    out = await seen(tmp_path, monkeypatch, "/remote", width, height, DRAG)
+    assert abs(out.pop("by") - 60) <= 1 and out.pop("least") >= 120
+    assert out == {"kept": True, "meet": True, "start": True, "key": True, "back": True}
+
+
+SIZES = START + """
+  const px = () => parseFloat(getComputedStyle($('preview')).fontSize), glass = () => +document.querySelector('[data-setting="fontSize"]').value;
+  const a = px(), g = glass(), wide = innerWidth >= 1120;
+  $('ph-more').click(); out.here = !!document.querySelector('[data-size="here"]');
+  const press = (of, by) => document.querySelector(`[data-size="${of}"][data-by="${by}"]`).click();
+  if (wide) $('hd-more').click(); else press('here', 1);
+  out.larger = px() > a; out.glassLeft = glass() === g; out.kept = parseFloat(localStorage.getItem('pp-read-size'));
+  const b = px(); press('glass', 1); out.glass = glass() - g; out.pageLeft = px() === b; out.stays = !$('ph-sheet').hidden;
+  for (let i = 0; i < 20; i++) $('hd-less').click(); out.least = px() / a; out.stops = $('hd-less').disabled;
+  return JSON.stringify(out); })()"""
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+async def test_a_minus_and_a_plus_size_the_text_on_this_page(tmp_path, monkeypatch, width, height):
+    """They changed the prompter's glass and nothing here. The glass's own size is in the same menu, by its name."""
+    out = await seen(tmp_path, monkeypatch, "/remote", width, height, SIZES)
+    assert out.pop("least") == pytest.approx(0.6, abs=0.01)
+    assert out == {"here": width < 1120, "larger": True, "glassLeft": True, "kept": 1.15, "glass": 2, "pageLeft": True, "stays": True, "stops": True}
+
+
+SOUND = START + """
+  const say = l => { loudShow({ open: true, now: -20, peak: -12, clipping: false, missing: false, lent: false, state: 'Working', ...l }); return $('sound-bar').querySelector('.say').textContent; };
+  clearTimeout(loud.timer); loud.busy = true;
+  out.shown = $('sound-bar').checkVisibility();
+  out.says = [say({}), say({ clipping: true }), say({ missing: true, open: false }), say({ lent: true, open: false }), say({ state: 'Too quiet' })];
+  $('sound-bar').click(); await wait(300); out.opens = [...document.querySelectorAll('.set-group')].some(g => !g.hidden && g.checkVisibility());
+  return JSON.stringify(out); })()"""
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+async def test_the_level_is_in_sight(tmp_path, monkeypatch, width, height):
+    """It was only in the sound's settings. Pressing it opens them."""
+    out = await seen(tmp_path, monkeypatch, "/remote", width, height, SOUND)
+    assert out == {"shown": True, "says": ["-12 dB", "Too loud", "No microphone", "In use by Studio", "Too quiet"], "opens": True}

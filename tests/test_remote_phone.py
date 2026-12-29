@@ -87,7 +87,7 @@ def sheet(at="read", prompting=False, words=5, studio=False, phone=True):
 const window = { IN_STUDIO: STUDIO }, els = {}; const make = id => ({ id, hidden: true, innerHTML: '', className: '', textContent: '', scrollTop: 0, classList: { contains: () => false }, focus() {} });
 const $ = id => els[id] = els[id] || make(id);
 const document = { body: { classList: { contains: () => false } } };
-const escapeHtml = t => t, showMe = { label: () => 'Show me how' }, state = { prompting: PROMPTING }, PHONE = { matches: ON_A_PHONE }, phoneAt = AT, wordEls = new Array(WORDS).fill({});
+const sizeNow = () => '100%', escapeHtml = t => t, showMe = { label: () => 'Show me how' }, state = { prompting: PROMPTING }, PHONE = { matches: ON_A_PHONE }, phoneAt = AT, wordEls = new Array(WORDS).fill({});
 MORE
 phoneSheet(true);
 const rows = [...$('ph-rows').innerHTML.matchAll(/data-more="(\w+)"/g)].map(m => m[1]);
