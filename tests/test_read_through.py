@@ -301,10 +301,6 @@ class TestAfterTheRead:
             await asyncio.sleep(60)
         server.pipeline.register("clean", clean)
         assert server.pipeline.ask(stamp, "clean") == ""
-        # Without the say-so it is left alone, as ever
-        await server._on_delete_recording_message(None, {"stamp": stamp})
-        assert server.sent[-1]["type"] == "recorder_warning"
-        assert [r["stamp"] for r in server.line_check.recordings()] == [stamp]
         await server._on_delete_recording_message(None, {"stamp": stamp, "force": True})
         assert server.line_check.recordings() == [] and stamp not in [j["stamp"] for j in server.pipeline.state()["jobs"]]
         assert not server.pipeline.at_work(stamp)

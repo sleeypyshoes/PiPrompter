@@ -42,6 +42,9 @@ OPTIONAL = frozenset({"clean", "enhance"})
 # into the same shoot: neither one's failure stops the other, and with either one done the shoot can be sent
 BESIDE = "sync"
 STATES = ("waiting", "running", "done", "failed", "skipped")
+# What is being done, for a sentence of its own: "Its clips are being copied"
+DOING = {"clean": "Its sound is being cleaned", "enhance": "Its sound is being made better", "ingest": "Its clips are being copied",
+         "conform": "Its edit is being made", "sync": "It is being synced", "deliver": "It is being uploaded"}
 CLEARED = "That session was cleared off the prompter: it is on Google Drive"     # nothing can be made of it here, nor should be (clearing.py)
 OVER = ("done", "skipped")          # a stage that the next one need not wait for
 
@@ -315,13 +318,23 @@ class Pipeline:
     def unfinished(self) -> set[str]:
         """Recordings with work asked for and not yet done: nothing of theirs is to be cleared away."""
         return {stamp for stamp, job in self.jobs.items()
-                if any(st["state"] == "running" or (st["asked"] and st["state"] in ("waiting", "failed"))
+                if any(st["state"] == "running" or (st["asked"] and st["state"] in ("waiting", "failed") and not self.hidden(stamp))
                        for st in job["stages"].values())}
 
     def at_work(self, stamp: str) -> bool:
-        """Whether something is being done for a recording, or is about to be (a failure is neither)."""
+        """
+        Whether something is being done for a recording, or is about to be (a failure is neither). What is queued for one
+        that is archived or deleted isn't: the queue passes it by until it is restored.
+        """
         job = self.jobs.get(stamp) or {"stages": {}}
-        return any(st["state"] == "running" or (st["asked"] and st["state"] == "waiting") for st in job["stages"].values())
+        return any(st["state"] == "running" or (st["asked"] and st["state"] == "waiting" and not self.hidden(stamp)) for st in job["stages"].values())
+
+    def doing(self, stamp: str) -> str:
+        """What is being done for a recording this moment, in words: "Its edit is being made (40% done)". "" for nothing, whatever is queued."""
+        job = self.jobs.get(stamp) or {"stages": {}}
+        name, stage = next(((n, st) for n, st in job["stages"].items() if st["state"] == "running"), ("", {}))
+        done = round(100 * (stage.get("progress") or 0))
+        return DOING.get(name, "It is being worked on") + (f" ({done}% done)" if done else "") if name else ""
 
     # ------------------------------------------------------- asking for work
 
@@ -401,6 +414,21 @@ class Pipeline:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await work
             await asyncio.sleep(0)          # the runner notes that it stopped
+        self.save()
+
+    async def pause(self, stamp: str) -> None:
+        """
+        One that has just been archived or deleted (`hidden`): the piece being done now is stopped, and what was asked for
+        stays asked for, so that a restored one carries on.
+        """
+        job = self.jobs.get(stamp)
+        if job is None:
+            return
+        asked = [name for name, st in job["stages"].items() if st["asked"] or st["state"] == "running"]
+        await self.drop(stamp)
+        for name in asked:
+            if job["stages"][name]["state"] in ("waiting", "failed"):
+                job["stages"][name]["asked"] = True
         self.save()
 
     def register(self, stage: str, worker: Worker) -> None:

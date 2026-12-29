@@ -306,6 +306,16 @@ def fetched_scripts(folder: Path) -> list[Path]:
             and not p.name.endswith(".part") and "(changed here)" not in p.name]
 
 
+def copied(scripts: Path, path: Path) -> bool:
+    """Whether a file in a project's Scripts is a copy this app made, as it made it."""
+    listed = _read(scripts / LISTED, "scripts").get("files")
+    try:
+        mark = _mark(path)
+    except OSError:
+        return False
+    return isinstance(listed, dict) and any(isinstance(v, dict) and v.get("name") == path.name and v.get("copy") == mark for v in listed.values())
+
+
 def follows(folder: Path, key: str, copy: Path, source: Path) -> None:
     """Note that a copy in a project's Scripts is the copy of one of this machine's scripts, so it isn't made twice."""
     there = Path(folder) / SCRIPTS

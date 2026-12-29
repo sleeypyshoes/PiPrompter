@@ -3,14 +3,16 @@ The recycle bin, the prompter's half (bin.py): what is deleted is only out of th
 went with it, and for good means only what this app made or copied in. Everything here is made up.
 """
 
+import asyncio
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
 from autocue import bin as recycle
+from autocue import leftovers, projectfolder, shoot, suite
 from autocue import server as server_module
-from autocue import shoot, suite
 
 A, B = "2026-12-04_10-00-00", "2026-12-04_11-00-00"
 
@@ -216,6 +218,202 @@ class TestForGood:
         assert recycle.for_good(root, set()) == (0, ["Edit.fcpxmld/Info.fcpxml"])
 
 
+class TestWorkInHand:
+    """What is queued or being done for a recording never stops it being deleted (Suhail, 29 Dec 2026: "Pizza Facts")."""
+
+    async def test_an_archived_one_with_work_queued_can_be_deleted_for_good(self, server):
+        """The queue passes by one that is out of the lists, so what was asked for it before would have held it for ever"""
+        root = recorded(server, A, "shoot-a")
+        server.pipeline.jobs[A]["stages"]["conform"].update(state="waiting", asked=True)
+        await says(server, recordings={"shoot-a": "archived"})
+        assert not server.pipeline.at_work(A) and A not in server.pipeline.unfinished()
+        about = json.loads((await server.bin._handle_about(Asks(recordings=["shoot-a"]))).text)["recordings"]["shoot-a"]
+        assert (about["busy"], about["doing"], about["recording"]) == (False, "", False)
+        await says(server, recordings={"shoot-a": "deleted"})
+        assert (await server.bin.for_good("recording", "shoot-a"))["left"] == [] and not root.exists()
+
+    async def test_one_waiting_behind_something_that_failed_isnt_busy(self, server):
+        """Nothing is being done, so nothing is said to be"""
+        recorded(server, A, "shoot-a")
+        stages = server.pipeline.jobs[A]["stages"]
+        stages["ingest"].update(state="failed", asked=True)
+        stages["conform"].update(state="waiting", asked=True)
+        assert server.pipeline.doing(A) == "" and not server.bin._about(A)["busy"]
+
+    async def test_the_piece_in_hand_stops_and_carries_on_once_restored(self, server):
+        """It is said what is being done and how far it is; the work stops, and goes again after a restore"""
+        recorded(server, A, "shoot-a")
+        queue, begun, stopped = server.pipeline, [], []
+
+        async def conform(job, q):
+            begun.append(job["stamp"])
+            q.report(job, "conform", 0.4)
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                stopped.append(job["stamp"])
+                raise
+        queue.poll = 0.01
+        for stage in ("clean", "enhance", "ingest"):
+            queue.jobs[A]["stages"][stage]["state"] = "done"
+        queue.register("conform", conform)
+        queue.start()
+        try:
+            queue.ask(A, "conform")
+            for _ in range(300):
+                if begun:
+                    break
+                await asyncio.sleep(0.01)
+            assert server.bin._about(A)["doing"] == "Its edit is being made (40% done)" and server.bin._about(A)["busy"]
+            await says(server, recordings={"shoot-a": "deleted"})
+            assert stopped == [A] and queue.doing(A) == ""
+            queue._wake.set()
+            await asyncio.sleep(0.05)
+            assert begun == [A]
+            await says(server, recordings={})
+            queue._wake.set()
+            for _ in range(300):
+                if len(begun) > 1:
+                    break
+                await asyncio.sleep(0.01)
+            assert begun == [A, A]
+        finally:
+            await queue.stop()
+
+
+def blank(where, year=2027):
+    """A Premiere project as AnySync makes it, with nothing in it."""
+    where.parent.mkdir(parents=True, exist_ok=True)
+    where.write_bytes((Path(__file__).parent / "data" / f"blank-premiere-{year}.prproj").read_bytes())
+    return where
+
+
+def moved(server, root, to):
+    """A recording's folder in a part of a project of Studio's, as it is when it was filmed for one."""
+    to.parent.mkdir(parents=True, exist_ok=True)
+    root.rename(to)
+    server.pipeline.jobs[A]["facts"]["shoot"] = str(to)
+    return to
+
+
+class TestNoFolderLeftBehind:
+    """Deleting permanently clears what the apps made, and only that (Suhail, 29 Dec 2026)."""
+
+    async def test_an_editors_folders_nobody_used(self, server):
+        """The folder that was left: AnySync's note for Resolve, and a Premiere project nobody has saved"""
+        root = recorded(server, A, "shoot-a")
+        blank(root / "Premiere" / "Take.prproj", 2026)
+        blank(root / "Premiere" / "Take 2.prproj")
+        (root / "DaVinci Resolve").mkdir()
+        (root / "DaVinci Resolve" / "HOW TO OPEN IN RESOLVE.txt").write_text("Opening")
+        (root / "Final Cut Pro").mkdir()
+        (root / "Footage" / "Thumbs.db").write_bytes(b"x")
+        await says(server, recordings={"shoot-a": "deleted"})
+        out = await server.bin.for_good("recording", "shoot-a")
+        assert out["left"] == [] and out["folder"] == "" and not root.exists()
+
+    async def test_a_filled_project_goes_only_as_it_was_made(self, tmp_path):
+        """AnySync notes the sum of a project it filled: one saved since has another, and is somebody's work"""
+        for name, saved in ("a", False), ("b", True):
+            root = tmp_path / name
+            (root / "Misc" / "AnySync").mkdir(parents=True)
+            (root / "Premiere").mkdir()
+            (root / "Premiere" / "Take.prproj").write_bytes(b"filled")
+            (root / "Misc" / "AnySync" / "made.json").write_text(json.dumps({"format": "made", "version": 1, "projects": [
+                {"file": "Take.prproj", "sha256": hashlib.sha256(b"filled").hexdigest()}]}))
+            if saved:
+                (root / "Premiere" / "Take.prproj").write_bytes(b"cut by hand")
+            assert recycle.for_good(root, set())[1] == (["Premiere/Take.prproj"] if saved else []) and root.exists() is saved
+
+    async def test_one_open_in_premiere_stays(self, tmp_path):
+        """Premiere's own lock beside it says so"""
+        project = blank(tmp_path / "s" / "Premiere" / "Take.prproj")
+        project.with_suffix(".prlock").write_text("")
+        assert "Premiere/Take.prproj" in recycle.for_good(tmp_path / "s", set())[1] and project.exists()
+
+    async def test_one_that_cant_be_removed_stays_in_the_bin(self, server, monkeypatch):
+        """Windows won't remove a file another app has open: it is said, and can be deleted again after"""
+        root = recorded(server, A, "shoot-a")
+        await says(server, recordings={"shoot-a": "deleted"})
+        unlink = Path.unlink
+
+        def held(self, missing_ok=False):
+            if self.name == "C0001.MP4":
+                raise PermissionError(13, "in use")
+            unlink(self, missing_ok)
+        monkeypatch.setattr(Path, "unlink", held)
+        with pytest.raises(recycle.Refused, match="C0001.MP4 couldn’t be removed"):
+            await server.bin.for_good("recording", "shoot-a")
+        monkeypatch.setattr(Path, "unlink", unlink)
+        assert (root / shoot.NAME).is_file() and server.bin.gone(A)
+        assert (await server.bin.for_good("recording", "shoot-a"))["left"] == [] and not root.exists()
+
+    async def test_the_parts_folder_and_its_cut_go_too(self, server):
+        """The cut at the top of the project is this recording's; a cut that was changed and the project itself stay"""
+        root = recorded(server, A, "shoot-a")
+        project = Path(server.media_dir) / "Projects" / "Bikes"
+        part = project / "Recordings" / "1 Intro"
+        root = moved(server, root, part / "Take 1 (4 Dec 2026)")
+        (project / "project.json").write_text(json.dumps({"format": "project", "version": 1, "id": "p1", "name": "Bikes"}))
+        (part / "part.json").write_text(json.dumps({"format": "part", "version": 1, "project": "p1", "id": "x1", "name": "Intro"}))
+        (root / "Misc" / "AnySync").mkdir()
+        (root / "Misc" / "AnySync" / "cut.json").write_text(json.dumps({"format": "cut", "version": 1, "name": "1 Intro"}))
+        blank(project / "Premiere" / "1 Intro.prproj")
+        for folder, name, text in ("DaVinci Resolve", "1 Intro.xml", "<xmeml/>"), ("Final Cut Pro", "1 Intro.fcpxml", "changed"):
+            (project / folder).mkdir()
+            (project / folder / name).write_text(text)
+        await says(server, recordings={"shoot-a": "deleted"})
+        await server.bin.for_good("recording", "shoot-a")
+        assert sorted(p.relative_to(project).as_posix() for p in project.rglob("*")) == ["Final Cut Pro", "Final Cut Pro/1 Intro.fcpxml", "project.json"]
+
+    async def test_a_part_with_another_recording_stays(self, server):
+        """Only a folder with nothing else in it goes"""
+        project = Path(server.media_dir) / "Projects" / "Bikes"
+        root = moved(server, recorded(server, A, "shoot-a"), project / "Unsorted" / "One")
+        (project / "project.json").write_text(json.dumps({"format": "project", "version": 1, "id": "p1", "name": "Bikes"}))
+        (project / "Unsorted" / "Two").mkdir()
+        (project / "Unsorted" / "Two" / "C1.mp4").write_bytes(b"x")
+        await says(server, recordings={"shoot-a": "deleted"})
+        await server.bin.for_good("recording", "shoot-a")
+        assert not root.exists() and (project / "Unsorted" / "Two" / "C1.mp4").exists()
+
+    def whole(self, tmp_path):
+        """A project's folder with only what the apps make in it, and what a recording deleted before left behind."""
+        project = tmp_path / "Bikes"
+        (project / "Edit").mkdir(parents=True)
+        (project / "Scripts").mkdir()
+        (project / "project.json").write_text(json.dumps({"format": "project", "version": 1, "id": "p1", "name": "Bikes"}))
+        (project / "Edit" / "Bikes.xml").write_text("<xmeml/>")
+        source = tmp_path / "One.md"
+        source.write_text("# One")
+        copy = project / "Scripts" / "One.md"
+        copy.write_text("# One")
+        projectfolder.follows(project, "one", copy, source)
+        blank(project / "Unsorted" / "Old" / "Premiere" / "Old.prproj")
+        (project / "Unsorted" / "Old" / "shoot.json").write_text("{}")
+        return project
+
+    def test_a_projects_folder(self, tmp_path):
+        """With nothing of anybody's in it, all of it goes"""
+        project = self.whole(tmp_path)
+        assert leftovers.project_for_good(project) == [] and not project.exists()
+
+    @pytest.mark.parametrize("theirs", ["notes.txt", "Edit/My own.xml", "Scripts/Mine.md", "Unsorted/Old/Misc/Session/session_x.json", "Finished/Bikes.mp4"])
+    def test_a_projects_folder_with_something_of_theirs(self, tmp_path, theirs):
+        """One such file, and nothing in the folder is touched"""
+        project = self.whole(tmp_path)
+        (project / theirs).parent.mkdir(parents=True, exist_ok=True)
+        (project / theirs).write_text("mine")
+        was = sorted(project.rglob("*"))
+        assert leftovers.project_for_good(project) == [project / theirs] and sorted(project.rglob("*")) == was
+
+    def test_a_script_changed_in_the_folder_is_theirs(self, tmp_path):
+        """The copy is known by its size and time"""
+        project = self.whole(tmp_path)
+        (project / "Scripts" / "One.md").write_text("# One, and more")
+        assert leftovers.project_for_good(project) == [project / "Scripts" / "One.md"]
+
+
 class TestScripts:
     async def test_there_and_back(self, server):
         pid = server.projects.make("Bikes")
@@ -321,10 +519,10 @@ class TestARecordingStudioDoesNotKnow:
         server.pipeline.jobs.clear()
         assert (await server.bin._handle_do(Asks(do="delete", kind="recording", id=A))).status == 200
 
-    async def test_not_while_it_is_worked_on(self, server, monkeypatch):
-        """One that is at work is refused, and stays in the list"""
+    async def test_not_while_it_is_recorded(self, server, monkeypatch):
+        """The one being recorded this moment is refused, and stays in the list"""
         recorded(server, A)
-        monkeypatch.setattr(server.pipeline, "at_work", lambda stamp: True)
+        monkeypatch.setattr(server.bin, "_now", lambda stamp: True)
         assert (await server.bin._handle_do(Asks(do="delete", kind="recording", id=A))).status == 409
         assert server.bin.listed() == []
 

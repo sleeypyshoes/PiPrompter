@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
-from . import shoot, storage, suite
+from . import leftovers, projectfolder, shoot, storage, suite
 from .conform import cameras
 from .jobslist import NAME as JOBS
 from .safefile import LOCK, write_safely
@@ -43,7 +43,7 @@ CLIPS = "Deleted clips"             # beside the recordings, on their drive: the
 DELETED, ARCHIVED = "deleted", "archived"
 STATES = (DELETED, ARCHIVED)
 PROJECTS = {".prproj", ".drp", ".fcpxmld", ".fcpbundle", ".sesx", ".aep"}       # an editor's own: never removed
-OURS = {shoot.NAME, JOBS, cameras.NOTE, "cleared.json", "part.json"}
+OURS = {shoot.NAME, JOBS, cameras.NOTE, "cleared.json", "part.json", leftovers.HOW_TO}
 
 
 class Refused(Exception):
@@ -56,11 +56,15 @@ def _ours(root: Path, clips: set[Path]) -> list[Path]:
     where = places(root)
     session, anysync = where["session"], where["session"].parent / "AnySync"
     made_in = {root, where["xml"], where["session"].parent, where["subtitles"]}
+    sums = leftovers.noted(root)
     found = []
     for path in sorted(root.rglob("*")):
         if path.is_dir() and not path.is_symlink():
             continue
         inside = set(path.relative_to(root).parents)
+        if leftovers.untouched(path, sums) or leftovers.NOISE.fullmatch(path.name):
+            found.append(path)          # a Premiere project nobody has saved
+            continue
         if path.suffix.lower() in PROJECTS or any(p.suffix.lower() in PROJECTS for p in inside):
             continue
         if (path in clips or session in path.parents or anysync in path.parents or path.name in OURS or path.name.endswith(LOCK)
@@ -73,14 +77,17 @@ def _ours(root: Path, clips: set[Path]) -> list[Path]:
 def for_good(root: Path, clips: set[Path]) -> tuple[int, list[str]]:
     """
     Remove from a shoot folder what this app put there. Returns (the bytes freed, what was left, by its place in the
-    folder). With something left the folder's index stays with it; with nothing, the folder goes too.
+    folder). With something left the folder's index stays with it; with nothing, the folder goes too. Raises Refused if
+    one of ours couldn't be removed: what says which recording it is stays, so that it can be deleted again.
     """
     if not root.is_dir() or root.is_symlink():
         return 0, []
-    ours, freed = _ours(root, clips), 0
+    ours, freed, held = _ours(root, clips), 0, ""
     keep = {p for p in root.rglob("*") if p.is_file() or p.is_symlink()} - set(ours)
-    for path in ours:
-        if keep and path == root / shoot.NAME:
+    # The computer's own files go only with everything else, and the index and the session last
+    ours = [p for p in ours if not (keep and (p == root / shoot.NAME or leftovers.NOISE.fullmatch(p.name)))]
+    for path in sorted(ours, key=lambda p: (p == root / shoot.NAME, p.name.startswith("session_"))):
+        if held and (path == root / shoot.NAME or path.name.startswith("session_")):
             continue
         try:
             size = path.lstat().st_size
@@ -90,10 +97,12 @@ def for_good(root: Path, clips: set[Path]) -> tuple[int, list[str]]:
             continue
         except OSError as e:
             logger.warning("Couldn't remove %s: %s", path, e)
-            keep.add(path)
+            held = held or path.name
     for folder in sorted((p for p in root.rglob("*") if p.is_dir() and not p.is_symlink()), key=lambda p: -len(p.parts)):
         with contextlib.suppress(OSError):
             folder.rmdir()                  # only one with nothing in it goes
+    if held:
+        raise Refused(f"{held} couldn’t be removed. If it is open in another app, close it there, then delete this again")
     with contextlib.suppress(OSError):
         if not keep:
             (root / shoot.NAME).unlink(missing_ok=True)
@@ -192,7 +201,7 @@ class Bin:
         """These have just left the lists: nothing more is done for them, and the one open is closed."""
         check = self.server.line_check
         for stamp in stamps:
-            await self.server.pipeline.drop(stamp)
+            await self.server.pipeline.pause(stamp)
             if check.stamp == stamp and check.results and not self.server.is_prompting:
                 check.close()
 
@@ -382,8 +391,6 @@ class Bin:
         projects, by = self.server.projects, f"project:{pid}"
         names = self.goes_with(pid)
         labelled = [s for s, its in projects.data["recordings"].items() if its == pid and not self.gone(s) and not (sid and self.id_of(s))]
-        if any(self.server.pipeline.at_work(s) for s in labelled):
-            raise Refused("One of its recordings is still being worked on: wait for it, then delete")
         for stamp in labelled:
             self.data["recordings"][stamp] = {"at": round(time.time() * 1000), "state": state, "with": by}
         await self._scripts_go(names, by, state)
@@ -443,7 +450,7 @@ class Bin:
             for by in {str(s.get("with")) for s in self.data["scripts"].values() if str(s.get("with") or "").startswith("part:")}:
                 if by[5:] in alive:
                     await self._scripts_back(by)
-            await self._put_away([s for s in shown if self.gone(s) and not server.pipeline.at_work(s)])
+            await self._put_away([s for s in shown if self.gone(s)])
             if json.dumps(self.data, sort_keys=True) == before:
                 return False
             self._save()
@@ -469,7 +476,12 @@ class Bin:
             (facts.get("backed_up") or 0) > (about.get("updated") or 0)
         return {"stamp": stamp, "name": str(job.get("name") or about.get("name") or "Untitled"), "bytes": size,
                 "seconds": round(sum(float(m.get("seconds") or 0) for m in masters)), "drive": bool(sent),
-                "busy": server.pipeline.at_work(stamp) or (server._recording_now() and stamp == server.line_check.stamp)}
+                "recording": self._now(stamp), "doing": server.pipeline.doing(stamp),
+                "busy": self._now(stamp) or bool(server.pipeline.doing(stamp))}      # for a Studio from before the two above
+
+    def _now(self, stamp: str) -> bool:
+        """Whether a recording is the one being read or recorded this moment."""
+        return bool(self.server._recording_now() and stamp == self.server.line_check.stamp)
 
     def listed(self) -> list[dict[str, Any]]:
         """What this app has out of the lists by itself. (Reads the disk: on a thread.)"""
@@ -526,8 +538,9 @@ class Bin:
             raise Refused("It isn't in the recycle bin")
         if server.is_prompting or server.free.on:
             raise Refused("Stop the prompter first")
-        if server.pipeline.at_work(stamp) or server.copying_out.get(stamp):
-            raise Refused("It is still being worked on: wait for it, then delete it")
+        if server.copying_out.get(stamp):
+            raise Refused("Another computer is copying it now: wait for that, then delete it")
+        await server.pipeline.drop(stamp)
         facts = (server.pipeline.jobs.get(stamp) or {}).get("facts") or {}
         root, footage, media = server.shoots.root(stamp), server.shoots.clips(stamp), Path(server.media_dir)
         clips = {footage / str(f.get("in") or "") / str(f.get("folder") or "") / Path(key).name
@@ -538,16 +551,19 @@ class Bin:
         sent = [files for ident in unwanted for card, files in [server.footage.files_of(ident)] if card is not None and card.get("inbox")]
 
         def remove() -> tuple[int, list[str]]:
+            also_cut = leftovers.cuts(root) if root is not None else []
             size = storage.size(media / f"audio_{stamp}") or 0 if (media / f"audio_{stamp}").exists() else 0
             freed, left = for_good(root, clips) if root is not None else (0, [])
             if root is None or root not in footage.parents:         # clips from before they were kept in the shoot folder
                 more, also = for_good(footage, clips)
                 freed, left = freed + more, left + also
-            for path in [p for files in sent for p in files]:
+            for path in [p for files in sent for p in files] + also_cut:
                 with contextlib.suppress(OSError):
                     more = path.stat().st_size
                     path.unlink()
                     freed += more
+            if root is not None and not root.exists():
+                leftovers.climb(root.parent)
             return freed + size, left
         freed, left = await asyncio.to_thread(remove)
         server.footage.refuse(unwanted)
@@ -591,9 +607,22 @@ class Bin:
         for bid in [b for b, s in self.data["scripts"].items() if s.get("with") == by]:
             self.forget_script(bid)
         if kind == "project":
+            known = str(self.data["projects"][pid].get("studio") or pid)
             del self.data["projects"][pid]
         self._save()
+        if kind == "project":
+            left = await asyncio.to_thread(self._folder_for_good, known)
+            if left:
+                out = {**out, "left": out["left"] + left, "folder": str(projectfolder.project_dir(Path(self.server.media_dir), known) or "")}
         return out
+
+    def _folder_for_good(self, project: str) -> list[str]:
+        """The project's own folder goes, if nothing in it is anybody's. What was left, but for recordings that are kept."""
+        folder, shoots = projectfolder.project_dir(Path(self.server.media_dir), project), self.server.shoots
+        if folder is None:
+            return []
+        kept = {root for s in list(self.server.pipeline.jobs) if (root := shoots.root(s)) is not None}
+        return [p.relative_to(folder).as_posix() for p in leftovers.project_for_good(folder) if not kept.intersection(p.parents)]
 
     async def _handle_do(self, request: web.Request) -> web.Response:
         """
@@ -620,8 +649,8 @@ class Bin:
                         else:
                             out = {"id": await server.put_script_away(which, state)}
                     elif kind == "recording" and (stamp := self.stamp_of(which)):       # one that Studio doesn't know
-                        if server.pipeline.at_work(stamp) or (server._recording_now() and stamp == server.line_check.stamp):
-                            raise Refused("It is still being worked on: wait for it, then delete it")
+                        if self._now(stamp):
+                            raise Refused("It is being recorded now: stop the recording first")
                         self.data["recordings"][stamp] = {"at": round(time.time() * 1000), "state": state}
                         self._save()
                         await self._put_away([stamp])
