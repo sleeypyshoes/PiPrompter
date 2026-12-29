@@ -160,7 +160,7 @@ class TestPartsOnTheRemote:
 
     MENU = """const ev = (e, type, more) => { const b = e.getBoundingClientRect(); return e.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: b.left + 20, clientY: b.top + 10, ...more })); };
           const partRow = id => document.querySelector(`#lib-list [data-part="${id}"] .m`), items = () => [...document.querySelectorAll('#row-menu button')].map(b => b.textContent).join(', '), choose = t => [...document.querySelectorAll('#row-menu button')].find(b => b.textContent === t).click();
-          const twice = e => { const b = e.getBoundingClientRect(), on = { bubbles: true, cancelable: true, clientX: b.left + 20, clientY: b.top + 10 }; e.dispatchEvent(new MouseEvent('click', { ...on, detail: 1 })); document.elementFromPoint(on.clientX, on.clientY).dispatchEvent(new MouseEvent('click', { ...on, detail: 2 })); };
+          const twice = e => { e.scrollIntoView({ block: 'nearest' }); const b = e.getBoundingClientRect(), on = { bubbles: true, cancelable: true, clientX: b.left + 20, clientY: b.top + 10 }; e.dispatchEvent(new MouseEvent('click', { ...on, detail: 1 })); document.elementFromPoint(on.clientX, on.clientY).dispatchEvent(new MouseEvent('click', { ...on, detail: 2 })); };
           """
 
     async def test_a_right_click_opens_the_menu(self, tmp_path, monkeypatch):
@@ -168,7 +168,7 @@ class TestPartsOnTheRemote:
         got = await self.look(tmp_path, monkeypatch, self.MENU + """arrive(); out.push(ev(partRow('p1'), 'contextmenu'), items()); ev(partRow('p3'), 'contextmenu'); out.push(items());
           document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); out.push(document.getElementById('row-menu').hidden, ev(partRow('p1'), 'contextmenu', { shiftKey: true }), document.getElementById('row-menu').hidden);
           ev(partRow('p1'), 'contextmenu'); choose('Record more'); out.push(last()); pjWait = null; ev(partRow('p2'), 'contextmenu'); choose('Add a script'); out.push(sheet.part);""")
-        assert got == [False, "Record more, Change its script, Rename, Delete", "Record, Rename, Delete", True, True, True, '{"do":"part_film","id":"a","part":"p1"}', "p2"]
+        assert got == [False, "Record more, Put its script on the prompter, Change its script, Rename, Delete", "Record, Rename, Delete", True, True, True, '{"do":"part_film","id":"a","part":"p1"}', "p2"]
 
     async def test_deleting_from_the_menu_asks_first(self, tmp_path, monkeypatch):
         got = await self.look(tmp_path, monkeypatch, self.MENU + """arrive(); const n = asked.length; ev(partRow('p1'), 'contextmenu'); choose('Delete'); out.push(asked.length - n, document.querySelector('#row-menu p').textContent, items());
@@ -178,11 +178,11 @@ class TestPartsOnTheRemote:
     async def test_a_double_click_names_it(self, tmp_path, monkeypatch):
         """A part, which the first click opened; a script, as before; and the project in use."""
         got = await self.look(tmp_path, monkeypatch, self.MENU + """const box = () => document.getElementById('lib-ren'), enter = (b, t) => { b.value = t; b.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); };
-          state.samples.saved = [{ name: 'Opening', title: 'Opening', filename: 'Opening.md', source: 'saved', folder: '', path: [], project: 'a' }]; arrive();
+          state.samples.saved = [{ name: 'Spare', title: 'Spare', filename: 'Spare.md', source: 'saved', folder: '', path: [], project: 'a' }]; arrive(); phoneGo('scripts'); await wait(200);
           twice(partRow('p1')); out.push(!!sheet, box().value); enter(box(), 'Start'); out.push(last(), !!box()); twice(partRow('p3')); out.push(box().value); lib.ren = null; renderLib();
           twice(document.querySelector('#lib-list [data-script]')); out.push(box().value); lib.ren = null; renderLib();
-          twice(document.getElementById('lib-pick')); out.push(document.getElementById('pj-name').value); enter(document.getElementById('pj-name'), 'Spuds'); out.push(last());""")
-        assert got == [False, "Intro", '{"do":"part_rename","id":"a","part":"p1","name":"Start"}', False, "Walk and talk", "Opening", "Potato history", '{"do":"rename","id":"a","name":"Spuds"}']
+          twice(document.querySelector('#lib-list [data-proj=a] .m')); out.push(document.getElementById('pj-name').value); enter(document.getElementById('pj-name'), 'Spuds'); out.push(last());""")
+        assert got == [False, "Intro", '{"do":"part_rename","id":"a","part":"p1","name":"Start"}', False, "Walk and talk", "Spare", "Potato history", '{"do":"rename","id":"a","name":"Spuds"}']
 
     async def test_quick_record_with_nothing_open(self, tmp_path, monkeypatch):
         """29 Dec 2026: with no script open there was no telling how to record one without a project."""
@@ -200,7 +200,7 @@ class TestPartsOnTheRemote:
     @pytest.mark.parametrize("width, height", [(1440, 900), (1024, 600), (360, 740)])
     async def test_long_names_fit(self, tmp_path, monkeypatch, width, height):
         got = await self.look(tmp_path, monkeypatch, """const long = 'Everything about potatoes from the Andes to the chip shop and back again, twice over'; parts = [part('p1', long, { script: { ...op, title: long }, recordings: 12 }), part('p2', long)];
-          if (PHONE.matches) phoneGo('scripts'); arrive(film('p2')); await wait(500); const box = e => e.getBoundingClientRect(), list = box(document.getElementById('lib-list')); out.push(rows().length);
+          phoneGo('scripts'); arrive(film('p2')); await wait(500); const box = e => e.getBoundingClientRect(), list = box(document.getElementById('lib-list')); out.push(rows().length);
           for (const e of document.querySelectorAll('#lib-list .pt .a, #lib-list .pt-foot .a')) { const b = box(e); if (!b.width || b.right > list.right + 1 || e.scrollWidth > e.clientWidth + 1) out.push(e.textContent); }
           for (const e of document.querySelectorAll('#lib-list .pt')) if (box(e.querySelector('.n')).right > box(e.querySelector('.a')).left + 1) out.push('words under the button');""", width, height)
         assert got == [2]
@@ -220,7 +220,7 @@ class TestOtherScriptsInFolders:
     """27 Dec 2026: choosing a part's script showed every other script in one long list."""
 
     async def remote(self, tmp_path, monkeypatch, does, width=1440, height=900):
-        return await seen(tmp_path, monkeypatch, "/remote", width, height, REMOTE + MANY + """state.samples.saved = many; state.samples.importable = [{ id: 'd1', title: 'Potato extra', path: [] }]; arriveMany(); press('open', 'p2');
+        return await seen(tmp_path, monkeypatch, "/remote", width, height, REMOTE + MANY + """state.samples.saved = many; state.samples.importable = [{ id: 'd1', title: 'Potato extra', path: [] }]; phoneGo('scripts'); arriveMany(); press('open', 'p2');
           const its = () => [...document.querySelectorAll('#lib-sheet .its .r')].map(e => (e.classList.contains('in') ? '  ' : '') + [...e.querySelectorAll('.n > *, .c')].map(x => x.textContent).join(' | '));
           const find = async t => { const b = document.getElementById('pj-find'); b.focus(); b.value = t; b.dispatchEvent(new Event('input', { bubbles: true })); await wait(400); };
           """ + does + END)

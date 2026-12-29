@@ -30,7 +30,7 @@ STATES = """(async () => {
   $('pause-btn').click(); await until(() => !state.paused);
   await steady(true); look('steady'); await steady(false);
   $('start-btn').click(); await until(() => !state.prompting && !document.body.classList.contains('reading'));
-  if (innerWidth < 1120) document.querySelector('nav button[data-view="free"]').click();
+  document.querySelector('nav button[data-view="free"]').click();
   await wait(200); look('before a freestyle');
   $('free-btn').click(); await until(() => free.on && document.body.classList.contains('filming')); look('freestyle');
   await wait(1200); $('free-btn').click(); await until(() => !free.on);
@@ -66,7 +66,7 @@ async def test_the_bar_in_every_state(tmp_path, monkeypatch, width, height):
             assert b["id"] == "mover-voice-say" or b["w"] >= 44 and b["h"] >= 44, told
             assert b["off"] or b["top"], "covered: " + told
         for row in rows(buttons):
-            assert len(row) > 1 or row[0]["w"] > (0.4 if wide else 0.9) * width, f"{row[0]['id']} is alone in its row when {name} at {width}x{height}"
+            assert len(row) > 1 or row[0]["w"] > (0.13 if wide and "freestyle" in name else 0.4 if wide else 0.9) * width, f"{row[0]['id']} is alone in its row when {name} at {width}x{height}"
         assert ("free-btn" if "freestyle" in name else "start-btn") in ids
 
     # The choice, and the speed, have one place whatever is chosen
@@ -77,9 +77,7 @@ async def test_the_bar_in_every_state(tmp_path, monkeypatch, width, height):
     at = {n: {b["id"]: b for b in s} for n, s in states.items()}
     if wide:        # one bar: nothing in it moves from Start to Stop
         assert where(states["ready"]) == where(states["recording"])
-        assert at["recording"]["free-btn"]["off"] and at["ready"]["pause-btn"]["off"] and not at["ready"]["free-btn"]["off"]
-        stop = at["freestyle"]["free-btn"]
-        assert (stop["x"], stop["y"]) == (at["ready"]["start-btn"]["x"], at["ready"]["start-btn"]["y"])
+        assert at["ready"]["pause-btn"]["off"] and "free-btn" not in at["ready"], "Freestyle is its own page, a press away"
     # What starts and stops is the biggest there is
     for name in ("ready", "recording", "paused", "steady"):
         size = {b["id"]: b["w"] * b["h"] for b in states[name] if not b["id"].startswith("mover")}

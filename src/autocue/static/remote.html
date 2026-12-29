@@ -42,7 +42,23 @@
         font-size: 13px;
         flex: none;
     }
-    header .title { font: italic 800 20px/1.3 var(--gg-font-title); padding-right: 4px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* The chooser: what is on the prompter, whose it is, and Change */
+    #pick { flex: 0 1 300px; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 4px 12px; border: 1px solid var(--gg-line); border-radius: var(--gg-radius-sm); background: var(--gg-panel); text-align: left; cursor: pointer; }
+    #pick:hover, #pick[aria-expanded="true"] { background: var(--gg-raised); }
+    #pick .w { flex: 1; min-width: 0; } #pick .w > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #pick b { font-size: 15px; font-weight: 700; line-height: 1.3; } #pick small { font-size: 13px; line-height: 1.3; color: var(--gg-muted); } #pick small:empty { display: none; }
+    #pick .kind { color: var(--gg-accent-text); } #pick .chg { flex: none; display: flex; align-items: center; gap: 4px; font-size: 14px; font-weight: 600; color: var(--gg-accent-text); } #pick .chg i { font-style: normal; }
+    #pick .chg .ic { width: 16px; height: 16px; transition: transform .14s; } #pick[aria-expanded="true"] .chg .ic { transform: rotate(180deg); }
+    .hb { flex: none; min-height: 40px; padding: 0 14px; border: 1px solid transparent; border-radius: var(--gg-radius-sm); background: var(--gg-raised); color: var(--gg-text); font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+    .hb[aria-pressed="true"] { background: var(--gg-accent); color: var(--gg-on-accent); }
+    /* Read, Freestyle, Review: in the header, or under it in Studio on a phone, whose own menu is along the bottom */
+    nav.seg { flex: none; gap: 2px; padding: 3px; border: 0; border-radius: 999px; background: var(--gg-raised); }
+    nav.seg button { flex: 1 1 auto; min-width: 84px; height: 38px; padding: 0 14px; flex-direction: row; justify-content: center; border-radius: 999px; font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--gg-text); cursor: pointer; }
+    nav.seg :is(.ico, #nav-cams, .in-more, #nav-go) { display: none; }
+    body[data-under="read"] nav.seg [data-view="read"], body[data-under="free"] nav.seg [data-view="free"], body[data-under="review"] nav.seg [data-view="review"] { background: var(--gg-accent); color: var(--gg-on-accent); }
+    #pick, .seg { transition: background .14s; }
+    @keyframes drop { from { opacity: 0; transform: translateY(-4px); } }
+    @media (prefers-reduced-motion: reduce) { #tab-scripts, #tab-settings { animation: none !important; } }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--gg-rec); flex: none; }
     .dot.ok { background: var(--gg-ok); }
     /* No connection: said across the page, and the transport cannot be pressed into thin air */
@@ -164,8 +180,8 @@
     #preview .quick p { margin: 0; font: 400 15px/1.5 var(--gg-font); color: var(--gg-muted); text-align: left; } #preview .quick p button { min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--gg-accent-text); font: 600 15px var(--gg-font); cursor: pointer; }
     #preview .empty-acts button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 12px; background: var(--gg-raised); color: var(--gg-text); font: 600 15px var(--gg-font); cursor: pointer; }
     #preview .empty-acts button:first-child { background: var(--gg-accent); color: var(--gg-on-accent); }
-    body.no-script :is(#hint, #eye, #view-bar > :not(#plain-btn), #plain-close, #ph-close),
-    body:is(.reading, .filming) :is(#close-btn, #plain-close, #ph-close) { display: none; }
+    body.no-script :is(#hint, #eye, #view-bar > :not(#plain-btn), #plain-close),
+    body:is(.reading, .filming) :is(#close-btn, #plain-close) { display: none; }
     #eye {
         position: absolute; left: 0; right: 0; top: 35%;
         border-top: 1px dashed var(--gg-line);
@@ -348,8 +364,12 @@
     .lib mark { background: var(--gg-accent); color: var(--gg-on-accent); border-radius: 3px; }
     .lib .r.top p { flex: 1; min-width: 0; margin: 0; padding: 12px 4px 10px 12px; font-size: 13px; line-height: 1.4; color: var(--gg-muted); }
     .lib .none { margin: 0; padding: 14px 12px; font-size: 14px; line-height: 1.45; color: var(--gg-muted); }
-    .lib .pt { border-bottom: 1px solid var(--gg-line-soft); align-items: center; padding-right: 10px; } .lib .pt > .a { flex: none; margin: 5px 0; padding: 6px 12px; } .lib .pt .n > span { white-space: normal; overflow-wrap: anywhere; }
+    .lib .pt { border-bottom: 1px solid var(--gg-line-soft); align-items: center; padding-right: 4px; } .lib .pt > .a { flex: none; margin: 5px 0; padding: 6px 12px; } .lib .pt .n > span { white-space: normal; overflow-wrap: anywhere; }
     .lib .pt-foot { display: flex; gap: 8px; }
+    .lib .done { color: var(--gg-ok); } .lib .c .done { display: block; } .lib .ib { font-size: 18px; } .lib .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .lib .ch { transition: transform .14s; } .lib .pj > .m { min-height: 48px; font-size: 16px; font-weight: 700; } .lib .pj .c { font-weight: 400; } .lib .pj-all .n { font-size: 15px; color: var(--gg-accent-text); }
+    .lib .pj-in { padding-left: 14px; border-top: 1px solid var(--gg-line-soft); animation: drop .14s; }
+    .by-project > #lib-pick { display: none; }
     .lib .none.in { padding: 6px 12px 12px 34px; }
     .lib .say { padding: 10px 12px; border-bottom: 1px solid var(--gg-line-soft); }
     .lib .say p { margin: 0 0 8px; font-size: 14px; }
@@ -596,7 +616,7 @@
     .only-settings, .only-settings body { height: auto; overflow: visible; background: var(--gg-bg); }
     html.only-settings { overflow: hidden auto; scrollbar-width: none; }   /* its frame is as tall as it is: a scrollbar is never of use, and takes width */
     .only-settings body { display: block; padding: 0; }
-    .only-settings :is(header, nav, .side-tabs, .ph-back, #film-box, #set-nav, #about, .set-back, .set-name, #tab-live, #tab-scripts, #tab-cams, #batt-banner) { display: none !important; }
+    .only-settings :is(header, nav, .ph-back, #film-box, #set-nav, #about, .set-back, .set-name, #tab-live, #tab-scripts, #tab-cams, #batt-banner) { display: none !important; }
     .only-settings :is(main, #tab-settings, .scroll) { display: block !important; position: static; height: auto; overflow: visible; border: 0; }
     .only-settings .set-group:not([hidden]) { display: flex !important; flex-direction: column; gap: 16px; }
     .only-settings .set-sec { border: 0; border-radius: 16px; background: var(--gg-panel); overflow: hidden; }
@@ -911,7 +931,7 @@
     .rate.ng { color: var(--gg-error-text); }
 
     /* Side panel switcher and key help: laptop layout only */
-    .side-tabs, .keys, #keys-btn, #free-fold { display: none; }
+    .keys, #keys-btn, #free-fold { display: none; }
 
     /* -------------------------------------------------------------- cameras
        multicam's own page in a frame, with Start, Stop and Freestyle under it */
@@ -937,7 +957,7 @@
     #cam-free { border-color: var(--gg-rec); color: var(--gg-text); }
     #cam-say { flex: 1; min-width: 0; font-size: 13px; color: var(--gg-text); overflow: hidden; text-overflow: ellipsis;
         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-variant-numeric: tabular-nums; }
-    :is(#cams-wide, #to-screen, #studio-home, #add-device), .full-side { display: none; }
+    :is(#cams-wide, #to-screen, #studio-home, #add-device) { display: none; }
     body.from-glass #to-screen { display: inline-block; }
     header > .pill { min-width: 0; overflow: hidden; text-overflow: ellipsis; }     /* too many for the width: they give way, the button doesn't */
     /* A section of Studio's page (in-studio.js): its menu has the prompter, the cameras and full screen */
@@ -955,6 +975,21 @@
     @media (max-width: 1119px) { #full-btn { width: 48px; height: auto; min-height: 48px; margin: 0; align-self: stretch; } }
 
     .pho { display: none; }              /* for the phone layout only */
+    /* More: one sheet over whichever screen it was opened from */
+    #ph-shade { position: fixed; inset: 0; z-index: 40; background: color-mix(in srgb, var(--gg-picture) 66%, transparent); }
+    #ph-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 41; max-height: 86%; display: flex; flex-direction: column; background: var(--gg-panel); border-top: 1px solid var(--gg-line-soft);
+        border-radius: 16px 16px 0 0; padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left); }
+    #ph-sheet .head { flex: none; display: flex; align-items: center; min-height: 52px; padding-left: 18px; border-bottom: 1px solid var(--gg-line-soft); font-weight: 700; }
+    #ph-sheet .head span { flex: 1; }
+    #ph-rows { overflow-y: auto; }
+    /* A message would lie over the rows: it waits under the sheet, except the Pi about to turn off */
+    body:has(#ph-sheet:not([hidden])):has(#off-ask[hidden]) #toasts { z-index: 39; }
+    #ph-rows .ph-row { width: 100%; min-height: 52px; display: flex; align-items: center; gap: 12px; padding: 6px 18px; background: none; border: 0; border-bottom: 1px solid var(--gg-line-soft); text-align: left; font-size: 16px; }
+    #ph-rows .ph-row b { flex: 1; font-weight: 400; } #ph-rows .ph-row span { color: var(--gg-muted); font-size: 14px; } #ph-rows .ph-row span.low { color: var(--gg-warn); }
+    #ph-rows .sub { padding: 12px 18px 6px; color: var(--gg-muted); font-size: 13px; }
+    #ph-rows .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px 14px 12px; border-bottom: 1px solid var(--gg-line-soft); }
+    #ph-rows .pair .ctl { min-height: 52px; font-size: 15px; }
+    #ph-shade[hidden], #ph-sheet[hidden] { display: none; }
 
     /* ======================================================== phone layout
        Everything narrower than the laptop layout: fingers, not a mouse. */
@@ -971,7 +1006,7 @@
         /* One main job a screen (22 Dec: the remote on a phone was busy). body[data-view] says which: read, free,
            review, cams, scripts or settings (phoneView). Everything not needed there is behind More */
         header { height: 52px; padding: 0 0 0 14px; gap: 0; font: 600 15px -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: 0; text-transform: none; }
-        header > .title, body header > .pill:is(#rec-pill, #net-pill, #batt-pill, #ups-pill, #state-pill) { display: none; }
+        body header > .pill:is(#rec-pill, #net-pill, #batt-pill, #ups-pill, #state-pill) { display: none; }
         /* What is wrong still shows by itself: the Pi's own battery first, then the V-lock, then the Wi-Fi */
         body header > .pill#ups-pill.low, body header > .pill#batt-pill:is(.low, .critical, .missing), body header > .pill#net-pill:is(.low, .critical) { display: inline-block; margin-left: 6px; font-size: 13px; padding: 6px 8px; border-radius: 6px; }
         body header:has(#ups-pill.low) > .pill:is(#batt-pill, #net-pill), body header:has(#batt-pill:is(.low, .critical, .missing)) > .pill#net-pill { display: none !important; }
@@ -997,9 +1032,7 @@
         body[data-view="read"] :is(#hint, #eye, #view-bar > :not(#undo-btn)) { display: none; }
         body[data-view="read"] #preview::before { height: 8px; }
         body.no-script[data-view="read"] #preview::before { height: 25%; }
-        #ph-script-row { display: flex; border-bottom: 1px solid var(--gg-line-soft); } #ph-script { flex: 1; min-width: 0; width: auto; border-bottom: 0; }
-        #ph-close { flex: none; width: 56px; background: none; border: 0; color: var(--gg-muted); font-size: 17px; }
-        body.reading #ph-script-row, body:not(.filming) #ph-filming { display: none; }
+        body:not(.filming) #ph-filming { display: none; }
         body.filming :is(.controls, #mover-row) { display: none; }
         #mover-row { gap: 8px; } #mover-row > :is(#mover-speed, #mover-voice-say) { flex-basis: 134px; } #mover-how button { flex: 1 1 auto; padding: 0 2px; }
         #ph-filming { margin: 8px; width: auto; min-height: 60px; border: 1px solid var(--gg-error-text); border-radius: 10px; }
@@ -1058,20 +1091,6 @@
         #review-foot .ctl { min-height: 68px; font-size: 17px; font-weight: 700; border-radius: 10px; }
         #review-foot .ctl:only-of-type, #review-foot:has(#rv-again[hidden]) #rv-play { grid-column: 1 / -1; }
 
-        /* More: one sheet over whichever screen it was opened from */
-        #ph-shade { position: fixed; inset: 0; z-index: 40; background: color-mix(in srgb, var(--gg-picture) 66%, transparent); }
-        #ph-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 41; max-height: 86%; display: flex; flex-direction: column; background: var(--gg-panel); border-top: 1px solid var(--gg-line-soft);
-            border-radius: 16px 16px 0 0; padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left); }
-        #ph-sheet .head { flex: none; display: flex; align-items: center; min-height: 52px; padding-left: 18px; border-bottom: 1px solid var(--gg-line-soft); font-weight: 700; }
-        #ph-sheet .head span { flex: 1; }
-        #ph-rows { overflow-y: auto; }
-        /* A message would lie over the rows: it waits under the sheet, except the Pi about to turn off */
-        body:has(#ph-sheet:not([hidden])):has(#off-ask[hidden]) #toasts { z-index: 39; }
-        #ph-rows .ph-row { width: 100%; min-height: 52px; display: flex; align-items: center; gap: 12px; padding: 6px 18px; background: none; border: 0; border-bottom: 1px solid var(--gg-line-soft); text-align: left; font-size: 16px; }
-        #ph-rows .ph-row b { flex: 1; font-weight: 400; } #ph-rows .ph-row span { color: var(--gg-muted); font-size: 14px; } #ph-rows .ph-row span.low { color: var(--gg-warn); }
-        #ph-rows .sub { padding: 12px 18px 6px; color: var(--gg-muted); font-size: 13px; }
-        #ph-rows .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px 14px 12px; border-bottom: 1px solid var(--gg-line-soft); }
-        #ph-rows .pair .ctl { min-height: 52px; font-size: 15px; }
     }
 
     /* A phone on its side: one row of buttons, the height goes to the script */
@@ -1208,127 +1227,102 @@
         #tab-scripts:has(> #lib-sheet:not([hidden])) > :not(#lib-sheet) { display: none; }
     }
     @media (min-width: 1120px) {
-        nav { display: none; }
-        main {
-            display: grid;
-            grid-template-columns: clamp(240px, 25vw, 320px) minmax(0, 1fr) clamp(320px, 32vw, 400px);       /* 0: or the settings go off a small laptop's side */
-            grid-template-rows: auto 1fr;
-        }
+        header { height: 60px; padding: 0 14px; }
+        header > nav.seg { margin-left: auto; }
+        body.offline header, header { flex: none; }
+        main { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+        body.cams-beside main { grid-template-columns: minmax(0, 1fr) clamp(240px, 24vw, 360px); }
         .tab { position: static; display: none; min-height: 0; }
-        #tab-scripts {
-            position: relative;     /* holds #lib-sheet; on a phone .tab is absolute already, and must stay so to scroll inside */
-            display: flex; grid-column: 1; grid-row: 1 / span 2;
-            border-right: 1px solid var(--gg-line-soft);
-        }
-        #tab-live { display: flex; grid-column: 2; grid-row: 1 / span 2; }
-        #tab-settings {
-            grid-column: 3; grid-row: 1 / span 2;
-            border-left: 1px solid var(--gg-line-soft);
-        }
-        #tab-settings { display: flex; }
-        /* The cameras take the whole page in turn: a button in the heading, as there are no tabs here */
-        :is(#cams-wide, #to-screen, #studio-home:not([hidden]), #add-device) { display: inline-block; cursor: pointer; }
-        .in-studio #add-device { display: none; }      /* Studio's own menu has it */
-        body.cams-open #cams-wide { color: var(--gg-on-accent); background: var(--gg-accent); border-color: var(--gg-accent); }
-        body.cams-open :is(#tab-live, #tab-scripts, #tab-settings, .side-tabs) { display: none; }
-        body.cams-open #tab-cams { display: flex; grid-column: 1 / -1; grid-row: 1 / span 2; }
-        /* Full screen: the script has the room, and either side comes back by its button without leaving it */
-        body.full:not(.cams-open) .full-side { display: inline-block; background: none; font: inherit; cursor: pointer; text-transform: inherit; }
-        body.full .full-side[aria-pressed="true"] { color: var(--gg-on-accent); background: var(--gg-accent); border-color: var(--gg-accent); }
-        body.full:not(.cams-open) main { grid-template-columns: auto minmax(0, 1fr) auto; }
-        body.full:not(.cams-open) #tab-scripts { width: clamp(240px, 25vw, 320px); }
-        body.full:not(.cams-open) :is(#tab-settings, .side-tabs) { width: clamp(320px, 32vw, 400px); }
-        body.full:not(.show-left) #tab-scripts, body.full:not(.show-right) :is(#tab-settings, .side-tabs) { display: none; }
-        .side-tabs {
-            display: flex; grid-column: 3; grid-row: 1;
-            border-left: 1px solid var(--gg-line-soft); border-bottom: 1px solid var(--gg-line-soft);
-            background: var(--gg-panel);
-        }
-        .side-tabs button {
-            flex: 1; background: none; border: 0; color: var(--gg-muted);
-            padding: 12px 0; font-size: 12px;
-            border-bottom: 2px solid transparent; cursor: pointer;
-        }
-        .side-tabs button.active { color: var(--gg-accent-text); border-bottom-color: var(--gg-accent-text); }
-        #preview { font-size: 24px; padding: 0 8%; }
-        /* Over the script: one row where both fit, and the buttons in a row of their own, never on the first line */
+        #tab-live { display: flex; grid-area: 1 / 1; min-width: 0; container-type: inline-size; }
+        /* The cameras: beside the script, or the whole page */
+        body.cams-beside #tab-cams { display: flex; grid-area: 1 / 2; border-left: 1px solid var(--gg-line-soft); }
+        body.cams-open main { grid-template-columns: minmax(0, 1fr); }
+        body.cams-open #tab-live, body.cams-open :is(#pick, #cams-side, .sz, nav, #ph-more) { display: none; }
+        body.cams-open #tab-cams { display: flex; grid-area: 1 / 1; border: 0; }
+        body.cams-open #cams-wide { display: inline-block; margin-right: auto; cursor: pointer; }
+        /* What is chosen from drops down under the chooser, and the settings come in from the side: over the page, which stays as it is */
+        body[data-view="scripts"] #tab-scripts { position: absolute; left: 14px; top: 0; z-index: 30; display: flex; width: 460px; max-width: calc(100% - 28px); height: min(680px, 100% - 14px); overflow: hidden;
+            border: 1px solid var(--gg-line); border-radius: 0 0 var(--gg-radius) var(--gg-radius); background: var(--gg-bg); box-shadow: 0 18px 40px var(--gg-picture); animation: drop .14s; }
+        body[data-view="settings"] #tab-settings { position: absolute; inset: 0 0 0 auto; z-index: 30; display: flex; width: min(420px, 100%); border-left: 1px solid var(--gg-line); background: var(--gg-bg); animation: drop .14s; }
+        #tab-settings .ph-back { display: flex; flex: none; align-items: center; gap: 10px; min-height: 52px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--gg-line-soft); background: none; font-size: 16px; text-align: left; cursor: pointer; }
+        #tab-settings .ph-back span { font-size: 22px; }
+        #ph-shade { background: none; }
+        #ph-sheet { left: auto; right: max(14px, var(--safe-right)); top: 56px; bottom: auto; width: 340px; max-height: calc(100% - 80px); padding: 0; border: 1px solid var(--gg-line); border-radius: var(--gg-radius); overflow: hidden; }
+        #ph-sheet .head { display: none; }
+        #ph-rows .ph-row { min-height: 44px; font-size: 15px; cursor: pointer; } #ph-rows .ph-row:hover { background: var(--gg-raised); }
+        .ph-sq { flex: none; width: 40px; height: 40px; border: 0; border-radius: var(--gg-radius-sm); background: none; color: var(--gg-text); font-size: 20px; cursor: pointer; } .ph-sq:hover { background: var(--gg-raised); }
+        header > .pill { cursor: default; } header > .pill[role="button"] { cursor: pointer; }
+        /* One job at a time, as on a phone: read, freestyle, or look the read over */
+        #preview { font-size: 27px; padding: 0 max(32px, 50% - 440px); }
+        #preview-wrap { display: flex; flex-direction: column; }
+        #preview { order: 1; position: relative; inset: auto; flex: 1; min-height: 0; }
+        #over-bar { order: 0; position: static; flex: none; align-items: center; padding: 5px 10px; border-bottom: 1px solid var(--gg-line-soft); }
+        #view-bar { flex-wrap: wrap; justify-content: flex-end; flex: 0 1 auto; }
+        #hint { flex: 1 1 60px; }
+        #eye { display: none; }
+        #preview::before { height: 14px; }
+        body:not([data-under="review"]) :is(#top-bar, #player, #over-bar:has(> #view-bar > #undo-btn[hidden])) { display: none; }
+        body:not([data-under="review"]) :is(#hint, #view-bar > :not(#undo-btn)) { display: none; }
+        body.no-script #preview::before { height: 14%; }
+        body[data-under="review"] #deck, body:not([data-under="free"]) #free-box { display: none; }
+        body[data-under="free"] #tab-live > :not(#free-box) { display: none; }
         #top-bar { flex: none; display: flex; flex-wrap: wrap; background: var(--gg-panel); border-bottom: 1px solid var(--gg-line-soft); }
         #top-bar:not(:has(> :not([hidden]))) { display: none; }
         #top-bar > * { border-bottom: 0; }
         #job-bar { flex: 1 1 210px; min-width: 0; }
         #lines-list { flex: 1 1 auto; max-width: 100%; box-sizing: border-box; }
-        #preview-wrap { display: flex; flex-direction: column; }
-        #preview { order: 1; position: relative; inset: auto; flex: 1; min-height: 0; }
-        #over-bar { order: 0; position: static; flex: none; align-items: center; padding: 5px 10px; border-bottom: 1px solid var(--gg-line-soft); }
-        #view-bar { flex-wrap: wrap; justify-content: flex-end; flex: 0 1 auto; }
-        #eye { top: auto; bottom: 65%; }
-        #hint { flex: 1 1 60px; }
-        /* One bar: what starts and stops in the first row, what moves the script in the second. Everything has its place
-           in every state, so nothing moves under the pointer */
-        #deck { display: flex; flex-wrap: wrap; gap: 0 6px; padding: 8px; background: var(--gg-panel); border-top: 1px solid var(--gg-line-soft); }
-        #deck :is(#mover-row, .controls) { display: contents; }
-        #deck::before { content: ''; flex: 0 0 100%; height: 6px; order: 5; }
-        #deck .ctl { flex: 1 1 0; min-width: 0; height: 46px; min-height: 44px; padding: 0 4px; order: 8; font-size: 12px; line-height: 1.15; }
-        #deck .ctl .ico { font-size: 14px; }
-        #deck :is(#start-btn, #pause-btn, #free-btn, #free-mark) { order: 1; height: 56px; flex-direction: row; gap: 8px; font-size: 16px; font-weight: 700; white-space: nowrap; }
-        #deck #start-btn { flex-grow: 2.4; font-size: 18px; } #deck #pause-btn { order: 2; flex-grow: 1.3; }
-        #deck #free-btn { order: 3; flex-grow: 1.3; margin-left: 6px; border-radius: 8px 0 0 8px; }
-        #deck #free-btn.go { background: var(--gg-raised); border-color: var(--gg-rec); color: var(--gg-text); }
-        #deck #free-fold { order: 4; flex: 0 0 44px; margin-left: -7px; border: 1px solid var(--gg-rec); border-radius: 0 8px 8px 0; background: var(--gg-raised); color: var(--gg-text); font-size: 16px; cursor: pointer; }
-        #free-fold:disabled { opacity: .35; }
-        #deck #mover-row > span { order: 6; } #deck #mover-row > #mover-how { flex: 0 0 auto; }
-        #deck #mover-row > :is(#mover-speed, #mover-voice-say) { flex: 0 0 132px; }
-        #deck #mover-row button { min-height: 44px; font-size: 13px; padding: 0 12px; cursor: pointer; } #deck #mover-speed button { padding: 0; font-size: 20px; }
-        #deck #keys-btn { order: 9; flex: 0 0 44px; }
-        /* A freestyle is recording: its Stop is where Start was */
-        body.filming #deck :is(#start-btn, #pause-btn) { display: none; }
-        body.filming #deck #free-btn { order: 1; flex-grow: 2.4; margin: 0; border-radius: 8px; font-size: 18px; background: var(--gg-rec); color: var(--gg-on-rec); }
-        body.filming #deck #free-mark { order: 2; flex-grow: 2.6; }
-        /* A narrow middle: the steps beside Start, and Freestyle beside what moves the script */
-        @container (max-width: 660px) {
-            #deck .ctl { order: 3; height: 56px; }
-            #deck #start-btn { flex-grow: 2.4; font-size: 16px; } #deck #pause-btn { flex-grow: 1.3; font-size: 13px; }
-            #deck #free-btn { order: 7; height: 46px; font-size: 13px; margin-left: 0; } #deck #free-fold { order: 7; }
-            #deck #keys-btn { order: 4; }
-            body.filming #deck :is(#top-btn, #prev-btn, #next-btn, #redo-btn) { display: none; }        /* they move a script, and there is none */
-            body.filming #deck #free-btn { height: 56px; font-size: 16px; }
-            #deck #mover-row > :is(#mover-speed, #mover-voice-say) { flex-basis: 122px; }
-            #deck #mover-row > #mover-voice-say { font-size: 12px; }
-        }
-        @container (max-width: 480px) {
-            #deck #mover-row button { font-size: 12px; padding: 0 8px; } #deck #mover-speed button { font-size: 20px; padding: 0; }
-            #deck #mover-row > :is(#mover-speed, #mover-voice-say) { flex-basis: 126px; }
-            #deck #mover-row > #mover-voice-say { font-size: 11px; }
-            #deck #free-btn { font-size: 12px; }
-        }
-        #keys-btn { display: flex; font-size: 16px; }
-        #keys-btn[aria-expanded="true"] { border-color: var(--gg-accent-text); color: var(--gg-accent-text); }
-        /* Looking a read over: the script has the room, from the top. The bar under it is the same as ever: Start is where Stop will be */
-        body.slim #eye { display: none; }
-        body.slim #preview::before { height: 14px; }
+        /* The buttons in one row: what starts and stops, what moves the script by hand, and what moves it by itself */
+        #deck { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--gg-panel); border-top: 1px solid var(--gg-line-soft); }
+        #deck .controls { order: 1; flex: 1; display: flex; gap: 8px; padding: 0; border: 0; min-width: 0; }
+        #deck .ctl { flex: 0 1 auto; min-width: 0; height: 48px; min-height: 48px; padding: 0 16px; flex-direction: row; gap: 8px; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+        #deck .ctl .ico { font-size: 13px; }
+        #deck #start-btn { flex: 0 0 auto; min-width: 150px; font-size: 18px; font-weight: 700; } #deck #pause-btn { min-width: 108px; }      /* as wide with either of its words, so nothing beside it moves */
+        #deck #prev-btn { min-width: 124px; } #deck #next-btn { min-width: 112px; } #deck #mover-how { flex: none; } #deck #mover-row > #mover-speed { order: -1; flex: none; width: 146px; }
+        #deck :is(#top-btn, #keys-btn), body.filming #deck { display: none; }
+        #deck #mover-row { order: 2; flex: none; display: flex; align-items: center; gap: 8px; padding: 0; border: 0; }
+        #deck #mover-row button { min-height: 44px; font-size: 14px; padding: 0 14px; cursor: pointer; } #deck #mover-speed button { padding: 0; font-size: 20px; }
+        #deck #mover-voice-say { display: none; }
+        #ph-filming { display: none; } body.filming #ph-filming { display: flex; align-items: center; gap: 12px; margin: 10px 14px; min-height: 52px; padding: 0 16px; border: 1px solid var(--gg-error-text); border-radius: 10px; background: none; cursor: pointer; }
+        body.filming[data-under="free"] #ph-filming { display: none; }
+        @container (max-width: 820px) { #deck .ctl .ico { display: none; } #deck .ctl { padding: 0 11px; font-size: 13px; } #deck #start-btn { min-width: 100px; } #deck #mover-row button { padding: 0 10px; font-size: 13px; } }
+        @container (max-width: 660px) { #deck { flex-wrap: wrap; } #deck .controls { flex-basis: 100%; } #deck .ctl:not(#start-btn) { flex: 1 1 0; } }
+        /* Freestyle: what it is called and where it goes, what has been said, and the button */
+        #free-box { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 720px; margin: 0 auto; padding: 28px 24px; border: 0; border-radius: 0; box-sizing: border-box; overflow-y: auto; }
+        #free-box .free-head { display: contents; }
+        #free-set { order: 1; display: flex; gap: 10px; } #free-set > * { flex: 1 1 0; min-width: 0; max-width: none; min-height: 46px; box-sizing: border-box; font-size: 15px; cursor: pointer; }
+        #free-say { order: 2; flex: none; text-align: left; font-size: 17px; line-height: 1.45; } #free-say.rec { font-size: 24px; font-weight: 700; color: var(--gg-text); font-variant-numeric: tabular-nums; }
+        #free-go { order: 3; display: flex; gap: 10px; } #free-go .ctl { flex: 0 1 260px; min-height: 60px; flex-direction: row; gap: 10px; font-size: 18px; font-weight: 700; }
+        body.filming #free-btn { background: var(--gg-rec); border-color: var(--gg-rec); color: var(--gg-on-rec); }
+        #free-last { order: 4; } #free-captions { order: 5; flex: 1; min-height: 0; max-height: none; } #free-hint { order: 6; }
         body.slim #player { padding: 3px 10px; }
-        body.reading:not(.filming) #free-box { display: none; }
-        #free-box { flex: none; display: flex; flex-direction: column; margin: 0; padding: 5px 8px; border-width: 1px 0 0; border-radius: 0; background: var(--gg-panel); }
-        #free-last { margin: 0 0 6px; }
-        #free-box .ctl { min-height: 40px; }
-        #free-fold { display: block; }
-        body:is(.filming, .free-busy) #free-fold { display: none; }
-        body.free-folded #free-box { display: none; }
-        @container (max-width: 560px) { #deck .controls .ctl .ico, #hint, .line-tally .more { display: none; } #over-bar { padding: 5px 8px; } #view-bar { gap: 4px; margin: 0 auto; } #view-bar button { padding: 4px 9px; } #deck .controls .ctl:not(#start-btn, #pause-btn, #free-btn) { padding: 0 2px; } }
-        #tab-live { container-type: inline-size; }
-        .ctl { min-height: 64px; cursor: pointer; }
-        .ctl.wide { grid-column: span 1; }
         .ctl:hover:not(:disabled) { border-color: var(--gg-line); }
         .list-item, .small-btn, .rate, .take .info { cursor: pointer; }
         .list-item:hover { background: var(--gg-raised); }
-        .keys:not([hidden]) {
-            display: block; flex: none; padding: 6px 12px;
-            font-family: var(--gg-font); font-size: 11px; color: var(--gg-muted);
-            border-top: 1px solid var(--gg-line-soft); background: var(--gg-panel);
-            line-height: 1.8;
-        }
+        .keys:not([hidden]) { display: block; flex: none; padding: 8px 14px; font-size: 12px; color: var(--gg-muted); border-top: 1px solid var(--gg-line-soft); background: var(--gg-panel); line-height: 1.8; }
         .keys b { color: var(--gg-text); font-weight: 400; background: var(--gg-raised); padding: 0 4px; border-radius: 3px; }
     }
+    /* The cameras beside the script on a smaller screen: a column on its side, a strip over the script upright */
+    @media (max-width: 1119px) {
+        #pick { flex: 1; align-self: center; } header { gap: 8px; } header .sz { display: none; }
+        #cams-side { min-height: 44px; }
+        :is(body.reading, body.filming, body.cams-open, body:is([data-view="scripts"], [data-view="settings"])) #pick { display: none; }
+        body:not(.reading, .filming, .cams-open, [data-view="scripts"], [data-view="settings"]) header > #ph-status { display: none; }
+        body.cams-open #cams-side, body:is([data-view="scripts"], [data-view="settings"]) #cams-side { display: none; }
+        body > nav.seg { margin: 8px 12px; } header:has(+ nav.seg) { border-bottom: 0; }
+        body.cams-beside:is([data-view="read"], [data-view="free"]) #tab-cams { display: flex; }
+    }
+    @media (max-width: 560px) { #pick .chg i, #pick .kind { display: none; } #cams-side { padding: 0 11px; } header { gap: 4px; } }
+    @media (max-width: 1119px) and (orientation: landscape) {
+        header > nav.seg button { min-width: 0; padding: 0 12px; }
+        body.cams-beside:is([data-view="read"], [data-view="free"]) #tab-cams { left: auto; width: clamp(180px, 26vw, 280px); border-left: 1px solid var(--gg-line-soft); }
+        body.cams-beside:is([data-view="read"], [data-view="free"]) #tab-live { right: clamp(180px, 26vw, 280px); }
+    }
+    @media (max-width: 1119px) and (orientation: portrait) {
+        body.cams-beside:is([data-view="read"], [data-view="free"]) #tab-cams { bottom: auto; height: clamp(130px, 40vw, 320px); border-bottom: 1px solid var(--gg-line-soft); }
+        body.cams-beside:is([data-view="read"], [data-view="free"]) #tab-live { top: clamp(130px, 40vw, 320px); }
+    }
+    body.cams-beside:not(.cams-open) :is(#cam-bar, #cams-page) { display: none !important; } body.cams-beside:not(.cams-open) #tab-cams > #cam-stage { display: block; }
+    body.cams-beside:not(.cams-open) #cam-why { padding: 14px; font-size: 14px; }
     @media (min-width: 1120px) { #cams-page { padding: 0 32px 32px; } .cp-strip { margin: 0 -32px; padding: 8px 32px; } .cp-title, .cp-btns { flex: 1 1 0; } .cp-cams { grid-template-columns: 1fr 1fr; } .cp-pic { min-height: 200px; } }
 </style>
 </head>
@@ -1336,19 +1330,22 @@
 <svg width="0" height="0" style="position:absolute"><defs>
 <symbol id="i-find" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
 <symbol id="i-proj" viewBox="0 0 24 24"><path d="M4 8h16v11H4zM6.500 5h11M9 12h6"/></symbol><symbol id="i-in" viewBox="0 0 24 24"><path d="M4 13l3-8h10l3 8v6H4zM4 13h5l1 3h4l1-3h5"/></symbol><symbol id="i-several" viewBox="0 0 24 24"><path d="M4 6l1.500 1.500L8 5M4 12l1.500 1.500L8 11M4 18l1.500 1.500L8 17M12 6h8M12 12h8M12 18h8"/></symbol>
-<symbol id="i-ch" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol><symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
+<symbol id="i-ok" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol><symbol id="i-ch" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol><symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
 <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 000-8 6 6 0 00-11-1 4.500 4.500 0 001 9z"/></symbol><symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.500"/></symbol><symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19z"/></symbol>
 <symbol id="i-bin" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol><symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol><symbol id="i-turn" viewBox="0 0 24 24"><path d="M20 11a8 8 0 10-2 6M20 5v6h-6"/></symbol></defs></svg>
 
 <header>
     <span class="dot" id="conn-dot" title="Connection"></span>
-    <span class="title" id="script-title">PiPrompter</span>
-    <button class="pill full-side" id="full-left" type="button" aria-pressed="false" title="Show or hide the scripts and sessions">Scripts</button>
-    <button class="pill full-side" id="full-right" type="button" aria-pressed="false" title="Show or hide the settings">Settings</button>
+    <!-- What is on the prompter, and where another is chosen: the list drops down from it -->
+    <button id="pick" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="tab-scripts" title="Choose a script, a part or a project"><svg class="ic kind" aria-hidden="true"><use href="#i-doc"/></svg>
+        <span class="w"><b class="title" id="script-title">No script open</b><small id="pick-of"></small></span><span class="chg"><i>Change</i><svg class="ic" aria-hidden="true"><use href="#i-ch"/></svg></span></button>
+    <button class="hb" id="cams-side" type="button" aria-pressed="false" title="Show the cameras beside the script">Cameras</button>
+    <button class="hb sz" id="hd-less" type="button" aria-label="Smaller text" title="Smaller text">A−</button>
+    <button class="hb sz" id="hd-more" type="button" aria-label="Larger text" title="Larger text">A+</button>
     <button class="pill" id="studio-home" type="button" title="Back to GORILLAGEAR Studio" hidden>Home</button>
     <button class="pill" id="add-device" type="button" title="Let another phone, tablet or computer in: the PIN, the address and a code to scan">Add a device</button>
     <button class="pill" id="to-screen" type="button" title="Show the script here, as the prompter">Prompter</button>
-    <button class="pill" id="cams-wide" type="button">Cameras</button>
+    <button class="pill" id="cams-wide" type="button">Back to the script</button>
     <span class="pill" id="rec-pill" title="Cameras recording (as each camera itself reports)"></span>
     <span class="pill" id="net-pill" title="The prompter's Wi-Fi: tap for its settings" role="button" tabindex="0"></span>
     <span class="pill" id="batt-pill" title="V-lock battery: tap for its settings" role="button" tabindex="0"></span>
@@ -1358,7 +1355,7 @@
     <!-- The cameras' own two, there only while they are open. multicam's page answers what it shows (camsClean) -->
     <button class="cam-top" id="clean-rec" type="button" aria-label="Record all cameras" title="Record all cameras" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle class="in" cx="12" cy="12" r="5"/></svg></button>
     <button class="cam-top" id="clean-btn" type="button" aria-pressed="false" aria-label="Camera controls" hidden><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg></button>
-    <button class="pho ph-sq" id="ph-more" type="button" aria-label="More">⋮</button>
+    <button class="ph-sq" id="ph-more" type="button" aria-label="More">⋮</button>
     <!-- In this corner on every section, on any screen, and in full screen the way out (22 Dec: "just be there at all times") -->
     <button id="full-btn" type="button" aria-label="Full screen" title="Full screen" hidden><svg viewBox="0 0 24 24"><path class="in" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path class="out" d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg></button>
 </header>
@@ -1374,8 +1371,6 @@
             <button class="small-btn" id="done-close" type="button" title="Not now">✕</button>
         </div>
         <div id="top-bar"><div id="job-bar" hidden></div><div id="lines-list"></div></div>
-        <div class="pho" id="ph-script-row"><button class="pho ph-bar" id="ph-script" type="button" title="Choose a script"><b id="ph-script-name"></b><span id="ph-script-long"></span><span>▾</span></button>
-            <button class="pho" id="ph-close" type="button" data-close-script aria-label="Close this script">✕</button></div>
         <div class="pho" id="review-seg"><button id="rv-all" type="button">All lines</button><button id="rv-redo" type="button"></button></div>
         <div class="pho" id="review-list"></div>
         <div class="pho" id="review-foot"><button class="ctl" id="rv-play" type="button">▶ Play all</button><button class="ctl go" id="rv-again" type="button" hidden></button></div>
@@ -1980,8 +1975,8 @@
     <button class="in-more" data-tab="scripts" data-view="scripts" type="button">Scripts</button>
     <button class="in-more" data-tab="settings" data-view="settings" type="button">Settings</button>
 </nav>
-<div class="pho" id="ph-shade" hidden></div>
-<div class="pho" id="ph-sheet" role="dialog" aria-modal="true" aria-label="More" hidden>
+<div id="ph-shade" hidden></div>
+<div id="ph-sheet" role="dialog" aria-modal="true" aria-label="More" hidden>
     <div class="head"><span>More</span><button class="ph-sq" id="ph-shut" type="button" aria-label="Close">✕</button></div><div id="ph-rows"></div>
 </div>
 
@@ -2165,9 +2160,11 @@
         if (name === 'live') followNow();
         if (name === 'settings') { loadWifi(); versionSay(); }
         document.body.classList.toggle('cams-open', name === 'cams');
+        $('pick').setAttribute('aria-expanded', String(name === 'scripts'));
         // In the middle of a read or a recording the tab is for cutting: multicam's page, straight away
         if (name === 'cams') camsLive(state.prompting || !!free.on || location.hash === '#tab=cams');
         camsCheck();
+        camsPlain();
     }
 
     document.querySelectorAll('nav button[data-tab]').forEach(btn => {
@@ -2222,7 +2219,16 @@
     }
 
     function renderTitle() {
-        $('script-title').textContent = scriptName() || (wordEls.length ? 'Edited script' : 'PiPrompter');
+        pickSay();
+    }
+    // The chooser at the top: the script or the part, and whose it is
+    function pickSay() {
+        const ls = state.loadedScript, name = scriptName() || (wordEls.length ? 'Edited script' : ''), part = ptNow();
+        const s = ls && libFind(libKey(ls)), of = part && !name ? pj.filming.in : s ? s.project : '', mins = Math.max(1, Math.round(wordEls.length / 150));
+        const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+        put($('script-title'), name || (part ? part.name : 'No script open'));
+        put($('pick-of'), !name && !part ? 'From any project, or none' : [of && pjGet(of) ? pjName(of) : name ? 'No project' : '', name ? (wordEls.length ? mins + ' min' : 'Empty') : 'No script yet'].filter(Boolean).join(' · '));
+        put($('pick').querySelector('.chg i'), name || part ? 'Change' : 'Choose');
     }
 
     // ============================================================= preview
@@ -2274,7 +2280,7 @@
         const into = !!pj.current && !!pjGet(pj.current), left = into ? ptOf(pj.current) : [], some = [...left.filter(x => !x.recordings), ...left.filter(x => x.recordings)].slice(0, 6);
         if (some.length) return `<div class="quick"><h2>What are you recording?</h2><ol><li>Pick a part of ${escapeHtml(pjName(pj.current))}.<div class="empty-acts">${some.map(x => `<button type="button" data-empty="part" data-id="${libAttr(x.id)}">${escapeHtml(x.name)}${x.recordings ? ' ✓' : ''}</button>`).join('')}</div></li>` +
             '<li>Press Start. Nothing records before that.</li></ol><p>Not one of these? <button type="button" data-empty="loose">Record without a project</button></p></div>';
-        return `<div class="quick"><h2>Quick record</h2><ol><li>Pick what to read. It doesn’t need a project.<div class="empty-acts"><button type="button" data-empty="choose">Choose a script</button><button type="button" data-empty="new">Write or paste one</button></div></li>` +
+        return `<div class="quick"><h2>Quick record</h2><ol><li>Pick what to read. It doesn’t need a project.<div class="empty-acts"><button type="button" data-empty="choose">Choose a script</button><button type="button" data-empty="new">Write or paste one</button><button type="button" data-empty="talk">Just talk</button></div></li>` +
             `<li>Press Start. Nothing records before that.</li></ol><p>${into ? `It will be kept in ${escapeHtml(pjName(pj.current))}. <button type="button" data-empty="loose">Keep it out of the project</button>` : 'You can put it in a project later, or leave it.'}</p></div>`;
     }
     function setScriptHtml(html) {
@@ -2324,9 +2330,10 @@
     $('preview').addEventListener('click', e => {
         const b = e.target.closest('[data-empty]');
         if (!b) return;
-        if (b.dataset.empty === 'part') { if (PHONE.matches) phoneGo('scripts'); PT_DO.film(b.dataset); return; }
+        if (b.dataset.empty === 'part') { phoneGo('scripts'); PT_DO.film(b.dataset); return; }
         if (b.dataset.empty === 'loose') { pjAsk({ do: 'choose', id: '' }, '', null); return; }
-        if (PHONE.matches) phoneGo('scripts'); else if (fullOn()) fullSide('left', true);
+        if (b.dataset.empty === 'talk') { phoneGo('free'); return; }
+        phoneGo('scripts');
         lib.all = true;         // any script will do, whichever project it is in
         if (b.dataset.empty === 'new') { libNew(''); return; }
         libTab('scripts');
@@ -3125,6 +3132,8 @@
         catch (e) { return false; }
         finally { clearTimeout(t); }
     }
+    // On the prompter's own machine they are there with Phones and tablets off, as they are for its own screen
+    const camsSame = base => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(base).hostname);
     async function camsCheck() {
         if (!camsWanted()) { if (mcam.origin) camsEmpty(); return; }
         if (mcam.origin || mcam.asking) return;
@@ -3139,7 +3148,7 @@
                 html = await camsFromHere();
             else if (!st.up) why = (st.problem || "The multicam engine isn't running") + '. The rest of the remote works without it.';
             else if (!(st.api >= CAMS_API)) why = `Cameras here need multicam 0.13 or later. The prompter has ${st.version || 'an older one'}.`;
-            else if (st.phones === false) why = CAMS_OFF;
+            else if (st.phones === false && !camsSame(base)) why = CAMS_OFF;
             else if (!await camsReach(base))
                 why = 'This phone cannot reach multicam. Join the same Wi-Fi as the prompter, and in multicam allow phones and tablets (Cameras, Phones and tablets).';
         } catch (e) { why = 'Could not reach the prompter. Trying again.'; }
@@ -3218,6 +3227,32 @@
     function fullUncover() { if (fullEl() && fullEl() !== document.documentElement) fullPage(false); }
     document.addEventListener('fullscreenchange', fullTell);
     document.addEventListener('webkitfullscreenchange', fullTell);
+    // The cameras beside the script: the same frame, in multicam's clean view, where a press on a picture cuts to it while
+    // live switching is on. On a computer they are there from the start when multicam has any; elsewhere they are asked for,
+    // as each viewer is work for the Pi. What was chosen last is kept on this device
+    const besideOn = () => document.body.classList.contains('cams-beside');
+    function camsBeside(on) {
+        document.body.classList.toggle('cams-beside', on);
+        $('cams-side').setAttribute('aria-pressed', String(on));
+        camsCheck();
+        camsPlain();
+        if (!PHONE.matches) requestAnimationFrame(() => followNow());
+    }
+    // Its controls would fill the narrow column: put away there, and given back on the cameras' own page if they were out
+    let camsHad = false;
+    function camsPlain() {
+        if (!mcam.ready || mcam.clean == null) return;
+        const beside = besideOn() && !document.body.classList.contains('cams-open'), ask = on => $('cam-frame').contentWindow.postMessage({ type: 'multicam-set-clean', on }, mcam.origin);
+        if (beside && !mcam.clean) { camsHad = true; ask(true); } else if (!beside && camsHad) { camsHad = false; ask(false); }
+    }
+    $('cams-side').addEventListener('click', () => { const on = !besideOn(); remember('pp-cams-beside', on ? '1' : '0'); camsBeside(on); });
+    addEventListener('load', async () => {
+        const kept = remembered('pp-cams-beside');
+        if (window.ONLY_SETTINGS) return;
+        if (kept) { if (kept === '1') camsBeside(true); return; }
+        if (!matchMedia('(min-width: 1120px)').matches) return;
+        try { const r = await fetch('/multicam', { cache: 'no-store' }), st = r.ok ? await r.json() : {}; if (st.up && st.api >= CAMS_API && (st.cameras || []).length && (st.phones !== false || camsSame(engineBase(st)))) camsBeside(true); } catch (e) { /* no cameras: the button is there */ }
+    });
     // One button for the whole remote, the cameras too. multicam shows its own only to a page that lets its frame go full
     // screen or that says how it stands (multicam-fullscreen-state): this one does neither.
     function fullTell() {
@@ -3227,15 +3262,8 @@
         $('full-btn').setAttribute('aria-label', say);
         $('full-btn').hidden = !fullCan() || inApp || fullFixed();
         $('full-btn').title = say + (PHONE.matches ? '' : ' (F11)');
-        if (on !== was) { fullSide('left', false); fullSide('right', false); }
         if (on !== was && !PHONE.matches) requestAnimationFrame(() => followNow());      // the lines are another length now
     }
-    // The scripts and the settings, put away in full screen on a computer until they are asked for
-    function fullSide(side, show) {
-        document.body.classList.toggle('show-' + side, show);
-        $('full-' + side).setAttribute('aria-pressed', String(show));
-    }
-    ['left', 'right'].forEach(side => $('full-' + side).addEventListener('click', () => fullSide(side, !document.body.classList.contains('show-' + side))));
     // An iPhone has none, and the PiPrompter app for Android fills the screen already
     const inApp = 'PiPrompterApp' in window || /\bPiPrompterApp\//.test(navigator.userAgent);
     document.body.classList.toggle('in-app', inApp);
@@ -3271,6 +3299,7 @@
             Object.assign(mcam, { themed: d.theme === true, theme: '' });
             camsTheme();
             e.source.postMessage({ type: 'multicam-host', clean: true }, mcam.origin);       // the button for its controls is up here
+            camsPlain();
             camsBar();
         } else if (d.mark) {
             // Its Mark button: logged from here (its copy on multicam's feed says framed and is skipped)
@@ -4004,10 +4033,10 @@
         else if (what === 'name') {
             const r = recordings.find(x => x.stamp === stamp);
             done();
-            if (PHONE.matches && document.body.dataset.view !== 'scripts') phoneGo('scripts');
+            if (document.body.dataset.view !== 'scripts') phoneGo('scripts');
             if (r) { if (lib.tab !== 'recs' && !libQuery()) libTab('recs'); if (!pjIn(r)) lib.all = true; lib.ren = { key: 'rec:' + stamp, value: r.name, bad: '', set: true }; lib.html = ''; renderLib(); }
         }
-        else if (what === 'move') { done(); if (PHONE.matches && popStamp === null && document.body.dataset.view !== 'scripts') phoneGo('scripts'); pjOpen(['r:' + stamp]); }
+        else if (what === 'move') { done(); if (popStamp === null && document.body.dataset.view !== 'scripts') phoneGo('scripts'); pjOpen(['r:' + stamp]); }
         else if (what === 'keep') { lib.sure = null; renderRecordings(); }
         else if (what === 'really') { lib.sure = null; const r = recordings.find(x => x.stamp === stamp); if (send({ type: 'delete_recording', stamp })) lib.gone = { stamp, name: r ? r.name : '' }; renderRecordings(); scheduleRecordings(); }
         return true;
@@ -4027,7 +4056,11 @@
         if (pjHere() && (pjGet(pj.current) || {}).studio && !lib.sel) html += ptRows();
         if (!saved.length && pjHere()) html += `<p class="none">No scripts in ${escapeHtml(pjName(pj.current))} yet. New ones go here.</p>`;
         else if (!saved.length && !folders.length) html += '<p class="none">No scripts yet. Press New for an empty one to type or paste into. Those in Google Drive can be brought in with the button below.</p>';
-        saved.filter(pjPlain).forEach(s => { html += libScript(s); });
+        // A part's script is on the part's line: said once
+        const taken = pjGrouped() ? new Set(ptOf(pj.current).filter(x => x.script).map(x => libKey(x.script))) : new Set();
+        const loose = saved.filter(s => pjPlain(s) && (!taken.has(libKey(s)) || lib.open === libKey(s) || (lib.ren && lib.ren.key === libKey(s))));
+        if (taken.size && loose.length) html += '<div class="r h"><span class="m">Other scripts</span></div>';
+        loose.forEach(s => { html += libScript(s); });
         folders.forEach(f => {
             const inside = saved.filter(s => s.folder === f.name && !pjPlain(s)), key = 'folder:' + f.name, name = libAttr(f.name), shut = libFolded(key, foldersShut.includes(f.name));
             if (lib.ren && lib.ren.key === key) html += libRename();
@@ -4086,7 +4119,7 @@
         });
         $('lib-undo').hidden = !lib.undo;
         if (lib.undo) $('lib-undo-say').textContent = lib.undo.say || `“${lib.undo.name}” deleted. Its sessions stay.`;
-        const html = q ? libFound(q) : lib.tab === 'recs' ? libRecsTab() : libScriptsTab();
+        const html = q ? libFound(q) : pjRows(lib.tab === 'recs' ? libRecsTab() : libScriptsTab());
         if (html === lib.html) return;
         const top = list.scrollTop;
         list.innerHTML = lib.html = html;
@@ -4104,6 +4137,23 @@
         renderLib();
     }
 
+    // Every project is a line, and the one in use is open in its place: pressing another uses that one instead
+    const PJ_ROWS = 8, pjGrouped = () => !lib.all && !lib.sel && !pj.readOnly && !pj.problem && pj.projects.length > 0;
+    function pjRows(inside) {
+        $('tab-scripts').classList.toggle('by-project', pjGrouped());
+        if (!pjGrouped()) return inside;
+        const old = new Set(pj.groups.filter(g => g.archive).map(g => g.id)), live = pj.projects.filter(p => p.id === pj.current || !old.has(p.group));
+        const some = live.filter((p, i) => i < PJ_ROWS || p.id === pj.current);
+        const line = (id, name) => {
+            const now = (pj.current || '') === id, shut = !now || lib.pjShut === id, parts = ptOf(id), left = parts.filter(x => !x.recordings).length;
+            const c = parts.length ? (left ? `${left} of ${parts.length} left` : `${libIcon('ok', 'done')}<span class="sr">All recorded</span>`) : '';
+            return `<div class="r f pj${shut ? ' shut' : ''}" data-proj="${libAttr(id)}"><button class="m" type="button" data-do="pj-go" data-id="${libAttr(id)}" aria-expanded="${!shut}">${libIcon('ch', 'ch')}<span class="n"><span>${escapeHtml(name)}</span></span><span class="c">${c}</span></button>` +
+                (id ? `<button class="ib" type="button" data-do="row-menu" aria-label="More for ${libAttr(name)}">⋮</button>` : '') + '</div>' + (shut ? '' : `<div class="pj-in">${inside}</div>`);
+        };
+        return some.map(p => line(p.id, p.name)).join('') + line('', 'No project') +
+            `<div class="r f pj-all"><button class="m" type="button" data-do="pj-all">${libIcon('proj', 'kind')}<span class="n"><span>All projects…</span></span></button></div>`;
+    }
+
     // ---- what is done to scripts
     function libLoad(key) {
         const s = libFind(key);
@@ -4113,14 +4163,19 @@
             state.loadedScript = { filename: s.filename, source: s.source };
             lib.open = key;
             flash('Loaded');
-            if (PHONE.matches) phoneGo('read');
+            libShut();
         }
         renderLib();
+    }
+    // On a computer the list stays a moment longer: a second click in the same place is there to name the script, not to press what was under it
+    function libShut() {
+        if (PHONE.matches) { phoneGo('read'); return; }
+        setTimeout(() => { if (phoneAt === 'scripts' && !lib.ren && !sheet) phoneGo('read'); }, 350);
     }
     function libPick(key) {
         const s = libFind(key);
         if (!s) return;
-        if (libLoaded(s)) { lib.ask = null; lib.open = key; renderLib(); if (PHONE.matches) phoneGo('read'); return; }
+        if (libLoaded(s)) { lib.ask = null; lib.open = key; renderLib(); libShut(); return; }
         // While prompting it asks first, so a stray touch can't swap the script under the presenter
         if (state.prompting) { lib.open = lib.ask = key; renderLib(); return; }
         libLoad(key);
@@ -4235,7 +4290,7 @@
     function libWrite() {
         lib.open = lib.ren = null;
         renderLib();
-        if (PHONE.matches) phoneGo('read');
+        phoneGo('read');
         startEditing(true);
         const line = document.createElement('p'), at = document.createRange();
         line.append(document.createElement('br'));
@@ -4257,6 +4312,14 @@
         'folder-del': (k, d) => { if (armed('folder:' + d.folder, renderLib)) { if (send({ type: 'delete_folder', folder: d.folder })) flash('Folder deleted'); renderLib(); } },
         keep: () => { const m = /^#{1,6}\s+(.+?)\s*#*\s*$/m.exec(textarea.value); if (send({ type: 'save_script_as', name: m ? m[1] : 'Untitled' })) { lib.fresh = Date.now(); lib.write = false; } },
         clear: () => clearPick.open(),
+        'pj-all': () => pjOpen(),
+        'pj-go': (k, d) => {
+            if ((pj.current || '') === d.id) { lib.pjShut = lib.pjShut === d.id ? null : d.id; renderLib(); return; }
+            lib.pjShut = null; lib.ren = null;
+            pjAsk({ do: 'choose', id: d.id }, '', () => { renderLib(); const row = document.querySelector(`#lib-list [data-proj="${CSS.escape(d.id)}"]`); if (row) row.scrollIntoView({ block: 'nearest' }); });
+        },
+        // The three dots are the right click, for a finger and for whoever doesn't think of one
+        'row-menu': (k, d, b) => { const at = b.getBoundingClientRect(), row = b.closest('.r'); rowFrom = b; rowShow(at.right - 200, at.bottom, row.querySelector('.n > span').textContent, rowMenu(rowOf(b)).filter(Boolean)); },
         'rec-new': () => { if (send({ type: 'new_recording' })) flash('New session: the last one is in this list'); },
     };
     $('lib-list').addEventListener('click', e => {
@@ -4269,8 +4332,8 @@
         else if (d.more) { lib.open = lib.open === d.more ? null : d.more; lib.ask = null; renderLib(); }
         else if (d.rec) { const key = 'rec:' + d.rec; lib.open = lib.open === key ? null : key; lib.sure = null; renderLib(); }
         else if (d.script) libPick(d.script);
-        else if (d.do) LIB_DO[d.do](d.k, d);
-        else recAct(e, () => { if (PHONE.matches) phoneGo('review'); });
+        else if (d.do) LIB_DO[d.do](d.k, d, b);
+        else recAct(e, () => { phoneGo('review'); });
     });
 
     // ---- what a row is, and its menu: the same press everywhere in the suite. A right-click opens it, and a second click in the
@@ -4281,6 +4344,7 @@
         if (t.closest('#lib-pick')) return !lib.all && pj.current ? 'project:' + pj.current : '';
         if (!row) return '';
         if (row.dataset.part) return 'part:' + row.dataset.part;
+        if (row.dataset.proj !== undefined) return row.dataset.proj && 'project:' + row.dataset.proj;
         if (t.closest('#lib-sheet')) return !sheet || sheet.move || sheet.part || sheet.imp || sheet.form || pj.readOnly ? '' : row.dataset.to ? 'project:' + row.dataset.to : has('pj') === 'fold' && !(pj.groups.find(g => 'group:' + g.id === row.querySelector('[data-pj]').dataset.id) || { archive: true }).archive ? row.querySelector('[data-pj]').dataset.id : '';
         return has('script') || (has('rec') ? 'rec:' + has('rec') : has('fold').startsWith('folder:') ? has('fold') : '');
     }
@@ -4294,7 +4358,7 @@
         const id = key.slice(key.indexOf(':') + 1), rename = ['Rename', () => rowName(key)], s = libFind(key);
         if (key.startsWith('part:')) {
             const x = ptGet(pj.current, id);
-            return x ? [[x.recordings ? 'Record more' : 'Record', () => PT_DO.film({ id })], ptReads(x) && [x.script ? 'Change its script' : 'Add a script', () => PT_DO.open({ id })], rename, ['Delete', () => rowSure(`Delete ${x.name}?`, `${x.recordings ? pjSome(x.recordings, 'recording') + ' of it' + (x.recordings === 1 ? ' goes' : ' go') + ' with it. ' : ''}You can restore it from the recycle bin.`,
+            return x ? [[x.recordings ? 'Record more' : 'Record', () => PT_DO.film({ id })], x.script && libFind(libKey(x.script)) && ['Put its script on the prompter', () => libPick(libKey(x.script))], ptReads(x) && [x.script ? 'Change its script' : 'Add a script', () => PT_DO.open({ id })], rename, ['Delete', () => rowSure(`Delete ${x.name}?`, `${x.recordings ? pjSome(x.recordings, 'recording') + ' of it' + (x.recordings === 1 ? ' goes' : ' go') + ' with it. ' : ''}You can restore it from the recycle bin.`,
                 () => pjAsk({ do: 'part_remove', id: pj.current, part: id }, '', () => flash(`${x.name} is in the recycle bin`))), true]] : [];
         }
         if (key.startsWith('project:')) return pjGet(id) ? [(lib.all || pj.current !== id) && ['Use this project', () => PJ_DO.to({ id })], rename, ['Delete', () => { sheet = { move: null, find: '', form: null, folds: {} }; pjForm('sure', id); }, true]] : [];
@@ -4354,7 +4418,7 @@
     let pj = { current: '', projects: [], groups: [], unmatched: [], problem: '', readOnly: false, filming: null };
     // sheet: null, or what it is for: { move: the things to move, or null to choose; drag; form; find }
     let sheet = null, pjWait = null;
-    const pjGet = id => pj.projects.find(p => p.id === id), pjName = id => (pjGet(id) || { name: 'Unsorted' }).name;
+    const pjGet = id => pj.projects.find(p => p.id === id), pjName = id => (pjGet(id) || { name: 'No project' }).name;
     const pjHere = () => !lib.all && !!pj.current, pjIn = x => lib.all || (pjGet(x.project) ? x.project : '') === pj.current;
     const pjScripts = () => libMine().filter(pjIn), pjRecs = () => recordings.filter(pjIn);
     const pjPlain = s => s.source !== 'saved' || !s.folder || (!!s.project && pjName(s.project).toLowerCase() === s.folder.toLowerCase());
@@ -4375,19 +4439,19 @@
         return its.map((x, i) => {
             const say = x.kind === 'freestyle' ? 'Freestyle' : x.kind === 'interview' ? 'Interview' : x.kind === 'voiceover' && !x.script ? 'Voiceover, no script yet' : x.script ? x.script.title : 'Add a script';
             const small = `<small class="${ptBare(x) || ptIs(x) ? 'now' : ''}">${ptIs(x) ? 'Ready to record · ' : ''}${escapeHtml([say, x.recordings ? pjSome(x.recordings, 'recording') : day(x.day)].filter(Boolean).join(' · '))}</small>`;
-            const words = `<span class="n"><span>${i + 1}. ${escapeHtml(x.name)}</span>${small}</span>`;
+            const words = `<span class="n"><span>${i + 1}. ${escapeHtml(x.name)}</span>${small}</span>${x.recordings ? libIcon('ok', 'done') : ''}`;
             if (lib.ren && lib.ren.key === 'part:' + x.id) return libRename();
             return `<div class="r pt${ptIs(x) ? ' sel' : ''}" data-part="${libAttr(x.id)}">` + (ptReads(x) ? `<button class="m" type="button" data-pt="open" data-id="${libAttr(x.id)}">${words}</button>` : `<div class="m">${words}</div>`) +
-                `<button class="a" type="button" data-pt="film" data-id="${libAttr(x.id)}">${ptIs(x) && ptBare(x) ? 'Start without' : x.recordings ? 'Record more' : 'Record'}</button></div>`;
+                `<button class="a" type="button" data-pt="film" data-id="${libAttr(x.id)}">${ptIs(x) && ptBare(x) ? 'Start without' : x.recordings ? 'Record more' : 'Record'}</button><button class="ib" type="button" data-do="row-menu" aria-label="More for ${libAttr(x.name)}">⋮</button></div>`;
         }).join('') + `<div class="say pt-foot"><button class="a" type="button" data-pt="new">${libIcon('plus')}Add a part</button>${its.some(ptIs) ? '<button class="a" type="button" data-pt="finish">Finish this part</button>' : ''}</div>`;
     }
     const PT_DO = {
         open: d => { sheet = { part: d.id, move: null, find: '', form: null, folds: {} }; pjSheet(); pjFocus(); },
-        film: d => { if (state.prompting) flash('Stop the prompter first', 'warning'); else { const x = ptGet(pj.current, d.id); if (x && ptIs(x) && ptBare(x)) { freeStart('new||' + (x.kind === 'voiceover' ? 'sound' : '')); if (PHONE.matches) phoneGo('free'); } else ptFilm(d.id); } },
+        film: d => { if (state.prompting) flash('Stop the prompter first', 'warning'); else { const x = ptGet(pj.current, d.id); if (x && ptIs(x) && ptBare(x)) { freeStart('new||' + (x.kind === 'voiceover' ? 'sound' : '')); phoneGo('free'); } else ptFilm(d.id); } },
         new: () => { sheet = { move: null, find: '', form: null, from: 'new' }; pjForm('part'); },
         finish: () => pjAsk({ do: 'part_finish' }, '', null),
     };
-    const ptFilm = part => pjAsk({ do: 'part_film', id: pj.current, part }, '', () => { const x = ptGet(pj.current, part); if (x && !ptBare(x) && PHONE.matches) phoneGo('read'); });
+    const ptFilm = part => pjAsk({ do: 'part_film', id: pj.current, part }, '', () => { const x = ptGet(pj.current, part); if (x && !ptBare(x)) phoneGo('read'); });
     // A part has its script now. If it is being filmed already, the script goes up at once
     const ptGiven = part => { if (sheet) pjClose(); if (ptNow() && pj.filming.part === part && !state.prompting) ptFilm(part); };
     // Record was pressed in Studio, which shows this page: once for each press, to the part if it has no script yet
@@ -4397,7 +4461,7 @@
         try { seen = sessionStorage.getItem('autocue.filmingRemote') || ''; if (press) sessionStorage.setItem('autocue.filmingRemote', press); } catch (e) { return; }
         if (!press || press === seen || !window.IN_STUDIO || state.prompting || !ptBare(x)) return;
         lib.all = false; lib.tab = 'scripts'; $('lib-find').value = '';
-        if (PHONE.matches) phoneGo('scripts');
+        phoneGo('scripts');
         renderLib();
         const row = document.querySelector('#lib-list .pt.sel');
         if (row) row.scrollIntoView({ block: 'nearest' });
@@ -4445,7 +4509,7 @@
         if (lib.sel) { $('lib-sel-say').textContent = lib.sel.size ? `${lib.sel.size} chosen` : 'None chosen'; $('lib-sel-move').disabled = !lib.sel.size; }
         if (sheet && !sheet.form) pjSheet();
     }
-    function pjOpen(move, from) { from = PHONE.matches && from; if (from) phoneGo('scripts'); sheet = { move: move || null, find: '', form: null, back: from }; pjSheet(); if (!PHONE.matches) { const b = $('lib-sheet').querySelector('button'); if (b) b.focus({ preventScroll: true }); } }
+    function pjOpen(move, from) { if (from) phoneGo('scripts'); sheet = { move: move || null, find: '', form: null, back: from }; pjSheet(); if (!PHONE.matches) { const b = $('lib-sheet').querySelector('button'); if (b) b.focus({ preventScroll: true }); } }
     function pjClose() { const was = sheet; sheet = null; $('lib-sheet').hidden = true; if (was && was.back) phoneGo(was.back); if (was && !was.drag && !PHONE.matches) $('lib-pick').focus({ preventScroll: true }); }
     function pjForm(kind, id) { sheet.form = { kind, id: id || '', bad: '' }; pjSheet(); const box = $('lib-sheet').querySelector('input'); if (box) { box.focus(); box.select(); } }
     function pjSheet() {
@@ -4463,7 +4527,7 @@
             else if (form.kind === 'project' && p) html = top(p.name) + `<div class="form"><p>${pjCount(p.id)}</p>${box(p.name, 'Name')}<button class="a main" type="button" data-pj="rename">Rename</button>` +
                 `<p>Folder</p><div class="pair"><button class="a${p.group ? '' : ' on'}" type="button" data-pj="group" data-to="">None</button>${pj.groups.map(x => `<button class="a${p.group === x.id ? ' on' : ''}" type="button" data-pj="group" data-to="${x.id}">${escapeHtml(x.name)}</button>`).join('')}<button class="a" type="button" data-pj="form" data-kind="group-new" data-id="${p.id}">New folder…</button></div>` +
                 backUp(p.id) + `<button class="a bad" type="button" data-pj="form" data-kind="sure" data-id="${p.id}">Delete this project…</button></div>`;
-            else if (form.kind === 'loose') html = top('Unsorted') + `<div class="form"><p>${pjCount('')}</p>${backUp('')}</div>`;
+            else if (form.kind === 'loose') html = top('No project') + `<div class="form"><p>${pjCount('')}</p>${backUp('')}</div>`;
             else if (form.kind === 'sure' && p) html = top(`Delete ${p.name}?`) + `<div class="form" role="alertdialog"><p>${pjCount(p.id) === 'Empty' ? 'It is empty.' : `<b>What is in it goes with it: ${pjCount(p.id)}.</b> A script that another project uses stays.`} You can restore it from the recycle bin.</p>${bad}<button class="a" type="button" data-pj="back">Keep it</button><button class="a bad" type="button" data-pj="remove">Delete the project</button></div>`;
             else if (form.kind === 'group-new') html = top('New folder of projects') + `<div class="form">${box('', 'Folder name')}<button class="a main" type="button" data-pj="group-make">Make it</button></div>`;
             else if (form.kind === 'group' && g) html = top(g.name) + `<div class="form">${box(g.name, 'Name')}<button class="a main" type="button" data-pj="group-rename">Rename</button><button class="a bad" type="button" data-pj="group-remove">Remove the folder, keep its projects</button></div>`;
@@ -4476,7 +4540,7 @@
             if (pj.projects.length > 7 && !sheet.drag) html += `<div class="find"><input id="pj-find" type="text" placeholder="Search projects" autocomplete="off" aria-label="Search projects" value="${libAttr(sheet.find)}"></div>`;
             html += '<div class="its">';
             if (!move && !f) html += `<div class="r${lib.all ? ' now' : ''}"><button class="m" type="button" data-pj="all">${libIcon('find', 'kind')}<span class="n"><span>Everything</span><small>All projects together</small></span></button></div>`;
-            if (!f) html += `<div class="r${!move && !lib.all && !pj.current ? ' now' : ''}" data-to=""><button class="m" type="button" data-pj="to" data-id="">${libIcon('in', 'kind')}<span class="n"><span>Unsorted</span><small>${pjCount('')}</small></span></button>${more ? `<button class="ib" type="button" data-pj="form" data-kind="loose" data-id="" aria-label="Back up Unsorted">${libIcon('pen')}</button>` : ''}</div>`;
+            if (!f) html += `<div class="r${!move && !lib.all && !pj.current ? ' now' : ''}" data-to=""><button class="m" type="button" data-pj="to" data-id="">${libIcon('in', 'kind')}<span class="n"><span>No project</span><small>${pjCount('')}</small></span></button>${more ? `<button class="ib" type="button" data-pj="form" data-kind="loose" data-id="" aria-label="Back up what is in no project">${libIcon('pen')}</button>` : ''}</div>`;
             html += pj.projects.filter(p => !p.group && hit(p)).map(p => one(p)).join('');
             // The Archive comes last and is shut until it is opened: what is put away stays out of the way
             pj.groups.slice().sort((a, b) => !!a.archive - !!b.archive || a.name.localeCompare(b.name, 'en', { numeric: true, sensitivity: 'base' })).forEach(g => {
@@ -4487,7 +4551,7 @@
             });
             if (!pj.projects.length) html += '<p class="none">A project holds everything for one video: its scripts, freestyles and sessions. You don’t have to use them.</p>';
             else if (f && !pj.projects.some(hit)) html += '<p class="none">No project by that name.</p>';
-            if (!move && !f && pj.unmatched.length) html += `<div class="say"><p>${pj.unmatched.length === 1 ? 'A script' : pjSome(pj.unmatched.length, 'script')} can’t be matched to ${pj.unmatched.length === 1 ? 'its' : 'their'} project. If the file is still there, it is in Unsorted: move it back by hand.</p>` +
+            if (!move && !f && pj.unmatched.length) html += `<div class="say"><p>${pj.unmatched.length === 1 ? 'A script' : pjSome(pj.unmatched.length, 'script')} can’t be matched to ${pj.unmatched.length === 1 ? 'its' : 'their'} project. If the file is still there, it is under No project: move it back by hand.</p>` +
                 pj.unmatched.map(u => `<p>${escapeHtml(u.name)}, was in ${escapeHtml(pjName(u.project))} <button class="a" type="button" data-pj="let-go" data-id="${libAttr(u.key)}">Forget it</button></p>`).join('') + '</div>';
             html += '</div>';
         }
@@ -6760,7 +6824,7 @@
     $('done-close').addEventListener('click', () => { $('done-bar').hidden = true; });
     $('done-play').addEventListener('click', async () => {
         $('done-bar').hidden = true;
-        if (PHONE.matches) phoneGo('review');
+        phoneGo('review');
         if (view !== 'said') setView('said');
         await fetchTimeline();
         if (!tl.segments.length) { flash('Nothing to play yet', 'warning'); return; }
@@ -7414,7 +7478,6 @@
         const box = sec.closest('.set-group'), n = [...box.parentElement.querySelectorAll('.set-group')].indexOf(box);
         if (window.ONLY_SETTINGS && !box.hidden) { window.studioAt(sec); return; }
         if (window.toStudioSettings?.(SET_IDS[n], name)) return;      // Studio has the one Settings
-        fullSide('right', true);
         const tab = document.querySelector('nav button[data-tab="settings"]');
         if (tab) tab.click();
         $('set-nav').children[n].click();
@@ -7842,20 +7905,50 @@
         if (phoneAt === 'review' && name !== 'review') quiet();
         phoneAt = name;
         document.body.dataset.view = name;
+        document.body.dataset.under = phoneFrom;        // what stays on the page while a list or the settings are over it
         phoneOnScript(false);
     }
     // While reading, the script is as written and a tap moves the prompter; as it was said is for Review
     function phoneOnScript(on) {
         document.body.classList.toggle('on-script', on);
-        const want = PHONE.matches && !on ? 'script' : remembered('autocue-view') === 'script' ? 'script' : 'said';
+        const want = (PHONE.matches ? !on : phoneFrom !== 'review') ? 'script' : remembered('autocue-view') === 'script' ? 'script' : 'said';
         if (view !== want) { view = want; renderSaid(); }
         phoneReview();
         phoneStatus();
     }
     // Freestyle's buttons: beside Start on a computer, on their own screen on a phone
-    const freeSeat = () => PHONE.matches ? document.querySelector('.free-head').prepend($('free-go')) : document.querySelector('.controls').append($('free-go'));
-    freeSeat();
-    PHONE.addEventListener('change', () => { freeSeat(); renderFree(); phoneSheet(false); phoneOnScript(false); });
+    // Read, Freestyle and Review: in the header where there is room, under it on a phone in Studio (whose own menu has the
+    // bottom of the screen), and along the bottom where this page is the whole app
+    const WIDE_ENOUGH = matchMedia('(min-width: 760px)');
+    function navSeat() {
+        const nav = document.querySelector('nav'), top = !PHONE.matches || !!window.IN_STUDIO, header = document.querySelector('header');
+        nav.classList.toggle('seg', top);
+        if (top && (WIDE_ENOUGH.matches || !PHONE.matches)) header.insertBefore(nav, $('cams-side')); else if (top) header.after(nav); else document.querySelector('main').after(nav);
+    }
+    document.querySelector('.free-head').prepend($('free-go'));
+    navSeat();
+    WIDE_ENOUGH.addEventListener('change', navSeat);
+    // The list and the settings are over the page on a computer: a press beside them, or Escape, puts them away
+    const overOn = () => !PHONE.matches && ['scripts', 'settings'].includes(phoneAt);
+    $('pick').addEventListener('click', () => {
+        if (phoneAt === 'scripts') { phoneGo(phoneFrom); return; }
+        phoneGo('scripts');
+        if (!PHONE.matches) $('lib-find').focus({ preventScroll: true });
+        const now = document.querySelector('#lib-list .r.sel');
+        if (now) now.scrollIntoView({ block: 'nearest' });
+    });
+    document.addEventListener('pointerdown', e => {
+        if (!overOn() || !e.target.closest || e.target.closest('#tab-scripts, #tab-settings, #pick, #row-menu, #toasts, #rec-pop, #snd-pop, #clr-pop, #show-me, nav')) return;
+        phoneGo(phoneFrom);
+    });
+    document.addEventListener('keydown', e => {
+        if (e.key !== 'Escape' || e.defaultPrevented || !overOn() || sheet || lib.ren || !$('row-menu').hidden || ['rec-pop', 'snd-pop', 'clr-pop'].some(id => !$(id).hidden)) return;
+        phoneGo(phoneFrom);
+        $('pick').focus({ preventScroll: true });
+    });
+    $('hd-less').addEventListener('click', () => $('fb-less').click());
+    $('hd-more').addEventListener('click', () => $('fb-more').click());
+    PHONE.addEventListener('change', () => { navSeat(); renderFree(); phoneSheet(false); phoneOnScript(false); });
     function phoneLine() {
         if (lineAt.of !== wordEls) lineAt = { of: wordEls, starts: wordEls.map((el, i) => i).filter(i => wordEls[i] && isSentenceStart(i)) };
         return [Math.max(1, lineAt.starts.filter(i => i <= state.wordIndex).length), lineAt.starts.length];
@@ -7865,7 +7958,11 @@
         const was = document.body.classList.contains('reading');
         document.body.classList.toggle('reading', state.prompting);
         document.body.classList.toggle('filming', !!free.on);
-        if (was !== state.prompting) { if (following) followNow(); }
+        if (was !== state.prompting) {
+            if (following) followNow();
+            // A read begun with a key or from the glass is what to look at, wherever this page was
+            if (state.prompting && !free.on && !PHONE.matches && phoneFrom !== 'read') phoneGo('read');
+        }
         if (placedFor !== look()) { placedFor = look(); toastPlace(); }     // the buttons along the bottom have changed
         if (!PHONE.matches) return;
         const put = (id, text) => { const el = $(id); if (el.textContent !== text) el.textContent = text; el.hidden = !text; };
@@ -7884,9 +7981,6 @@
         put('ph-rec', what + (what && free.on ? ' · ' + freeClock() : ''));
         put('ph-facts', on || rolls ? '' : [rec.mode === 'audio' ? 'Sound only' : cams.length ? (there === cams.length ? '' : there + ' of ') + cams.length + (cams.length === 1 ? ' camera' : ' cameras') : '',
             ups && ups.available && ups.battery != null ? 'Pi ' + ups.battery + '%' : ''].filter(Boolean).join(' · '));
-        put('ph-script-name', scriptName() || (wordEls.length ? 'Edited script' : 'Choose a script'));
-        const mins = Math.max(1, Math.round(wordEls.length / 150));
-        put('ph-script-long', wordEls.length ? mins + ' min' : '');
         if (state.prompting && !free.on && phoneAt === 'free' && !busy) $('free-say').textContent = 'A read is running. Stop it first, then start a freestyle.';
     }
     setInterval(phoneStatus, 1000);
@@ -7979,7 +8073,6 @@
     $('rv-play').addEventListener('click', () => $('pl-play').click());
     $('rv-again').addEventListener('click', () => { $('redos-btn').click(); phoneGo('read'); });
     $('ph-filming').addEventListener('click', () => phoneGo('free'));
-    $('ph-script').addEventListener('click', () => phoneGo('scripts'));
     document.querySelectorAll('.ph-back').forEach(b => b.addEventListener('click', () => phoneGo(phoneFrom)));
 
     // More: what it holds goes by what is going on, and each row presses what it names
@@ -7994,7 +8087,7 @@
         edit: () => { phoneGo('read'); setPlain(false); startEditing(false); }, plain: () => { phoneGo('read'); setPlain(true); }, close: () => closeScript(),
         onscript: () => phoneOnScript(!document.body.classList.contains('on-script')),
         screen: () => toScreen(), add: () => $('add-device').click(), home: () => $('studio-home').click(),
-        showme: () => showMe.open(),
+        showme: () => showMe.open(), keys: () => $('keys-btn').click(), cams: () => $('cams-wide').click(),
         check: () => openSettingsSection('Sound check'), vlock: () => openSettingsSection('Battery'), wifi: () => openSettingsSection('Wi-Fi'),
     };
     function phoneSheet(on) {
@@ -8004,12 +8097,12 @@
         const pair = (...two) => `<div class="pair">${two.map(([w, t, c]) => `<button class="ctl ${c || ''}" type="button" data-more="${w}">${t}</button>`).join('')}</div>`;
         const lit = el => /low|critical|missing/.test(el.className), on1 = el => el.classList.contains('on');
         $('ph-rows').innerHTML = (state.prompting ? '<div class="sub">The line just read</div>' + pair(['good', 'Good', 'good'], ['ng', 'No good', 'ng'])
-                : phoneAt === 'read' && wordEls.length ? '<div class="sub">Where the read starts</div>' + pair(['prev', 'Back a line'], ['next', 'Next line']) : '') +
+                : PHONE.matches && phoneAt === 'read' && wordEls.length ? '<div class="sub">Where the read starts</div>' + pair(['prev', 'Back a line'], ['next', 'Next line']) : '') +
             (wordEls.length ? row('top', 'Back to the top') : '') +
-            (phoneAt === 'review' ? row('onscript', document.body.classList.contains('on-script') ? 'Show as a list' : 'Show on the script, with the files') : '') +
-            row('scripts', 'Scripts and sessions') +
+            (PHONE.matches && phoneAt === 'review' ? row('onscript', document.body.classList.contains('on-script') ? 'Show as a list' : 'Show on the script, with the files') : '') +
+            (PHONE.matches ? row('scripts', 'Scripts and sessions') : '') +
             (wordEls.length ? row('edit', 'Edit this script') : '') + row('plain', 'Edit as plain text') + (wordEls.length && !state.prompting ? row('close', 'Close this script') : '') +
-            (state.prompting ? '' : row('check', 'Sound check') + row('screen', 'Use this device as the prompter') + (window.IN_STUDIO ? '' : row('add', 'Add a device')) + row('showme', showMe.label())) + row('settings', 'Settings') + ($('studio-home').hidden ? '' : row('home', 'Back to Studio')) +
+            (state.prompting ? '' : row('check', 'Sound check') + row('screen', 'Use this device as the prompter') + (window.IN_STUDIO ? '' : row('add', 'Add a device')) + row('showme', showMe.label())) + (PHONE.matches ? '' : row('keys', 'The keys that work here') + (window.IN_STUDIO ? '' : row('cams', 'Cameras on the whole page'))) + row('settings', 'Settings') + ($('studio-home').hidden ? '' : row('home', 'Back to Studio')) +
             '<div class="sub">How things stand</div>' +
             (on1($('batt-pill')) ? row('vlock', 'V-lock battery', $('batt-pill').textContent.replace('V-lock ', ''), lit($('batt-pill'))) : '') +
             (on1($('ups-pill')) ? row('vlock', 'Pi battery', $('ups-pill').textContent, lit($('ups-pill'))) : '') +
@@ -8035,7 +8128,7 @@
     // Opened from the prompter's own screen ("On a phone"): straight to that setting
     (function () {
         // From the Cameras tab of a remote opened over the internet: to the same tab here
-        if (location.hash === '#tab=cams') { $(shown($('cams-wide')) ? 'cams-wide' : 'nav-cams').click(); return; }
+        if (location.hash === '#tab=cams') { $(PHONE.matches ? 'nav-cams' : 'cams-wide').click(); return; }
         const m = /^#set=([a-z0-9-]{1,40})$/.exec(location.hash);
         if (!m) return;
         const el = document.getElementById(m[1]), sec = el && el.closest('.set-sec');
