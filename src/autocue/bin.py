@@ -135,6 +135,7 @@ class Bin:
     def _save(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         write_safely(self.folder / FILE, json.dumps(self.data, ensure_ascii=False))
+        self.server._storage_changed()
 
     # ---------------------------------------------------------- recordings
 
