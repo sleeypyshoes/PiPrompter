@@ -220,6 +220,7 @@ class TestBattery:
         for _ in range(4):
             await w.ups.poll()
         assert len(w.warnings()) == 1 and "19%" in w.warnings()[0]["message"]
+        assert "The Pi's own battery" in w.warnings()[0]["message"]      # the message is read on phones and laptops, which have batteries too
         assert w.ups.state()["low"] is True
         w.service.answers["get battery"] = "9"
         for _ in range(4):
