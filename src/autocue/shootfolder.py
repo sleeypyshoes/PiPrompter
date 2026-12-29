@@ -30,6 +30,30 @@ def called(stamp: str, name: str) -> tuple[str, str]:
     return (f"{when.group(1)} {when.group(2)}{when.group(3)} {plain}" if when else f"{stamp} {plain}"), plain
 
 
+TAKE = re.compile(r"Take (\d{1,4}) \(.+\)")
+
+
+def take(edits: Path, stamp: str, root: Path | None = None) -> str | None:
+    """
+    What a recording's folder is called in a part's folder of a project laid out with Recordings (Suhail, 28 Dec
+    2026: "name things the way he does"): "Take 2 (28 Dec 2026)", the part's next. Its part and its project are the
+    folders above it, so the name needn't say them. root: the folder it has, whose take it keeps. None: `edits` is no
+    such part's folder (the sessions folder, what is in no part yet, a project laid out the first way), and the
+    recording is called by its date, time and name as before.
+    """
+    from . import projectfolder
+    if edits.parent.name != projectfolder.RECORDINGS or projectfolder.above(edits) == edits.parent or not (edits / projectfolder.PART).is_file():
+        return None
+    if root is not None and TAKE.fullmatch(root.name):
+        return root.name
+    day = storage.take_day(stamp)
+    try:
+        taken = [int(m.group(1)) for p in edits.iterdir() if p.is_dir() and (m := TAKE.fullmatch(p.name))]
+    except OSError:
+        taken = []
+    return f"Take {max(taken, default=0) + 1} ({day})"
+
+
 def untouched(root: Path) -> bool:
     """Whether a shoot folder has nothing in it but what is made with it: no clips, no sound, no edit."""
     from .conform.cli import places
@@ -58,8 +82,11 @@ def make(folder: Path, stamp: str, template: Path | None = None, home: Callable[
     wanted, plain = called(stamp, str(about.get("name") or ""))
     root = storage.edit_folder(folder, stamp)
     edits = root.parent if root is not None else (home(stamp, about) if home is not None else None) or folder / "sessions"
+    numbered = take(edits, stamp, root)
     if root is None:
-        root = storage.own_folder(edits, wanted, stamp)
+        root = edits / numbered if numbered else storage.own_folder(edits, wanted, stamp)
+    elif numbered:
+        pass                                                    # a take keeps its number, whatever it is called since
     elif root.name != wanted and storage.given(folder, stamp) != root and untouched(root) and stamp in storage.whose(root):
         better = storage.own_folder(edits, wanted, stamp)       # renamed before anything was done with it
         if not better.exists():
