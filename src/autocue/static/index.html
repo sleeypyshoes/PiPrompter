@@ -3219,6 +3219,10 @@ Ready when you are."></textarea>
             const n = parseInt(String(colour || '').slice(1), 16) || 0;
             return 0.2126 * (n >> 16) + 0.7152 * (n >> 8 & 255) + 0.0722 * (n & 255);
         }
+        // The flip is for the glass this machine's own screen stands behind. The settings are one set for every page of the prompter,
+        // so a phone, tablet or computer looking on from elsewhere keeps the switches as they are, and is never turned itself
+        const ownScreen = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+        function turned(s) { return ownScreen ? s || {} : { ...s, mirrorHorizontal: false, mirrorVertical: false }; }
         function applySettings(s) {
             if (glass.on) s.mirrorMenus = true;         // one flip there, for the menus and the script
             const root = document.documentElement;
@@ -3273,10 +3277,11 @@ Ready when you are."></textarea>
 
             // Prompter glass: mirroring and eye-line
             const prompter = document.getElementById('prompter-container');
-            prompter.classList.toggle('mirror-h', !!s.mirrorHorizontal);
-            prompter.classList.toggle('mirror-v', !!s.mirrorVertical);
-            document.body.classList.toggle('menus-mirror-h', !!(s.mirrorMenus && s.mirrorHorizontal));
-            document.body.classList.toggle('menus-mirror-v', !!(s.mirrorMenus && s.mirrorVertical));
+            const way = turned(s);
+            prompter.classList.toggle('mirror-h', !!way.mirrorHorizontal);
+            prompter.classList.toggle('mirror-v', !!way.mirrorVertical);
+            document.body.classList.toggle('menus-mirror-h', !!(way.mirrorMenus && way.mirrorHorizontal));
+            document.body.classList.toggle('menus-mirror-v', !!(way.mirrorMenus && way.mirrorVertical));
             const eyeLine = clampEyeLine(s.eyeLine);
             prompterScroller.eyeLine = eyeLine;
             root.style.setProperty('--eye-line', eyeLine + '%');
@@ -4438,7 +4443,7 @@ Ready when you are."></textarea>
         }
         const showMe = ShowMe(document.getElementById('show-me'), {
             say: (text, level) => toast(text, level, 'show-me'),
-            settings: () => settings,
+            settings: () => turned(settings),
             // The person's own button for it, or their key
             press: (action, pad) => {
                 if (action === 'size') return pad ? '◀ ▶' : [showMeKey('smaller'), showMeKey('bigger')].join(' ').trim();
@@ -5036,7 +5041,7 @@ Ready when you are."></textarea>
         function battMirror() {
             const box = document.getElementById('batt-float');
             const reading = prompterActive() || previewing;
-            const s = settings || {};
+            const s = turned(settings);
             // Into or out of a read: the strip's words change with its size
             if (box.classList.contains('mini') !== reading) { box.classList.toggle('mini', reading); battRender(); }
             box.classList.toggle('line', !reading);
@@ -5065,7 +5070,7 @@ Ready when you are."></textarea>
         // Voice control: what it heard, or asks (spoken.py)
         let heardTimer = 0;
         function heardSays(text, seconds, undo) {
-            const box = document.getElementById('heard'), s = settings || {}, reading = toastReading();
+            const box = document.getElementById('heard'), s = turned(settings), reading = toastReading();
             box.firstElementChild.textContent = text || '';
             box.classList.toggle('mh', !!s.mirrorHorizontal && (reading || !!s.mirrorMenus));
             box.classList.toggle('mv', !!s.mirrorVertical && (reading || !!s.mirrorMenus));
@@ -6705,7 +6710,7 @@ Ready when you are."></textarea>
         }
         // Read through the glass like the batteries: like the text while reading, like the menus otherwise
         function peekMirror() {
-            const box = document.getElementById('peek'), s = settings || {};
+            const box = document.getElementById('peek'), s = turned(settings);
             const reading = prompterActive() || previewing;
             box.classList.toggle('mh', !!s.mirrorHorizontal && (reading || !!s.mirrorMenus));
             box.classList.toggle('mv', !!s.mirrorVertical && (reading || !!s.mirrorMenus));
@@ -6973,7 +6978,7 @@ Ready when you are."></textarea>
             return CAMS_MIRROR.includes(m) ? m : 'text';
         }
         function camsMirrorApply() {
-            const s = (typeof getSettings === 'function' ? getSettings() : null) || {}, m = camsMirror();
+            const s = turned(typeof getSettings === 'function' ? getSettings() : null), m = camsMirror();
             const h = m === 'on' || (m === 'text' && !!s.mirrorHorizontal), v = m === 'text' && !!s.mirrorVertical;
             const frame = document.getElementById('cams-frame');
             frame.classList.toggle('mh', h);

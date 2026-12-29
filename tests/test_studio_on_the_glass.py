@@ -6,6 +6,8 @@ has no controller and no mirroring, and nothing led back).
 
 import pytest
 
+from autocue import signin
+
 from .test_remote_tabs import browser
 from .test_text_fits import seen
 
@@ -158,6 +160,27 @@ class TestStudioOnTheGlass:
           glass.home(); await press(DOWN, RIGHT, A); check('kit'); freeRender({ on: true, name: long }); check('reading'); freeRender({ on: false }); check('stopped');
           await press(B); film('p2'); check('ready');""", width, height)
         assert got == []
+
+
+class TestTheFlipStaysOnTheGlass:
+    """29 Dec 2026: the prompter's page on an iPad came up upside down, because the glass was flipped."""
+
+    FLIPPED = """(async () => { await new Promise(r => setTimeout(r, 1200));
+      applySettings({ ...settings, mirrorVertical: true, mirrorHorizontal: true, mirrorMenus: true });
+      const script = document.getElementById('prompter-container').classList;
+      return JSON.stringify(['page ' + document.body.classList.contains('menus-mirror-v') + ' ' + document.body.classList.contains('menus-mirror-h'),
+        'script ' + script.contains('mirror-v') + ' ' + script.contains('mirror-h'),
+        'saved ' + getSettings().mirrorVertical + ' ' + getSettings().mirrorHorizontal + ' ' + getSettings().mirrorMenus]); })()"""
+
+    @pytest.mark.skipif(not browser(), reason="no browser here")
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("host, turned", [("127.0.0.1", "true"), ("10.43.0.1", "false")])
+    async def test_only_the_own_screen_is_turned(self, tmp_path, monkeypatch, host, turned):
+        """Another device is the right way up, and still sends the glass's flip back as it was when it saves a setting."""
+        monkeypatch.setattr(signin.SignIns, "needed", lambda self: False)          # a home where nobody has to be let in
+        got = await seen(tmp_path, monkeypatch, "/", 1180, 820, self.FLIPPED, "--no-proxy-server",
+                         "--host-resolver-rules=MAP 10.43.0.1 127.0.0.1", host=host)
+        assert got == [f"page {turned} {turned}", f"script {turned} {turned}", "saved true true true"]
 
 
 class TestWhichScreenItIsFor:
