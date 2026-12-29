@@ -85,7 +85,7 @@ function Glass(root, hint, up) {
             const both = net.device('usb') && net.device('own');
             return h + '<div id="gl-list" class="gl-tight">' + devs + cable +
                 (both ? row('after', 'netafter', '<b>When clips are copied, upload on the adapter</b>', `<span class="gl-seg"><span class="${s.after ? 'y' : ''}">On</span><span class="${s.after ? '' : 'y'}">Off</span></span>`) : '') +
-                (s.hotspot.on ? row('join', 'netjoin', '<b>How to join the hotspot</b>', `<i>${escapeHtml(s.hotspot.name)}</i>`) : '') + '</div>' + said(net.N.note || s.busy || s.note);
+                (s.hotspot.on ? row('join', 'netjoin', '<b>How to join the hotspot</b>', `<i>${escapeHtml(s.hotspot.name)}</i>`) : '') + '</div>' + said(net.N.note || s.busy || s.clash || s.note);
         },
         netdev() {
             const d = net.device(S.dev), s = net.N.s;
@@ -109,7 +109,7 @@ function Glass(root, hint, up) {
         nettry() {
             const n = net.now(), line = (name, ok, say) => `<div class="gl-row"><b>${name}</b><i class="${ok ? 'ok' : ''}">${escapeHtml(say)}</i></div>`;
             return head('settings', 'Is it all working?') + `<div class="gl-rows">${line('Hotspot', n.hotOk, n.hot)}${line('Internet', n.netOk, n.net)}</div>` +
-                `<div class="gl-read"><p>It goes back to how it was in <span id="gl-left"></span>, unless you press Keep it.</p>${said(net.N.note)}</div>` +
+                `<div class="gl-read"><p>It goes back to how it was in <span id="gl-left"></span>, unless you press Keep it.</p>${said(net.N.note || net.N.s.clash)}</div>` +
                 `<div class="gl-go">${btn('keep', 'netkeep', 'Keep it', 'p')}${btn('undo', 'netback', 'Go back')}</div>`;
         },
         netjoin() {

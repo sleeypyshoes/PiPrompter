@@ -26,6 +26,7 @@ class FakePi:
         }
         self.on = {"wlan0": "Home", "wlan1": "Shoot"}
         self.cable = ""
+        self.freq = "5180 MHz"      # of the Wi-Fi it joins, where the entry doesn't say
         self.fails = set()          # (entry, device) that won't come up
         self.calls = []
 
@@ -62,6 +63,10 @@ class FakePi:
             return 0, "\n".join(n + ":802-11-wireless" for n in self.entries), ""
         if "NAME,DEVICE" in a:
             return 0, "\n".join(f"{n}:{d}" for d, n in self.on.items() if n), ""
+        if "ACTIVE,FREQ" in a:
+            name = self.on.get(a[a.index("ifname") + 1], "")
+            band = self.entries[name]["802-11-wireless.band"] if name else ""
+            return 0, f"no:2412 MHz\nyes:{ {'a': '5180 MHz', 'bg': '2437 MHz'}.get(band, self.freq)}" if name else "", ""
         if "ACTIVE,SSID" in a:
             name = self.on.get(a[a.index("ifname") + 1], "")
             return 0, f"yes:{self.entries[name]['802-11-wireless.ssid']}" if name else "", ""
@@ -348,6 +353,20 @@ class TestWhatTheRealPiDoes:
         await change(jobs, wifi="Travel")
         now = pi.entries[pi.on["wlan0"]]
         assert now["802-11-wireless.ssid"] == "Travel" and now["802-11-wireless-security.psk"] == "router" and pi.on["wlan1"] == "Shoot"
+
+    async def test_both_on_one_band_is_said(self, pi, jobs):
+        """The internet fell to under 1 Mbit/s with both on 2.4 GHz. Said on the page, and before a change that would do it."""
+        assert (await jobs.state())["clash"] == ""
+        assert any("will both be on 5 GHz" in w["text"] for w in (await jobs.plan({"band": "5"}))["warnings"])
+        pi.freq = "2437 MHz"
+        assert "both on 2.4 GHz" in (await jobs.state())["clash"]
+        assert not any("both" in w["text"] for w in (await jobs.plan({"band": "5"}))["warnings"])
+
+    async def test_the_internet_keeps_off_the_hotspots_band(self, pi, jobs):
+        """A network saved for each band is joined on the other one, whichever is usually first."""
+        pi.entries.update({"T24": pi.entry("Travel", band="bg", priority="20"), "T5": pi.entry("Travel", band="a", priority="10")})
+        await change(jobs, wifi="Travel")
+        assert pi.on["wlan0"] == "T5"
 
     async def test_joining_never_takes_the_hotspot_down(self, pi, jobs):
         """Whatever its entry is called, and also when the network can't be joined."""

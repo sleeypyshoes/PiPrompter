@@ -187,6 +187,23 @@ class NetJobs:
         return {"jobs": {d: job_of(r, radios_, entry) for d, r in found.items()}, "wifi": await self.wifi.name(net.device) if net else "",
                 "band": "5" if entry and await self._get("802-11-wireless.band", entry) == "a" else "2.4"}
 
+    async def _band(self, device: str) -> str:
+        """The band of the Wi-Fi a device has joined: "2.4", "5" or "" if that can't be told."""
+        _, out, _ = await self.wifi.run("-t", "-f", "ACTIVE,FREQ", "device", "wifi", "list", "ifname", device, "--rescan", "no")
+        freq = next((f[1].split()[0] for line in out.splitlines() if len(f := split_terse(line)) >= 2 and f[0] == "yes" and f[1]), "")
+        return ("5" if int(freq) >= 4900 else "2.4") if freq.isdigit() else ""
+
+    @staticmethod
+    def clash(hotspot: str, internet: str) -> str:
+        """
+        Two radios an inch apart on one band drown each other out. Measured on the real Pi, both on 2.4 GHz: 0.1 to 0.7 Mbit/s,
+        and fast again with the internet on 5 GHz.
+        """
+        if not hotspot or hotspot != internet:
+            return ""
+        return f"The hotspot and the internet are both on {hotspot} GHz, which makes the internet very slow. " \
+            + ("A 5 GHz Wi-Fi for the internet fixes it." if hotspot == "2.4" else "Put one of them on 2.4 GHz.")
+
     async def _address(self, entry: str, found: dict[str, Radio]) -> str:
         on = next((r.address for r in found.values() if r.own and r.address and r.connection == entry), "")
         said = on or await self._get("ipv4.addresses", entry)
@@ -216,7 +233,9 @@ class NetJobs:
                 else "A second hotspot, as no known Wi-Fi is in range" if r.own else "Off"
             devices.append({"id": d, "name": name_of(d), "job": job, "say": say, "joined": count})
         kept = (self.kept or {}).get("jobs", {})
+        hot, net = has(now["jobs"], HOT), has(now["jobs"], NET)
         return {
+            "clash": self.clash(now["band"], await self._band(found[net].device)) if hot and net else "",
             "available": True, "devices": devices, "band": now["band"], "wifi": now["wifi"], "internet": online,
             "cable": {"in": cable is not None, "say": ("Internet" if online and not has(now["jobs"], NET) else "Plugged in") if cable else "Not plugged in"},
             "hotspot": {"on": bool(has(now["jobs"], HOT)), "name": await self._get("802-11-wireless.ssid", entry) if entry else "PiPrompter",
@@ -303,6 +322,10 @@ class NetJobs:
                     add("The hotspot won't reach as far from the Pi's own Wi-Fi.")
             if h1 and want["band"] == "5" and (now["band"] != "5" or not h0):
                 add("Cameras that only have 2.4 GHz, such as the A7 III, won't find it.", True)
+            if h1 and n1 and n1 == n0 and want["wifi"] == now["wifi"] and (h1 != h0 or want["band"] != now["band"]):
+                slow = self.clash(want["band"], await self._band(found[n1].device))
+                if slow:
+                    add(slow.replace(" are both", " will both be"), True)
             if here and here != h0 and (b[here] != a[here] or want["wifi"] != now["wifi"]) and {a[here], b[here]} != {NET, SPARE}:
                 add("The device you're holding reaches the Pi over " + (now["wifi"] or "that Wi-Fi") + ", so it may be cut off.", True)
                 if h1:
@@ -492,7 +515,7 @@ class NetJobs:
         if net:
             r = found[net]
             if net in fresh or (want["wifi"] and want["wifi"] != now["wifi"]):
-                await self._join(r, want["wifi"])
+                await self._join(r, want["wifi"], want["band"] if hot else "")
             if SPARE in b.values():
                 await self.wifi.run("device", "modify", r.device, "ipv4.route-metric", "50")     # of two on a Wi-Fi, this is the one used
         for d in fresh:
@@ -509,12 +532,15 @@ class NetJobs:
             logger.info("Network: %s didn't come up, try %d", entry, n + 1)
         raise WiFiError(why)
 
-    async def _join(self, radio: Radio, ssid: str) -> None:
-        """Onto a saved network with this device: one saved for the other device only is copied for it."""
+    async def _join(self, radio: Radio, ssid: str, hotspot: str = "") -> None:
+        """
+        Onto a saved network with this device: one saved for the other device only is copied for it. Of several entries, first
+        the ones that keep off the hotspot's band.
+        """
         mac = self.mac(radio.device) or radio.mac
         mine: list[str] = []
         if ssid:
-            entries = sorted((e for e in await self.wifi.entries() if e["ssid"] == ssid), key=lambda e: -e["priority"])
+            entries = sorted((e for e in await self.wifi.entries() if e["ssid"] == ssid), key=lambda e: (bool(hotspot) and e["band"] == BANDS[hotspot], -e["priority"]))
             mine = [e["name"] for e in entries if WiFi.suits(e, Radio(radio.device, mac=mac))]
             if not mine and entries:
                 copy = f"{ssid} ({radio.device})"

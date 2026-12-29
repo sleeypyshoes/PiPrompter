@@ -7348,7 +7348,7 @@
         } else if (s.phase === 'try') {
             const n = nj.now();
             html = title('Is it all working?') + `<div class="wifi-form"><div>This device: connected again<br>Hotspot: ${escapeHtml(n.hot)}<br>Internet: ${escapeHtml(n.net)}</div>` +
-                `<div class="warn">It goes back to how it was in <b id="nj-left">${nj.clock()}</b>, unless you press Keep it.</div>${say(N.note)}${btns(['keep', 'Keep it', true], ['back', 'Go back'])}</div>`;
+                `<div class="warn">It goes back to how it was in <b id="nj-left">${nj.clock()}</b>, unless you press Keep it.</div>${say(N.note || s.clash)}${btns(['keep', 'Keep it', true], ['back', 'Go back'])}</div>`;
         } else if (N.plan) {
             const p = N.plan;
             html = title(p.title) + '<div class="wifi-form">' + p.changes.map(c => `<div class="row"><span class="lbl">${escapeHtml(c.name)}<br><span class="sub">${escapeHtml(c.was)} now</span></span><b>${escapeHtml(c.to)}</b></div>`).join('') +
@@ -7364,7 +7364,7 @@
                 `<div class="row"><span class="lbl">Network cable</span><span class="sub">${escapeHtml(s.cable.say)}</span></div>` +
                 (nj.device('usb') && nj.device('own') ? `<div class="row"><span class="lbl">When clips are copied, upload on the adapter<br><span class="sub">The hotspot moves to the Pi's own Wi-Fi until it's done</span></span><label class="switch"><input type="checkbox" id="nj-after"${s.after ? ' checked' : ''}><span></span></label></div>` : '') +
                 (s.hotspot.on ? item('join', '', 'How to join the hotspot', s.hotspot.name, njJoin ? 'Hide' : 'Show') + (njJoin && N.join ? `<div class="wifi-form"><div>Wi-Fi name: <b>${escapeHtml(N.join.name)}</b><br>Password: <b>${escapeHtml(N.join.password || 'the one you gave it')}</b><br>Then open <b>http://${escapeHtml(N.join.address)}:8000/remote</b></div></div>` : '') : '') +
-                say(N.note || s.busy || s.note) + (s.here && (nj.device(s.here) || {}).job === 'hot' ? '<div class="wifi-status sub">This device is on the hotspot.</div>' : '');
+                say(N.note || s.busy || s.clash || s.note) + (s.here && (nj.device(s.here) || {}).job === 'hot' ? '<div class="wifi-status sub">This device is on the hotspot.</div>' : '');
         }
         if (html !== njShown) { njShown = html; box.innerHTML = html; }
     }

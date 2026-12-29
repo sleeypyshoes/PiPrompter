@@ -96,6 +96,7 @@ class TestOnThePromptersOwnScreen:
         """With long names, the longest warnings and the last button in sight."""
         long = "The guest Wi-Fi of the very big hotel"
         pi.entries["Home"]["802-11-wireless.ssid"] = long
+        pi.freq = "2437 MHz"            # and the warning that both are on one band
         pi.entries["Shoot"]["802-11-wireless.ssid"] = "PiPrompter Shoot of the big film"
         got = await look(tmp_path, monkeypatch, OPEN + """const check = name => { const hint = document.getElementById('gl-hint').getBoundingClientRect();
             $$('#sb-glass button, #sb-glass h1, #sb-glass p, #sb-glass .gl-row, #sb-glass .gl-fact b').forEach(el => { const r = el.getBoundingClientRect(); if (r.right > innerWidth + 1 || r.left < 0 || r.bottom > hint.top + 2) out.push(`${name}: ${el.id || el.textContent.slice(0, 30)} is outside`); });
