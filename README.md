@@ -63,7 +63,8 @@ Linux with appropriate audio dependencies installed.
   reach them; `[lights: Thunderstorm, 4 seconds]` fades it in, and `[flash]` is one burst of light that goes back to how
   it was. A mark can also say a colour or an animation: `[lights: blue]`, `[lights: warm white, 40%]`,
   `[lights: breathe, red and blue]`, or for some of the lights `[lights: purple on Desk lamp, 3 seconds]` (all of it is in
-  multicam's docs/lights.md). A read that starts further up or down gets the lights of that place. Tap a mark on the remote to try it
+  multicam's docs/lights.md). A read that starts further up or down gets the lights of that place. When you stop the
+  read, part way or at the end, the lights go back to how they were before its first mark, once the cameras have stopped. Tap a mark on the remote to try it
 - **Fully local & private** - no cloud services, all processing on your device
 - **Configurable display** - font size, colors, line count, etc.
 - **Web-based UI** - works on any browser, easy to put on a separate monitor

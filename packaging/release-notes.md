@@ -1,22 +1,18 @@
-## What's new in 0.44.0
+## What's new in 0.45.0
 
-**Record, then Start.** Record on a part in GORILLAGEAR Studio's Projects page opens the prompter with that part's script up and one **Start** button. A part with no script offers to add one, or to start without.
+**One set-up on every device.** From the next GORILLAGEAR Studio, connecting another device copies what you chose under After filming to it, and signs it in to your Google Drive, AssemblyAI, Auphonic and Claude, with one **Allow**. The keys go straight from one device to the other on your own network, and you can leave your accounts out.
 
-**A tidier remote.** It has its own right-click menu, and a double click renames a script or part. **Quick record** is there when nothing is open. A new script opens ready to type, **New** holds New script and Import from Google Drive, and the project chooser says Change.
+**A recording says whether all of it is in your Google Drive**, in its list of jobs.
 
-**Playing a recording can start anywhere in it.** Studio 0.31.0 uses this for its small player with a waveform.
-
-**Google Drive in Settings says where the client ID and secret come from**, step by step, with links to Google's own pages.
-
-Tried with automatic tests. Not tried yet on a real Raspberry Pi or phone, or with a real Google sign-in.
+Tried with automatic tests, and between two set-ups on one computer with made-up accounts. Not tried yet between two real devices or with a real Google sign-in.
 
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
 
-**Windows:** download **PiPrompter-Setup-0.44.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
+**Windows:** download **PiPrompter-Setup-0.45.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
 
-**Mac** (macOS 11 or newer): open **PiPrompter-0.44.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.44.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
+**Mac** (macOS 11 or newer): open **PiPrompter-0.45.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.45.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
 
 It opens in a Google Chrome or Microsoft Edge window, so it needs one of them. Your settings, scripts and recordings are in a folder called PiPrompter in your own folder, and removing the app leaves them there. It doesn't update itself yet: install the new version over the old one.
 
