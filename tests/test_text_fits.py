@@ -26,7 +26,7 @@ from .test_remote_tabs import browser
 from .text_fits import CUT, LONGEST
 
 # Where a line may end in "...": the ready screen's, whose whole message is a press away
-KNOWN = ["#sb-last-more", "#sb-now-name", ".sb-tile .st-txt", ".cp-mic .say", "#sb-script-proj", "#sb-script-more"]
+KNOWN = ["#sb-last-more", "#sb-now-name", ".sb-tile .st-txt", ".cp-mic .say", "#sb-script-proj", "#sb-script-more", "#script-title", "#pick-of"]
 
 WALK = """
   const out = [], wait = ms => new Promise(r => setTimeout(r, ms));

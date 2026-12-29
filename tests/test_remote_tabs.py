@@ -84,11 +84,12 @@ SEEN = """(() => {
   const names = e => [...e.children].filter(v).map(c => c.id || c.className);
   const out = {};
   const wide = innerWidth >= 1120;
-  for (const view of wide ? ['read', 'cams', 'read'] : ['read', 'free', 'cams', 'review', 'scripts', 'settings']) {
+  for (const view of wide ? ['cams', 'scripts', 'read'] : ['read', 'free', 'cams', 'review', 'scripts', 'settings']) {
     document.querySelector(`nav button[data-view="${view}"]`).click();
     out[view] = Object.fromEntries([...document.querySelectorAll('main > .tab')].filter(v).map(t => [t.id, names(t)]));
   }
   const scroll = document.querySelector('#tab-settings .scroll');
+  if (wide) phoneGo('settings');
   out.settings = [...document.querySelectorAll('#set-nav button')].map(b => {
     b.click();
     return [b.textContent, [...scroll.children].filter(c => !c.classList.contains('set-group') && v(c)).map(c => c.id),
@@ -158,7 +159,9 @@ async def look(width: int, height: int, agent: str = "", html: str = PAGE, scrip
                     if ready.get("result", {}).get("value"):
                         break
                     await asyncio.sleep(0.1)
-                return json.loads((await ask("Runtime.evaluate", expression=script, awaitPromise=True))["result"]["value"])
+                answer = await ask("Runtime.evaluate", expression=script, awaitPromise=True)
+                assert "value" in answer["result"], answer
+                return json.loads(answer["result"]["value"])
     finally:
         shown.terminate()
         shown.wait(10)
@@ -198,9 +201,10 @@ class TestInABrowser:
         })()""")
         assert shown == {"read": [["tab-live", width]], "scripts": [["tab-scripts", width]], "review": [["tab-live", width]], "settings": [["tab-settings", width]]}
 
-    async def test_a_computer_has_the_scripts_and_the_settings_beside_the_reading(self):
+    async def test_a_computer_has_one_page_with_the_scripts_and_the_settings_over_it(self):
+        """29 Dec 2026: the script was squeezed between two lists. Each now comes over the page when it is asked for."""
         seen = await look(1440, 900)
-        assert list(seen["read"]) == ["tab-live", "tab-scripts", "tab-settings"] and list(seen["cams"]) == ["tab-cams"]
+        assert list(seen["read"]) == ["tab-live"] and list(seen["scripts"]) == ["tab-live", "tab-scripts"] and list(seen["cams"]) == ["tab-cams"]
         self.settings(seen)
 
     @staticmethod
@@ -212,7 +216,7 @@ class TestInABrowser:
         """Each works the setting's own control, and All settings opens the list where there is no Studio to."""
         seen = await look(1440, 900, script="""(() => {
           const $ = id => document.getElementById(id), size = document.querySelector('[data-setting="fontSize"]'), mirror = document.querySelector('[data-setting="mirrorHorizontal"]');
-          const was = +size.value, out = {};
+          const was = +size.value, out = {}; phoneGo('settings');
           $('fb-more').click(); out.larger = +size.value - was;
           $('fb-less').click(); out.back = +size.value - was;
           const before = mirror.checked; $('fb-mirror').click(); out.mirror = mirror.checked !== before;
@@ -263,7 +267,7 @@ class TestInStudiosSettings:
         """With a Studio that has the one Settings. In an older one they all stay here."""
         seen = await look(1440, 900, html=IN_STUDIO, script="""(async () => {
           const f = await frame('/real'), d = f.contentDocument, out = {}, v = s => d.querySelector(s).checkVisibility();
-          f.contentWindow.postMessage({ type: 'studio', shown: true, go: '' }, '*'); await new Promise(r => setTimeout(r, 200));
+          f.contentWindow.eval("phoneGo('settings')"); f.contentWindow.postMessage({ type: 'studio', shown: true, go: '' }, '*'); await new Promise(r => setTimeout(r, 200));
           out.older = [v('#set-nav'), v('#fb-all')];
           f.contentWindow.postMessage({ type: 'studio', shown: true, go: '', settings: true }, '*'); await until(() => !v('#set-nav'));
           out.now = [v('#set-nav'), v('#film-box'), v('#fb-all')];
