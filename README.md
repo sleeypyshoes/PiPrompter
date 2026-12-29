@@ -262,6 +262,13 @@ Settings are saved to `.autocue.yaml` in your current directory.
 Presentation clickers usually send `PageUp`/`PageDown`, so a clicker in the
 presenter's hand gives "redo that line" and "next take" with no other setup.
 
+### On the prompter's own screen
+
+A Raspberry Pi whose one screen is the prompter's opens on Studio's Home: the next part to record, **Projects**, **Mic and
+cameras** and **Last recording**, all with the controller. **Record** on a part opens the script, **Start** records it, and
+afterwards it offers the next part. *Flip this screen for the glass*, under **Mic and cameras**, or holding ☰ on the controller, flips the whole screen for the glass,
+the menus with the script, from any page. Computers, phones and tablets have the ready screen instead.
+
 ### Game controller
 
 Xbox, PlayStation and most Bluetooth controllers work in Chrome or Edge. Press
