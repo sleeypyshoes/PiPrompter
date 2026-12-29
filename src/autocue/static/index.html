@@ -2298,6 +2298,7 @@ Ready when you are."></textarea>
     <script src="/show-me.js"></script>
     <script src="/studio-home.js"></script>
     <script src="/script-folders.js"></script>
+    <script src="/network.js"></script>
     <script src="/glass.js"></script>
     <script>
         let ws = null;
@@ -5621,7 +5622,7 @@ Ready when you are."></textarea>
                     mxSay(w.busy ? 'Changing network' : (w.lastResult && w.lastResult.message) || mx.busy, w.lastResult && w.lastResult.ok === false) +
                     mxFact('The Pi\'s own hotspot', w.hotspot || w.hotspotOn ? 'On' : 'Off') +
                     (w.standby && !w.hotspotOn ? mxSay('It uses the standby antenna, so ' + w.standby.address + ' stops working while it is on') : '') +
-                    mxBtns(mxBtn('wifi-hotspot', w.hotspot || w.hotspotOn ? 'Turn the hotspot off' : 'Turn the hotspot on', w.hotspot || w.hotspotOn ? 'off' : 'on'));
+                    (document.documentElement.hasAttribute('data-glass') ? mxSay('Choose what is the hotspot in Network, on Home') : mxBtns(mxBtn('wifi-hotspot', w.hotspot || w.hotspotOn ? 'Turn the hotspot off' : 'Turn the hotspot on', w.hotspot || w.hotspotOn ? 'off' : 'on')));
                 let nets = mxBtns(mxBtn('wifi-scan', 'Look for networks'));
                 if (mx.nets) {
                     const saved = w.saved || [];

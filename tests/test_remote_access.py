@@ -159,7 +159,7 @@ class TestWhatStaysAtHome:
             asked.append(request.path)
             return web.json_response({"ok": True})
 
-        paths = ("/wifi/connect", "/wifi/forget", "/wifi/hotspot", "/storage/clear", "/storage/delete")
+        paths = ("/wifi/connect", "/wifi/forget", "/wifi/hotspot", "/network/try", "/network/keep", "/network/back", "/network/after", "/network/join", "/storage/clear", "/storage/delete")
         for path in (*paths, "/wifi/scan", "/system/restart"):
             app.router.add_post(path, done)
         app.router.add_get("/storage/clear", done)

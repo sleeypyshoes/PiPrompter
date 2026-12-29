@@ -93,6 +93,7 @@ from .monitor import label as input_label
 from .monitor import outputs as sound_outputs
 from .monitor import write_default as sound_default
 from .mover import STEADY, VOICE, Mover
+from .netjobs import NetJobs
 from .netwatch import NetWatch
 from .online import Online
 from .pauses import Pauses
@@ -789,6 +790,12 @@ class WebServer:
         # Wi-Fi settings (NetworkManager; only does anything on the Pi)
         self.wifi: WiFi = WiFi()
         self.net = NetWatch(self.broadcast)          # the Wi-Fi indicator on both screens
+        # What each network device does, chosen on the Network page
+        self.network: NetJobs = NetJobs(self.wifi, self.net.clients, Path(takes_dir) / "network.json", self._network_busy)
+        self.network.pause = self._pause_uploads
+        self.network.changed = self._network_changed
+        self.pipeline.held = lambda job: self._not_ready(job) or (self.network.phase == "doing" and job["stages"].get("deliver", {}).get("asked", False))
+        self.network_task: asyncio.Task[None] | None = None
         self.net_task: asyncio.Task[None] | None = None
         self.wifi_task: asyncio.Task[None] | None = None
 
@@ -1206,7 +1213,7 @@ class WebServer:
         self.app.router.add_get('/studio-home.js', self._handle_prompter_part)
         self.app.router.add_get('/script-folders.js', self._handle_prompter_part)
         self.app.router.add_get('/in-studio.js', self._handle_prompter_part)
-        for part in ('/glass.js', '/glass.css', '/studio-pixels.png'):
+        for part in ('/network.js', '/glass.js', '/glass.css', '/studio-pixels.png'):
             self.app.router.add_get(part, self._handle_prompter_part)
         self.app.router.add_get('/fonts/{name}', self._handle_font)
         self.app.router.add_get('/gg/{name}', self._handle_look)
@@ -1216,6 +1223,9 @@ class WebServer:
         self.app.router.add_post('/wifi/connect', self._handle_wifi_connect)
         self.app.router.add_post('/wifi/forget', self._handle_wifi_forget)
         self.app.router.add_post('/wifi/hotspot', self._handle_wifi_hotspot)
+        self.app.router.add_get('/network', self._handle_network)
+        for do in ('plan', 'try', 'keep', 'back', 'after', 'join'):
+            self.app.router.add_post('/network/' + do, self._handle_network_do)
         self.app.router.add_get('/system', self._handle_system_info)
         self.app.router.add_post('/system/{action}', self._handle_system_action)
         self.app.router.add_get('/ups', self._handle_ups)
@@ -1442,10 +1452,85 @@ class WebServer:
         while True:
             await asyncio.sleep(60)
             try:
-                if self.wifi_quiet():
+                if self.wifi_quiet() and not self.network.phase:
                     await self.wifi.tidy(self.net.clients)
             except Exception as e:      # never let a try stop the next
                 logger.warning("Wi-Fi: couldn't put it right: %s", e)
+
+    # ---------------------------------------------- what each device does
+
+    def _copying(self) -> bool:
+        """Whether clips are still being fetched: from a camera or card, or arriving by themselves."""
+        inbox = self.footage.inbox
+        return (inbox is not None and any(tray.arriving() for _i, _a, tray in inbox.trays())) \
+            or any(job["stages"].get("ingest", {}).get("state") == "running" for job in self.pipeline.jobs.values())
+
+    def _network_busy(self) -> str:
+        """Why the network is to be left as it is now ("" if it needn't)."""
+        if self._busy_with() or self.sound_check.busy() or self.cameras_page.test.busy() or self.others_recording:
+            return "Not while you're recording. Stop first"
+        return "Wait until the clips are copied" if self._copying() else ""
+
+    def _filming_over(self) -> bool:
+        """Ten minutes with nobody at the controls: between two set-ups the cameras are not to lose their hotspot."""
+        return time.monotonic() - self.last_activity > 600
+
+    def _sending(self) -> list[str]:
+        """The recordings being uploaded, or next to be."""
+        return [stamp for stamp, job in self.pipeline.jobs.items() if not self.pipeline.hidden(stamp) and (d := job["stages"].get("deliver"))
+                and (d["state"] == "running" or (d["state"] == "waiting" and d["asked"]))]
+
+    async def _pause_uploads(self) -> None:
+        """An upload stops for the change, and goes on after it."""
+        for stamp in self._sending():
+            if self.pipeline.jobs[stamp]["stages"]["deliver"]["state"] == "running":
+                await self.pipeline.pause(stamp)
+
+    def _network_changed(self) -> None:
+        self.pipeline.wake()
+
+    async def _network_watch(self) -> None:
+        """Every second: a change nobody kept goes back. Now and then: the adapter to the uploads, and the hotspot back on it."""
+        beat = 0
+        with contextlib.suppress(Exception):
+            await self.network.start()
+        while True:
+            await asyncio.sleep(1)
+            beat += 1
+            try:
+                await self.network.tick()
+                quiet = beat % 10 == 0 and self.wifi_quiet() and not self._network_busy()
+                if quiet and not await self.network.uploads(bool(self._sending()), self._copying() or not self._filming_over()) and beat % 30 == 0:
+                    await self.network.mend()
+            except Exception as e:      # never let a try stop the next
+                logger.warning("Network: %s", e)
+
+    async def _handle_network(self, request: web.Request) -> web.Response:
+        """What each network device on the Pi does. For the Network page, here and on the remote."""
+        public = self.gate is not None and self.gate.is_public(request)
+        state = await self.network.state("" if public else request.remote or "")
+        return web.json_response({**state, "away": public}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_network_do(self, request: web.Request) -> web.Response:
+        """POST /network/plan, try, keep, back, after or join (netjobs.py)."""
+        data, do = await self._wifi_body(request), request.path.rpartition("/")[2]
+        ask, address, screen = {k: data[k] for k in ("device", "job", "band", "wifi") if k in data}, request.remote or "", self._own_screen(request)
+        try:
+            if do == "plan":
+                return web.json_response(await self.network.plan(ask, address, screen))
+            if do == "join":
+                return web.json_response(await self.network.join_facts(), headers={"Cache-Control": "no-store"})
+            if do == "try":
+                await self.network.attempt(ask, address, screen)
+            elif do == "keep":
+                self.network.keep()
+            elif do == "back":
+                await self.network.back()
+            else:
+                self.network.lend(bool(data.get("on")))
+        except WiFiError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response({"ok": True})
 
     async def _handle_wifi_scan(self, request: web.Request) -> web.Response:
         return web.json_response({"networks": await self.wifi.scan()})
@@ -1464,6 +1549,7 @@ class WebServer:
                               bool(data.get("hidden", False)))
         except WiFiError as e:
             return web.json_response({"error": str(e)}, status=400)
+        self.network.joining()
         return web.json_response({"started": True})
 
     async def _handle_wifi_forget(self, request: web.Request) -> web.Response:
@@ -1477,7 +1563,10 @@ class WebServer:
     async def _handle_wifi_hotspot(self, request: web.Request) -> web.Response:
         data = await self._wifi_body(request)
         try:
+            if self.network.phase:
+                raise WiFiError("Keep the last network change first, or go back")
             await self.wifi.hotspot(bool(data.get("on", False)))
+            self.network.forget()
         except WiFiError as e:
             return web.json_response({"error": str(e)}, status=400)
         return web.json_response({"ok": True})
@@ -5353,7 +5442,7 @@ class WebServer:
         return self._page(request, "tv.html")
 
     async def _handle_prompter_part(self, request: web.Request) -> web.StreamResponse:
-        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js", "script-folders.js", "in-studio.js", "tv.js", "glass.js", "glass.css", "studio-pixels.png") if request.path == "/" + n)
+        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js", "script-folders.js", "in-studio.js", "tv.js", "network.js", "glass.js", "glass.css", "studio-pixels.png") if request.path == "/" + n)
         kind = {"mp4": "video/mp4", "css": "text/css; charset=utf-8", "png": "image/png"}.get(name.rpartition(".")[2], "text/javascript; charset=utf-8")
         return web.FileResponse(Path(__file__).parent / "static" / name, headers={"Content-Type": kind, "Cache-Control": "no-cache"})
 
@@ -6907,6 +6996,7 @@ class WebServer:
         if self.net_task is None and self.net.available:
             self.net_task = asyncio.create_task(self.net.run())
             self.wifi_task = asyncio.create_task(self._wifi_tidy())
+            self.network_task = asyncio.create_task(self._network_watch())
 
         # Give event loop a moment to start accepting connections
         print("[SERVER] Yielding to event loop...")
@@ -6953,6 +7043,8 @@ class WebServer:
             self.net_task.cancel()
             if self.wifi_task:
                 self.wifi_task.cancel()
+            if self.network_task:
+                self.network_task.cancel()
             self.net_task = None
 
         if self.runner:

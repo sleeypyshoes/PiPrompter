@@ -120,7 +120,7 @@ async def look(width: int, height: int, agent: str = "", html: str = PAGE, scrip
     app.router.add_get("/studio-home.js", lambda _r: web.FileResponse(STATIC / "studio-home.js"))
     app.router.add_get("/prompter-screens.js", lambda _r: web.FileResponse(STATIC / "prompter-screens.js"))
     app.router.add_get("/script-folders.js", lambda _r: web.FileResponse(STATIC / "script-folders.js"))
-    for part in ("glass.js", "glass.css", "studio-pixels.png"):
+    for part in ("network.js", "glass.js", "glass.css", "studio-pixels.png"):
         app.router.add_get("/" + part, lambda _r, part=part: web.FileResponse(STATIC / part))
     runner = web.AppRunner(app)
     await runner.setup()

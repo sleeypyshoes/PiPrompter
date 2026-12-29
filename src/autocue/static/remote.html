@@ -874,6 +874,9 @@
     .wifi-result.ok { color: var(--gg-ok); }
     .wifi-result.bad { color: var(--gg-error-text); }
     .wifi-form { padding: 10px 16px 14px; border-bottom: 1px solid var(--gg-line-soft); background: var(--gg-panel); }
+    #net-jobs .nj .sub { display: block; font-size: 13px; color: var(--gg-muted); } #net-jobs .nj b { font-weight: 600; } #net-jobs .nj[aria-pressed="true"] .tag { color: var(--gg-ok); }
+    #net-jobs .wifi-form { line-height: 1.5; } #net-jobs .wifi-form > .sub, #net-jobs .wifi-form > .bad { margin-top: 6px; font-size: 14px; } #net-jobs .wifi-form > .sub { color: var(--gg-muted); } #net-jobs .wifi-form > .bad { color: var(--gg-error-text); }
+    #net-jobs .wifi-form .row, #net-jobs .wifi-form .nj { padding-left: 0; padding-right: 0; }
     .wifi-form input[type=text], .wifi-form input[type=password] {
         width: 100%; margin: 6px 0; padding: 10px; font-size: 16px;
         background: var(--gg-bg); color: var(--gg-text); border: 1px solid transparent; border-radius: 6px;
@@ -1614,12 +1617,11 @@
                 <button class="small-btn" id="wifi-scan-btn" type="button">Scan</button></div>
             <div class="wifi-status" id="wifi-status">Checking…</div>
             <div id="net-facts"></div>
+            <div id="net-jobs"></div>
             <div id="wifi-result" class="wifi-result"></div>
             <div id="wifi-networks"></div>
             <button class="list-item" id="wifi-other" type="button"><span class="name">Other network…</span><span class="tag">type a name</span></button>
             <div id="wifi-saved"></div>
-            <div class="row"><span class="lbl" id="wifi-hotspot-label">Pi's own hotspot</span>
-                <button class="small-btn" id="wifi-hotspot-btn" type="button">Turn on</button></div>
 
             <div class="section-title">Footage</div>
             <div class="fl-head"><b id="fl-line" role="status"></b><span id="fl-count"></span>
@@ -2050,6 +2052,7 @@
 <script src="/quiet-mic.js"></script>
 <script src="/show-me.js"></script>
 <script src="/studio-home.js"></script>
+<script src="/network.js"></script>
 <script src="/script-folders.js"></script>
 <script>
     // ================================================================ state
@@ -5487,7 +5490,7 @@
     };
     // Other words someone may look for one by, in Studio's search
     const SEC_WORDS = {
-        'Battery': 'v-lock power percent', 'System': 'restart reboot shut down switch off', 'Wi-Fi': 'network hotspot password internet', 'Devices': 'bluetooth controller clicker pedal keyboard headphones',
+        'Battery': 'v-lock power percent', 'System': 'restart reboot shut down switch off', 'Wi-Fi': 'network hotspot password internet adapter antenna cable band 5 GHz', 'Devices': 'bluetooth controller clicker pedal keyboard headphones',
         'Storage': 'space clear drive usb', 'After filming': 'automatic manual', 'Card reader': 'sd copy usb', 'Camera Wi-Fi': 'ftp', 'Delivery': 'upload google drive share email', 'Send to computer': 'laptop pc edit',
         'Google Drive': 'account sign in', 'Tidy with Claude': 'ai key anthropic', 'Transcripts': 'assemblyai key names spelling words accurate online', 'Enhanced sound online': 'auphonic key',
         'Text': 'font size spacing margin', 'Layout': 'eye-line lines', 'Glass': 'mirror flip', 'Colours': 'color words background', 'Phone or tablet as prompter': 'ipad screen',
@@ -7175,6 +7178,7 @@
     }
 
     async function loadWifi() {
+        nj.load();
         try {
             wifi = await wifiCall('/wifi');
         } catch (e) {
@@ -7189,7 +7193,7 @@
         const st = $('wifi-status');
         if (!w.available) {
             st.innerHTML = `<span class="sub">${escapeHtml(w.message || 'Wi-Fi settings only work on the Pi')}</span>`;
-            ['wifi-scan-btn', 'wifi-other', 'wifi-hotspot-btn'].forEach(id => { $(id).disabled = true; });
+            ['wifi-scan-btn', 'wifi-other'].forEach(id => { $(id).disabled = true; });
             return;
         }
         if (w.busy) {
@@ -7221,16 +7225,6 @@
                 `<button class="small-btn" data-forget="${escapeHtml(name)}" type="button">` +
                 `${forgetConfirm === name ? 'Tap again to forget' : 'Forget'}</button></div>`).join('')
             : '';
-        // With a second antenna the Pi has its own network all the time: there is nothing to turn on,
-        // and turning the first radio into a hotspot would only take the Pi off the studio's Wi-Fi
-        const spot = w.hotspot || w.hotspotOn;
-        $('wifi-hotspot-label').innerHTML = spot
-            ? `Hotspot "${escapeHtml(w.hotspotSsid || 'Autocue')}" is on`
-            : w.link ? `Pi's own network <b>${escapeHtml(w.link.ssid)}</b> is on, on the second antenna<br>` +
-                `<span class="sub">Join it and open http://${escapeHtml(w.link.address)}:8000/remote. Cameras send to ${escapeHtml(w.link.address)}. The Pi stays on your Wi-Fi as well.</span>`
-            : `Pi's own hotspot "${escapeHtml(w.hotspotSsid || 'Autocue')}"` + (w.standby ? `<br><span class="sub">It uses the standby antenna, so ${escapeHtml(w.standby.address)} stops working while it is on</span>` : '');
-        $('wifi-hotspot-btn').textContent = spot ? 'Back to automatic' : 'Turn on';
-        $('wifi-hotspot-btn').hidden = !spot && !!w.link;
     }
 
     function joinForm(ssid, secure, other) {
@@ -7333,19 +7327,71 @@
         renderWifi();
     });
 
-    $('wifi-hotspot-btn').addEventListener('click', async () => {
-        const on = !(wifi && wifi.hotspot);
-        try {
-            await wifiCall('/wifi/hotspot', { on });
-        } catch (e) {
-            flash(e.message, 'ng');
-            return;
+    // ------------------------------------------- what each network device does
+    // The same choice as Network on the prompter's own screen (network.js). A change is tried first, as it can cut this
+    // page off: unless somebody presses Keep it within two minutes the Pi goes back to how it was.
+    const nj = netJobs(() => renderJobs());
+    let njAt = '', njJoin = false;       // the device that is open, and whether the way in is
+    let njShown = '';
+    function renderJobs() {
+        const N = nj.N, s = N.s, box = $('net-jobs');
+        let html = '';
+        const say = t => t ? `<div class="wifi-status" role="status">${escapeHtml(t)}</div>` : '';
+        const item = (does, id, name, more, tag, on) => `<button class="list-item nj" type="button" data-nj="${does}" data-id="${escapeHtml(id)}"${on === undefined ? '' : ` aria-pressed="${on}"`}><span class="name"><b>${escapeHtml(name)}</b><span class="sub">${escapeHtml(more)}</span></span><span class="tag">${tag}</span></button>`;
+        const btns = (...b) => `<div class="btns">${b.map(([does, words, go]) => `<button class="${go ? 'go-btn' : 'small-btn'}" type="button" data-nj="${does}"${N.wait ? ' disabled' : ''}>${words}</button>`).join('')}</div>`;
+        const title = t => `<div class="section-title"><span>${escapeHtml(t)}</span></div>`;
+        if (!s || !s.available) html = '';
+        else if (s.away) html = title('What each device does') + s.devices.map(d => `<div class="row"><span class="lbl">${escapeHtml(d.name)}<br><span class="sub">${escapeHtml(d.say)}</span></span></div>`).join('') + say('It can be changed on the same network as the prompter, not over the internet.');
+        else if (s.phase === 'doing' || (N.lost && s.phase)) {
+            html = title('Changing it now') + `<div class="wifi-form"><div>${N.lost ? 'This page has lost the Pi, as expected. It should come back by itself.' : 'This page may lose the Pi for a moment. It should come back by itself.'}</div>` +
+                `<div class="warn">If it doesn't, join <b>${escapeHtml(s.hotspot.name)}</b> in this device's Wi-Fi settings and open <b>http://${escapeHtml(s.hotspot.address)}:8000/remote</b>. If nobody presses Keep it, everything goes back to how it was after two minutes.</div></div>`;
+        } else if (s.phase === 'try') {
+            const n = nj.now();
+            html = title('Is it all working?') + `<div class="wifi-form"><div>This device: connected again<br>Hotspot: ${escapeHtml(n.hot)}<br>Internet: ${escapeHtml(n.net)}</div>` +
+                `<div class="warn">It goes back to how it was in <b id="nj-left">${nj.clock()}</b>, unless you press Keep it.</div>${say(N.note)}${btns(['keep', 'Keep it', true], ['back', 'Go back'])}</div>`;
+        } else if (N.plan) {
+            const p = N.plan;
+            html = title(p.title) + '<div class="wifi-form">' + p.changes.map(c => `<div class="row"><span class="lbl">${escapeHtml(c.name)}<br><span class="sub">${escapeHtml(c.was)} now</span></span><b>${escapeHtml(c.to)}</b></div>`).join('') +
+                p.warnings.map(w => `<div class="${w.bad ? 'bad' : 'sub'}">${escapeHtml(w.text)}</div>`).join('') + say(N.note || p.why) +
+                btns(...(p.allowed && !p.why ? [['go', 'Change it', true]] : []), ['drop', 'Leave it as it is']) + '</div>';
+        } else {
+            const d = nj.device(njAt);
+            html = title('What each device does') + (s.missing ? `<div class="wifi-form"><div class="bad">The adapter came out, so the hotspot has stopped.</div><div class="sub">Plug it back in and the hotspot comes back by itself. Or run the hotspot on the Pi's own Wi-Fi, with no internet.</div>${btns(['own', "Use the Pi's own Wi-Fi", true])}</div>` : '') +
+                s.devices.map(x => item('open', x.id, x.name, x.say, x === d ? 'Close' : 'Change') + (x !== d ? '' : '<div class="wifi-form">' +
+                    nj.JOBS.map(([job, name, more]) => item('job', job, name, more, x.job === job ? 'Now' : '', x.job === job)).join('') +
+                    (x.job === 'hot' ? '<div class="sub">Band. 2.4 GHz works with every camera, 5 GHz is faster.</div>' + ['2.4', '5'].map(b => item('band', b, b + ' GHz', '', s.band === b ? 'Now' : '', s.band === b)).join('') : '') +
+                    (x.job === 'net' && s.saved.length > 1 ? '<div class="sub">Which Wi-Fi. For another one, join it below.</div>' + s.saved.map(w => item('wifi', w, w, '', s.wifi === w ? 'Now' : 'Saved', s.wifi === w)).join('') : '') + '</div>')).join('') +
+                `<div class="row"><span class="lbl">Network cable</span><span class="sub">${escapeHtml(s.cable.say)}</span></div>` +
+                (nj.device('usb') && nj.device('own') ? `<div class="row"><span class="lbl">When clips are copied, upload on the adapter<br><span class="sub">The hotspot moves to the Pi's own Wi-Fi until it's done</span></span><label class="switch"><input type="checkbox" id="nj-after"${s.after ? ' checked' : ''}><span></span></label></div>` : '') +
+                (s.hotspot.on ? item('join', '', 'How to join the hotspot', s.hotspot.name, njJoin ? 'Hide' : 'Show') + (njJoin && N.join ? `<div class="wifi-form"><div>Wi-Fi name: <b>${escapeHtml(N.join.name)}</b><br>Password: <b>${escapeHtml(N.join.password || 'the one you gave it')}</b><br>Then open <b>http://${escapeHtml(N.join.address)}:8000/remote</b></div></div>` : '') : '') +
+                say(N.note || s.busy || s.note) + (s.here && (nj.device(s.here) || {}).job === 'hot' ? '<div class="wifi-status sub">This device is on the hotspot.</div>' : '');
         }
-        $('wifi-status').innerHTML = on
-            ? `Starting the hotspot… <span class="sub">join Wi-Fi "${escapeHtml((wifi && wifi.hotspotSsid) || 'Autocue')}", then open http://10.42.0.1:8000/remote</span>`
-            : 'Going back to automatic… <span class="sub">the Pi rejoins a saved network if one is in range</span>';
-        setTimeout(loadWifi, 30000);
+        if (html !== njShown) { njShown = html; box.innerHTML = html; }
+    }
+    $('net-jobs').addEventListener('click', async e => {
+        const b = e.target.closest('[data-nj]');
+        if (!b) return;
+        const id = b.dataset.id, s = nj.N.s, open = nj.device(njAt);
+        await ({
+            open: () => { nj.N.note = ''; njAt = njAt === id ? '' : id; renderJobs(); },
+            job: () => open && open.job !== id && nj.plan({ device: njAt, job: id }),
+            band: () => s.band !== id && nj.plan({ band: id }),
+            wifi: () => s.wifi !== id && nj.plan({ wifi: id }),
+            own: () => nj.plan({ device: 'own', job: 'hot' }),
+            go: () => { njAt = ''; return nj.go(); },
+            drop: () => { nj.drop(); renderJobs(); },
+            keep: () => nj.keep(), back: () => nj.back(),
+            join: async () => { njJoin = !njJoin; if (njJoin) await nj.how(); else renderJobs(); },
+        })[b.dataset.nj]();
     });
+    $('net-jobs').addEventListener('change', e => { if (e.target.id === 'nj-after') nj.after(e.target.checked); });
+    let njTurn = 0;
+    setInterval(() => {
+        const left = $('nj-left');
+        if (left) left.textContent = nj.clock();
+        // Often while something changes, wherever this page is: it is to say Keep it in time
+        if (shown($('tab-settings')) && (nj.phase() || nj.N.lost ? ++njTurn % 3 === 0 : ++njTurn % 10 === 0)) nj.load();
+    }, 1000);
 
     // Keep the status fresh while Settings is on screen
     setInterval(() => { if (shown($('tab-settings'))) loadWifi(); }, 15000);

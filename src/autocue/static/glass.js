@@ -6,8 +6,8 @@
  * ready screen and stands on it: the projects, the reads, the microphone and the cameras are index.html's, which this uses.
  */
 function Glass(root, hint, up) {
-    const S = { page: 'home', pid: '', part: '', at: '', want: null, began: null, note: '', loose: false, kind: '', live: false, back: false };
-    const PIC = { home: 0, projects: 1, prompter: 3, cameras: 4, recording: 24 }, byId = id => document.getElementById(id);
+    const S = { page: 'home', pid: '', part: '', at: '', want: null, began: null, note: '', loose: false, kind: '', live: false, back: false, dev: '' };
+    const PIC = { home: 0, projects: 1, prompter: 3, cameras: 4, settings: 8, warn: 16, recording: 24 }, byId = id => document.getElementById(id);
     const px = (name, k) => `<span class="gl-px" style="--x: ${PIC[name]}; --k: ${k}" aria-hidden="true"></span>`;
     const TICK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
     const tick = on => `<span class="gl-ck${on ? ' y' : ''}">${on ? TICK : ''}</span>`;
@@ -32,12 +32,18 @@ function Glass(root, hint, up) {
         return `<span class="${bad ? 'bad' : 'm'}"><span class="gl-dot${bad ? ' bad' : ''}"></span>${escapeHtml(bad ? ready : say || what(x))}</span>`;
     }
 
+    // The Pi's network devices (network.js)
+    const net = netJobs(() => netDraw()), NETS = ['net', 'netdev', 'netwifi', 'netask', 'nettry', 'netjoin'], onNet = () => NETS.includes(S.page);
+    const row = (id, does, name, more, data) => `<button type="button" class="gl-row" id="gl-${id}" data-gl="${does}"${data ? ` data-id="${escapeHtml(data)}"` : ''}>${name}${more}</button>`;
+    const said = t => t ? `<p class="m" role="status">${escapeHtml(t)}</p>` : '';
+    const netTop = () => net.phase() === 'try' ? 'Network, keep the change?' : (net.N.s.devices || []).some(d => d.job === 'hot') ? 'Network, hotspot on' : 'Network, hotspot off';
+
     // --------------------------------------------------------------- the pages
     const PAGES = {
         home() {
             const n = next(), script = scriptHtml && totalWords ? standbyTitle() || 'Untitled script' : '';
             const wide = n ? ['next', 'Next to record, in ' + n.p.name, n.x.name, 'Open'] : script ? ['script', 'The script that is open', script, 'Open'] : ['scripts', 'Nothing left to record', 'Choose a script', 'Choose'];
-            return head('home', 'Studio', state(null, 'Ready') + btn('how', 'how', escapeHtml(showMe.label())) + btn('settings', 'settings', 'Settings')) +
+            return head('home', 'Studio', state(null, 'Ready') + (net.N.s && net.N.s.available ? btn('net', 'net', netTop()) : '') + btn('how', 'how', escapeHtml(showMe.label())) + btn('settings', 'settings', 'Settings')) +
                 `<button type="button" id="gl-next" class="gl-next" data-gl="${wide[0]}">${px('prompter', 6.25)}<span><i>${escapeHtml(wide[1])}</i><b>${escapeHtml(wide[2])}</b></span><span class="do">${wide[3]}</span></button>` +
                 '<div class="gl-tiles">' + [['projects', 'projects', 'Projects', 'Pick what to record'], ['kit', 'cameras', 'Mic and cameras', what()], ['last', 'recording', 'Last recording', [byId('sb-last').textContent, byId('sb-last-more').textContent].filter(Boolean).join(', ')]]
                     .map(([to, pic, name, say]) => `<button type="button" id="gl-${to}" class="gl-tile" data-gl="${to}">${px(pic, 5)}<b>${name}</b><i>${escapeHtml(say)}</i></button>`).join('') + '</div>';
@@ -68,6 +74,49 @@ function Glass(root, hint, up) {
                 `<button type="button" class="gl-row" id="gl-flip" data-gl="flip"><b>Flip this screen for the glass</b>${seg('On', 'Off', flip)}</button></div>` +
                 '<p class="m">Flip turns everything on this screen, the menus as well as the script.</p>';
         },
+        net() {
+            const s = net.N.s, h = head('settings', 'Network');
+            if (!s) return h + `<div class="gl-read"><p class="m">${net.N.lost ? "The network couldn't be read" : 'Looking…'}</p></div>`;
+            if (s.phase === 'doing') return head('settings', 'Changing it now') + '<div class="gl-read"><p>This takes up to a minute. Whatever is on the hotspot should join again by itself.</p></div>';
+            const cable = `<div class="gl-row"><b>Network cable</b><i>${escapeHtml(s.cable.say)}</i></div>`, devs = s.devices.map(d => row('d-' + d.id, 'netdev', `<b>${escapeHtml(d.name)}</b>`, `<i>${escapeHtml(d.say)}</i>`, d.id)).join('');
+            if (s.missing) return h + `<div class="gl-rows"><div class="gl-row"><b>USB Wi-Fi adapter</b><i class="bad">Not plugged in</i></div>${devs.replace(/<button/g, '<div').replace(/button>/g, 'div>')}</div>` +
+                `<div class="gl-say"><p class="bad">The adapter came out, so the hotspot has stopped.</p><p>Plug it back in and the hotspot comes back by itself. Or run the hotspot on the Pi's own Wi-Fi, with no internet.</p>${said(net.N.note)}</div>` +
+                `<div class="gl-go">${btn('own', 'netown', "Use the Pi's own Wi-Fi", 'p', !net.device('own'))}${btn('again', 'netagain', "I've plugged it back in")}</div>`;
+            const both = net.device('usb') && net.device('own');
+            return h + '<div id="gl-list" class="gl-tight">' + devs + cable +
+                (both ? row('after', 'netafter', '<b>When clips are copied, upload on the adapter</b>', `<span class="gl-seg"><span class="${s.after ? 'y' : ''}">On</span><span class="${s.after ? '' : 'y'}">Off</span></span>`) : '') +
+                (s.hotspot.on ? row('join', 'netjoin', '<b>How to join the hotspot</b>', `<i>${escapeHtml(s.hotspot.name)}</i>`) : '') + '</div>' + said(net.N.note || s.busy || s.note);
+        },
+        netdev() {
+            const d = net.device(S.dev), s = net.N.s;
+            if (!d) return head('settings', 'That device is out') + '<div class="gl-read"><p>Plug it in again to choose what it does.</p></div>';
+            return head('settings', d.name) + `<p class="m">${d.job === 'spare' ? escapeHtml(d.say) + ', as a second way to reach the Pi. ' : ''}What should it do?</p><div id="gl-list" class="gl-tight">` +
+                net.JOBS.map(([job, name, say]) => row('j-' + job, 'netjob', tick(d.job === job) + `<b>${name}</b>`, `<i>${say}</i>`, job)).join('') +
+                (d.job === 'hot' ? row('band', 'netband', '<b>Band</b>', `<span class="gl-seg"><span class="${s.band === '5' ? '' : 'y'}">2.4 GHz, every camera</span><span class="${s.band === '5' ? 'y' : ''}">5 GHz, faster</span></span>`) : '') +
+                (d.job === 'net' ? row('wifi', 'netwifi', '<b>Which Wi-Fi</b>', `<i>${escapeHtml(s.wifi || 'None')}</i>`) : '') + '</div>' + said(net.N.note || s.busy);
+        },
+        netwifi() {
+            const s = net.N.s;
+            return head('settings', 'Which Wi-Fi') + '<div id="gl-list" class="gl-tight">' + s.saved.map((name, i) => row('w-' + i, 'netuse', tick(name === s.wifi) + `<b>${escapeHtml(name)}</b>`, `<i>${name === s.wifi ? 'On it now' : 'Saved'}</i>`, name)).join('') +
+                '</div>' + said(net.N.note || 'For another one, type its password on the remote once, and it stays saved.');
+        },
+        netask() {
+            const p = net.N.plan;
+            return head('warn', p.title) + '<div class="gl-rows">' + p.changes.map(c => `<div class="gl-row"><b>${escapeHtml(c.name)}</b><i>${escapeHtml(c.was)} now</i><span class="act">${escapeHtml(c.to)}</span></div>`).join('') +
+                '</div><div class="gl-say">' + p.warnings.map(w => `<p class="${w.bad ? 'bad' : ''}">${escapeHtml(w.text)}</p>`).join('') + said(net.N.note || p.why) + '</div>' +
+                `<div class="gl-go">${btn('do', 'netgo', 'Change it', 'p', !p.allowed || !!p.why)}${btn('leave', 'back', 'Leave it as it is')}</div>`;
+        },
+        nettry() {
+            const n = net.now(), line = (name, ok, say) => `<div class="gl-row"><b>${name}</b><i class="${ok ? 'ok' : ''}">${escapeHtml(say)}</i></div>`;
+            return head('settings', 'Is it all working?') + `<div class="gl-rows">${line('Hotspot', n.hotOk, n.hot)}${line('Internet', n.netOk, n.net)}</div>` +
+                `<div class="gl-read"><p>It goes back to how it was in <span id="gl-left"></span>, unless you press Keep it.</p>${said(net.N.note)}</div>` +
+                `<div class="gl-go">${btn('keep', 'netkeep', 'Keep it', 'p')}${btn('undo', 'netback', 'Go back')}</div>`;
+        },
+        netjoin() {
+            const j = net.N.join;
+            return head('settings', 'Join the hotspot') + `<div class="gl-fact"><span>Wi-Fi name</span><b>${escapeHtml(j.name)}</b><span>Password</span><b>${escapeHtml(j.password || "The one you gave it (it can't be read here)")}</b>` +
+                `<span>Then open</span><b>http://${escapeHtml(j.address)}:8000/remote</b></div><div class="gl-go">${btn('done', 'back', 'Done', 'p')}</div>`;
+        },
         ready() {
             const x = part(), wait = !!S.want, talk = x && (!x.script || S.note);
             const say = wait ? 'Getting it ready…' : S.note || (!x || x.script ? '' : x.kind === 'freestyle' ? 'Nothing to read for this part. Press Start and talk.' : 'No script for this part. Press Start and talk.');
@@ -93,7 +142,7 @@ function Glass(root, hint, up) {
                 (redo ? btn('redo', 'redo', `Read ${redo} line${redo === 1 ? '' : 's'} again`) : '') + (reviewHas() ? btn('listen', 'listen', 'Listen back') : '') + '</div>';
         },
     };
-    const BACK = { projects: ['home', 'gl-projects'], kit: ['home', 'gl-kit'] };
+    const BACK = { net: ['home', 'gl-net'], netjoin: ['net', 'gl-join'], netwifi: ['netdev', 'gl-wifi'], projects: ['home', 'gl-projects'], kit: ['home', 'gl-kit'] };
 
     // -------------------------------------------------------------- drawing it
     const showing = () => !root.hidden && root.getClientRects().length > 0;
@@ -130,10 +179,24 @@ function Glass(root, hint, up) {
         // Start has just become possible: it is next
         if (S.fresh || !padNav.el) { if (S.fresh) S.at = 'gl-start'; S.fresh = false; light(); }
     }
-    function clock() { const t = byId('gl-time'); if (t && free.on) t.textContent = freeClock(); }
+    // Its news: a change that is being tried has a page of its own, wherever it was asked for
+    function netDraw() {
+        if (S.page === 'home') { if (showing()) draw(); return; }
+        if (!onNet()) return;
+        const p = net.phase();
+        if (p === 'try' && S.page !== 'nettry') go('nettry');
+        else if (p === 'doing' && S.page !== 'net') go('net');
+        else if (!p && S.page === 'nettry') go('net');
+        else if (S.page === 'netask' && !net.N.plan) go('net');
+        else draw();
+    }
+    async function netPlan(ask) { if (await net.plan(ask)) go('netask', { from: S.page, was: S.at }); }
+    function clock() {
+        const left = byId('gl-left'); if (left) left.textContent = net.clock();
+         const t = byId('gl-time'); if (t && free.on) t.textContent = freeClock(); }
     function hints() {
         const here = showing(), p = here ? S.page : '', bit = (b, words) => `<span><b>${b}</b>${words}</span>`;
-        const html = bit('A', p === 'reading' ? 'Stop' : p === 'kit' ? 'Change' : 'Choose') + (p === 'home' || p === 'reading' ? '' : bit('B', 'Back')) + (p === 'reading' ? '' : bit('Arrows', 'Move')) + bit('Hold ☰', 'Flip the screen');
+        const html = bit('A', p === 'reading' ? 'Stop' : p === 'kit' ? 'Change' : 'Choose') + (p === 'home' || p === 'reading' || p === 'nettry' ? '' : bit('B', 'Back')) + (p === 'reading' ? '' : bit('Arrows', 'Move')) + bit('Hold ☰', 'Flip the screen');
         if (html !== hinted) { hinted = html; hint.innerHTML = html; }
     }
     function go(page, more, at) {
@@ -225,6 +288,19 @@ function Glass(root, hint, up) {
         last() { S.at = 'gl-last'; standbyFootage(true); if (padNav.el) padFocus(padDefault(menuScope(), padItems(menuScope()))); },
         how() { S.at = 'gl-how'; showMe.open(); },
         settings() { S.at = 'gl-settings'; standbyShow(false); },
+        net() { net.N.note = ''; go(net.phase() === 'try' ? 'nettry' : 'net'); net.load(); },
+        netdev(id) { const d = net.device(id); net.N.note = ''; go('netdev', { dev: id }, d && d.job !== 'spare' ? 'gl-j-' + d.job : ''); },
+        netjob(job) { const d = net.device(S.dev); if (d && d.job !== job) { S.at = 'gl-j-' + job; netPlan({ device: S.dev, job }); } },
+        netband() { S.at = 'gl-band'; netPlan({ band: net.N.s.band === '5' ? '2.4' : '5' }); },
+        netwifi() { net.N.note = ''; go('netwifi'); },
+        netuse(name) { if (name !== net.N.s.wifi) { S.at = 'gl-w-' + net.N.s.saved.indexOf(name); netPlan({ wifi: name }); } },
+        netown() { netPlan({ device: 'own', job: 'hot' }); },
+        netagain() { net.load(); },
+        netafter() { net.after(!net.N.s.after); },
+        async netjoin() { if (await net.how()) go('netjoin'); },
+        async netgo() { if (await net.go()) go('net'); },
+        netkeep() { net.keep(); },
+        netback() { net.back(); },
         mode() { standbyMode(standby.mode === 'audio' ? 'video' : 'audio').then(draw); },
         mic() { S.at = 'gl-mic'; standbyCheck(true); },
         cams() { S.at = 'gl-cams'; standbyCams(true); },
@@ -254,6 +330,9 @@ function Glass(root, hint, up) {
     function back() {
         if (S.page === 'project') go('projects', {}, 'gl-p-' + S.pid);
         else if (S.page === 'ready') toProject(S.part);
+        else if (S.page === 'nettry') return;           // Keep it or Go back: one of the two
+        else if (S.page === 'netask') { net.drop(); go(S.from || 'net', {}, S.was); }
+        else if (S.page === 'netdev') go('net', {}, 'gl-d-' + S.dev);
         else if (S.page === 'stopped') { S.pid = S.began ? S.began.pid : ''; toProject(S.began && S.began.part); }
         else if (S.page === 'kit' && S.back) go('stopped', { back: false }, 'gl-again');       // looked at because nothing was recorded
         else if (BACK[S.page]) go(BACK[S.page][0], {}, BACK[S.page][1]);
@@ -286,6 +365,8 @@ function Glass(root, hint, up) {
     }
 
     byId('setting-mirrorMenus').closest('.setting-row').classList.add('gl-off');
+    setInterval(() => { if (showing() && (onNet() || (S.page === 'home' && Date.now() - net.N.at > 20000))) net.load(); }, 3000);
+    net.load();
     setInterval(() => {
         if (S.want) draw();
         clock();

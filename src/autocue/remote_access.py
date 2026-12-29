@@ -37,7 +37,7 @@ OVERALL = (30, 60 * 60)       # and from everyone together per hour
 OVERALL_SHORT = (30, 24 * 60 * 60)    # ... per day, for a PIN of fewer than 6: 10,000 PINs then take most of a year
 LONG_PIN = 6
 # What is done at home only: joining or leaving a network (the prompter would be gone from here), and deleting what was filmed
-AT_HOME_ONLY = re.compile(r"/wifi/(connect|forget|hotspot)|/storage/(clear|delete)")
+AT_HOME_ONLY = re.compile(r"/wifi/(connect|forget|hotspot)|/network/[a-z]+|/storage/(clear|delete)")
 AT_HOME_MESSAGES = ("delete_recording",)      # the same, of what a screen asks for over its socket
 AT_HOME = "That can only be done on the same network as the prompter, not over the internet"
 
