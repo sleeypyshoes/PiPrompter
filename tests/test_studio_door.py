@@ -107,19 +107,39 @@ class TestTheHomeButton:
         """A phone or a desktop is given the port. Studio's window on the machine itself isn't touched."""
         assert await told(server, ask(method="POST")) == {"port": studio.port, "shown": False} and not studio.shown
 
-    async def test_no_button_where_studio_would_refuse(self, server, studio):
+    async def test_no_button_where_studio_would_refuse(self, server, studio, monkeypatch):
         """Not open to other devices: only the computer itself has a way back."""
+        monkeypatch.setattr(suite, "only_screen", lambda: False)
         studio.said["open"] = False
         assert (await told(server, ask()))["port"] == 0
         assert (await told(server, ask("127.0.0.1:8000", "127.0.0.1")))["port"] == studio.port
 
-    async def test_on_the_computer_itself_studios_window_comes_forward(self, server, studio):
-        """Only when pressed; with no window to show (a Pi's own screen) the page goes there instead."""
+    async def test_on_the_computer_itself_studios_window_comes_forward(self, server, studio, monkeypatch):
+        """Only when pressed; with no window to show (the app on a phone) the page goes there instead."""
+        monkeypatch.setattr(suite, "only_screen", lambda: False)
         here = "127.0.0.1:8000", "127.0.0.1"
         assert (await told(server, ask(*here)))["shown"] is False and not studio.shown
         assert (await told(server, ask(*here, method="POST")))["shown"] is True and studio.shown == 1
         studio.screen = False
         assert await told(server, ask(*here, method="POST")) == {"port": studio.port, "shown": False}
+
+    async def test_never_on_the_prompters_own_screen(self, server, studio, monkeypatch):
+        """There a controller and the mirroring would stop, with no way back (Suhail, 29 Dec 2026). A phone still has the button."""
+        monkeypatch.setattr(suite, "only_screen", lambda: True)
+        for method in ("GET", "POST"):
+            assert await told(server, ask("127.0.0.1:8000", "127.0.0.1", method=method)) == {"port": 0, "shown": False}
+        assert not studio.shown and (await told(server, ask()))["port"] == studio.port
+
+    @pytest.mark.parametrize("platform, env, only", [("linux", {}, True), ("linux", {"DISPLAY": ":0"}, False), ("linux", {"WAYLAND_DISPLAY": "wayland-0"}, False),
+                                                     ("linux", {"GORILLAGEAR_OWN_CAMERA": "127.0.0.1:8090"}, False), ("win32", {}, False), ("darwin", {}, False)])
+    def test_which_machine_has_only_that_screen(self, monkeypatch, platform, env, only):
+        """A Pi without a desktop. Not a computer with one, and not a phone running the suite in its app."""
+        monkeypatch.setattr(suite.sys, "platform", platform)
+        for name in ("DISPLAY", "WAYLAND_DISPLAY", "GORILLAGEAR_OWN_CAMERA"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        assert suite.only_screen() is only
 
     async def test_without_studio_there_is_none(self, server):
         """No note in the shared folder: nothing is asked."""
