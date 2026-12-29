@@ -3232,7 +3232,7 @@ class WebServer:
             return None
 
     def _for_this_part(self, said: object) -> bool:
-        """Whether a recording is of the part being filmed, since Film this was last pressed (or no part is)."""
+        """Whether a recording is of the part being filmed, since Record was last pressed (or no part is)."""
         film = self.projects.filming
         return film is None or (isinstance(said, dict) and (said.get("part"), said.get("from")) == (film["part"], film["from"]))
 
@@ -3793,7 +3793,7 @@ class WebServer:
         stamp = stamp or check.find_recording(check.script_ref)
         about = check.read_recording(stamp)
         if about is not None and not self._opened_by_hand and not self._for_this_part(about.get("for")):
-            about = None                    # each Film this makes a recording of its own, also of a script read before
+            about = None                    # each Record makes a recording of its own, also of a script read before
         if about is not None:
             # The takes sit on the lines of the script as it was; from there
             # they follow it to how it reads now

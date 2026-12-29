@@ -254,7 +254,7 @@ class TestTheReadyScreen:
         assert "const audio = standby.mode === 'audio';" in render
         assert "cam === 'off' ? 'Sound only'" in render
         assert "].forEach(id => { document.getElementById(id).hidden = audio; });" not in render
-        assert "hasScript ? (audio ? 'Ready: sound only' : 'Ready') : 'No script'" in render
+        assert "hasScript || ptFree() ? (audio ? 'Ready: sound only' : 'Ready') : 'No script'" in render
         assert "kicker === 'No script'" in render
 
     def test_what_was_recorded_is_the_sound(self):

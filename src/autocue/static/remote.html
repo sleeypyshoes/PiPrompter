@@ -296,7 +296,7 @@
     #lib-find { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--gg-text); font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none; }
     #lib-find::placeholder { color: var(--gg-muted); opacity: 1; }
     #lib-new { flex: none; height: 40px; padding: 0 12px; display: flex; align-items: center; gap: 5px; border: 0; border-radius: var(--gg-radius-sm); background: var(--gg-accent); color: var(--gg-on-accent); font-size: 15px; font-weight: 700; cursor: pointer; }
-    #row-menu { position: fixed; z-index: 60; width: 270px; max-width: calc(100vw - 16px); padding: 6px; border: 1px solid var(--gg-line); border-radius: var(--gg-radius-sm); background: var(--gg-raised); box-shadow: 0 8px 28px rgba(0, 0, 0, .5); }
+    #row-menu { position: fixed; z-index: 60; width: 270px; max-width: calc(100vw - 16px); padding: 6px; border: 1px solid var(--gg-line); border-radius: var(--gg-radius-sm); background: var(--gg-raised); box-shadow: 0 0 0 1px var(--gg-line), 0 8px 28px var(--gg-bg); }
     #row-menu[hidden] { display: none; }
     #row-menu b { display: block; padding: 8px 10px; font-size: 14px; color: var(--gg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #row-menu p { margin: 0; padding: 0 10px 8px; font-size: 14px; line-height: 1.4; }
@@ -4423,7 +4423,7 @@
     const pjShown = () => { return lib.tab === 'recs' ? pjRecs().map(r => 'r:' + r.stamp) : lib.tab === 'scripts' ? pjScripts().map(libItem) : []; };
     function pjBars() {
         const part = ptNow(), html = `${libIcon(lib.all ? 'find' : pj.current ? 'proj' : 'in', 'kind')}<span class="n"><i>Project</i><b>${escapeHtml(lib.all ? 'Everything' : pjName(pj.current))}</b><small>` +
-            escapeHtml(pj.problem || (part ? `Recording into ${part.name}${pj.filming.in === pj.current && !lib.all ? '' : ', ' + pjName(pj.filming.in)}` : lib.all ? `New ones go into ${pjName(pj.current)}` : pj.current ? 'New sessions go here' : pj.projects.length ? 'No project chosen: new sessions go here' : 'No projects yet: everything is here')) + `</small></span><span class="chg">${pj.current || lib.all ? 'Change' : 'Choose'}${libIcon('ch')}</span>`;
+            escapeHtml(pj.problem || (part ? `Recording into ${part.name}${pj.filming.in === pj.current && !lib.all ? '' : ', ' + pjName(pj.filming.in)}` : lib.all ? `New ones go into ${pjName(pj.current)}` : pj.current ? 'New sessions go here' : pj.projects.length ? 'No project chosen: new sessions go here' : 'No projects yet')) + `</small></span><span class="chg">${pj.current || lib.all ? 'Change' : 'Choose'}${libIcon('ch')}</span>`;
         if ($('lib-pick').innerHTML !== html) $('lib-pick').innerHTML = html;
         $('lib-sel').classList.toggle('on', !!lib.sel); $('lib-sel').setAttribute('aria-pressed', !!lib.sel);
         $('lib-sel-bar').hidden = !lib.sel;
