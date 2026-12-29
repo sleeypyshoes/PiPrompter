@@ -10,6 +10,7 @@
          never a typed-in colour below: use its names. Only the script itself is in the presenter's own colours -->
     <link rel="stylesheet" href="/gg/gg-theme.css">
     <link rel="stylesheet" href="/show-me.css">
+    <link rel="stylesheet" href="/glass.css">
     <style>
         /* The reading fonts are kept on the prompter itself (static/fonts):
            it is often on a hotspot with no internet, and the Pi has none of
@@ -1754,6 +1755,7 @@
     <div id="mon-float" data-gg-theme="dark" class="lvl-box" hidden>&#127911; Mic, heard here<div class="lvl"><div class="lvl-bar"></div><div class="lvl-peak"></div></div></div>
     <!-- Editor Mode -->
     <div id="editor-container" class="standby">
+        <div id="gl-hint"></div>
         <div id="snd-said-at"></div>
         <div id="standby">
             <span class="sb-seg side-pill" id="sb-side">
@@ -1802,6 +1804,7 @@
                     <div id="sb-remote"><div class="gg-lockup"><b>PiPrompter</b><span>by <i class="gg-wordmark" role="img" aria-label="GorillaGear"></i></span></div><figure class="sb-code"><img id="sb-qr" alt="Code that opens the remote" hidden></figure><div id="sb-join"><span>Remote &amp; cameras</span><button class="sb-btn" id="sb-pin" onclick="pinButton(true)" hidden>Add a device</button></div></div>
                 </div>
             </div>
+            <div id="sb-glass" hidden></div>
             <div id="sb-review" hidden>
                 <div class="sb-kicker">The read</div>
                 <div class="sb-why">Listen back to each line, and pick the ones to say again.</div>
@@ -2213,6 +2216,7 @@ Ready when you are."></textarea>
         <div id="mover-bar" data-gg-theme="dark"><button type="button" id="again-btn" onclick="RUN.again()">&#8634; Read again</button><button type="button" id="smaller-btn" onclick="RUN.smaller()" aria-label="Smaller text">A&minus;</button><button type="button" id="bigger-btn" onclick="RUN.bigger()" aria-label="Bigger text">A+</button><button type="button" id="mover-voice" onclick="mover.set('voice')">My voice</button><button type="button" id="mover-steady" onclick="mover.set('steady')">Steady speed</button><span class="pace"><button type="button" class="by" onclick="RUN.slower()" aria-label="Slower">&minus;</button><b id="mover-speed"></b><button type="button" class="by" onclick="RUN.faster()" aria-label="Faster">+</button></span></div>
         </div>
         <div id="mover-offer" data-gg-theme="dark" role="status" hidden><span>Can't find your place in the script</span><button type="button" onclick="RUN.mover()">Steady speed<span id="mover-offer-key"></span></button></div>
+        <div id="gl-up" data-gg-theme="dark"></div>
         <div id="takes-panel"></div>
         <div id="transcript" data-gg-theme="dark"></div>
     </div>
@@ -2294,6 +2298,7 @@ Ready when you are."></textarea>
     <script src="/show-me.js"></script>
     <script src="/studio-home.js"></script>
     <script src="/script-folders.js"></script>
+    <script src="/glass.js"></script>
     <script>
         let ws = null;
         let totalWords = 0;  // Set by server
@@ -2830,8 +2835,8 @@ Ready when you are."></textarea>
                 case 'prompting_state':
                     setTimeout(() => { soundSaid.show(); soundPick.fresh(); clearOffer.show(); clearPick.fresh(); quietMic.show(); }, 300);       // never over a read, and back after it
                     if (data.freestyle) {
-                        // A freestyle shoot is not a read: it is watched in the camera view
-                        if (data.prompting) camsShow(true, !!data.sound);
+                        // A freestyle shoot is not a read: it is watched in the camera view. The prompter's own screen has a page for it
+                        if (data.prompting && !(glass.on && !cams.open)) camsShow(true, !!data.sound);
                         break;
                     }
                     if (data.prompting) camsShow(false);
@@ -3214,6 +3219,7 @@ Ready when you are."></textarea>
             return 0.2126 * (n >> 16) + 0.7152 * (n >> 8 & 255) + 0.0722 * (n & 255);
         }
         function applySettings(s) {
+            if (glass.on) s.mirrorMenus = true;         // one flip there, for the menus and the script
             const root = document.documentElement;
             root.style.setProperty('--font-size', s.fontSize + 'px');
             root.style.setProperty('--font-family', s.fontFamily);
@@ -3394,6 +3400,7 @@ Ready when you are."></textarea>
                 // Nothing was recording: the script is only put away
                 previewing = false;
                 leavePrompterView();
+                if (glass.on) glass.away();
                 return;
             }
             // Send stop_prompting to cleanup audio and transcriber
@@ -4159,17 +4166,21 @@ Ready when you are."></textarea>
             for (const pad of pads) {
                 pad.buttons.forEach((button, i) => {
                     const key = pad.index + ':' + i;
-                    const down = button.pressed;
-                    if (down && !gamepadState.pressed[key]) {
-                        padNav.lastUse = ts;
+                    const down = button.pressed, press = () => {
+                        const scope = menuScope();
                         if (AddDevice.isOpen()) {
                             if (i === 0) AddDevice.press(); else AddDevice.close();
                         } else if (scope) {
                             padMenuButton(i);
+                        } else if (glass.on && previewing && i < 2) {
+                            RUN[i ? 'stop' : 'record']();       // Start and Back, as they are written under the script
                         } else if (prompterActive() && RUN[controls.pad[i]]) {
                             RUN[controls.pad[i]]();
                         }
-                    }
+                    };
+                    if (down && !gamepadState.pressed[key]) padNav.lastUse = ts;
+                    if (glass.on && i === 9) glass.menuButton(key, down, !!gamepadState.pressed[key], ts, press);
+                    else if (down && !gamepadState.pressed[key]) press();
                     gamepadState.pressed[key] = down;
                 });
                 const rt = pad.buttons[7] ? pad.buttons[7].value : 0;
@@ -4495,6 +4506,7 @@ Ready when you are."></textarea>
             if (scope.id === 'show-me') return showMe.wanted();
             if (scope.id === 'pj-pop') return items.find(el => el.matches('.now')) || items.find(el => el.closest('#pj-list')) || items[0];
             if (scope.id === 'editor-container') {
+                if (glass.on && glass.showing()) return glass.rest();
                 // Whichever of its screens is showing: the script loaded in the list (or its first), the first recording, else Start
                 return items.find(el => el.matches('#sb-list .now')) || items.find(el => el.matches('#sb-list .sb-btn'))
                     || items.find(el => el.matches('#sb-sc-done')) || items.find(el => el.matches('#sb-sc-raw')) || items.find(el => el.matches('#sb-sc-start'))
@@ -4510,6 +4522,7 @@ Ready when you are."></textarea>
         }
 
         function padFocus(el) {
+            if (glass.on && el && el.closest('#sb-main')) el = glass.rest();        // the page that is there in its place
             if (padNav.el && padNav.el !== el) padNav.el.classList.remove('pad-focus');
             padNav.el = el;
             padNav.key = el ? padKeyOf(el) : null;
@@ -4681,6 +4694,7 @@ Ready when you are."></textarea>
             if (!cur || !items.includes(cur)) { padFocus(padDefault(scope, items)); return; }
             if (scope.id === 'osk') { oskMove(cur, dir); return; }
             if (padMenuMove(items, cur, dir)) return;
+            if (glass.on && glass.move(cur, dir)) { padFocus(glass.move(cur, dir)); return; }
             const a = padRect(cur);
             const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
             let best = null, bestScore = Infinity;
@@ -4753,6 +4767,7 @@ Ready when you are."></textarea>
                 if (padNav.editing) padEndEdit(true);
                 if (prompterActive()) padCloseMenus();
                 else if (!document.getElementById('sb-review').hidden) reviewToggle();
+                else if (glass.on && glass.showing()) glass.start();
                 else if (document.getElementById('editor-container').classList.contains('standby')) standbyStart();
                 else menuBack();
             } else if (i === 8) {                       // View
@@ -4852,6 +4867,7 @@ Ready when you are."></textarea>
                     if (scriptViewMode === 'folders' && scriptPath && scriptPath.length) scriptOpen(scriptPath.slice(0, -1));
                     else standbyScripts(false);
                 }
+                else if (glass.on && glass.showing()) glass.back();
                 else standbyShow(true);
                 return;
             }
@@ -4937,7 +4953,9 @@ Ready when you are."></textarea>
                     return k ? keyName(k) : '';
                 };
                 const part = (action, text) => { const b = by(action); return b ? `<b>${escapeHtml(b)}</b> ${text} &nbsp; ` : ''; };
-                html = previewing
+                html = glass.on && previewing
+                    ? '<b>A</b> Start &nbsp; <b>B</b> Back &nbsp; <b>LT RT</b> Scroll &nbsp; <b>◀ ▶</b> Text size &nbsp; <b>Hold ☰</b> Flip the screen'
+                    : previewing
                     ? part('record', 'Record') + part('stop', 'Back') + part('edit', 'Edit the text') +
                         (pad ? '<b>LT RT</b> Scroll &nbsp; ' : part('on', 'On a line')) + part('menu', 'Menu')
                     : part('record', isPaused ? 'Resume' : 'Pause') + part('stop', 'Stop') + part('edit', 'Edit the text') +
@@ -5852,6 +5870,9 @@ Ready when you are."></textarea>
         // What shows before the prompter starts: the script's name, whether the
         // mic and the camera are there, and a few big buttons, all sized by the
         // screen so they read from where the reader stands.
+        // On the prompter's own screen the ready screen is Studio's Home, for a controller and a mirror (glass.js)
+        const glass = window.Glass && document.documentElement.hasAttribute('data-glass')
+            ? Glass(document.getElementById('sb-glass'), document.getElementById('gl-hint'), document.getElementById('gl-up')) : { on: false };
         const standby = { samples: {}, loaded: null, cameras: [], backend: 'off', mode: 'video' };
         function standbySee(data) {
             if (data.samples) standby.samples = data.samples;
@@ -5859,15 +5880,16 @@ Ready when you are."></textarea>
             if (data.type === 'recorder_state') {
                 standby.cameras = (data.cameras || []).filter(c => !c.off); standby.backend = data.backend || 'off';
                 standby.engineUp = data.engine ? !!data.engine.up : null;
+                if (glass.on) glass.rolling(data);
             }
             if ((data.type === 'recorder_state' || data.type === 'init') && data.mode) { standby.mode = data.mode; menuForMode(); }
             if (data.type === 'review') applyReview(data);
             if (data.type === 'init') { applyReview(data.review); wasPrompting = !!data.prompting; }
             if (data.type === 'retakes') setTimeout(renderReview, 0);
             if (data.type === 'prompting_state') {
-                if (!wasPrompting && data.prompting) oskClose(false);      // begun from the remote: not hidden behind the keys
+                if (!wasPrompting && data.prompting) { oskClose(false); if (glass.on) glass.began(); }      // begun from the remote: not hidden behind the keys
                 // The read has just stopped: the ready screen, open at how it went
-                if (wasPrompting && !data.prompting) setTimeout(() => { standbyShow(true); if (reviewHas()) standbyReview(true); }, 0);
+                if (wasPrompting && !data.prompting) setTimeout(() => { standbyShow(true); if (glass.on) glass.stopped(); else if (reviewHas()) standbyReview(true); }, 0);
                 wasPrompting = !!data.prompting;
             }
             setTimeout(renderStandby, 0);
@@ -5882,10 +5904,10 @@ Ready when you are."></textarea>
         let tileEar = '', tileAsking = false, tileTouched = Date.now(), tileDrop = 0;
         ['pointerdown', 'keydown'].forEach(e => window.addEventListener(e, () => { tileTouched = Date.now(); }, true));
         function tileWanted() {
-            return !document.hidden && !prompterActive() && !missingAudioName && audioDevices.length > 0 && Date.now() - tileTouched < 120000 && ['sb-mic-level', 'sb-cp-level'].some(id => document.getElementById(id).getClientRects().length > 0);
+            return !document.hidden && !prompterActive() && !missingAudioName && audioDevices.length > 0 && Date.now() - tileTouched < 120000 && ['sb-mic-level', 'sb-cp-level', 'gl-level'].some(id => (document.getElementById(id) || { getClientRects: () => [] }).getClientRects().length > 0);
         }
         async function tileLevel() {
-            const boxes = ['sb-mic-level', 'sb-cp-level'].map(id => document.getElementById(id)), on = tileWanted();
+            const boxes = ['sb-mic-level', 'sb-cp-level', 'gl-level'].map(id => document.getElementById(id)).filter(Boolean), on = tileWanted();
             boxes.forEach(b => b.classList.toggle('on', on));
             if (!on || tileAsking) return;
             tileAsking = true;
@@ -5971,6 +5993,7 @@ Ready when you are."></textarea>
             document.getElementById('sb-filming').hidden = !part;
             set('sb-filming', part ? `For ${part.name}${ptBare(part) ? '. No script for it yet' : ''}` : '', part && ptBare(part));
             renderLast();
+            if (glass.on) glass.draw();
         }
         // The last recording in a line and a half: how far it has got, then the one thing most worth knowing.
         // Everything else about it is in its pane, a press away
@@ -6028,7 +6051,9 @@ Ready when you are."></textarea>
         }
         // The ready screen shows one of its panes at a time
         function standbyPane(name) {
-            ['main', 'review', 'footage', 'scripts', 'check', 'cams'].forEach(p => { document.getElementById('sb-' + p).hidden = p !== name; });
+            if (glass.on && name === 'main') name = 'glass';
+            ['main', 'glass', 'review', 'footage', 'scripts', 'check', 'cams'].forEach(p => { document.getElementById('sb-' + p).hidden = p !== name; });
+            if (glass.on) { glass.draw(); glass.light(); }
         }
         // The entries of the menu, by the same names and in the same order as Settings in GORILLAGEAR Studio and on the remote, and the
         // groups of settings each one shows. The two of Studio's that have nothing on a prompter, Plug-ins and Sync, are not here
@@ -6072,6 +6097,7 @@ Ready when you are."></textarea>
         }
         document.querySelectorAll('#menu-nav [data-menu]').forEach(b => b.addEventListener('click', () => menuGroup(b.dataset.menu)));
         menuGroup('text');
+        if (glass.on) setTimeout(() => standbyPane('main'), 0);
         function standbyStart() {
             // The script comes up to be looked through, at the word it was left at. Nothing records until Record is pressed.
             if (prompterActive() || free.on) return;
@@ -6393,6 +6419,7 @@ Ready when you are."></textarea>
             sendWs({ type: 'delete_recording', stamp: n.open.stamp, force: true });
             toast('Session discarded. It is in the recycle bin', 'ok');
             standbyReview(false);
+            if (glass.on) glass.thrown();
             setTimeout(footageLoad, 800);
         }
         // The footage of the recording that is open, for the ready screen: where
@@ -7079,6 +7106,7 @@ Ready when you are."></textarea>
             document.getElementById('cams-sound-is').textContent = free.on ? 'Recording sound only' : 'Sound only. No cameras';
             camsRecordState();
             captionsRender();
+            if (glass.on) glass.freestyle();
         }
         setInterval(() => { if (free.on && cams.open) freeRender(); }, 1000);
         function captionsRender(phrases) {
@@ -7251,8 +7279,10 @@ Ready when you are."></textarea>
             const x = ptNow(), press = x ? String(pj.filming.from) : '';
             let seen = '';
             try { seen = sessionStorage.getItem('autocue.filming') || ''; if (press) sessionStorage.setItem('autocue.filming', press); } catch (e) { return; }
+            if (glass.on && glass.fresh()) return;       // pressed before this screen was started
             if (!press || press === seen || prompterActive() || free.on || cams.open || osk.open || !document.getElementById('editor-container').classList.contains('standby')) return;
             if (pjPop) pjClose();
+            if (glass.on) { standbyScripts(false); glass.pressed(x); return; }
             if (ptBare(x)) { pjAll = false; scriptViewMode = 'folders'; standbyScripts(true); menuNext(ptNext(x.id)); }
             else { standbyScripts(false); menuNext(document.getElementById('sb-start')); }
         }
@@ -7406,6 +7436,7 @@ Ready when you are."></textarea>
             const w = pjWait;
             if (!w || w.do !== d.do) return;
             pjWait = null;
+            if (glass.on && d.do === 'part_film' && glass.filmed(d.ok, d.why)) return;
             if (!d.ok) { toast(pj.problem || d.why || "That couldn't be done just now", 'warning'); return; }
             if (d.do === 'part_make') { if (ptGet(w.id, d.id)) menuNext(ptNext(d.id)); else ptWant = d.id; return; }
             if (d.do === 'part_finish') { libraryDraw(); menuNext(ptNext()); return; }
@@ -7557,7 +7588,7 @@ Ready when you are."></textarea>
         try { footageAsked = sessionStorage.getItem('autocue.footageAsked') || ''; } catch (e) { /* asked again then */ }
         function footageAsk() {
             const ask = (mx.data.footage || {}).ask;
-            if (!ask || ask.key === footageAsked || prompterActive() || !document.getElementById("sb-main").getClientRects().length) return;
+            if (!ask || ask.key === footageAsked || prompterActive() || !(glass.on ? glass.atHome() : document.getElementById("sb-main").getClientRects().length)) return;
             footageAsked = ask.key;
             try { sessionStorage.setItem('autocue.footageAsked', ask.key); } catch (e) { /* asked again then */ }
             standbyShow(false);
@@ -7602,6 +7633,7 @@ Ready when you are."></textarea>
         function menuNext(el) {
             const scope = menuScope();
             el = el || padDefault(scope, padItems(scope));
+            if (glass.on) { padNav.scope = scope; padFocus(el); return; }
             if (padNav.el) padFocus(el); else if (el) el.focus({ preventScroll: true });
         }
         // From the ready screen's tile: the scripts, whatever was last looked at here

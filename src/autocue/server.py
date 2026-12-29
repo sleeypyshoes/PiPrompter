@@ -762,7 +762,7 @@ class WebServer:
         # True from the moment a read can be heard (the speech model loaded) until Stop
         self.is_listening: bool = False
         # The pages as sent: name -> (when the file was changed, its bytes, the same gzipped)
-        self._pages: dict[str, tuple[int, bytes, bytes]] = {}
+        self._pages: dict[tuple[str, bool], tuple[int, bytes, bytes]] = {}
         self.stop_prompting_requested: bool = False
         self.is_prompting: bool = False
         # Display frozen (shared by every screen and the phone remote)
@@ -1206,6 +1206,8 @@ class WebServer:
         self.app.router.add_get('/studio-home.js', self._handle_prompter_part)
         self.app.router.add_get('/script-folders.js', self._handle_prompter_part)
         self.app.router.add_get('/in-studio.js', self._handle_prompter_part)
+        for part in ('/glass.js', '/glass.css', '/studio-pixels.png'):
+            self.app.router.add_get(part, self._handle_prompter_part)
         self.app.router.add_get('/fonts/{name}', self._handle_font)
         self.app.router.add_get('/gg/{name}', self._handle_look)
         self.app.router.add_get('/wifi', self._handle_wifi_status)
@@ -1401,13 +1403,17 @@ class WebServer:
         """
         path = Path(__file__).parent / "static" / name
         changed = path.stat().st_mtime_ns
-        kept = self._pages.get(name)
+        # On the prompter's own screen the ready screen is Studio's Home (static/glass.js)
+        glass = request is not None and name == "index.html" and self._own_screen(request)
+        kept = self._pages.get((name, glass))
         if kept is None or kept[0] != changed:
             raw = path.read_bytes()
             if suite.on_computer():
                 raw = raw.replace(b"<html ", b'<html data-on="computer" ', 1)
+            if glass:
+                raw = raw.replace(b"<html ", b"<html data-glass ", 1)
             kept = (changed, raw, gzip.compress(raw, 6))
-            self._pages[name] = kept
+            self._pages[(name, glass)] = kept
         headers = {"Vary": "Accept-Encoding"}
         body = kept[1]
         if request is not None and "gzip" in request.headers.get("Accept-Encoding", "").lower():
@@ -2037,6 +2043,11 @@ class WebServer:
         found = await suite.studio()
         return f"http://{urlparse(remote).hostname}:{found['port']}/" if found.get("open") else ""
 
+    def _own_screen(self, request: web.Request) -> bool:
+        """Whether this is the prompter's own screen asking, on a machine with no desktop to go back to (suite.only_screen)."""
+        return (request.remote in ("127.0.0.1", "::1") and request.url.host in HERE and suite.only_screen()
+                and not (self.gate is not None and self.gate.is_public(request)))
+
     async def _handle_studio(self, request: web.Request) -> web.Response:
         """
         The Home button. GET: {port} of the Studio this device can go back to, 0 if there is none. POST: go there. On the
@@ -2045,7 +2056,7 @@ class WebServer:
         """
         public = self.gate is not None and self.gate.is_public(request)
         here = not public and request.remote in ("127.0.0.1", "::1") and request.url.host in HERE
-        found = {} if public or (here and suite.only_screen()) else await suite.studio(show=here and request.method == "POST")
+        found = {} if public or self._own_screen(request) else await suite.studio(show=here and request.method == "POST")
         port = found.get("port", 0) if here or found.get("open") else 0
         return web.json_response({"port": port, "shown": found.get("shown") is True}, headers={"Cache-Control": "no-store"})
 
@@ -5344,8 +5355,8 @@ class WebServer:
         return self._page(request, "tv.html")
 
     async def _handle_prompter_part(self, request: web.Request) -> web.StreamResponse:
-        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js", "script-folders.js", "in-studio.js", "tv.js") if request.path == "/" + n)
-        kind = "video/mp4" if name.endswith("mp4") else "text/javascript; charset=utf-8"
+        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js", "script-folders.js", "in-studio.js", "tv.js", "glass.js", "glass.css", "studio-pixels.png") if request.path == "/" + n)
+        kind = {"mp4": "video/mp4", "css": "text/css; charset=utf-8", "png": "image/png"}.get(name.rpartition(".")[2], "text/javascript; charset=utf-8")
         return web.FileResponse(Path(__file__).parent / "static" / name, headers={"Content-Type": kind, "Cache-Control": "no-cache"})
 
     async def _handle_editor(self, request: web.Request) -> web.Response:
