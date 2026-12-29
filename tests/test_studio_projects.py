@@ -390,6 +390,13 @@ class TestAskedFromThePrompter:
         assert pair.studio.asked == [("projects/s1/parts", {"name": "Outro"}),
                                      ("filming", {"project": "s1", "part": "p1", "from": "piprompter"}), ("filming", {})]
 
+    async def test_a_part_renamed_and_deleted(self, pair):
+        """From the remote's menu. Studio keeps the parts, and its recycle bin has the one deleted."""
+        await pair.say(POTATO)
+        pid = pair.web.projects.by_studio("s1")["id"]
+        assert (await pair.ask(do="part_rename", id=pid, part="p1", name="Start"))["ok"] and (await pair.ask(do="part_remove", id=pid, part="p1"))["ok"]
+        assert pair.studio.asked == [("projects/s1/parts/p1", {"name": "Start"}), ("projects/s1/parts/p1/remove", {})]
+
     async def test_a_new_script_for_a_part(self, pair):
         """Written on the prompter, inside the part it is for."""
         await pair.say(POTATO)

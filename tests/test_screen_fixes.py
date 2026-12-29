@@ -122,13 +122,13 @@ class TestStartWithNoMicrophone:
         ready = between(index, "function renderStandby() {", "function standbyShow(on) {")
         assert "'No mic. Scroll by hand'" in ready and "'Not plugged in'" in ready       # the row
         assert "'No microphone'" not in ready                                # and not the heading as well
-        assert "const kicker = hasScript ? (audio ? 'Ready: sound only' : 'Ready') : 'No script';" in ready
+        assert "const kicker = hasScript || ptFree() ? (audio ? 'Ready: sound only' : 'Ready') : 'No script';" in ready
 
     def test_start_says_it_will_run_with_manual_scroll(self):
         index = page("index.html")
         ready = between(index, "function renderStandby() {", "function standbyShow(on) {")
         assert "No mic. Scroll by hand" in ready      # said on the tile, so Start stays short
-        assert "document.getElementById('sb-start').disabled = !hasScript;" in ready   # and still can be pressed
+        assert "document.getElementById('sb-start').disabled = !hasScript && !ptFree();" in ready   # and still can be pressed
 
     def test_the_reader_is_told_how_to_move_the_text(self):
         index = page("index.html")

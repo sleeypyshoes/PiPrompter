@@ -72,10 +72,10 @@ class TestCloseOnTheRemote:
         assert got == ["# Mine\n\nLast words", "", 1]
 
     async def test_new_script_from_the_empty_pane(self, tmp_path, monkeypatch):
-        """New script there does what New does: an empty one, with its name to type."""
+        """New script there does what New does: an empty one, its row shut, and what is typed goes in it straight away."""
         got = await self.look(tmp_path, monkeypatch, """$$('close-btn').click(); await until(() => vis(empty())); document.querySelector('[data-empty="new"]').click();
-          out.push(await until(() => state.loadedScript && vis($$('lib-ren'))));""", 1400, 900)
-        assert got == [True]
+          out.push(await until(() => state.loadedScript && editing), lib.open, !!$$('lib-ren')); document.execCommand('insertText', false, 'First words'); await wait(2500); out.push(await text('New script.md'));""", 1400, 900)
+        assert got == [True, None, False, "# New script\n\nFirst words\n"]
 
     async def test_a_script_in_no_list_asks_first(self, tmp_path, monkeypatch):
         """Its file deleted, the words on screen are the only ones: they go on the second press."""

@@ -32,6 +32,7 @@ from . import speaker
 
 AHEAD = 0.3         # seconds fed to aplay in front of the clock
 CHUNK = 0.05        # seconds written at a time
+SAMPLE = 0.05       # seconds listened to for each bar of the waveform
 
 
 def player_command(pcm: str, rate: int) -> list[str]:
@@ -102,6 +103,27 @@ class ReviewPlayer:
         take = self.pieces[0]["id"] if self.pieces and self.pieces[0].get("take") else None
         return {"playing": self.playing, "at": round(at, 2), "total": self.total, "sentence": sentence, "problem": self.problem,
                 "take": take, "wall": wall}
+
+    def shape(self, bars: int = 160) -> list[int]:
+        """
+        How loud the read is all the way along, as `bars` numbers from 0 to 100: a waveform to press on. Each looks at a
+        twentieth of a second out of its stretch, so a long read costs a Pi no more than a short one.
+        """
+        pieces, total = self.pieces, self.total
+        if not pieces or total <= 0:
+            return []
+        loud = []
+        for i in range(bars):
+            at = (i + 0.5) * total / bars
+            piece = next((p for p in reversed(pieces) if p["at"] <= at), pieces[0])
+            inside = min(at - piece["at"], max(0.0, piece["length"] - SAMPLE))
+            try:
+                _rate, sound = self.read(piece["path"], piece["from"] + max(0.0, inside), SAMPLE)
+                loud.append(float(np.sqrt(np.mean(np.square(sound)))) if len(sound) else 0.0)
+            except (OSError, ValueError):
+                loud.append(0.0)
+        most = max(loud)
+        return [round(100 * x / most) for x in loud] if most > 0 else [0] * bars
 
     def play(self, pieces: list[dict[str, Any]], at: float = 0.0) -> bool:
         """Start (or move) playback. False when there is nothing to play."""

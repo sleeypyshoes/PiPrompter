@@ -212,6 +212,18 @@ class TestHearingItBack:
         assert (await do(recorded, "play", what="stop"))[1] == {"playing": False}
         assert (await do(recorded, "play", what="carry_on"))[0] == 409
 
+    async def test_from_a_place_in_it_and_its_waveform(self, recorded):
+        """Studio draws the waveform of what is playing, and a press on it plays from there. Asking changes nothing."""
+        await do(recorded, "correct", how="fit")
+        quiet = Quiet(recorded.review_player)
+        assert (await do(recorded, "play", what="where", shape=True))[1] == {"playing": False}
+        await do(recorded, "play", at=3.5)
+        assert quiet.given[-1] == ([1, 2, 3], 3.5)
+        _status, got = await do(recorded, "play", what="where", shape=True)
+        assert got["at"] == 3.5 and got["of"] == pytest.approx(7.2, abs=0.1) and len(quiet.given) == 1
+        assert len(got["shape"]) == 160 and max(got["shape"]) == 100 and min(got["shape"]) >= 0
+        assert "shape" not in (await do(recorded, "play", what="where"))[1]
+
     async def test_one_read_of_a_line_that_is_not_in_use(self, recorded):
         await do(recorded, "correct", how="fit")
         Quiet(recorded.review_player)

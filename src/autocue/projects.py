@@ -314,7 +314,7 @@ class Projects:
         return film
 
     def filmed_for(self) -> dict[str, Any] | None:
-        """What a recording begun now says about itself: the part it is for, and which press of Film this."""
+        """What a recording begun now says about itself: the part it is for, and which press of Record."""
         film = self.filming
         if film is None:
             return None

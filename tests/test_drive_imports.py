@@ -353,7 +353,7 @@ class TestThePages:
     GLASS = (STATIC / "index.html").read_text(encoding="utf-8")
 
     def test_drive_is_behind_one_button_on_every_screen(self):
-        assert self.REMOTE.count(">Import from Google Drive…</button>") == 1 and self.GLASS.count(">Import from Google Drive…</button>") == 1
+        assert self.REMOTE.count('data-new="import"') == 1 and self.GLASS.count(">Import from Google Drive…</button>") == 1
         assert 'data-tab="drive"' not in self.REMOTE and "libDriveTab" not in self.REMOTE
 
     def test_the_glass_shows_one_project_at_a_time_drive_or_not(self):

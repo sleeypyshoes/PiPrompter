@@ -158,7 +158,10 @@
     body.reading.steady #preview .word.current { background: none; color: inherit; }
     #preview .empty { color: var(--gg-muted); text-align: center; font-family: var(--gg-font); }
     /* Nothing open: the script's place is empty, with what can go there */
-    #preview .empty-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+    #preview .empty-acts { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 0; }
+    #preview .quick { max-width: 480px; margin: 0 auto; font: 400 17px/1.5 var(--gg-font); color: var(--gg-text); text-align: left; }
+    #preview .quick h2 { margin: 0 0 14px; font-size: 24px; line-height: 1.2; } #preview .quick ol { margin: 0; padding: 0 0 0 24px; } #preview .quick li { margin: 0 0 18px; padding-left: 6px; font: inherit; }
+    #preview .quick p { margin: 0; font: 400 15px/1.5 var(--gg-font); color: var(--gg-muted); text-align: left; } #preview .quick p button { min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--gg-accent-text); font: 600 15px var(--gg-font); cursor: pointer; }
     #preview .empty-acts button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 12px; background: var(--gg-raised); color: var(--gg-text); font: 600 15px var(--gg-font); cursor: pointer; }
     #preview .empty-acts button:first-child { background: var(--gg-accent); color: var(--gg-on-accent); }
     body.no-script :is(#hint, #eye, #view-bar > :not(#plain-btn), #plain-close, #ph-close),
@@ -293,14 +296,17 @@
     #lib-find { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--gg-text); font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none; }
     #lib-find::placeholder { color: var(--gg-muted); opacity: 1; }
     #lib-new { flex: none; height: 40px; padding: 0 12px; display: flex; align-items: center; gap: 5px; border: 0; border-radius: var(--gg-radius-sm); background: var(--gg-accent); color: var(--gg-on-accent); font-size: 15px; font-weight: 700; cursor: pointer; }
-    #lib-new-box { position: absolute; right: 10px; top: 100%; z-index: 6; width: 200px; padding: 6px; border: 1px solid transparent; border-radius: var(--gg-radius-sm); background: var(--gg-raised); }
+    #row-menu { position: fixed; z-index: 60; width: 270px; max-width: calc(100vw - 16px); padding: 6px; border: 1px solid var(--gg-line); border-radius: var(--gg-radius-sm); background: var(--gg-raised); box-shadow: 0 0 0 1px var(--gg-line), 0 8px 28px var(--gg-bg); }
+    #row-menu[hidden] { display: none; }
+    #row-menu b { display: block; padding: 8px 10px; font-size: 14px; color: var(--gg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #row-menu p { margin: 0; padding: 0 10px 8px; font-size: 14px; line-height: 1.4; }
+    #row-menu button { display: block; width: 100%; min-height: 42px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--gg-text); font-size: 15px; text-align: left; cursor: pointer; }
+    #row-menu button:hover, #row-menu button:focus-visible { background: var(--gg-raised-2); }
+    #row-menu button.bad { color: var(--gg-error-text); }
+    #lib-new-box { position: absolute; right: 10px; top: 100%; z-index: 6; width: 250px; padding: 6px; border: 1px solid transparent; border-radius: var(--gg-radius-sm); background: var(--gg-raised); }
     #lib-new-box button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--gg-text); font-size: 15px; text-align: left; cursor: pointer; }
     #lib-new-box button:hover { background: var(--gg-raised-2); }
     #lib-tabs { flex: none; display: flex; padding: 0 6px; }
-    #lib-import { flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 0; border-top: 1px solid var(--gg-line-soft); background: none; color: var(--gg-muted); font-size: 14px; text-align: left; cursor: pointer; }
-    #lib-import:hover { color: var(--gg-text); }
-    #lib-import[hidden] { display: none; }
-    #lib-import:focus-visible { outline: 2px solid var(--gg-focus); outline-offset: -2px; }
     .lib small .ic { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }
     #lib-sheet .say-drive { display: flex; align-items: center; gap: 6px; padding: 4px 6px 0 14px; } #lib-sheet .say-drive p { flex: 1; margin: 0; color: var(--gg-muted); font-size: 13.5px; line-height: 1.4; } #lib-sheet .say-drive p.bad { color: var(--gg-error-text); }
     #lib-sheet .m:disabled { opacity: 1; cursor: default; } #lib-sheet .m:disabled .n > span { color: var(--gg-muted); }
@@ -383,6 +389,7 @@
     #lib-pick .n, #lib-sheet .n { flex: 1; min-width: 0; }
     #lib-pick b, #lib-pick small, #lib-sheet .n > span, #lib-sheet .n small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #lib-pick b { font-size: 15.5px; } #lib-pick small { font-size: 12.5px; color: var(--gg-muted); } #lib-pick .kind { color: var(--gg-accent-text); }
+    #lib-pick i { display: block; font: 600 12.5px/1.3 var(--gg-font); color: var(--gg-muted); } #lib-pick .chg { flex: none; display: flex; align-items: center; gap: 4px; min-height: 34px; padding: 0 6px 0 12px; border-radius: 8px; background: var(--gg-raised-2); font-size: 14px; font-weight: 600; } #lib-pick:hover .chg { background: var(--gg-accent); color: var(--gg-on-accent); }
     #lib-pick:hover { border-color: var(--gg-accent-text); }
     #lib-tabs #lib-sel { flex: none; width: 46px; display: flex; align-items: center; justify-content: center; } #lib-tabs #lib-sel.on { color: var(--gg-accent-text); }
     #lib-sel-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--gg-line-soft); background: var(--gg-raised-2); font-size: 14px; }
@@ -1489,6 +1496,7 @@
     </section>
 
     <!-- ========================================================= SCRIPTS -->
+    <div id="row-menu" role="menu" aria-label="What can be done with it" hidden></div>
     <section class="tab" id="tab-scripts">
         <button class="pho ph-bar ph-back" type="button"><span>‹</span><b>Scripts and sessions</b></button>
         <button id="lib-pick" type="button" aria-haspopup="dialog"></button>
@@ -1498,7 +1506,7 @@
             <button id="lib-new" type="button" aria-haspopup="true" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>New</button>
             <div id="lib-new-box" hidden>
                 <button type="button" data-new="script"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg>New script</button>
-                <button type="button" data-new="project"><svg class="ic" aria-hidden="true"><use href="#i-proj"/></svg>New project</button>
+                <button type="button" data-new="import"><svg class="ic" aria-hidden="true"><use href="#i-cloud"/></svg>Import from Google Drive</button>
             </div>
         </div>
         <div id="lib-tabs" role="tablist" aria-label="Scripts and sessions">
@@ -1507,7 +1515,6 @@
             <button type="button" id="lib-sel" aria-pressed="false" title="Choose several to move" aria-label="Choose several to move"><svg class="ic" aria-hidden="true"><use href="#i-several"/></svg></button>
         </div>
         <div id="lib-list" class="lib"></div>
-        <button id="lib-import" type="button" aria-haspopup="dialog"><svg class="ic" aria-hidden="true"><use href="#i-cloud"/></svg>Import from Google Drive…</button>
         <div id="lib-sel-bar" hidden><span id="lib-sel-say"></span><button class="a" id="lib-sel-all" type="button">All</button><button class="a main" id="lib-sel-move" type="button">Move…</button></div>
         <div id="lib-undo" role="status" hidden><span id="lib-undo-say"></span><button class="a" id="lib-undo-btn" type="button">Undo</button></div>
         <div id="lib-sheet" class="lib" role="dialog" aria-label="Projects" hidden></div>
@@ -2247,6 +2254,14 @@
         const flashing = el.classList.contains('flash-mark');
         if (await recRequest('/light-marks/try', flashing ? { flash: true } : { lights: el.dataset.lights })) flash(flashing ? 'Flashed the lights' : `Lights: ${lookOf(el.dataset.lights)}`);
     }
+    // Nothing is open: the way to record one script, with no project needed, for somebody who has never seen this page (29 Dec 2026)
+    function quickRecord() {
+        const into = !!pj.current && !!pjGet(pj.current), left = into ? ptOf(pj.current) : [], some = [...left.filter(x => !x.recordings), ...left.filter(x => x.recordings)].slice(0, 6);
+        if (some.length) return `<div class="quick"><h2>What are you recording?</h2><ol><li>Pick a part of ${escapeHtml(pjName(pj.current))}.<div class="empty-acts">${some.map(x => `<button type="button" data-empty="part" data-id="${libAttr(x.id)}">${escapeHtml(x.name)}${x.recordings ? ' ✓' : ''}</button>`).join('')}</div></li>` +
+            '<li>Press Start. Nothing records before that.</li></ol><p>Not one of these? <button type="button" data-empty="loose">Record without a project</button></p></div>';
+        return `<div class="quick"><h2>Quick record</h2><ol><li>Pick what to read. It doesn’t need a project.<div class="empty-acts"><button type="button" data-empty="choose">Choose a script</button><button type="button" data-empty="new">Write or paste one</button></div></li>` +
+            `<li>Press Start. Nothing records before that.</li></ol><p>${into ? `It will be kept in ${escapeHtml(pjName(pj.current))}. <button type="button" data-empty="loose">Keep it out of the project</button>` : 'You can put it in a project later, or leave it.'}</p></div>`;
+    }
     function setScriptHtml(html) {
         latestHtml = html || '';
         document.body.classList.toggle('no-script', !html && !state.loadedScript);
@@ -2255,8 +2270,7 @@
         if (editing) { renderTitle(); return; }
         const preview = $('preview');
         if (!html) {
-            preview.innerHTML = state.loadedScript ? '<p class="empty">There are no words in this script yet.</p>'
-                : '<p class="empty">No script open</p><div class="empty-acts"><button type="button" data-empty="choose">Choose a script</button><button type="button" data-empty="new">New script</button></div>';
+            preview.innerHTML = state.loadedScript ? '<p class="empty">There are no words in this script yet.</p>' : quickRecord();
             wordEls = [];
         } else {
             preview.innerHTML = html;
@@ -2295,7 +2309,10 @@
     $('preview').addEventListener('click', e => {
         const b = e.target.closest('[data-empty]');
         if (!b) return;
+        if (b.dataset.empty === 'part') { if (PHONE.matches) phoneGo('scripts'); PT_DO.film(b.dataset); return; }
+        if (b.dataset.empty === 'loose') { pjAsk({ do: 'choose', id: '' }, '', null); return; }
         if (PHONE.matches) phoneGo('scripts'); else if (fullOn()) fullSide('left', true);
+        lib.all = true;         // any script will do, whichever project it is in
         if (b.dataset.empty === 'new') { libNew(''); return; }
         libTab('scripts');
         if (!PHONE.matches) $('lib-find').focus();
@@ -4052,7 +4069,6 @@
             b.classList.toggle('on', on); b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1;
             b.querySelector('i').textContent = counts[b.dataset.tab];
         });
-        $('lib-import').hidden = !!q || !!lib.sel || lib.tab !== 'scripts';
         $('lib-undo').hidden = !lib.undo;
         if (lib.undo) $('lib-undo-say').textContent = lib.undo.say || `“${lib.undo.name}” deleted. Its sessions stay.`;
         const html = q ? libFound(q) : lib.tab === 'recs' ? libRecsTab() : libScriptsTab();
@@ -4097,7 +4113,8 @@
     function libName4(key) {        // begin typing a name
         const s = libFind(key);
         if (s && s.source !== 'saved') { flash(s.source === 'samples' ? 'Copy a sample to my scripts to rename it' : 'Rename this one in Google Drive, and it follows here'); return; }
-        const value = key.startsWith('folder:') ? key.slice(7) : s ? s.name : null;
+        const rec = key.startsWith('rec:') && recordings.find(x => 'rec:' + x.stamp === key), part = key.startsWith('part:') && ptGet(pj.current, key.slice(5));
+        const value = key.startsWith('folder:') ? key.slice(7) : rec ? rec.name : part ? part.name : s ? s.name : null;
         if (value === null) return;
         lib.ren = { key, value, bad: '', set: true };
         lib.ask = null;
@@ -4119,6 +4136,12 @@
             const it = recordings.find(x => 'rec:' + x.stamp === r.key);
             if (!typed) { bad('A session needs a name'); return; }
             if (it && typed !== it.name) { if (!send({ type: 'rename_recording', stamp: it.stamp, name: typed })) return; it.name = libSafe(typed); scheduleRecordings(); }
+            lib.ren = null; renderLib(); return;
+        }
+        if (r.key.startsWith('part:')) {
+            const x = ptGet(pj.current, r.key.slice(5));
+            if (!typed) { bad('A part needs a name'); return; }
+            if (x && typed !== x.name) pjAsk({ do: 'part_rename', id: pj.current, part: x.id, name: typed }, '', null);
             lib.ren = null; renderLib(); return;
         }
         if (!typed) { bad(folder ? 'A folder needs a name' : 'A script needs a name'); return; }
@@ -4148,7 +4171,7 @@
     function libNew(folder, part) {
         if (state.prompting) { flash('Stop the prompter first', 'warning'); return; }
         if (!send({ type: 'new_script', folder, part })) return;
-        lib.fresh = Date.now();         // named as soon as it is in the list
+        lib.fresh = Date.now(); lib.write = true;       // written in as soon as it is up
         if (folder) libFold('folder:' + folder, false);
         libTab('scripts');
     }
@@ -4189,7 +4212,22 @@
         remember('autocue.libTab', lib.tab);
         const folder = libFind(key).folder;
         if (folder) libFold('folder:' + folder, false);
-        libName4(key);
+        const write = lib.write && !copied;
+        lib.write = false;
+        if (write && wordEls.length) libWrite(); else libName4(key);
+    }
+    // A new script: its row shut, and the caret in its first line (29 Dec 2026: it opened with its menu and its name to type)
+    function libWrite() {
+        lib.open = lib.ren = null;
+        renderLib();
+        if (PHONE.matches) phoneGo('read');
+        startEditing(true);
+        const line = document.createElement('p'), at = document.createRange();
+        line.append(document.createElement('br'));
+        preview.append(line);
+        at.setStart(line, 0);
+        getSelection().removeAllRanges();
+        getSelection().addRange(at);
     }
     const LIB_DO = {
         ren: k => libName4(k), 'ren-ok': () => libName4Ok(), 'ren-no': () => libName4No(),
@@ -4202,30 +4240,98 @@
         close: () => closeScript(), del: k => libDelete(k), load: k => libLoad(k), 'ask-no': () => { lib.ask = lib.open = null; renderLib(); },
         'new-in': (k, d) => libNew(d.folder), 'folder-ren': (k, d) => libName4('folder:' + d.folder),
         'folder-del': (k, d) => { if (armed('folder:' + d.folder, renderLib)) { if (send({ type: 'delete_folder', folder: d.folder })) flash('Folder deleted'); renderLib(); } },
-        keep: () => { const m = /^#{1,6}\s+(.+?)\s*#*\s*$/m.exec(textarea.value); if (send({ type: 'save_script_as', name: m ? m[1] : 'Untitled' })) lib.fresh = Date.now(); },
+        keep: () => { const m = /^#{1,6}\s+(.+?)\s*#*\s*$/m.exec(textarea.value); if (send({ type: 'save_script_as', name: m ? m[1] : 'Untitled' })) { lib.fresh = Date.now(); lib.write = false; } },
         clear: () => clearPick.open(),
         'rec-new': () => { if (send({ type: 'new_recording' })) flash('New session: the last one is in this list'); },
     };
     $('lib-list').addEventListener('click', e => {
-        // A second click in the same place names what the first one opened, even when the lines have moved under it
-        if (lib.last && e.detail > 1 && !PHONE.matches && e.timeStamp - lib.last.t < 500 && Math.hypot(e.clientX - lib.last.x, e.clientY - lib.last.y) < 8) {
-            const key = lib.last.key;
-            lib.last = null;
-            libName4(key);
-            return;
-        }
         const b = e.target.closest('button');
         if (!b) return;
         const d = b.dataset;
         if (d.pick) { pjPick(d.pick); return; }
         if (d.pt) { PT_DO[d.pt](d); return; }
-        lib.last = d.script || (d.fold && d.fold.startsWith('folder:')) ? { key: d.script || d.fold, t: e.timeStamp, x: e.clientX, y: e.clientY } : null;
         if (d.fold) { libFold(d.fold, !d.shut); renderLib(); }
         else if (d.more) { lib.open = lib.open === d.more ? null : d.more; lib.ask = null; renderLib(); }
         else if (d.rec) { const key = 'rec:' + d.rec; lib.open = lib.open === key ? null : key; lib.sure = null; renderLib(); }
         else if (d.script) libPick(d.script);
         else if (d.do) LIB_DO[d.do](d.k, d);
         else recAct(e, () => { if (PHONE.matches) phoneGo('review'); });
+    });
+
+    // ---- what a row is, and its menu: the same press everywhere in the suite. A right-click opens it, and a second click in the
+    // same place names what the first one was on, even when that opened something or the lines have moved under it
+    function rowOf(t) {
+        if (!t.closest || t.closest('#lib-ren, .acts, .form')) return '';
+        const row = t.closest('.r'), has = (what) => { const el = row && row.querySelector(`[data-${what}]`); return el ? el.dataset[what] : ''; };
+        if (t.closest('#lib-pick')) return !lib.all && pj.current ? 'project:' + pj.current : '';
+        if (!row) return '';
+        if (row.dataset.part) return 'part:' + row.dataset.part;
+        if (t.closest('#lib-sheet')) return !sheet || sheet.move || sheet.part || sheet.imp || sheet.form || pj.readOnly ? '' : row.dataset.to ? 'project:' + row.dataset.to : has('pj') === 'fold' && !(pj.groups.find(g => 'group:' + g.id === row.querySelector('[data-pj]').dataset.id) || { archive: true }).archive ? row.querySelector('[data-pj]').dataset.id : '';
+        return has('script') || (has('rec') ? 'rec:' + has('rec') : has('fold').startsWith('folder:') ? has('fold') : '');
+    }
+    function rowName(key) {
+        const [kind, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+        if (kind === 'project' || kind === 'group') { pjWait = null; if (kind === 'project') lib.all = false; sheet = { move: null, find: '', form: null, folds: {} }; pjForm(kind, id); return; }
+        if (sheet) pjClose();
+        libName4(key);
+    }
+    function rowMenu(key) {         // [what it says, what it does, whether it takes something away]
+        const id = key.slice(key.indexOf(':') + 1), rename = ['Rename', () => rowName(key)], s = libFind(key);
+        if (key.startsWith('part:')) {
+            const x = ptGet(pj.current, id);
+            return x ? [[x.recordings ? 'Record more' : 'Record', () => PT_DO.film({ id })], ptReads(x) && [x.script ? 'Change its script' : 'Add a script', () => PT_DO.open({ id })], rename, ['Delete', () => rowSure(`Delete ${x.name}?`, `${x.recordings ? pjSome(x.recordings, 'recording') + ' of it' + (x.recordings === 1 ? ' goes' : ' go') + ' with it. ' : ''}You can restore it from the recycle bin.`,
+                () => pjAsk({ do: 'part_remove', id: pj.current, part: id }, '', () => flash(`${x.name} is in the recycle bin`))), true]] : [];
+        }
+        if (key.startsWith('project:')) return pjGet(id) ? [(lib.all || pj.current !== id) && ['Use this project', () => PJ_DO.to({ id })], rename, ['Delete', () => { sheet = { move: null, find: '', form: null, folds: {} }; pjForm('sure', id); }, true]] : [];
+        if (key.startsWith('group:')) return [rename, ['Remove the folder, keep its projects', () => pjAsk({ do: 'group_remove', id }, '', null), true]];
+        if (key.startsWith('folder:')) return [['New script in it', () => libNew(id)], rename, !libMine().some(x => x.folder === id) && ['Delete', () => { if (send({ type: 'delete_folder', folder: id })) flash('Folder deleted'); }, true]];
+        if (key.startsWith('rec:')) {
+            const r = recordings.find(x => x.stamp === id);
+            return r ? [r.sound && !state.prompting && ['Listen and choose the sound', () => soundPick.open(id)], !r.current && !r.cleared && !state.prompting && ['Open this session', () => { if (send({ type: 'open_recording', stamp: id })) flash('Opening…'); }], rename, ['Move to…', () => pjOpen(['r:' + id])],
+                !(r.current && state.prompting) && ['Delete', () => { lib.open = key; lib.sure = id; renderLib(); const keep = document.querySelector('#lib-list [data-act="keep"]'); if (keep) { keep.focus({ preventScroll: true }); keep.scrollIntoView({ block: 'nearest' }); } }, true]] : [];
+        }
+        if (!s) return [];
+        const mine = s.source === 'saved', up = state.prompting && libLoaded(s);
+        return [!libLoaded(s) && ['Put it on the prompter', () => libPick(key)], mine && rename, s.source !== 'samples' && ['Move to…', () => pjOpen([libItem(s)])], [s.source === 'samples' ? 'Copy to my scripts' : 'Copy', () => LIB_DO.copy(key)],
+            !up && (mine || (s.drive && !s.drive.gone)) && [mine ? 'Delete' : 'Take out of this list', () => libDelete(key), true]];
+    }
+    let rowLast = null, rowFrom = null;
+    const rowBox = $('row-menu');
+    function rowShut(back) { if (rowBox.hidden) return; rowBox.hidden = true; if (back && rowFrom && rowFrom.isConnected) rowFrom.focus({ preventScroll: true }); }
+    function rowShow(x, y, name, its, note) {
+        rowBox.innerHTML = `<b>${escapeHtml(name)}</b>${note ? `<p>${escapeHtml(note)}</p>` : ''}`;
+        its.filter(Boolean).forEach(([say, does, bad]) => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem'); b.textContent = say; if (bad) b.className = 'bad'; b.onclick = () => { rowShut(); does(); }; rowBox.append(b); });
+        rowBox.hidden = false;
+        rowBox.style.left = Math.max(8, Math.min(x, innerWidth - rowBox.offsetWidth - 8)) + 'px';
+        rowBox.style.top = Math.max(8, Math.min(y, innerHeight - rowBox.offsetHeight - 8)) + 'px';
+        rowBox.querySelector('button').focus({ preventScroll: true });
+    }
+    // Deleting is asked about where the menu was
+    function rowSure(say, note, does) { const at = rowBox.style; rowShow(parseFloat(at.left), parseFloat(at.top), say, [['Keep it', () => {}], ['Delete', does, true]], note); }
+    $('tab-scripts').addEventListener('contextmenu', e => {
+        if (e.shiftKey || lib.sel || e.target.closest('input, textarea, a[href]')) return;        // the browser's own
+        const key = rowOf(e.target), its = key ? rowMenu(key).filter(Boolean) : [], row = e.target.closest('.r, #lib-pick');
+        if (!its.length || (e.pointerType === 'touch' && row.draggable)) return;                 // a finger held on one of those picks it up
+        e.preventDefault();
+        rowFrom = row.matches('button') ? row : row.querySelector('button');
+        const at = row.getBoundingClientRect(), byKey = !e.clientX && !e.clientY, name = row.querySelector('.n > span, .n > b');
+        rowShow(byKey ? at.left + 40 : e.clientX, byKey ? at.top + 30 : e.clientY, name ? name.textContent : '', its);
+    });
+    $('tab-scripts').addEventListener('click', e => {
+        if (PHONE.matches || lib.sel || e.pointerType === 'touch') { rowLast = null; return; }
+        const last = rowLast, again = last && e.detail > 1 && e.timeStamp - last.t < 500 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 8;
+        const key = !again && e.target.closest('.m, #lib-pick') ? rowOf(e.target) : '';
+        rowLast = key ? { key, t: e.timeStamp, x: e.clientX, y: e.clientY } : null;
+        if (again) { e.preventDefault(); e.stopPropagation(); rowName(last.key); }
+    }, true);
+    document.addEventListener('pointerdown', e => { if (!rowBox.contains(e.target)) rowShut(); }, true);
+    addEventListener('blur', () => rowShut());
+    rowBox.addEventListener('contextmenu', e => e.preventDefault());
+    rowBox.addEventListener('keydown', e => {
+        const all = [...rowBox.querySelectorAll('button')], by = { ArrowDown: 1, ArrowUp: -1, Tab: e.shiftKey ? -1 : 1 }[e.key];
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); rowShut(true); }
+        else if (by) { e.preventDefault(); all[(all.indexOf(document.activeElement) + by + all.length) % all.length].focus(); }
     });
 
     // ---- projects ("one current project" was chosen, 22 Dec 2026): new things go into the one in use, the lists show it, and
@@ -4253,22 +4359,23 @@
         const its = ptOf(pj.current), day = d => (d ? new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : '');
         return its.map((x, i) => {
             const say = x.kind === 'freestyle' ? 'Freestyle' : x.kind === 'interview' ? 'Interview' : x.kind === 'voiceover' && !x.script ? 'Voiceover, no script yet' : x.script ? x.script.title : 'Add a script';
-            const small = `<small class="${ptBare(x) || ptIs(x) ? 'now' : ''}">${ptIs(x) ? 'Filming now · ' : ''}${escapeHtml([say, x.recordings ? pjSome(x.recordings, 'recording') : day(x.day)].filter(Boolean).join(' · '))}</small>`;
+            const small = `<small class="${ptBare(x) || ptIs(x) ? 'now' : ''}">${ptIs(x) ? 'Ready to record · ' : ''}${escapeHtml([say, x.recordings ? pjSome(x.recordings, 'recording') : day(x.day)].filter(Boolean).join(' · '))}</small>`;
             const words = `<span class="n"><span>${i + 1}. ${escapeHtml(x.name)}</span>${small}</span>`;
-            return `<div class="r pt${ptIs(x) ? ' sel' : ''}">` + (ptReads(x) ? `<button class="m" type="button" data-pt="open" data-id="${libAttr(x.id)}">${words}</button>` : `<div class="m">${words}</div>`) +
-                `<button class="a" type="button" data-pt="film" data-id="${libAttr(x.id)}">${x.kind === 'voiceover' ? (x.recordings ? 'Record more' : 'Record this') : x.recordings ? 'Film more' : 'Film this'}</button></div>`;
-        }).join('') + `<div class="say pt-foot"><button class="a" type="button" data-pt="new">${libIcon('plus')}Add a part</button>${its.some(ptIs) ? '<button class="a" type="button" data-pt="finish">Finish filming</button>' : ''}</div>`;
+            if (lib.ren && lib.ren.key === 'part:' + x.id) return libRename();
+            return `<div class="r pt${ptIs(x) ? ' sel' : ''}" data-part="${libAttr(x.id)}">` + (ptReads(x) ? `<button class="m" type="button" data-pt="open" data-id="${libAttr(x.id)}">${words}</button>` : `<div class="m">${words}</div>`) +
+                `<button class="a" type="button" data-pt="film" data-id="${libAttr(x.id)}">${ptIs(x) && ptBare(x) ? 'Start without' : x.recordings ? 'Record more' : 'Record'}</button></div>`;
+        }).join('') + `<div class="say pt-foot"><button class="a" type="button" data-pt="new">${libIcon('plus')}Add a part</button>${its.some(ptIs) ? '<button class="a" type="button" data-pt="finish">Finish this part</button>' : ''}</div>`;
     }
     const PT_DO = {
         open: d => { sheet = { part: d.id, move: null, find: '', form: null, folds: {} }; pjSheet(); pjFocus(); },
-        film: d => { if (state.prompting) flash('Stop the prompter first', 'warning'); else ptFilm(d.id); },
+        film: d => { if (state.prompting) flash('Stop the prompter first', 'warning'); else { const x = ptGet(pj.current, d.id); if (x && ptIs(x) && ptBare(x)) { freeStart('new||' + (x.kind === 'voiceover' ? 'sound' : '')); if (PHONE.matches) phoneGo('free'); } else ptFilm(d.id); } },
         new: () => { sheet = { move: null, find: '', form: null, from: 'new' }; pjForm('part'); },
         finish: () => pjAsk({ do: 'part_finish' }, '', null),
     };
     const ptFilm = part => pjAsk({ do: 'part_film', id: pj.current, part }, '', () => { const x = ptGet(pj.current, part); if (x && !ptBare(x) && PHONE.matches) phoneGo('read'); });
     // A part has its script now. If it is being filmed already, the script goes up at once
     const ptGiven = part => { if (sheet) pjClose(); if (ptNow() && pj.filming.part === part && !state.prompting) ptFilm(part); };
-    // Film this was pressed in Studio, which shows this page: once for each press, to the part if it has no script yet
+    // Record was pressed in Studio, which shows this page: once for each press, to the part if it has no script yet
     function ptFilming() {
         const x = ptNow(), press = x ? String(pj.filming.from) : '';
         let seen = '';
@@ -4315,8 +4422,8 @@
     function pjPick(x) { if (lib.sel.has(x)) lib.sel.delete(x); else lib.sel.add(x); renderLib(); }
     const pjShown = () => { return lib.tab === 'recs' ? pjRecs().map(r => 'r:' + r.stamp) : lib.tab === 'scripts' ? pjScripts().map(libItem) : []; };
     function pjBars() {
-        const part = ptNow(), html = `${libIcon(lib.all ? 'find' : pj.current ? 'proj' : 'in', 'kind')}<span class="n"><b>${escapeHtml(lib.all ? 'Everything' : pjName(pj.current))}</b><small>` +
-            escapeHtml(pj.problem || (part ? `Filming ${part.name}${pj.filming.in === pj.current && !lib.all ? '' : ', ' + pjName(pj.filming.in)}` : lib.all ? `New ones go into ${pjName(pj.current)}` : pj.current ? 'New sessions go here' : pj.projects.length ? 'No project chosen: new sessions go here' : 'No projects yet: everything is here')) + `</small></span>${libIcon('ch')}`;
+        const part = ptNow(), html = `${libIcon(lib.all ? 'find' : pj.current ? 'proj' : 'in', 'kind')}<span class="n"><i>Project</i><b>${escapeHtml(lib.all ? 'Everything' : pjName(pj.current))}</b><small>` +
+            escapeHtml(pj.problem || (part ? `Recording into ${part.name}${pj.filming.in === pj.current && !lib.all ? '' : ', ' + pjName(pj.filming.in)}` : lib.all ? `New ones go into ${pjName(pj.current)}` : pj.current ? 'New sessions go here' : pj.projects.length ? 'No project chosen: new sessions go here' : 'No projects yet')) + `</small></span><span class="chg">${pj.current || lib.all ? 'Change' : 'Choose'}${libIcon('ch')}</span>`;
         if ($('lib-pick').innerHTML !== html) $('lib-pick').innerHTML = html;
         $('lib-sel').classList.toggle('on', !!lib.sel); $('lib-sel').setAttribute('aria-pressed', !!lib.sel);
         $('lib-sel-bar').hidden = !lib.sel;
@@ -4337,7 +4444,7 @@
             const box = (value, hint) => `<input id="pj-name" type="text" maxlength="80" autocomplete="off" enterkeyhint="done" value="${libAttr(value)}" placeholder="${hint}" aria-label="Name">${bad}`;
             const backUp = id => { const b = backups[id] || {}; return `<button class="a" type="button" data-pj="backup" data-id="${id}"${b.state === 'working' ? ' disabled' : ''}>${b.state === 'working' ? 'Backing up' : 'Back up to Google Drive'}</button>${b.said ? `<p role="status">${escapeHtml(b.said)}</p>` : ''}`; };
             if (form.kind === 'new') html = top('New project') + `<div class="form">${box('', 'What is the video called?')}<button class="a main" type="button" data-pj="make">${move ? 'Make it and move here' : 'Make it and use it'}</button></div>`;
-            else if (form.kind === 'part') html = top('New part') + `<div class="form">${box('', 'What is filmed in it?')}<button class="a main" type="button" data-pj="pt-make">Add it</button></div>`;
+            else if (form.kind === 'part') html = top('New part') + `<div class="form">${box('', 'What is in it?')}<button class="a main" type="button" data-pj="pt-make">Add it</button></div>`;
             else if (form.kind === 'project' && p) html = top(p.name) + `<div class="form"><p>${pjCount(p.id)}</p>${box(p.name, 'Name')}<button class="a main" type="button" data-pj="rename">Rename</button>` +
                 `<p>Folder</p><div class="pair"><button class="a${p.group ? '' : ' on'}" type="button" data-pj="group" data-to="">None</button>${pj.groups.map(x => `<button class="a${p.group === x.id ? ' on' : ''}" type="button" data-pj="group" data-to="${x.id}">${escapeHtml(x.name)}</button>`).join('')}<button class="a" type="button" data-pj="form" data-kind="group-new" data-id="${p.id}">New folder…</button></div>` +
                 backUp(p.id) + `<button class="a bad" type="button" data-pj="form" data-kind="sure" data-id="${p.id}">Delete this project…</button></div>`;
@@ -4405,6 +4512,7 @@
         const was = pj.current;
         pj = { ...pj, ...d };
         if (pj.current !== was) lib.open = null;
+        if (!latestHtml && !state.loadedScript && !editing) $('preview').innerHTML = quickRecord();
         renderLib();
         // A project's own page says which folder it is in: the answer to a press there arrives before the new list does
         if (sheet && sheet.form && sheet.form.kind === 'project') { const typed = $('pj-name') ? $('pj-name').value : null; pjSheet(); if (typed !== null && $('pj-name')) $('pj-name').value = typed; }
@@ -4473,7 +4581,6 @@
         'let-go': d => pjAsk({ do: 'let_go', key: d.id }, '', null),
     };
     $('lib-pick').addEventListener('click', () => pjOpen());
-    $('lib-import').addEventListener('click', () => impOpen());
     $('lib-sheet').addEventListener('click', e => { const b = e.target.closest('[data-pj]'); if (b) PJ_DO[b.dataset.pj](b.dataset); });
     $('lib-sheet').addEventListener('input', e => { if (e.target.id === 'pj-find') { sheet.find = e.target.value.trim(); pjSheet(); } });
     $('lib-sheet').addEventListener('keydown', e => {
@@ -4537,7 +4644,7 @@
         if (!b) return;
         libNewShow(false);
         if (b.dataset.new === 'script') libNew('');
-        else { pjOpen(); pjForm('new'); }
+        else impOpen();
     });
     document.addEventListener('click', e => { if (!e.target.closest('#lib-new, #lib-new-box')) libNewShow(false); });
     $('lib-top').addEventListener('keydown', e => { if (e.key === 'Escape' && !$('lib-new-box').hidden) { e.stopPropagation(); libNewShow(false); $('lib-new').focus(); } });
@@ -4548,7 +4655,8 @@
             return;
         }
         const b = e.target.closest('button.m'), d = b && b.dataset;
-        if (e.key === 'F2' && d && (d.script || (d.fold || '').startsWith('folder:'))) { e.preventDefault(); libName4(d.script || d.fold); return; }
+        const named = e.key === 'F2' && rowOf(e.target);
+        if (named) { e.preventDefault(); rowName(named); return; }
         // The other keys are the prompter's while it reads, and after a click with the mouse
         if (!b || state.prompting || !b.matches(':focus-visible') || e.ctrlKey || e.metaKey || e.altKey) return;
         const all = [...document.querySelectorAll('#lib-list button.m')], i = all.indexOf(b), go = n => all[Math.max(0, Math.min(all.length - 1, n))].focus();

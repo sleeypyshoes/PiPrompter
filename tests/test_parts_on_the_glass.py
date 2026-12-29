@@ -1,5 +1,5 @@
 """
-A project's parts on the prompter's own screen, in a real browser with the controller's highlight (26 Dec 2026: Film this
+A project's parts on the prompter's own screen, in a real browser with the controller's highlight (26 Dec 2026: Record
 in Studio opened the prompter with every script and not the project just made, so nothing could be added to it there).
 """
 
@@ -33,8 +33,8 @@ class TestPartsOnTheGlass:
         """In order, each with its script or without, then the project's own scripts. The first not filmed yet is next."""
         got = await self.look(tmp_path, monkeypatch, """arrive(); standbyPick(); out.push(...rows(), at(), text('sb-scripts-where'),
           [...document.querySelectorAll('#sb-list .sb-script .sb-row-name')].map(e => e.textContent).join());""")
-        assert got == ["1. Intro | Opening · 2 recordings | Change script, Film more", "2. The field | No script yet | Add a script, Film this",
-                       "3. Walk and talk | Freestyle · Mon 28 Dec | Film this", "pt-script-p2", "Potato history", "Opening"]
+        assert got == ["1. Intro | Opening · 2 recordings | Change script, Record more", "2. The field | No script yet | Add a script, Record",
+                       "3. Walk and talk | Freestyle · Mon 28 Dec | Record", "pt-script-p2", "Potato history", "Opening"]
 
     async def test_a_project_only_here_is_as_it_was(self, tmp_path, monkeypatch):
         got = await self.look(tmp_path, monkeypatch, "arrive(null, 'b'); standbyPick(); out.push(rows().length, !!document.getElementById('pt-new'), text('sb-list').includes('Welcome'));")
@@ -50,8 +50,16 @@ class TestPartsOnTheGlass:
         """Pressed in Studio for a part with none: the prompter opens in that project. Once for each press."""
         got = await self.look(tmp_path, monkeypatch, """arrive(null, 'b'); out.push(showing()); arrive(film('p2')); out.push(showing(), at(), rows()[1], text('sb-filming'));
           standbyScripts(false); arrive(film('p2')); out.push(showing()); arrive(film('p2', 2)); out.push(showing()); arrive(film('p1', 3)); out.push(showing(), at());""")
-        assert got == ["main", "scripts", "pt-script-p2", "2. The field | Filming now · No script yet | Add a script, Film this",
-                       "Filming The field. No script for it yet", "main", "scripts", "main", "sb-start"]
+        assert got == ["main", "scripts", "pt-script-p2", "2. The field | Ready to record · No script yet | Add a script, Start without",
+                       "For The field. No script for it yet", "main", "scripts", "main", "sb-start"]
+
+    async def test_one_press_of_record_is_enough(self, tmp_path, monkeypatch):
+        """With the part up and no script, the row starts without one instead of asking for Record again. A freestyle part has Start."""
+        got = await self.look(tmp_path, monkeypatch, """arrive(film('p2')); document.getElementById('pt-film-p2').click(); out.push(JSON.stringify(asked[asked.length - 1]));
+          parts[1].kind = 'voiceover'; arrive(film('p2')); document.getElementById('pt-film-p2').click(); out.push(JSON.stringify(asked[asked.length - 1]));
+          arrive(film('p3', 2)); out.push(showing(), at(), document.getElementById('sb-start').disabled); document.getElementById('sb-start').click(); out.push(JSON.stringify(asked[asked.length - 1]));""")
+        assert got == ['{"type":"start_freestyle","mode":"new","target":""}', '{"type":"start_freestyle","mode":"new","target":"","sound":true}',
+                       "main", "sb-start", False, '{"type":"start_freestyle","mode":"new","target":""}']
 
     async def test_somebody_reading_is_not_taken_away_from_it(self, tmp_path, monkeypatch):
         got = await self.look(tmp_path, monkeypatch, "arrive(); prompterActive = () => true; arrive(film('p2')); out.push(showing());")
@@ -125,8 +133,13 @@ class TestPartsOnTheRemote:
     async def test_the_parts_come_first_in_the_project(self, tmp_path, monkeypatch):
         got = await self.look(tmp_path, monkeypatch, """arrive(film('p2')); out.push(...rows(), document.querySelector('#lib-pick small').textContent);
           press('finish'); out.push(last()); pjDone({ do: 'part_finish', ok: true }); arrive(null, 'b'); out.push(rows().length);""")
-        assert got == ["1. Intro | Opening · 2 recordings | Film more", "2. The field | Filming now · Add a script | Film this",
-                       "3. Walk and talk | Freestyle · Mon 28 Dec | Film this", "Filming The field", '{"do":"part_finish"}', 0]
+        assert got == ["1. Intro | Opening · 2 recordings | Record more", "2. The field | Ready to record · Add a script | Start without",
+                       "3. Walk and talk | Freestyle · Mon 28 Dec | Record", "Recording into The field", '{"do":"part_finish"}', 0]
+
+    async def test_starting_without_a_script(self, tmp_path, monkeypatch):
+        """The part is up already: the row starts, and doesn't ask Studio for it again."""
+        got = await self.look(tmp_path, monkeypatch, """arrive(film('p2')); press('film', 'p2'); out.push(JSON.stringify(asked.filter(m => m.type === 'start_freestyle')), asked.some(m => m.do === 'part_film'));""")
+        assert got == ['[{"type":"start_freestyle","mode":"new","target":""}]', False]
 
     async def test_a_part_added_and_filmed(self, tmp_path, monkeypatch):
         got = await self.look(tmp_path, monkeypatch, """arrive(); press('new'); document.getElementById('pj-name').value = 'Outro'; pick('pt-make'); out.push(last()); pjDone({ do: 'part_make', ok: true, id: 'p4' }); out.push(!!sheet);
@@ -144,6 +157,40 @@ class TestPartsOnTheRemote:
         assert got == ['{"type":"new_script","folder":"","part":"p2"}', '{"do":"import","items":[{"id":"d2"}],"part":"p2"}', False,
                        '{"do":"part_script","id":"a","part":"p2","script":{"filename":"Opening.md","source":"saved","title":"Opening"}}', False,
                        '{"do":"part_script","id":"a","part":"p1","script":null}', '{"do":"part_film","id":"a","part":"p2"}']
+
+    MENU = """const ev = (e, type, more) => { const b = e.getBoundingClientRect(); return e.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: b.left + 20, clientY: b.top + 10, ...more })); };
+          const partRow = id => document.querySelector(`#lib-list [data-part="${id}"] .m`), items = () => [...document.querySelectorAll('#row-menu button')].map(b => b.textContent).join(', '), choose = t => [...document.querySelectorAll('#row-menu button')].find(b => b.textContent === t).click();
+          const twice = e => { const b = e.getBoundingClientRect(), on = { bubbles: true, cancelable: true, clientX: b.left + 20, clientY: b.top + 10 }; e.dispatchEvent(new MouseEvent('click', { ...on, detail: 1 })); document.elementFromPoint(on.clientX, on.clientY).dispatchEvent(new MouseEvent('click', { ...on, detail: 2 })); };
+          """
+
+    async def test_a_right_click_opens_the_menu(self, tmp_path, monkeypatch):
+        """29 Dec 2026: it was the browser's own here, and Studio's menu on every other page. With Shift it is still the browser's."""
+        got = await self.look(tmp_path, monkeypatch, self.MENU + """arrive(); out.push(ev(partRow('p1'), 'contextmenu'), items()); ev(partRow('p3'), 'contextmenu'); out.push(items());
+          document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); out.push(document.getElementById('row-menu').hidden, ev(partRow('p1'), 'contextmenu', { shiftKey: true }), document.getElementById('row-menu').hidden);
+          ev(partRow('p1'), 'contextmenu'); choose('Record more'); out.push(last()); pjWait = null; ev(partRow('p2'), 'contextmenu'); choose('Add a script'); out.push(sheet.part);""")
+        assert got == [False, "Record more, Change its script, Rename, Delete", "Record, Rename, Delete", True, True, True, '{"do":"part_film","id":"a","part":"p1"}', "p2"]
+
+    async def test_deleting_from_the_menu_asks_first(self, tmp_path, monkeypatch):
+        got = await self.look(tmp_path, monkeypatch, self.MENU + """arrive(); const n = asked.length; ev(partRow('p1'), 'contextmenu'); choose('Delete'); out.push(asked.length - n, document.querySelector('#row-menu p').textContent, items());
+          choose('Keep it'); out.push(asked.length - n); ev(partRow('p1'), 'contextmenu'); choose('Delete'); choose('Delete'); out.push(last());""")
+        assert got == [0, "2 recordings of it go with it. You can restore it from the recycle bin.", "Keep it, Delete", 0, '{"do":"part_remove","id":"a","part":"p1"}']
+
+    async def test_a_double_click_names_it(self, tmp_path, monkeypatch):
+        """A part, which the first click opened; a script, as before; and the project in use."""
+        got = await self.look(tmp_path, monkeypatch, self.MENU + """const box = () => document.getElementById('lib-ren'), enter = (b, t) => { b.value = t; b.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); };
+          state.samples.saved = [{ name: 'Opening', title: 'Opening', filename: 'Opening.md', source: 'saved', folder: '', path: [], project: 'a' }]; arrive();
+          twice(partRow('p1')); out.push(!!sheet, box().value); enter(box(), 'Start'); out.push(last(), !!box()); twice(partRow('p3')); out.push(box().value); lib.ren = null; renderLib();
+          twice(document.querySelector('#lib-list [data-script]')); out.push(box().value); lib.ren = null; renderLib();
+          twice(document.getElementById('lib-pick')); out.push(document.getElementById('pj-name').value); enter(document.getElementById('pj-name'), 'Spuds'); out.push(last());""")
+        assert got == [False, "Intro", '{"do":"part_rename","id":"a","part":"p1","name":"Start"}', False, "Walk and talk", "Opening", "Potato history", '{"do":"rename","id":"a","name":"Spuds"}']
+
+    async def test_quick_record_with_nothing_open(self, tmp_path, monkeypatch):
+        """29 Dec 2026: with no script open there was no telling how to record one without a project."""
+        got = await self.look(tmp_path, monkeypatch, """state.loadedScript = null; setScriptHtml(''); arrive(null, 'a'); const says = () => document.getElementById('preview').textContent, on = q => document.querySelector(`#preview [data-empty=${q}]`);
+          out.push(says().includes('Pick a part of Potato history'), on('part').textContent); on('part').click(); out.push(last()); pjWait = null; on('loose').click(); out.push(last()); pjWait = null; arrive(null, '');
+          out.push(says().includes('Quick record'), says().includes('in a project later'), document.querySelector('#lib-pick .chg').textContent); on('choose').click(); out.push(lib.all, lib.tab);""")
+        assert got[0] is True and got[2] == '{"do":"part_film","id":"a","part":"p2"}' and got[3] == '{"do":"choose","id":""}'
+        assert got[4:] == [True, True, "Choose", True, "scripts"]
 
     async def test_film_this_in_studio_opens_the_scripts_there(self, tmp_path, monkeypatch):
         """Shown inside Studio, once for each press. A remote of its own is left where it is."""
