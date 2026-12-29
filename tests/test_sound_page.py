@@ -195,8 +195,8 @@ class TestTheMicrophone:
     async def test_as_it_stands(self, desk):
         await do(desk, "mic", 3)
         s = (await do(desk, "stay"))[1]
-        assert s["mic"]["name"] == "USB Advanced Audio Device" and s["mic"]["plugged"] and s["mic"]["input"] == 67
-        assert s["final"] == {"choice": "same", "name": "USB Advanced Audio Device"} and s["locked"] == ""
+        assert s["mic"]["name"] == monitor.ADAPTER and s["mic"]["plugged"] and s["mic"]["input"] == 67
+        assert s["final"] == {"choice": "same", "name": monitor.ADAPTER} and s["locked"] == ""
 
     async def test_a_name_of_his_own_is_kept_and_shown_everywhere(self, desk, monkeypatch):
         await do(desk, "mic", 3)
@@ -207,7 +207,7 @@ class TestTheMicrophone:
         monkeypatch.setattr("autocue.server.input_devices", lambda: [dict(desk.mics[0])])
         monkeypatch.setattr("autocue.server.rescan_devices", lambda: None)
         assert body(await desk._handle_get_audio_devices(None))["devices"][0]["label"] == "Desk mic"
-        assert (await do(desk, "name", ""))[1]["mic"]["name"] == "USB Advanced Audio Device"
+        assert (await do(desk, "name", ""))[1]["mic"]["name"] == monitor.ADAPTER
 
     async def test_unplugged_is_said_and_no_other_is_taken(self, desk):
         await do(desk, "mic", 3)
@@ -460,3 +460,59 @@ class TestOnTheScreens:
         groups = {g.split('"')[0] for g in page.split('data-menu="')[1:]}
         said = page[page.index("const MENU_WHY = {"):page.index("// In the order they are shown")]
         assert len(groups) == 8 and all(f"            {g}: '" in said for g in groups if g.isidentifier())
+
+
+def at(level):
+    return 10 ** (level / 20)
+
+
+EMPTY_SOCKET = ((1, at(-79)), (1, at(-88)), (3, at(-78)))       # as measured on the Pi's adapter, 29 Dec 2026
+
+
+class TestWhetherAMicIsThere:
+    def test_a_socket_with_nothing_in_it_waits_for_a_mic(self):
+        """It was called Working, and the empty recording was found out about afterwards."""
+        ear, now = heard(*EMPTY_SOCKET)
+        assert ear.waiting and ear.says(now)["state"] == "Waiting for a mic" and "plugged in" in ear.says(now)["say"]
+        assert heard((1.5, at(-78)))[0].says(101.5)["state"] == "Listening"        # not judged before it was listened to
+
+    def test_a_mic_in_a_quiet_room_is_there(self):
+        assert heard((20, at(-64)))[0].waiting is False
+        ear, now = heard((3, at(-78)), (1, at(-35)), (20, at(-78)))         # once heard it stays, however quiet it gets
+        assert ear.met and not ear.waiting and ear.says(now)["state"] == "Working"
+
+    def test_the_click_of_a_plug_is_not_a_mic(self):
+        ear, _ = heard((4, at(-78)), (0.2, at(-10)), (4, at(-78)))
+        assert ear.waiting and not ear.met
+
+    def test_the_gain_makes_no_mic_of_noise_and_no_noise_of_a_mic(self):
+        for gain, peak, waits in ((24, -54, True), (-24, -90, False)):
+            ear = Ear()
+            for i in range(50):
+                ear.note(100 + i / 10, at(peak), gain)
+            assert ear.waiting is waits
+
+    def test_a_mic_that_is_off_is_still_no_sound(self):
+        ear, now = heard((5, 0.0))
+        assert ear.says(now)["state"] == "No sound"
+
+    def test_known_while_closed_and_forgotten_when_unplugged(self):
+        ear, now = heard(*EMPTY_SOCKET)
+        ear.note(now + 60, at(-78))
+        assert ear.waiting
+        ear, _ = heard((5, at(-30)))
+        ear.afresh()
+        assert ear.met
+        ear.unplugged()
+        assert not ear.met and not ear.waiting
+
+    async def test_an_ai_is_told_before_anything_is_recorded(self, desk):
+        desk.ear, _ = heard(*EMPTY_SOCKET)
+        assert any("heard nothing since it was plugged in" in p for p in desk.assist.now()["problems"])
+        desk.ear, _ = heard((5, at(-30)))
+        assert not any("heard nothing" in p for p in desk.assist.now()["problems"])
+
+    async def test_turning_the_level_does_not_lose_the_mic(self, desk):
+        desk.ear, _ = heard((5, at(-30)))
+        await do(desk, "gain", 6)
+        assert desk.ear.met and desk.ear.heard == []

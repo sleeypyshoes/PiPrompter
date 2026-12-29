@@ -48,6 +48,11 @@ QUIET = -24.0           # a voice whose peaks stay under this wants turning up
 LOUD = -3.0             # and over this, turning down
 SPEAKING = 10.0         # a voice stands this far over the room
 
+# An adapter with nothing in its socket sounds almost like nothing: peaks of about -78 on the Pi's (29 Dec 2026). Both before the gain
+EMPTY = -70.0           # nothing ever heard, and all of it under this: there may be no mic at all
+HEARD = -60.0           # over this for half a second, not the click of a plug: there is one, however quiet the room is afterwards
+WAITING = "Waiting for a mic"
+
 
 def db(value: float) -> float:
     return round(20 * math.log10(value), 1) if value > 1e-5 else -100.0
@@ -60,8 +65,27 @@ class Ear:
 
     def __init__(self) -> None:
         self.heard: list[tuple[float, float]] = []      # (when, highest peak) of each tenth of a second
+        self.unplugged()
 
-    def note(self, now: float, peak: float) -> None:
+    def afresh(self) -> None:
+        """The same mic at another level: what it sounds like is judged again, but not whether it is there."""
+        self.heard = []
+
+    def unplugged(self) -> None:
+        """Whatever is plugged in next has yet to be heard."""
+        self.heard = []
+        self.met = False            # something was heard since it was plugged in
+        self.waiting = False        # nothing was, though it was listened to. Kept while the mic is closed
+
+    def _meet(self, now: float, gain: float) -> None:
+        if self.met or now - self.heard[0][0] < 2.0:
+            return
+        peaks = [db(p) - gain for _, p in self.heard]
+        self.met = sum(p > HEARD for p in peaks[-30:]) >= 5
+        self.waiting = not self.met and float(np.percentile(peaks, 90)) < EMPTY
+
+    def note(self, now: float, peak: float, gain: float = 0.0) -> None:
+        """gain: the decibels it was turned up by here, which the noise of an empty socket was too."""
         if self.heard and now - self.heard[-1][0] > 2.0:
             self.heard = []                             # it was closed, or is another mic
         if self.heard and now - self.heard[-1][0] < 0.1:
@@ -71,15 +95,18 @@ class Ear:
             self.heard.append((now, peak))
         if now - self.heard[0][0] > self.KEPT:
             self.heard = [h for h in self.heard if now - h[0] <= self.KEPT]
+        self._meet(now, gain)
 
     def says(self, now: float) -> dict[str, str]:
         """{state, say}: the state in a word or two, and what to do about it."""
         if not self.heard or now - self.heard[-1][0] > 2.0:
             return {"state": "", "say": ""}
-        if now - self.heard[0][0] < 1.0:
+        if now - self.heard[0][0] < (1.0 if self.met else 2.0):
             return {"state": "Listening", "say": ""}
         peaks = [db(p) for _, p in self.heard]
         lately = max(db(p) for at, p in self.heard if now - at <= 3.0)
+        if self.waiting and lately > -100.0:        # not a sound at all is a mic that is off, or muted
+            return {"state": WAITING, "say": "Nothing heard yet. Check a microphone is plugged in and switched on, then say something"}
         if lately < SILENT:
             return {"state": "No sound", "say": "Is it switched on, or muted?"}
         if any(db(p) > LOUD for at, p in self.heard if now - at <= 3.0):
@@ -419,7 +446,7 @@ class SoundPage:
         card = self._card_of(mic["device"]) if mic else ""
         if not card or not await asyncio.to_thread(self.mixer.set_input, card, _level(to)):
             raise Refused("This microphone has no input level here. Set it on the microphone")
-        self.server.ear = Ear()                 # judged afresh at the new level
+        self.server.ear.afresh()
         self.server.quiet_mic.forget()
         await self.server.quiet_mic.tell()
 
@@ -435,7 +462,7 @@ class SoundPage:
         if not save_config(config):
             raise Refused("Couldn't save the settings")
         self.server.line_check.configure(config["line_check"])
-        self.server.ear = Ear()
+        self.server.ear.afresh()
         await self.server._line_check_changed()
 
     async def _do_out(self, to: Any) -> None:

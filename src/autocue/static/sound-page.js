@@ -228,7 +228,7 @@ function SoundPage(root, use) {
 
     // ---------------------------------------------------------------- the live level
     let drop = 0;
-    const COLOUR = { 'Working': 'ok', 'Listening': 'ok', 'Too quiet': 'warn', 'Too loud': 'bad', 'No sound': 'bad', 'Not plugged in': 'bad', 'None found': 'bad' };
+    const COLOUR = { 'Working': 'ok', 'Listening': 'ok', 'Too quiet': 'warn', 'Waiting for a mic': 'warn', 'Too loud': 'bad', 'No sound': 'bad', 'Not plugged in': 'bad', 'None found': 'bad' };
     let chip = null;
     function heard(l, gone) {
         if (chip !== l.state) {         // written only when it changes: ten times a second is for the bar alone
