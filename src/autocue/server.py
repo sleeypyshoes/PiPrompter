@@ -1986,8 +1986,10 @@ class WebServer:
         return web.json_response({**st, "phones": phones}, headers={"Cache-Control": "no-store"})
 
     async def _handle_light_marks(self, _request: web.Request) -> web.Response:
-        """The looks that "[lights: ...]" in a script can name; null when multicam doesn't answer."""
-        return web.json_response({"looks": await multicam_link.looks(self.multicam_url)}, headers={"Cache-Control": "no-store"})
+        """What "[lights: ...]" can say, and which in this script can't be done (light_names); {looks: null} when multicam doesn't answer."""
+        marks = self.parsed_script.light_marks if self.parsed_script else []
+        names = list(dict.fromkeys(m.look for m in marks if m.look))[:300]
+        return web.json_response(await multicam_link.light_names(self.multicam_url, names) or {"looks": None}, headers={"Cache-Control": "no-store"})
 
     async def _handle_try_light_mark(self, request: web.Request) -> web.Response:
         """Do what a mark does, before recording: {lights: what it says} or {flash: true}."""

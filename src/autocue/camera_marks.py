@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 AUTO = "auto"
 NEAR = 3        # words: put somewhere this soon after a mark, the reader is still at it
 FAR = 40        # words on at once is a jump, not reading
+MOST_BEFORE = 100       # marks that multicam takes at once
 
 
 def camera_for(name: str, cameras: list[dict[str, Any]]) -> str | None:
@@ -83,7 +84,7 @@ class CameraMarks:
 
 class LightMarks:
     """
-    The lights as the script has them at each place. A look belongs to all the words after its mark, so reading a line again
+    The lights as the script has them at each place. A look, or a colour or an animation, belongs to all the words after its mark, so reading a line again
     from further up, or starting in the middle, brings back the look of that place. A flash is only for its own word.
     """
 
@@ -111,7 +112,12 @@ class LightMarks:
         if look != self._look and not hopped:
             self._look = look
             if look is not None:        # come to by reading, it takes its time; anywhere else it should be on already
-                self._tell(look=look.look, seconds=look.seconds if word - NEAR <= look.at else 0.0)
+                here = word - NEAR <= look.at
+                cue: dict[str, Any] = {"look": look.look, "seconds": look.seconds if here else 0.0}
+                earlier = [m.look for m in marks if m.look and m.at <= look.at and m is not look]
+                if earlier and not (here and last is not None and last <= word <= last + FAR):
+                    cue["before"] = earlier[-MOST_BEFORE:]      # a colour on one light stands on the look that was on
+                self._tell(**cue)
         if self._flashed is not None and word < self._flashed - NEAR:
             self._flashed = None
         reading = last is not None and last <= word <= last + FAR

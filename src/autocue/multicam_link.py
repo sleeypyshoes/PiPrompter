@@ -239,11 +239,14 @@ async def script_camera(url: str, camera_id: str | None, timeout: float = TIMEOU
         return ""
 
 
-async def light_cue(url: str, look: str = "", seconds: float = 0.0, flash: bool = False, timeout: float = TIMEOUT) -> str:
-    """Bring on a look saved in multicam, by its name, or flash the lights once. "" if it did, else why not. Never raises."""
+async def light_cue(url: str, look: str = "", seconds: float = 0.0, flash: bool = False, before: list[str] | None = None, timeout: float = TIMEOUT) -> str:
+    """
+    Bring on a look saved in multicam, by its name, or a colour or an animation, or flash the lights once. "" if it did, else why not.
+    ``before``: the marks before this one, where the reader didn't come past them: a colour stands on the look before it. Never raises.
+    """
     try:
         async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session,
-                    session.post(f"{url}/api/lights/cue", json={"flash": True} if flash else {"look": look, "seconds": seconds},
+                    session.post(f"{url}/api/lights/cue", json={"flash": True} if flash else {"look": look, "seconds": seconds, **({"before": before} if before else {})},
                                  headers=key_headers(url), allow_redirects=False) as r):
             if r.status == 200:
                 return ""
@@ -264,6 +267,31 @@ async def looks(url: str, timeout: float = TIMEOUT) -> list[str] | None:
             return [str(x["name"]) for x in data.get("looks") or [] if isinstance(x, dict) and x.get("name")] if isinstance(data, dict) else None
     except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
         return None
+
+
+async def light_names(url: str, names: list[str], timeout: float = TIMEOUT) -> dict[str, Any] | None:
+    """
+    Which of these "[lights: ...]" can't be done, and what else one can say: {unknown: {name: why}, looks, colours, animations, lights}.
+    A multicam from before colours and animations only has its looks. None if it doesn't answer. Never raises.
+    """
+    try:
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session,
+                    session.post(f"{url}/api/lights/cue/check", json={"names": names}, headers=key_headers(url), allow_redirects=False) as r):
+            if r.status == 200:
+                data = await r.json(content_type=None)
+                if isinstance(data, dict) and isinstance(data.get("unknown"), dict):
+                    return {"unknown": data["unknown"], **{k: [str(x) for x in data.get(k) or []] for k in ("looks", "colours", "animations", "lights")}}
+                return None
+            if r.status not in (404, 405):
+                return None
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError, TypeError):
+        return None
+    there = await looks(url, timeout)
+    if there is None:
+        return None
+    known = {" ".join(x.split()).casefold() for x in there}
+    return {"unknown": {n: f"There is no look called {n}" for n in names if " ".join(n.split()).casefold() not in known},
+            "looks": there, "colours": [], "animations": [], "lights": []}
 
 
 async def picture(url: str, camera_id: str, timeout: float = 3.0) -> tuple[bytes, float | None, bool] | None:
