@@ -417,7 +417,7 @@ class Ups:
         if passed - self._warned and self.power is not True:
             self._warned |= passed
             await self.notify({"type": "ups_warning", "battery": battery,
-                               "message": f"Battery {battery}%: plug in the charger"})
+                               "message": f"The Pi's own battery is at {battery}%: plug in the Pi's charger"})
         if self.shutdown_at and battery <= self.shutdown_at:
             charging = self._charging()
             if charging or (charging is None and self._volts):
@@ -452,7 +452,7 @@ class Ups:
             if not self._held:
                 self._held = True
                 await self.notify({"type": "ups_warning", "battery": battery, "message":
-                                   f"Battery {battery}%: the Pi turns itself off after this. Plug in the charger"})
+                                   f"The Pi's own battery is at {battery}%: it turns itself off after this. Plug in its charger"})
             return
         if self._off_at is None:
             self._off_at = self.clock() + COUNTDOWN     # the screens count down from `off_in`
