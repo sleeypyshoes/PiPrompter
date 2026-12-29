@@ -4,6 +4,7 @@ went with it, and for good means only what this app made or copied in. Everythin
 """
 
 import asyncio
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -365,6 +366,26 @@ class TestNoFolderLeftBehind:
         await says(server, recordings={"shoot-a": "deleted"})
         await server.bin.for_good("recording", "shoot-a")
         assert sorted(p.relative_to(project).as_posix() for p in project.rglob("*")) == ["Final Cut Pro", "Final Cut Pro/1 Intro.fcpxml", "project.json"]
+
+    async def test_a_cut_made_beside_an_empty_one_goes_too(self, server):
+        """AnySync puts it there with a number; the empty one somebody saved, and another part's project, stay"""
+        project = Path(server.media_dir) / "Projects" / "Bikes"
+        part = project / "Recordings" / "1 Intro"
+        root = moved(server, recorded(server, A, "shoot-a"), part / "Take 1 (4 Dec 2026)")
+        (project / "project.json").write_text(json.dumps({"format": "project", "version": 1, "id": "p1", "name": "Bikes"}))
+        (part / "part.json").write_text(json.dumps({"format": "part", "version": 1, "project": "p1", "id": "x1", "name": "Intro"}))
+        (project / "Premiere").mkdir()
+        (project / "Premiere" / "1 Intro.prproj").write_bytes(gzip.compress(b"<saved/>"))
+        (project / "Premiere" / "1 Intro 2.prproj").write_bytes(b"filled")
+        blank(project / "Premiere" / "1 Intro 3.prproj")
+        note = root / "Misc" / "AnySync"
+        note.mkdir()
+        (note / "cut.json").write_text(json.dumps({"format": "cut", "version": 1, "name": "1 Intro"}))
+        (note / "made.json").write_text(json.dumps({"format": "made", "version": 1, "projects": [
+            {"file": "1 Intro 2.prproj", "sha256": hashlib.sha256(b"filled").hexdigest()}]}))
+        await says(server, recordings={"shoot-a": "deleted"})
+        await server.bin.for_good("recording", "shoot-a")
+        assert sorted(p.name for p in (project / "Premiere").iterdir()) == ["1 Intro 3.prproj", "1 Intro.prproj"]
 
     async def test_a_part_with_another_recording_stays(self, server):
         """Only a folder with nothing else in it goes"""

@@ -41,18 +41,24 @@ def noted(root: Path) -> set[str]:
     return set()
 
 
+def _filled(path: Path, sums: set[str]) -> bool:
+    """Whether a file is, to the byte, a project AnySync filled for the recording these sums are of."""
+    if not sums:
+        return False
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while block := f.read(1 << 20):
+            digest.update(block)
+    return digest.hexdigest() in sums
+
+
 def untouched(path: Path, sums: set[str]) -> bool:
     """Whether a Premiere project is as AnySync made it, with nothing of the person's in it. One that is open isn't, nor one we can't read."""
     if path.suffix.lower() != ".prproj" or path.is_symlink() or path.with_suffix(".prlock").exists():
         return False
     try:
-        if sums:
-            digest = hashlib.sha256()
-            with open(path, "rb") as f:
-                while block := f.read(1 << 20):
-                    digest.update(block)
-            if digest.hexdigest() in sums:
-                return True
+        if _filled(path, sums):
+            return True
         with gzip.open(path) as f:
             text = f.read(BLANK_BYTES + 1)
     except (OSError, EOFError, zlib.error):
@@ -84,6 +90,13 @@ def cuts(root: Path) -> list[Path]:
     premiere = project / "Premiere" / f"{name}.prproj"
     if premiere.is_file() and untouched(premiere, sums):
         found.append(premiere)
+    # Beside an empty one that somebody saved, AnySync puts the filled one with a number. Only its sum says it is this
+    # recording's: a blank one of that name may be another part's.
+    for path in premiere.parent.glob("*.prproj"):
+        if re.fullmatch(re.escape(name) + r" \d{1,3}", path.stem) and not path.with_suffix(".prlock").exists():
+            with contextlib.suppress(OSError):
+                if not path.is_symlink() and _filled(path, sums):
+                    found.append(path)
     for folder, ending in ("DaVinci Resolve", ".xml"), ("Final Cut Pro", ".fcpxml"):
         copy = project / folder / f"{name}{ending}"
         with contextlib.suppress(OSError):
