@@ -428,3 +428,69 @@ class TestTheSameFoldersInTheDrive:
         """Whatever becomes of the project meanwhile."""
         job = {"name": "Show", "facts": {"into": "", "under": "Potato history", "under_part": "2 The famine"}}
         assert delivery.remote(job, Path("R")) == "Shoots/Potato history/2 The famine/R"
+
+
+class TestPartsInARecordingsFolder:
+    """Suhail, 28 and 29 Dec 2026: a project's folder shows the edits first, with the parts' folders tucked into
+    Recordings. Nothing makes that layout yet: it is read wherever a part's folder is looked for, so that a project
+    tidied that way goes on working."""
+
+    @staticmethod
+    def tidied(tmp_path: Path) -> tuple[Path, Path]:
+        """A project with its part moved into Recordings: (the project's folder, the part's)."""
+        part = projectfolder.home(tmp_path, FOR, 2)
+        project = part.parent
+        (project / "Recordings").mkdir()
+        shutil.move(str(part), str(project / "Recordings" / part.name))
+        return project, project / "Recordings" / part.name
+
+    def test_a_part_in_recordings_is_found_and_no_second_folder_is_made(self, tmp_path):
+        """A new recording for that part goes in the folder it has."""
+        project, part = self.tidied(tmp_path)
+        assert projectfolder.home(tmp_path, FOR, 2) == part
+        assert [p.name for p in project.iterdir() if p.is_dir()] == ["Recordings"]
+
+    def test_its_recordings_are_looked_for_there(self, tmp_path):
+        """The part's folder is one that recordings are kept in, and Recordings itself is not."""
+        project, part = self.tidied(tmp_path)
+        homes = list(projectfolder.homes(tmp_path))
+        assert part in homes and project / "Recordings" not in homes
+
+    def test_a_recording_there_says_whose_it_is(self, tmp_path):
+        """Its project is the folder above Recordings, for its name and for a machine that fetches it."""
+        project, part = self.tidied(tmp_path)
+        assert projectfolder.under(tmp_path, part / "A recording") == (project.name, part.name)
+        told = projectfolder.said(part / "A recording")
+        assert told["project"] == {"id": "s1", "name": "Potato history", "folder": project.name}
+        assert told["part"]["id"] == "p2" and told["part"]["folder"] == part.name
+
+    def test_what_is_in_no_part_yet(self, tmp_path):
+        """A project that has "Not in a part yet" in Recordings gets its loose recordings there, and they say so."""
+        project, _ = self.tidied(tmp_path)
+        loose = project / "Recordings" / "Not in a part yet"
+        loose.mkdir()
+        assert projectfolder.home(tmp_path, {"project": "s1"}) == loose
+        assert projectfolder.said(loose / "A recording")["part"] is None
+        assert not (project / "Unsorted").exists()
+
+    def test_a_project_without_it_keeps_unsorted(self, tmp_path):
+        """A project laid out the first way is not changed."""
+        part = projectfolder.home(tmp_path, FOR, 2)
+        assert projectfolder.home(tmp_path, {"project": "s1"}) == part.parent / "Unsorted"
+        assert not (part.parent / "Recordings").exists()
+
+    def test_a_fetched_recording_goes_to_the_part_in_recordings(self, tmp_path):
+        """On a machine whose copy of the project is tidied, a recording fetched for the part joins it."""
+        project, part = self.tidied(tmp_path)
+        told = projectfolder.said(part / "A recording")
+        assert projectfolder.fetched(project.parent, told, make=True) == part
+        assert [p.name for p in project.iterdir() if p.is_dir()] == ["Recordings"]
+
+    def test_a_part_called_recordings_is_still_a_part(self, tmp_path):
+        """A part of that name at the top of a project says by its part.json that it is one."""
+        home = projectfolder.home(tmp_path, {**FOR, "part_name": "Recordings"}, 0)
+        assert home.name == "Recordings" and home in list(projectfolder.homes(tmp_path))
+        assert projectfolder.under(tmp_path, home / "A recording") == (home.parent.name, "Recordings")
+        assert projectfolder.above(home) == home.parent
+        (home / "A recording").mkdir()
+        assert home / "A recording" not in list(projectfolder.homes(tmp_path))

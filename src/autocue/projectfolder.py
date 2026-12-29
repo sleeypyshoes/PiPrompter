@@ -41,7 +41,9 @@ EDIT = "Edit"
 SCRIPTS = "Scripts"
 # The folders at the top of a project's folder that hold no recordings: the edit, the scripts, a folder for each editor
 # (Suhail, 29 Dec 2026), the finished videos, sounds, and what only the apps need. Studio keeps the same list (shoots.NotParts).
-NOT_PARTS = (EDIT, SCRIPTS, "Premiere", "DaVinci Resolve", "Final Cut Pro", "Finished", "Sounds", "Sounds and music", "Studio's own files")
+RECORDINGS = "Recordings"       # in a project laid out the newer way, the parts' folders are in this one
+LOOSE = "Not in a part yet"     # and this, in it, is what Unsorted was
+NOT_PARTS = (EDIT, SCRIPTS, RECORDINGS, "Premiere", "DaVinci Resolve", "Final Cut Pro", "Finished", "Sounds", "Sounds and music", "Studio's own files")
 LISTED = "scripts.json"
 VERSION = 1
 
@@ -79,6 +81,24 @@ def _free(parent: Path, name: str) -> Path:
         n += 1
         free = f"{name} {n}"
     return parent / free
+
+
+def parts_in(project: Path) -> list[Path]:
+    """
+    Every folder in a project's folder that a part's folder can be: those at its top, as all were at first, and those
+    in its Recordings folder, where the newer layout keeps them. Which of them are parts is for the caller to say.
+    """
+    inside = project / RECORDINGS
+    if (inside / PART).is_file():       # a part called Recordings: what is in it are its recordings
+        return _dirs(project)
+    return [p for p in _dirs(project) if p.name != RECORDINGS] + _dirs(inside)
+
+
+def above(part: Path) -> Path:
+    """The project's folder a part's folder (or Unsorted) is in: the one above it, or above the Recordings folder it is in."""
+    part = Path(part)
+    inside = part.parent.name == RECORDINGS and not (part.parent / PROJECT).is_file() and not (part.parent / PART).is_file()
+    return part.parent.parent if inside else part.parent
 
 
 DEEPEST = 8  # how many folders inside each other are looked into for a project's folder
@@ -135,7 +155,7 @@ def project_dir(media: Path, project: str, name: str = "", make: bool = False) -
 
 def part_dir(folder: Path, project: str, part: str, name: str = "", number: int = 0, make: bool = False) -> Path | None:
     """The folder of one part in its project's folder, by its id. `number`: its place in the order, from 1, when it is made."""
-    for each in _dirs(folder):
+    for each in parts_in(folder):
         if _read(each / PART, "part").get("id") == part:
             return each
     if not make or not part:
@@ -160,6 +180,8 @@ def home(media: Path, filmed: object, number: int = 0) -> Path | None:
     folder = project_dir(media, project, str(filmed.get("project_name") or ""), make=True)
     assert folder is not None
     if not filmed.get("part"):
+        if (folder / RECORDINGS / LOOSE).is_dir():
+            return folder / RECORDINGS / LOOSE
         (folder / UNSORTED).mkdir(exist_ok=True)
         return folder / UNSORTED
     return part_dir(folder, project, str(filmed["part"]), str(filmed.get("part_name") or ""), number, make=True)
@@ -173,8 +195,9 @@ def under(media: Path, root: Path) -> tuple[str, str]:
         except (OSError, ValueError):
             continue
         # The project's folder can be in folders of the person's own, so it is found by what it holds, not by how deep it is
-        if 3 <= len(parts) <= DEEPEST + 2 and (Path(root).parent.parent / PROJECT).is_file():
-            return parts[-3], parts[-2]
+        project = above(Path(root).parent)
+        if 3 <= len(parts) <= DEEPEST + 3 and (project / PROJECT).is_file():
+            return project.name, parts[-2]
     return "", ""
 
 
@@ -185,13 +208,14 @@ def said(root: Path) -> dict[str, Any] | None:
     fetches the recording needs to keep it in the same place there (`fetched`).
     """
     root = Path(root)
-    project = _read(root.parent.parent / PROJECT, "project")
+    whole = above(root.parent)
+    project = _read(whole / PROJECT, "project")
     if not project.get("id"):
         return None
     part = _read(root.parent / PART, "part")
-    if not part.get("id") and root.parent.name != UNSORTED:
+    if not part.get("id") and root.parent.name not in (UNSORTED, LOOSE):
         return None
-    return {"project": {"id": str(project["id"]), "name": str(project.get("name") or ""), "folder": root.parent.parent.name},
+    return {"project": {"id": str(project["id"]), "name": str(project.get("name") or ""), "folder": whole.name},
             "part": {"id": str(part["id"]), "name": str(part.get("name") or ""), "folder": root.parent.name} if part.get("id") else None}
 
 
@@ -219,8 +243,8 @@ def fetched(base: Path, told: object, make: bool = False) -> Path | None:
             folder.mkdir(parents=True, exist_ok=True)
             write_safely(folder / PROJECT, json.dumps({"format": "project", "version": VERSION, "id": pid, "name": str(about.get("name") or "")[:120]}, indent=2, ensure_ascii=False))
     if inner is None:
-        return folder / UNSORTED
-    made = next((f for f in _dirs(folder) if _read(f / PART, "part").get("id") == inner[0]), None)
+        return folder / RECORDINGS / LOOSE if (folder / RECORDINGS / LOOSE).is_dir() else folder / UNSORTED
+    made = next((f for f in parts_in(folder) if _read(f / PART, "part").get("id") == inner[0]), None)
     if made is None:
         wanted = folder / inner[1]
         made = wanted if not wanted.exists() or (wanted.is_dir() and not any(wanted.iterdir())) else _free(folder, inner[1])
@@ -235,7 +259,7 @@ def homes(media: Path) -> Iterator[Path]:
     yield Path(media) / "sessions"
     for place in places(media):
         for project in _found(place):
-            for each in _dirs(project):
+            for each in parts_in(project):
                 # A part that happens to be called Finished says by its part.json that it is a part
                 if each.name not in NOT_PARTS or (each / PART).is_file():
                     yield each

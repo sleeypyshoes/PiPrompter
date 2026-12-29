@@ -142,7 +142,10 @@ if (-not $project) {
         $own = Split-Path -Leaf $part
         $take = if ($name.Length -gt $own.Length + 6 -and $name.StartsWith($own + ' take ')) { $name.Substring($own.Length + 6) } else { '' }
         if ($name -ceq $own -or $take -match '^[0-9]{1,3}$') {
-            $cut = Join-Path (Join-Path (Split-Path -Parent $part) 'Premiere') ($name + '.prproj')
+            # The parts' folders are at the top of the project's folder, or in its Recordings folder
+            $whole = Split-Path -Parent $part
+            if ((Split-Path -Leaf $whole) -ceq 'Recordings' -and -not (Test-Path -LiteralPath (Join-Path $whole 'project.json'))) { $whole = Split-Path -Parent $whole }
+            $cut = Join-Path (Join-Path $whole 'Premiere') ($name + '.prproj')
             if (Test-Path -LiteralPath $cut -PathType Leaf) { $project = Get-Item -LiteralPath $cut }
         }
     }
