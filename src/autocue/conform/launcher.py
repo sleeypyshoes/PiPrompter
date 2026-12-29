@@ -131,6 +131,22 @@ if (-not $import) {
     $import = Get-ChildItem -LiteralPath $root -Recurse -File -Filter '* synced.xml' | Where-Object { $_.Name -notlike '* - Synced.xml' } | Select-Object -First 1
 }
 $project = Get-ChildItem -LiteralPath $root -Recurse -File -Filter *.prproj | Where-Object { $_.FullName -notmatch 'Auto-Save' } | Select-Object -First 1
+if (-not $project) {
+    # Filmed for a part of a project: AnySync keeps its cut in the project's Premiere folder, and says its name here.
+    # Only the part's own name is gone by ("1 Intro", "1 Intro take 2"), so that a note from elsewhere opens nothing.
+    $note = Join-Path $root 'Misc\AnySync\cut.json'
+    if (Test-Path -LiteralPath $note) {
+        $name = ''
+        try { $name = [string](Get-Content -LiteralPath $note -Raw -Encoding UTF8 | ConvertFrom-Json).name } catch { }
+        $part = Split-Path -Parent $root
+        $own = Split-Path -Leaf $part
+        $take = if ($name.Length -gt $own.Length + 6 -and $name.StartsWith($own + ' take ')) { $name.Substring($own.Length + 6) } else { '' }
+        if ($name -ceq $own -or $take -match '^[0-9]{1,3}$') {
+            $cut = Join-Path (Join-Path (Split-Path -Parent $part) 'Premiere') ($name + '.prproj')
+            if (Test-Path -LiteralPath $cut -PathType Leaf) { $project = Get-Item -LiteralPath $cut }
+        }
+    }
+}
 Write-Host ''
 if ($project) {
     Write-Host ('Opening the project: ' + $project.Name)
