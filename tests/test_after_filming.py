@@ -702,6 +702,30 @@ class TestTheListInTheShootFolder:
         await asyncio.sleep(0.05)
         assert (tmp_path / "jobs.json").read_bytes() == done
 
+    def test_whether_all_of_it_is_in_the_drive_is_said(self, tmp_path):
+        """Studio shows a recording as backed up only while nothing in it has changed since it was looked for there."""
+        job = {"stages": {"deliver": {"state": "done", "asked": False}}, "facts": {"shoot": str(tmp_path)}}
+        lists = jobslist.Lists(STAGES)
+
+        def said():
+            lists.put(job, set())
+            lists.settled()
+            return json.loads((tmp_path / "jobs.json").read_text())["backed_up"]
+
+        assert said() == 0
+        job["facts"].update(backed_up=1700000100, changed=1700000000.5)
+        assert said() == 1700000100000
+        job["facts"]["changed"] = 1700000200.5
+        assert said() == 0
+
+    async def test_a_change_after_it_was_backed_up_is_noticed(self, queue):
+        """The queue keeps when a backed up recording last changed, and nothing of one that isn't."""
+        queue.sync([{"stamp": STAMP, "name": "One", "updated": 5}])
+        assert "changed" not in queue.jobs[STAMP]["facts"]
+        queue.jobs[STAMP]["facts"]["backed_up"] = 10
+        queue.sync([{"stamp": STAMP, "name": "One", "updated": 20}])
+        assert queue.jobs[STAMP]["facts"]["changed"] == 20
+
     def test_why_it_stopped_is_among_the_notes(self):
         job = {"stages": {"ingest": {"state": "failed", "asked": True, "progress": None, "message": "The card was unplugged"}}, "notes": {}}
         assert jobslist.notes(job, STAGES) == ["The card was unplugged"] and jobslist.outcome(job, STAGES) == "stopped"
