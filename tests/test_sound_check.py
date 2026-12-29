@@ -322,7 +322,7 @@ class TestOnTheScreens:
     def test_the_prompter_has_a_pane(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
         assert "sound: () => standbyCheck(true)" in page and 'id="sb-check"' in page and "case 'soundcheck':" in page
-        assert re.search(r"\['main', 'review', 'footage', 'scripts', 'check', 'cams'\]", page)
+        assert re.search(r"\['main', 'glass', 'review', 'footage', 'scripts', 'check', 'cams'\]", page)
         assert "standbyCheck(false)" in page        # B goes back from it
 
 

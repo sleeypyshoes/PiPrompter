@@ -37,7 +37,7 @@ function Glass(root, hint, up) {
         home() {
             const n = next(), script = scriptHtml && totalWords ? standbyTitle() || 'Untitled script' : '';
             const wide = n ? ['next', 'Next to record, in ' + n.p.name, n.x.name, 'Open'] : script ? ['script', 'The script that is open', script, 'Open'] : ['scripts', 'Nothing left to record', 'Choose a script', 'Choose'];
-            return head('home', 'Studio', state(null, 'Ready') + btn('settings', 'settings', 'Settings')) +
+            return head('home', 'Studio', state(null, 'Ready') + btn('how', 'how', escapeHtml(showMe.label())) + btn('settings', 'settings', 'Settings')) +
                 `<button type="button" id="gl-next" class="gl-next" data-gl="${wide[0]}">${px('prompter', 6.25)}<span><i>${escapeHtml(wide[1])}</i><b>${escapeHtml(wide[2])}</b></span><span class="do">${wide[3]}</span></button>` +
                 '<div class="gl-tiles">' + [['projects', 'projects', 'Projects', 'Pick what to record'], ['kit', 'cameras', 'Mic and cameras', what()], ['last', 'recording', 'Last recording', [byId('sb-last').textContent, byId('sb-last-more').textContent].filter(Boolean).join(', ')]]
                     .map(([to, pic, name, say]) => `<button type="button" id="gl-${to}" class="gl-tile" data-gl="${to}">${px(pic, 5)}<b>${name}</b><i>${escapeHtml(say)}</i></button>`).join('') + '</div>';
@@ -223,6 +223,7 @@ function Glass(root, hint, up) {
         record(id) { film(S.pid, id); },
         kit() { go('kit', { back: S.page === 'stopped' }); },
         last() { S.at = 'gl-last'; standbyFootage(true); if (padNav.el) padFocus(padDefault(menuScope(), padItems(menuScope()))); },
+        how() { S.at = 'gl-how'; showMe.open(); },
         settings() { S.at = 'gl-settings'; standbyShow(false); },
         mode() { standbyMode(standby.mode === 'audio' ? 'video' : 'audio').then(draw); },
         mic() { S.at = 'gl-mic'; standbyCheck(true); },
@@ -248,8 +249,8 @@ function Glass(root, hint, up) {
     });
     up.addEventListener('click', e => { if (e.target.id === 'gl-up-start') RUN.record(); else if (e.target.id === 'gl-up-back') RUN.stop(); });
 
-    // Down from the wide button is Projects, the first under it, and not the one in the middle
-    function move(el, dir) { return el.id === 'gl-next' && dir === 'down' ? byId('gl-projects') : null; }
+    // Down from the wide button is Projects, the first under it, and not the one in the middle. Up is Settings, not the guide
+    function move(el, dir) { return el.id !== 'gl-next' ? null : dir === 'down' ? byId('gl-projects') : dir === 'up' ? byId('gl-settings') : null; }
     function back() {
         if (S.page === 'project') go('projects', {}, 'gl-p-' + S.pid);
         else if (S.page === 'ready') toProject(S.part);

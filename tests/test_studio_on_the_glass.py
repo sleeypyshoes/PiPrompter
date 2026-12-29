@@ -50,6 +50,13 @@ class TestStudioOnTheGlass:
         assert got == ["home", "gl-next", "Next to record, in Potato historyThe fieldOpen", "Mic and camerasSound and 2 cameras", False,
                        "gl-projects", "gl-last", "gl-next", "home"]
 
+    async def test_the_guide_can_be_opened_again(self, tmp_path, monkeypatch):
+        """Show me how is on Home, for whoever is new to it, and the highlight is back on it once the guide is shut."""
+        got = await look(tmp_path, monkeypatch, """const posts = [], f = fetch; fetch = (u, o) => { if (o && o.method === 'POST' && u === '/practice') posts.push(o.body); return f(u, o); };
+          await press(UP); out.push(at()); await press(LEFT); out.push(at()); await press(A); await wait(150); out.push(posts[0]);
+          showMe.arrived({ screen: 'welcome', step: -1 }); showMe.arrived({ screen: '' }); await wait(20); out.push(page(), at());""")
+        assert got == ["gl-settings", "gl-how", '{"do":"show"}', "home", "gl-how"]
+
     async def test_projects_then_parts_and_back_where_you_were(self, tmp_path, monkeypatch):
         """Each project says how far it is. Back goes to the one just left."""
         got = await look(tmp_path, monkeypatch, """await press(DOWN, A); const rows = () => [...document.querySelectorAll('#gl-list .gl-row')].map(r => r.innerText.replace(/\\n+/g, ' | '));
@@ -122,7 +129,7 @@ class TestStudioOnTheGlass:
           settings = { ...getSettings(), mirrorVertical: true, mirrorHorizontal: false, mirrorMenus: false }; applySettings(settings); out.push(is()); await press(DOWN); out.push(at()); await press(UP); out.push(at());
           await hold(MENU); out.push(is(), page()); await hold(MENU); out.push(is()); standbyShow(false); await wait(550); out.push(text('gl-hint').includes('BBack')); await hold(MENU); out.push(is()); await press(B); out.push(page());
           up('Field.md'); isPaused = false; previewing = true; activatePrompterMode(0); await hold(MENU); out.push(is(), previewing); await press(MENU); out.push(previewing);""")
-        assert got == ["true,true", "gl-projects", "gl-next", "false,false", "home", "true,true", "false,false", "home", "true,true", True, False]
+        assert got == ["true,true", "gl-projects", "gl-next", "false,false", "home", "true,true", True, "false,false", "home", "true,true", True, False]
 
     async def test_microphone_and_cameras(self, tmp_path, monkeypatch):
         """The sound page and the cameras' page open from here, and B comes back here."""

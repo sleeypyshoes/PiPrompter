@@ -275,8 +275,8 @@ class TestThePagesAreSentSqueezed:
             async with session.get(base + "/remote", headers={"Accept-Encoding": "gzip"}) as r:
                 await r.read()
         assert len(calls) == 1
-        kept = server._pages["remote.html"]
-        server._pages["remote.html"] = (kept[0] - 1, kept[1], kept[2])       # as if the file had been changed
+        kept = server._pages[("remote.html", False)]
+        server._pages[("remote.html", False)] = (kept[0] - 1, kept[1], kept[2])       # as if the file had been changed
         async with session.get(base + "/remote", headers={"Accept-Encoding": "gzip"}) as r:
             await r.read()
         assert len(calls) == 2

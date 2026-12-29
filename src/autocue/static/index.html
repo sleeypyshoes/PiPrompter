@@ -2836,7 +2836,8 @@ Ready when you are."></textarea>
                     setTimeout(() => { soundSaid.show(); soundPick.fresh(); clearOffer.show(); clearPick.fresh(); quietMic.show(); }, 300);       // never over a read, and back after it
                     if (data.freestyle) {
                         // A freestyle shoot is not a read: it is watched in the camera view. The prompter's own screen has a page for it
-                        if (data.prompting && !(glass.on && !cams.open)) camsShow(true, !!data.sound);
+                        if (glass.on && !cams.open) break;
+                        if (data.prompting) camsShow(true, !!data.sound);
                         break;
                     }
                     if (data.prompting) camsShow(false);
@@ -4447,7 +4448,7 @@ Ready when you are."></textarea>
                 return b === undefined ? '' : PAD_GLYPHS[b] || PAD_NAMES[b];
             },
             focus: el => padFocus(el), focused: () => padNav.el,
-            changed: () => { document.getElementById('sb-show-me').textContent = showMe.label(); },
+            changed: () => { document.getElementById('sb-show-me').textContent = showMe.label(); if (glass.on) { glass.draw(); glass.light(); } },
         });
         function showMeKey(action) { const k = (controls.keys[action] || [])[0]; return k ? keyName(k) : ''; }
         window.addEventListener('keydown', e => {
@@ -5887,7 +5888,8 @@ Ready when you are."></textarea>
             if (data.type === 'init') { applyReview(data.review); wasPrompting = !!data.prompting; }
             if (data.type === 'retakes') setTimeout(renderReview, 0);
             if (data.type === 'prompting_state') {
-                if (!wasPrompting && data.prompting) { oskClose(false); if (glass.on) glass.began(); }      // begun from the remote: not hidden behind the keys
+                if (!wasPrompting && data.prompting) oskClose(false);       // begun from the remote: not hidden behind the keys
+                if (!wasPrompting && data.prompting && glass.on) glass.began();
                 // The read has just stopped: the ready screen, open at how it went
                 if (wasPrompting && !data.prompting) setTimeout(() => { standbyShow(true); if (glass.on) glass.stopped(); else if (reviewHas()) standbyReview(true); }, 0);
                 wasPrompting = !!data.prompting;
