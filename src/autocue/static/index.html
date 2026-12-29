@@ -5908,6 +5908,7 @@ Ready when you are."></textarea>
         }
         // The Microphone tile's small level: five times a second while the ready screen is looked at, and
         // at rest once nobody has touched anything for two minutes, so the microphone is not kept open all day
+        const MIC_WAITS = ['Waiting for a mic', 'Level at zero', 'Muted'];       // nothing can be heard yet, and why
         let tileEar = '', tileAsking = false, tileTouched = Date.now(), tileDrop = 0;
         ['pointerdown', 'keydown'].forEach(e => window.addEventListener(e, () => { tileTouched = Date.now(); }, true));
         // Home and a part's own page have no level to show (gl-next, gl-start), but say "Check the mic" before Start is pressed
@@ -5968,7 +5969,7 @@ Ready when you are."></textarea>
             // The microphone: what is wrong with it, or its name
             const mic = audioDevices.find(d => d.index === currentAudioDevice);
             const micGone = !!missingAudioName || !audioDevices.length;
-            const micBad = micGone || tileEar === 'No sound' || tileEar === 'Too loud', micWaits = !micGone && tileEar === 'Waiting for a mic', micLow = micWaits || !micGone && tileEar === 'Too quiet';
+            const micBad = micGone || tileEar === 'No sound' || tileEar === 'Too loud', micWaits = !micGone && MIC_WAITS.includes(tileEar), micLow = micWaits || !micGone && tileEar === 'Too quiet';
             set('sb-mic', missingAudioName ? 'Not plugged in' : !audioDevices.length ? 'No mic. Scroll by hand'
                 : (micBad || micLow ? tileEar + ': ' : '') + (mic ? micShort(mic) : 'System default') + (voiceOn ? ' · Hey Studio on' : ''), micBad);
             dot('sb-mic-dot', micBad ? 'bad' : micLow ? 'warn' : '');
@@ -7526,7 +7527,7 @@ Ready when you are."></textarea>
             ear.asking = true;
             try {
                 const l = await (await fetch('/level')).json(), s = l.missing ? 'No sound' : l.state || '';
-                ear.say = !s || s === 'Listening' ? null : { say: s === 'Working' ? 'good' : s.toLowerCase(), state: s === 'Working' ? '' : s === 'Too quiet' || s === 'Waiting for a mic' ? 'warn' : 'bad' };
+                ear.say = !s || s === 'Listening' ? null : { say: s === 'Working' ? 'good' : s.toLowerCase(), state: s === 'Working' ? '' : s === 'Too quiet' || MIC_WAITS.includes(s) ? 'warn' : 'bad' };
                 readStrip();
             } catch (e) { /* the next one */ }
             ear.asking = false;
@@ -8001,6 +8002,7 @@ Ready when you are."></textarea>
             return l.missing ? "No microphone: it isn't connected, or couldn't be opened"
                 : !l.open ? 'Opening the microphone…'
                 : l.state === 'Waiting for a mic' ? 'Waiting for a mic: is one plugged in and switched on?'
+                : MIC_WAITS.includes(l.state) ? l.state + ': turn it up on the Sound page'
                 : l.clipping ? 'Clipping: far too loud. Turn the mic down'
                 : l.peak < -85 ? 'Silent: is the transmitter on and unmuted?'
                 : l.peak < -36 ? `Very quiet (peaks ${Math.round(l.peak)} dB)`

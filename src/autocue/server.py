@@ -4170,6 +4170,7 @@ class WebServer:
     async def _handle_level(self, request: web.Request) -> web.Response:
         """The mic's level, for the meter. Asking keeps the mic open for the next few seconds."""
         self._keep_mic_open()
+        self.sound_page.look_again()
         return web.json_response(self.level(), headers={"Cache-Control": "no-store"})
 
     async def _handle_listen_pcm(self, request: web.Request) -> web.StreamResponse:

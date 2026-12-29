@@ -32,7 +32,7 @@ from .judge import Heard, align, choose_words, same_word, sentence_at
 from .linecheck import LineCheck
 from .review_player import pieces_from
 from .script_parser import normalize_word
-from .soundpage import Refused
+from .soundpage import MUTED, Refused
 from .suite import one_program
 from .wavs import read_wav
 
@@ -259,8 +259,11 @@ class Assist:
             problems.append("A screen still shows another script")
         if s.is_prompting and not self._in_view():
             problems.append("The prompter isn't in view on any screen: open it in Studio, or on the tablet that shows the script")
-        if s.ear.waiting and not s.room.on:
-            problems.append("The microphone chosen has heard nothing since it was plugged in: it may be a socket with no mic in it. "
+        if s.ear.shut and not s.ear.met and not s.room.on:
+            problems.append("The input level inside the microphone's adapter is " + ("muted" if s.ear.shut == MUTED else "at 0")
+                            + ", so nothing can be heard. While nothing is being recorded, offer to turn it up: set_microphone with level 70")
+        elif s.ear.waiting and not s.room.on:
+            problems.append("The microphone chosen has heard no voice since it was plugged in: it may be a socket with no mic in it. "
                             "Have the person check it and say something, then look at audio_status, before anything is recorded")
         if doing == "stopped" and (quiet := s.quiet_mic.says()):
             problems.append(quiet)
@@ -298,6 +301,7 @@ class Assist:
 
     async def _sound(self, listen: float = 0.0) -> dict[str, Any]:
         s = self.server
+        await s.sound_page.look()
         level, until = s.level(), time.monotonic() + listen
         while listen and time.monotonic() < until + (2.0 if level.get("state") == "Listening" else 0.0):     # it had just opened
             s._keep_mic_open()
@@ -307,7 +311,7 @@ class Assist:
                 break
         page = await s.sound_page.state()
         told = {"now": level["now"], "peak": level["peak"], "average": level["average"], "clipping": level["clipping"], "says": level.get("state", ""),
-                "advice": level.get("say", ""), "heard": level["open"]}
+                "advice": level.get("say", ""), "open": level["open"], "heard": bool(level["open"] and (s.room.on or s.ear.met))}
         return {"microphone": page["mic"], "microphones": [{"id": m["index"], "name": m["name"], "chosen": m["on"]} for m in page["mics"]],
                 "level": told, "locked": page["locked"], "problem": self.trouble if not level["open"] else "",
                 "last_recording": s.quiet_mic.says() or "Nothing to say about its level"}

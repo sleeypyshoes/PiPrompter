@@ -198,7 +198,7 @@ beside it offers the Remote and Multicam. `sudo bash tools/pi-screen/screen.sh p
 
 `/remote` is for whoever runs the shoot. The script has most of the page, with the live cameras beside it on a computer; the
 Cameras button hides them. Drag the line between the two to make either larger. Live switching and
-each camera's settings are in reach there, and the microphone's level is always at the top. "Waiting for a mic" there means nothing has been heard since it was plugged in: an adapter
+each camera's settings are in reach there, and the microphone's level is always at the top. "Waiting for a mic" there means no voice has been heard since it was plugged in: an adapter
 with no microphone in it, perhaps. A− and A+ size the script on this page only:
 the prompter's own text size is behind the three dots. The button with the script's name opens the list: projects with their parts, a green tick on each part
 that is recorded, and scripts with no project. Record on a part puts its script up, and nothing records until Start. With no
