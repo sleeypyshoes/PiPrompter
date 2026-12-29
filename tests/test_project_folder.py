@@ -492,3 +492,5 @@ class TestPartsInARecordingsFolder:
         assert home.name == "Recordings" and home in list(projectfolder.homes(tmp_path))
         assert projectfolder.under(tmp_path, home / "A recording") == (home.parent.name, "Recordings")
         assert projectfolder.above(home) == home.parent
+        (home / "A recording").mkdir()
+        assert home / "A recording" not in list(projectfolder.homes(tmp_path))

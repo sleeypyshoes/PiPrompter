@@ -88,7 +88,10 @@ def parts_in(project: Path) -> list[Path]:
     Every folder in a project's folder that a part's folder can be: those at its top, as all were at first, and those
     in its Recordings folder, where the newer layout keeps them. Which of them are parts is for the caller to say.
     """
-    return [p for p in _dirs(project) if p.name != RECORDINGS or (p / PART).is_file()] + _dirs(project / RECORDINGS)
+    inside = project / RECORDINGS
+    if (inside / PART).is_file():       # a part called Recordings: what is in it are its recordings
+        return _dirs(project)
+    return [p for p in _dirs(project) if p.name != RECORDINGS] + _dirs(inside)
 
 
 def above(part: Path) -> Path:
