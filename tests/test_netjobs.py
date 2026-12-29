@@ -331,6 +331,33 @@ class TestChangingIt:
         assert (pi.entries[HOTSPOT]["connection.autoconnect"], pi.entries[HOTSPOT]["connection.autoconnect-priority"]) == ("yes", "-10")
 
 
+class TestWhatTheRealPiDoes:
+    """Seen on it while its hotspot was set up by hand, 29 Dec 2026."""
+
+    async def test_a_second_hotspot_that_started_by_itself(self, pi, jobs):
+        """With no known Wi-Fi in range the Pi's own chip runs its old one beside the adapter's. The cameras' one is the hotspot."""
+        pi.on["wlan0"] = HOTSPOT
+        s = await jobs.state()
+        assert [d["job"] for d in s["devices"]] == [HOT, OFF] and s["devices"][1]["say"].startswith("A second hotspot") and s["hotspot"]["name"] == "PiPrompter-Shoot"
+        await change(jobs, device="own", job=HOT)
+        assert pi.on["wlan0"] == "Shoot"            # with the name and password the cameras know
+
+    async def test_an_entry_tied_to_an_adapter_that_is_gone(self, pi, jobs):
+        """The travel router's was, to an older adapter: neither device could have joined it."""
+        pi.entries["Travel"] = pi.entry("Travel", mac="AA:99", psk="router")
+        await change(jobs, wifi="Travel")
+        now = pi.entries[pi.on["wlan0"]]
+        assert now["802-11-wireless.ssid"] == "Travel" and now["802-11-wireless-security.psk"] == "router" and pi.on["wlan1"] == "Shoot"
+
+    async def test_joining_never_takes_the_hotspot_down(self, pi, jobs):
+        """Whatever its entry is called, and also when the network can't be joined."""
+        pi.on["wlan0"] = ""
+        pi.fails = {("Home", "wlan0")}
+        await jobs.wifi._join("Home", "", False)
+        assert pi.on["wlan1"] == "Shoot" and not jobs.wifi.last_result["ok"]
+        assert not any("up" in c and HOTSPOT in c for c in pi.calls)
+
+
 class TestAnAdapterThatComesOut:
     """It ran the hotspot, and somebody pulled it."""
 
@@ -342,7 +369,7 @@ class TestAnAdapterThatComesOut:
         jobs.keep()
         del pi.on["wlan1"]
         assert (await jobs.state())["missing"] and not await jobs.mend()
-        pi.on["wlan1"] = ""
+        pi.on.update(wlan1="", wlan0=HOTSPOT)        # and the Pi's own chip started its old one meanwhile
         assert await jobs.mend() and pi.on["wlan1"] == "Shoot" and not (await jobs.state())["missing"]
 
     async def test_nothing_is_mended_that_nobody_chose(self, pi, jobs):

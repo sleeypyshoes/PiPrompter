@@ -73,9 +73,10 @@ def real_mac(device: str) -> str:
         return ""
 
 
-def job_of(radio: Radio, found: list[Radio]) -> str:
+def job_of(radio: Radio, found: list[Radio], entry: str = "") -> str:
+    """What a device does. With no known Wi-Fi in range the Pi's own chip starts a hotspot by itself: beside the real one (`entry`) that is no job."""
     if radio.own:
-        return HOT
+        return HOT if radio.connection == entry else OFF
     return OFF if not radio.joined else NET if radio is main_radio(found) else SPARE
 
 
@@ -174,20 +175,20 @@ class NetJobs:
 
     async def _hotspot(self, found: dict[str, Radio]) -> str:
         """The hotspot's entry: the one that is on, the one last used here, or whichever there is ("" for none)."""
-        on = next((r.connection for r in found.values() if r.own), "")
+        on = [r.connection for r in found.values() if r.own]
         if on:
-            return on
+            return next((n for n in on if n == self.data.get("hotspot")), on[0])
         there = await self._own_entries()
         return next((n for n in (self.data.get("hotspot"), LINK, HOTSPOT) if n in there), "") or next(iter(there), "")
 
     async def now(self, found: dict[str, Radio], entry: str) -> Choice:
         radios_ = list(found.values())
-        net = next((r for r in radios_ if job_of(r, radios_) == NET), None)
-        return {"jobs": {d: job_of(r, radios_) for d, r in found.items()}, "wifi": await self.wifi.name(net.device) if net else "",
+        net = next((r for r in radios_ if job_of(r, radios_, entry) == NET), None)
+        return {"jobs": {d: job_of(r, radios_, entry) for d, r in found.items()}, "wifi": await self.wifi.name(net.device) if net else "",
                 "band": "5" if entry and await self._get("802-11-wireless.band", entry) == "a" else "2.4"}
 
     async def _address(self, entry: str, found: dict[str, Radio]) -> str:
-        on = next((r.address for r in found.values() if r.own and r.address), "")
+        on = next((r.address for r in found.values() if r.own and r.address and r.connection == entry), "")
         said = on or await self._get("ipv4.addresses", entry)
         return said.split("/")[0].split(",")[0].strip() or "10.42.0.1"
 
@@ -211,7 +212,8 @@ class NetJobs:
             job = now["jobs"][d]
             count = await self.clients(r.device) if job == HOT else None
             say = f"Hotspot, {now['band']} GHz" + ("" if count is None else f", {count} joined") if job == HOT \
-                else f"Internet, on {now['wifi'] or r.connection}" if job == NET else f"Also on {await self.wifi.name(r.device) or r.connection}" if job == SPARE else "Off"
+                else f"Internet, on {now['wifi'] or r.connection}" if job == NET else f"Also on {await self.wifi.name(r.device) or r.connection}" if job == SPARE \
+                else "A second hotspot, as no known Wi-Fi is in range" if r.own else "Off"
             devices.append({"id": d, "name": name_of(d), "job": job, "say": say, "joined": count})
         kept = (self.kept or {}).get("jobs", {})
         return {
@@ -559,11 +561,11 @@ class NetJobs:
             return False
         found = await self.devices()
         hot = has(kept["jobs"], HOT)
-        if hot not in found or any(r.own for r in found.values()):
+        if hot not in found or found[hot].own:
             return False
         self.wifi.busy = True
         try:
-            entry = await self._hotspot(found)
+            entry = self.data.get("hotspot") or await self._hotspot(found)      # not the one the Pi's own chip started meanwhile
             await self._bind(entry, found[hot], kept.get("band", "2.4"))
             await self._up(entry, found[hot], "the hotspot couldn't be started")
         except WiFiError as e:
