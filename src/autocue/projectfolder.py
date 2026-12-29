@@ -39,6 +39,9 @@ PART = "part.json"
 UNSORTED = "Unsorted"
 EDIT = "Edit"
 SCRIPTS = "Scripts"
+# The folders at the top of a project's folder that hold no recordings: the edit, the scripts, a folder for each editor
+# (Suhail, 29 Dec 2026), the finished videos, sounds, and what only the apps need. Studio keeps the same list (shoots.NotParts).
+NOT_PARTS = (EDIT, SCRIPTS, "Premiere", "DaVinci Resolve", "Final Cut Pro", "Finished", "Sounds", "Sounds and music", "Studio's own files")
 LISTED = "scripts.json"
 VERSION = 1
 
@@ -233,7 +236,8 @@ def homes(media: Path) -> Iterator[Path]:
     for place in places(media):
         for project in _found(place):
             for each in _dirs(project):
-                if each.name not in (EDIT, SCRIPTS):
+                # A part that happens to be called Finished says by its part.json that it is a part
+                if each.name not in NOT_PARTS or (each / PART).is_file():
                     yield each
 
 
