@@ -1016,11 +1016,17 @@ class Assist:
 
     async def play(self, data: dict[str, Any]) -> dict[str, Any]:
         """
-        {what}: "read" (all of it with the reads in use, from {line} on if one is given), "line" ({line}, and {take} for another than
+        {what}: "read" (all of it with the reads in use, from {line} on if one is given, or from {at} seconds in), "where" (what is being
+        played now, with how loud it is all the way along if {shape} is given; it changes nothing), "line" ({line}, and {take} for another than
         the one in use), "pause", "carry_on", "next" and "back" (a line), or "stop".
         """
         s, what = self.server, str(data.get("what") or "read")
         player = s.review_player
+        if what == "where":
+            now = self.playing()
+            if data.get("shape") and player.pieces:
+                now["shape"] = await asyncio.to_thread(player.shape)
+            return now
         if what in ("pause", "stop"):
             await asyncio.to_thread(player.stop)
             if what == "stop":
@@ -1043,7 +1049,7 @@ class Assist:
             await s.play_pieces(pieces, at)
             return await self._heard_playing()
         if what not in ("read", "line"):
-            raise Refused("It can be read, line, pause, carry_on, next, back or stop")
+            raise Refused("It can be read, line, where, pause, carry_on, next, back or stop")
         await self._open(str(data.get("recording") or ""))
         check = s.line_check
         if not check.results or check.stale:
@@ -1063,6 +1069,8 @@ class Assist:
             at = its[0]["at"]
             if what == "line":
                 pieces, at = [{**p, "at": round(p["at"] - at, 3)} for p in its], 0.0
+        if what == "read" and line is None and isinstance(data.get("at"), int | float):
+            at = max(0.0, float(data["at"]))
         if not await s.play_pieces(pieces, at):
             raise Refused("No sound was kept of it")
         return await self._heard_playing()

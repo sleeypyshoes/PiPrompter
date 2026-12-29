@@ -1545,7 +1545,7 @@
         .sb-script-more .sb-row-more, #sb-list > .sb-row-more { font-family: var(--ui-font); }
         #sb-list > .sb-row-more { padding: 1vh 0.4vw; font-size: 2vw; }
         .sb-script-recs { display: flex; flex-direction: column; gap: 0.8vh; }
-        /* A project's parts, in order, each with its script and Film this */
+        /* A project's parts, in order, each with its script and Record */
         .sb-part { flex: none; display: flex; align-items: center; gap: 0.8vw; padding: 0.7vw 0.7vw 0.7vw 1.4vw; border-left: 0.4vw solid var(--gg-line); background: var(--gg-panel); font-family: var(--ui-font); }
         .sb-part.filming { border-left-color: var(--gg-accent-text); }
         .sb-part-words { flex: 1; min-width: 0; }
@@ -1553,6 +1553,7 @@
         .sb-part-words small { display: block; margin-top: 0.3vh; font-size: 1.7vw; font-weight: 600; color: var(--gg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .sb-part-words small em { font-style: normal; font-weight: 800; color: var(--gg-accent-text); }
         #sb-list .sb-part .sb-btn { flex: none; font-size: 1.9vw !important; background: var(--gg-raised); }
+        #sb-list .sb-part [data-ptfilm] { min-width: 17vw; }      /* one column, so the controller goes down it whatever each says */
         #sb-list .sb-part-foot { flex: none; display: flex; justify-content: flex-end; gap: 0.8vw; padding-right: 0.7vw; margin-bottom: 1vh; } #sb-list .sb-part-foot .sb-btn { font-size: 1.9vw !important; }
         .sb-folder-icon.grey { background: var(--gg-line); }
         #sb-scripts .sb-seg[hidden] { display: none; }
@@ -5961,14 +5962,14 @@ Ready when you are."></textarea>
             redos.textContent = `Retakes (${redo})`;
             // With no microphone the read still runs, moved by hand: Start says
             // so, and the Microphone tile above is the one place it is reported
-            document.getElementById('sb-start').disabled = !hasScript;
+            document.getElementById('sb-start').disabled = !hasScript && !ptFree();
             // Short, so the buttons keep to one row: the Microphone tile says the read will scroll by hand
             document.getElementById('sb-start').textContent = '▶ Start';
-            const kicker = hasScript ? (audio ? 'Ready: sound only' : 'Ready') : 'No script';
+            const kicker = hasScript || ptFree() ? (audio ? 'Ready: sound only' : 'Ready') : 'No script';
             const part = ptNow();       // what is recorded now is of this part
             set('sb-kicker', kicker, kicker === 'No script');
             document.getElementById('sb-filming').hidden = !part;
-            set('sb-filming', part ? `Filming ${part.name}${ptBare(part) ? '. No script for it yet' : ''}` : '', part && ptBare(part));
+            set('sb-filming', part ? `For ${part.name}${ptBare(part) ? '. No script for it yet' : ''}` : '', part && ptBare(part));
             renderLast();
         }
         // The last recording in a line and a half: how far it has got, then the one thing most worth knowing.
@@ -6073,7 +6074,9 @@ Ready when you are."></textarea>
         menuGroup('text');
         function standbyStart() {
             // The script comes up to be looked through, at the word it was left at. Nothing records until Record is pressed.
-            if (!(scriptHtml && totalWords) || prompterActive()) return;
+            if (prompterActive() || free.on) return;
+            if (ptFree()) { ptTalk(ptFree()); return; }
+            if (!(scriptHtml && totalWords)) return;
             previewing = true;
             activatePrompterMode(currentWordIndex >= totalWords - 2 ? 0 : currentWordIndex);
         }
@@ -7224,7 +7227,11 @@ Ready when you are."></textarea>
         const ptIs = x => !!ptNow() && pj.filming.in === pj.current && pj.filming.part === x.id;
         const ptReads = x => x.kind === 'camera' || x.kind === 'voiceover';      // read from a script
         const ptBare = x => ptReads(x) && !x.script;
-        // Where the list opens: the part being filmed, else the first not filmed yet. On its script if it has none, else on Film this
+        // Record was pressed already for the part that is up: with no script, what is left is to start without one, not to press Record again
+        const ptPress = x => ptIs(x) && ptBare(x) ? 'Start without' : x.recordings ? 'Record more' : 'Record';
+        const ptFree = () => { const x = ptNow(); return x && x.kind === 'freestyle' ? x : null; };       // Start begins talking: there is nothing to read
+        const ptTalk = x => sendWs({ type: 'start_freestyle', mode: 'new', target: '', ...(x.kind === 'voiceover' ? { sound: true } : {}) });
+        // Where the list opens: the part being filmed, else the first not filmed yet. On its script if it has none, else on Record
         function ptNext(part) {
             const its = ptOf(pj.current), x = part ? its.find(i => i.id === part) : its.find(ptIs) || its.find(i => !i.recordings) || its[0];
             return x ? document.getElementById((ptBare(x) ? 'pt-script-' : 'pt-film-') + x.id) : document.getElementById('pt-new');
@@ -7232,14 +7239,14 @@ Ready when you are."></textarea>
         function ptRows() {
             const its = ptOf(pj.current), day = d => (d ? new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : '');
             return its.map((x, i) => {
-                const say = [ptIs(x) ? '<em>Filming now</em>' : '', x.kind === 'freestyle' ? 'Freestyle' : x.kind === 'interview' ? 'Interview' : x.kind === 'voiceover' && !x.script ? 'Voiceover, no script yet' : x.script ? escapeHtml(x.script.title) : 'No script yet',
+                const say = [ptIs(x) ? '<em>Ready to record</em>' : '', x.kind === 'freestyle' ? 'Freestyle' : x.kind === 'interview' ? 'Interview' : x.kind === 'voiceover' && !x.script ? 'Voiceover, no script yet' : x.script ? escapeHtml(x.script.title) : 'No script yet',
                     x.recordings ? `${x.recordings} recording${x.recordings === 1 ? '' : 's'}` : escapeHtml(day(x.day))].filter(Boolean).join(' · ');
                 return `<div class="sb-part${ptIs(x) ? ' filming' : ''}"><div class="sb-part-words"><b>${i + 1}. ${escapeHtml(x.name)}</b><small>${say}</small></div>` +
                     (ptReads(x) ? `<button type="button" class="sb-btn" id="pt-script-${escapeHtml(x.id)}" data-ptscript="${escapeHtml(x.id)}">${x.script ? 'Change script' : 'Add a script'}</button>` : '') +
-                    `<button type="button" class="sb-btn" id="pt-film-${escapeHtml(x.id)}" data-ptfilm="${escapeHtml(x.id)}">${x.kind === 'voiceover' ? (x.recordings ? 'Record more' : 'Record this') : x.recordings ? 'Film more' : 'Film this'}</button></div>`;
-            }).join('') + `<div class="sb-part-foot"><button type="button" class="sb-btn" id="pt-new">+ Add a part</button>${its.some(ptIs) ? '<button type="button" class="sb-btn" id="pt-finish">Finish filming</button>' : ''}</div>`;
+                    `<button type="button" class="sb-btn" id="pt-film-${escapeHtml(x.id)}" data-ptfilm="${escapeHtml(x.id)}">${ptPress(x)}</button></div>`;
+            }).join('') + `<div class="sb-part-foot"><button type="button" class="sb-btn" id="pt-new">+ Add a part</button>${its.some(ptIs) ? '<button type="button" class="sb-btn" id="pt-finish">Finish this part</button>' : ''}</div>`;
         }
-        // Film this was pressed, here or in Studio: once for each press, the way on from it. With no script yet, that is adding one
+        // Record was pressed, here or in Studio: once for each press, the way on from it. With no script yet, that is adding one
         function ptFilming() {
             const x = ptNow(), press = x ? String(pj.filming.from) : '';
             let seen = '';
@@ -7875,7 +7882,7 @@ Ready when you are."></textarea>
                     html = ptRows() + (has && html ? '<div class="sb-row-more">Its scripts and sessions</div>' : '') + html;
                 }
             }
-            document.getElementById('sb-lib-why').textContent = parted && !scriptPath.length ? 'Film this starts a new recording for that part.' : 'Press a script to read it. More has its sessions and the rest.';
+            document.getElementById('sb-lib-why').textContent = parted && !scriptPath.length ? 'Record starts a new recording for that part.' : 'Press a script to read it. More has its sessions and the rest.';
             if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; }
         }
         document.getElementById('sb-list').addEventListener('click', async e => {
@@ -7920,7 +7927,7 @@ Ready when you are."></textarea>
             }
             const b = e.target.closest('button');
             if (!b) return;
-            if (b.dataset.ptfilm) ptFilm(b.dataset.ptfilm);
+            if (b.dataset.ptfilm) { const x = ptGet(pj.current, b.dataset.ptfilm); if (x && ptIs(x) && ptBare(x)) ptTalk(x); else ptFilm(b.dataset.ptfilm); }
             else if (b.dataset.ptscript) ptOpen(b.dataset.ptscript);
             else if (b.id === 'pt-finish') pjAsk({ do: 'part_finish' }, '');
             else if (b.id === 'pt-new') oskOpen({ label: 'What is the new part called?', value: '', back: () => document.getElementById('pt-new'), save: name => { if (name.trim()) pjAsk({ do: 'part_make', id: pj.current, name: name.trim() }, ''); } });

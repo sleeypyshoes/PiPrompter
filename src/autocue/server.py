@@ -24,7 +24,7 @@ from html import escape as html_escape
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import aiohttp
 from aiohttp import web
@@ -3480,7 +3480,7 @@ class WebServer:
         task.add_done_callback(self._log_tasks.discard)
 
     async def _part_do(self, do: str, pid: str, data: dict[str, Any]) -> tuple[str | None, str]:
-        """What is asked of a project's parts: part_make (name), part_film, part_finish or part_script (script, or none). (the part, why not)."""
+        """What is asked of a project's parts: part_make or part_rename (name), part_film, part_finish, part_remove or part_script (script, or none). (the part, why not)."""
         project, part = self.projects.get(pid) or {}, str(data.get("part") or "")
         if do == "part_finish":
             return None, (await suite.ask_studio("filming", {}))[1]
@@ -3489,6 +3489,10 @@ class WebServer:
         if do == "part_make":
             said, why = await suite.ask_studio(f"projects/{project['studio']}/parts", {"name": str(data.get("name") or "")})
             return str(said.get("id") or ""), why
+        if do == "part_rename":
+            return part, (await suite.ask_studio(f"projects/{project['studio']}/parts/{quote(part, safe='')}", {"name": str(data.get("name") or "")}))[1]
+        if do == "part_remove":         # into Studio's recycle bin, with what is in it
+            return part, (await suite.ask_studio(f"projects/{project['studio']}/parts/{quote(part, safe='')}/remove", {}))[1]
         if do == "part_film":
             if self.is_prompting or self.free.on:
                 return part, "Somebody is reading. Stop first"
@@ -3513,7 +3517,7 @@ class WebServer:
     async def _on_project_message(self, ws: web.WebSocketResponse | None, data: dict[str, object]) -> None:
         """
         What the library asks of the projects: {"do": choose, make, rename, remove, put, undo, let_go, group, group_make,
-        group_rename or group_remove, or part_make, part_film, part_finish or part_script (_part_do)}. No file is touched by any of them. What can be undone is answered with a number.
+        group_rename or group_remove, or part_make, part_rename, part_film, part_finish, part_remove or part_script (_part_do)}. No file is touched by any of them. What can be undone is answered with a number.
         """
         projects, do = self.projects, str(data.get("do") or "")
         pid, name = str(data.get("id") or ""), data.get("name")

@@ -204,8 +204,8 @@ class TestGoogleDrive:
 class TestThePage:
     def test_two_tabs_one_search_one_new_and_one_import(self):
         menu = PAGE[PAGE.index('id="tab-scripts"'):PAGE.index('id="tab-settings"')]
-        assert re.findall(r'role="tab" data-tab="(\w+)"', menu) == ["scripts", "recs"] and menu.count('id="lib-import"') == 1
-        assert menu.count("<input") == 1 and re.findall(r'data-new="(\w+)"', menu) == ["script", "project"]       # folders of scripts became projects
+        assert re.findall(r'role="tab" data-tab="(\w+)"', menu) == ["scripts", "recs"] and menu.count('data-new="import"') == 1
+        assert menu.count("<input") == 1 and re.findall(r'data-new="(\w+)"', menu) == ["script", "import"]       # a project is made where projects are chosen
 
     def test_nothing_the_old_menu_did_is_lost(self):
         for what in ("new_script", "project", "rename_folder", "delete_folder", "rename_script", "delete_script", "save_script_as",
