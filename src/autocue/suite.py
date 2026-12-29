@@ -99,6 +99,15 @@ def read(path: Path) -> dict[str, Any]:
         return {}
 
 
+def only_screen() -> bool:
+    """
+    This machine has no desktop: its screen, if any, is the prompter's own and shows one page. A Pi with a prompter on it, not
+    a phone or tablet running the suite in its app, which also says linux and has a way back of its own.
+    """
+    env = os.environ
+    return sys.platform == "linux" and not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY") or env.get("GORILLAGEAR_OWN_CAMERA"))
+
+
 async def studio(show: bool = False) -> dict[str, Any]:
     """
     GORILLAGEAR Studio, if it is running on this computer: {port, open}, or {}. `open`: other devices may use it too.

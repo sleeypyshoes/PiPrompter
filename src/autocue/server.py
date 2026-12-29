@@ -2041,10 +2041,11 @@ class WebServer:
         """
         The Home button. GET: {port} of the Studio this device can go back to, 0 if there is none. POST: go there. On the
         computer itself Studio brings its own window forward (`shown`); anywhere else the page goes to Studio's address.
+        Never from the prompter's own screen: Studio's pages have no controller and no mirroring, and nothing there leads back.
         """
         public = self.gate is not None and self.gate.is_public(request)
         here = not public and request.remote in ("127.0.0.1", "::1") and request.url.host in HERE
-        found = {} if public else await suite.studio(show=here and request.method == "POST")
+        found = {} if public or (here and suite.only_screen()) else await suite.studio(show=here and request.method == "POST")
         port = found.get("port", 0) if here or found.get("open") else 0
         return web.json_response({"port": port, "shown": found.get("shown") is True}, headers={"Cache-Control": "no-store"})
 
