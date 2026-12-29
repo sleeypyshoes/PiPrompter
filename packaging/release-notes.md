@@ -1,20 +1,18 @@
-## What's new in 0.46.0
+## What's new in 0.47.0
 
-**Studio's Home on the prompter's own screen.** On a Raspberry Pi with only a prompter on it, Home used to open a page you couldn't leave by controller. Now that screen has its own Home, with your projects and parts, all on the controller: pick a part, record it, and go on to the next. Hold ☰ to flip the screen from any page. Phones, tablets and other computers keep the screens they had.
+**Empty the Archive in one step.** A recording can be deleted whatever is being done with it: the work stops, and goes on if you restore it. Before, one with work waiting said "Still being worked on" and could never be deleted. The one step itself is in GORILLAGEAR Studio 0.35.0 or newer.
 
-**A new remote.** The script has most of the page, with your live cameras beside it. One button opens every project, part and script, and you can record without a project.
+**Deleting permanently leaves no empty folders.** A Premiere project you have saved always stays, and so does any file you put there yourself. A file that is open somewhere else is named, and the recording stays in the bin until you try again.
 
-**Your lights go back after a read.** When you stop a read that has light marks in it, the lights return to how they were before the first one. This needs Multicam 0.46.0 or newer.
-
-Tried with automatic tests, a pretend controller and made-up lights. Not tried yet on a real Raspberry Pi or phone, or with a real controller, cameras or lights. Show me how still draws the old front page.
+Tried with automatic tests and made-up recordings. Not tried yet on a real Raspberry Pi or with real footage.
 
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
 
-**Windows:** download **PiPrompter-Setup-0.46.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
+**Windows:** download **PiPrompter-Setup-0.47.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
 
-**Mac** (macOS 11 or newer): open **PiPrompter-0.46.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.46.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
+**Mac** (macOS 11 or newer): open **PiPrompter-0.47.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.47.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
 
 It opens in a Google Chrome or Microsoft Edge window, so it needs one of them. Your settings, scripts and recordings are in a folder called PiPrompter in your own folder, and removing the app leaves them there. It doesn't update itself yet: install the new version over the old one.
 
