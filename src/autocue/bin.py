@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 FILE = "bin.json"
 SCRIPTS = "scripts_deleted"         # beside the takes: the scripts that are archived or deleted
 CLIPS = "Deleted clips"             # beside the recordings, on their drive: the clips deleted one at a time
+NONE_FOR = 20.0                     # seconds a recording found to have no id of Studio's is taken to have none
 DELETED, ARCHIVED = "deleted", "archived"
 STATES = (DELETED, ARCHIVED)
 PROJECTS = {".prproj", ".drp", ".fcpxmld", ".fcpbundle", ".sesx", ".aep"}       # an editor's own: never removed
@@ -120,6 +121,7 @@ class Bin:
             if isinstance(was, dict):
                 self.data.update({k: v for k, v in was.items() if isinstance(v, type(self.data.get(k)))})
         self._ids: dict[str, str] = {}      # each recording's id in its shoot folder's index, once known: it never changes
+        self._none: dict[str, float] = {}   # those with none yet, and when that was seen: looking for its folder is slow
         self._busy = asyncio.Lock()
         server.line_check.hidden = self.gone
         server.pipeline.hidden = self.gone
@@ -160,7 +162,12 @@ class Bin:
         if own:
             return str(own.get("state") or DELETED)
         told = self.data["told"]
-        return str(told.get(self.id_of(stamp)) or "") if told else ""
+        if not told or time.monotonic() - self._none.get(stamp, -NONE_FOR) < NONE_FOR:
+            return ""                   # asked of every recording at each look: one Studio has never known is not looked for each time
+        sid = self.id_of(stamp)
+        if not sid:
+            self._none[stamp] = time.monotonic()
+        return str(told.get(sid) or "")
 
     def gone(self, stamp: str) -> bool:
         return bool(self.state_of(stamp))
@@ -172,6 +179,7 @@ class Bin:
             _said, why = await suite.ask_studio(f"recordings/{sid}/bin", {"do": "delete" if state == DELETED else "archive"})
             if not why:
                 self.data["told"][sid] = state
+                self._none.clear()
                 self.data["recordings"].pop(stamp, None)
                 self._save()
                 return
@@ -432,6 +440,7 @@ class Bin:
             recordings = told.get("recordings")
             if isinstance(recordings, dict):
                 self.data["told"] = {str(k): v for k, v in recordings.items() if v in STATES}
+                self._none.clear()
             deleted = {str(p) for p in told.get("projects") or []}
             for pid, about in list(self.data["projects"].items()):
                 if about.get("studio") and about["studio"] in there:

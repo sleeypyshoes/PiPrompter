@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import errno
+import functools
 import hashlib
 import json
 import logging
@@ -24,10 +26,10 @@ import os
 import re
 import shutil
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from . import footlist, ftpin, plugged, unlined
 from .conform import cameras
@@ -38,6 +40,7 @@ from .storage import LOW
 from .suite import on_computer, shared_folder
 
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 VIDEO = (".mp4", ".mov", ".mxf")
 SLACK = 20 * 60                 # a camera's clock may be this far out (and an hour ahead: summer time)
@@ -59,6 +62,7 @@ DEFAULTS: dict[str, Any] = {
     "ftp": False,               # take clips the camera sends over Wi-Fi (FTP)
 }
 FORGET = 7 * 86400              # seconds a clip stopped on its way over Wi-Fi is not taken if it is sent again
+MOST_KNOWN = 5000               # recordings whose files are kept as last read (read_once)
 MOST_DAYS = 30                  # shootings listed of what is on a card and in no session, the latest first
 INBOX = "wifi"                  # what arrives over Wi-Fi, in the list of cards
 OWN = "own"                     # what the camera of this very phone or tablet filmed, in the same list
@@ -76,6 +80,36 @@ except ImportError:
     CHECK = "md5"
 
 
+def _as_it_is(path: Path) -> tuple[int, int] | None:
+    """What tells that a file has changed. None: it isn't there."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def read_once(reads: Callable[..., T]) -> Callable[..., T]:
+    """
+    Of something worked out from a recording's own files and nothing else: kept until one of them changes. A look for new
+    clips asks it of every recording for each of the others, and with 80 of them that held the prompter up for longer than
+    the microphone's sound is kept (29 Dec 2026). What is given is a copy: the caller may change it.
+    """
+    known: dict[tuple[Path, ...], tuple[Any, T]] = {}
+
+    @functools.wraps(reads)
+    def asked(*paths: Path) -> T:
+        now = tuple(_as_it_is(p) for p in paths)
+        had = known.get(paths)
+        if had is None or had[0] != now:
+            if len(known) >= MOST_KNOWN:
+                known.clear()
+            had = known[paths] = (now, reads(*paths))
+        return copy.copy(had[1])
+    return asked
+
+
+@read_once
 def window(lines: Path) -> tuple[float, float] | None:
     """When a recording was shot: from its first take to its last, by the Pi's clock."""
     times = []
@@ -90,6 +124,7 @@ def window(lines: Path) -> tuple[float, float] | None:
     return (min(times) - 60, max(times) + 60) if times else None
 
 
+@read_once
 def runs(session: Path, lines: Path) -> list[tuple[float, float]]:
     """
     The runs of a recording that have takes in them, as (rolled, stopped)
@@ -113,6 +148,7 @@ def runs(session: Path, lines: Path) -> list[tuple[float, float]]:
                    or any(began < run[1] and run[0] < ended for began, ended in kept)})
 
 
+@read_once
 def sound_alone(session: Path) -> bool:
     """Whether a recording was made as sound only: no camera was filming it, so no clip is its own whatever the time says."""
     try:
@@ -228,6 +264,7 @@ def of_this_clock(parts: list[Path], session: Path, lines: Path) -> bool:
     return False
 
 
+@read_once
 def rolls(session: Path) -> list[tuple[float, float]]:
     """
     Every time a camera was rolled and stopped in a recording, as (rolled, stopped) by the Pi's clock. An interview's
@@ -585,6 +622,7 @@ class Footage:
         self.left_out: list[dict[str, Any]] = []        # those of them on a card that is in now
         self._tell_the_inbox()
         self.every = 3.0
+        self._clocks: dict[tuple[Path, bool], float | None] | None = None      # each card's clock, during one look (_one_look)
         self._task: asyncio.Future[None] | None = None
         pipeline.register("ingest", self.work)
 
@@ -1181,6 +1219,10 @@ class Footage:
     # ------------------------------------------------- put with a recording by hand
 
     def _look_for_strays(self) -> None:
+        with self._one_look():
+            self._strays_now()
+
+    def _strays_now(self) -> None:
         """The clips on the cards that belong to no recording as far as can be told, for the person to say (`unmatched`)."""
         strays: list[dict[str, Any]] = []
         due: list[dict[str, Any]] = []
@@ -1615,14 +1657,34 @@ class Footage:
         """
         if self._ours(clips):
             return 0.0                      # it goes by this very clock
-        every = list(self.folder.glob("session_*.json"))
         one = [self.folder / f"session_{stamp}.json"] if stamp is not None else None
         # Two clips that agree say it for certain. That goes before one clip's word, which may be chance: what the same
         # camera's clips here already say counts too (22 Dec 2026: a clip left over went with a read two minutes after it)
-        for sessions, sure in ((one, True), (every, True), (one, False), (every, False)):
-            if sessions is not None and (found := self._offset(clips, sessions, sure)) is not None:
+        for alone, sure in ((True, True), (False, True), (True, False), (False, False)):
+            if alone and one is None:
+                continue
+            found = self._offset(clips, one, sure) if alone and one is not None else self._by_all(clips, sure)
+            if found is not None:
                 return found
         return None
+
+    def _by_all(self, clips: Path, sure: bool) -> float | None:
+        """What every recording on the prompter says of a card's clock: the same for each of them, so worked out once in a look."""
+        if self._clocks is None or (clips, sure) not in self._clocks:
+            found = self._offset(clips, sorted(self.folder.glob("session_*.json")), sure)
+            if self._clocks is None:
+                return found
+            self._clocks[clips, sure] = found
+        return self._clocks[clips, sure]
+
+    @contextlib.contextmanager
+    def _one_look(self) -> Iterator[None]:
+        """Round going through every recording for a card's clips. Nothing is copied or shot meanwhile: it never waits for anything."""
+        was, self._clocks = self._clocks, {} if self._clocks is None else self._clocks
+        try:
+            yield
+        finally:
+            self._clocks = was
 
     def _filed(self, model: str) -> list[Path]:
         """The clips of one camera that are in recordings already, the latest first."""
@@ -1650,6 +1712,10 @@ class Footage:
         return clock_offset(stops, written, [whole_seconds(parts) for parts in whole], sure)
 
     def queue(self, dev: str) -> list[str]:
+        with self._one_look():
+            return self._queue(dev)
+
+    def _queue(self, dev: str) -> list[str]:
         """Ask for the ingest of every recording with clips on a card that are not here yet, but for the old ones. Returns their stamps."""
         card, asked, left = self.cards[dev], [], False
         if self.refresh is not None:

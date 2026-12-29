@@ -556,3 +556,17 @@ class TestARecordingStudioDoesNotKnow:
         script(server, "Old.md", pid)
         said = json.loads((await server.bin._handle_about(Asks(projects=[pid]))).text)
         assert list(said["recordings"]) == [A] and len(said["scripts"]) == 1
+
+
+class TestOneStudioDoesNotKnow:
+    """A recording with no shoot folder has no id to be told of by."""
+
+    async def test_its_folder_is_not_looked_for_at_every_look(self, server, monkeypatch):
+        """Once, and then not for a while; at once when Studio says anything new."""
+        recorded(server, A)
+        server.bin.data["told"] = {"other": "deleted"}
+        looked = []
+        monkeypatch.setattr(server.shoots, "root", lambda stamp: looked.append(stamp))
+        assert [server.bin.gone(A) for _ in range(5)] == [False] * 5 and looked == [A]
+        server.bin._none.clear()
+        assert not server.bin.gone(A) and looked == [A, A]
