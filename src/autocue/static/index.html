@@ -2851,6 +2851,14 @@ Ready when you are."></textarea>
                     setPaused(!!data.paused);
                     break;
 
+                // Asked for by an AI: the script comes up to be seen before the read, as the ready screen's own button has it
+                case 'look_through':
+                    if (free.on) break;
+                    camsShow(false);
+                    standbyStart();
+                    setTimeout(showing, 150);
+                    break;
+
                 // The speech model is loaded: the read can be heard from now
                 case 'listening':
                     if (free.on) break;         // the shoot's mic is listening: nothing in the reading view to start
