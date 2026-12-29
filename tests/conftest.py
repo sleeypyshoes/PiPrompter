@@ -13,6 +13,8 @@ import pytest
 
 # No test says on this computer that a prompter is installed or running here
 os.environ["GORILLAGEAR_STUDIO_DIR"] = tempfile.mkdtemp(prefix="studio-")
+# This computer has a desktop, whatever runs the tests: the page of a prompter's own screen is asked for by the tests of it
+os.environ.setdefault("DISPLAY", ":0")
 
 # Sample script content commonly used in tracker tests
 SAMPLE_SCRIPT = """# Welcome to Autocue
