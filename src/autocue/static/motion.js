@@ -6,7 +6,7 @@
    What is moved is `translate`, `scale` and `opacity`, never `transform`: the glass turns its menus round with that.
    The script's own scrolling is glide.js, and none of this touches it. */
 (() => {
-    const CURVE = 'cubic-bezier(0.22, 0.9, 0.3, 1)', DOWN = 50, BACK = 180, SLIDE = 220, FADE = 200, FOLD = 260, SHEET = 300, ARRIVE = 240;
+    const CURVE = 'cubic-bezier(0.22, 0.9, 0.3, 1)', DOWN = 50, BACK = 180, SLIDE = 220, FADE = 200, FOLD = 260, SHEET = 300, ARRIVE = 240, DROP = 140;
     const still = matchMedia('(prefers-reduced-motion: reduce)');
 
     // Two or three choices in one box, with a thumb that slides to the one that is on; and tabs with a line that does
@@ -46,11 +46,17 @@
     #edit-pop[hidden] { transition: none; }      /* back to the script being read: it is clear at once */
     :is(#rec-pop, #snd-pop) > * { translate: 0 var(--mo-rise); }
     :is(#lib-sheet, #edit-pop, #free-pick, #phone-pop, #pj-pop, #osk) { translate: 0 var(--mo-rise); }
-    #ph-sheet { transition: translate ${SHEET}ms ${CURVE}, display ${SHEET}ms allow-discrete; }
-    #ph-sheet[hidden] { translate: 0 100%; pointer-events: none; }
-    @starting-style {
-        ${POPS} { opacity: 0; --mo-rise: 18px; }
-        #ph-sheet { translate: 0 100%; }
+    @starting-style { ${POPS} { opacity: 0; --mo-rise: 18px; } }
+    /* The three dots: a sheet from the bottom edge, and on a computer a menu under the button */
+    @media (max-width: 1119px) {
+        #ph-sheet { transition: translate ${SHEET}ms ${CURVE}, display ${SHEET}ms allow-discrete; }
+        #ph-sheet[hidden] { translate: 0 100%; pointer-events: none; }
+        @starting-style { #ph-sheet { translate: 0 100%; } }
+    }
+    @media (min-width: 1120px) {
+        #ph-sheet { transition: opacity ${DROP}ms ${CURVE}, translate ${DROP}ms ${CURVE}, display ${DROP}ms allow-discrete; }
+        #ph-sheet[hidden] { opacity: 0; translate: 0 -4px; pointer-events: none; }
+        @starting-style { #ph-sheet { opacity: 0; translate: 0 -4px; } }
     }
 
     /* What unfolds in the page */

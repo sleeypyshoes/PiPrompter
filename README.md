@@ -166,7 +166,7 @@ Then open <http://127.0.0.1:8000> in your browser.
 ### The first time
 
 The first time it starts, Autocue offers **Show me how**: a practice of about two minutes, with a script of its own, that
-records and changes nothing. The button stays on the front page (and in the remote, under More) for anyone new to it.
+records and changes nothing. The button stays on the front page (and in the remote, behind the three dots) for anyone new to it.
 *Set up this prompter* asks its owner five questions, one of which is whether to greet people this way at every start, as
 for a hire kit. The words and steps are in `src/autocue/practice.json`.
 
@@ -193,6 +193,13 @@ beside it offers the Remote and Multicam. `sudo bash tools/pi-screen/screen.sh p
 4. **Speak** - the display tracks your position automatically
 5. **Make a mistake?** Just restart your sentence - the prompter will detect the
    backtrack
+
+### The remote
+
+`/remote` is for whoever runs the shoot. The script has most of the page, with the live cameras beside it on a computer; the
+Cameras button hides them. The button with the script's name opens the list: projects with their parts, a green tick on each part
+that is recorded, and scripts with no project. Record on a part puts its script up, and nothing records until Start. With no
+script open, the page asks what you are recording, also without a project. The three dots hold the settings.
 
 ### Choosing a Transcription Provider
 

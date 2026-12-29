@@ -18,7 +18,7 @@ def test_the_rows_over_the_script_share_one_and_lie_on_none_of_it():
 def test_slim_only_with_a_read_to_look_over_and_never_during_one():
     assert "document.body.classList.toggle('slim', !state.prompting && !!(lineCheck.results || []).length);" in PAGE
     assert "body.slim #deck" not in WIDE       # the bar is one size, so Stop is where Start was
-    assert "body.reading:not(.filming) #free-box { display: none; }" in WIDE
+    assert 'body:not([data-under="free"]) #free-box { display: none; }' in WIDE
 
 
 def test_the_freestyles_box_folds_by_itself_once_one_is_made_and_is_left_as_it_was_put():
@@ -33,7 +33,7 @@ def test_the_freestyles_box_folds_by_itself_once_one_is_made_and_is_left_as_it_w
 def test_the_keys_are_behind_a_question_mark():
     assert '<div class="keys" id="keys" hidden>' in PAGE and "$('keys').hidden = !$('keys').hidden;" in PAGE
     phone = PAGE[:PAGE.index("    @media (min-width: 1120px) {")]
-    assert ".side-tabs, .keys, #keys-btn, #free-fold { display: none; }" in phone
+    assert ".keys, #keys-btn, #free-fold { display: none; }" in phone
 
 
 def test_a_phone_says_what_each_button_starts():

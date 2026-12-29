@@ -57,10 +57,10 @@ class TestCloseOnTheRemote:
     async def look(self, tmp_path, monkeypatch, does, width, height):
         return await seen(tmp_path, monkeypatch, "/remote", width, height, START + does + END)
 
-    @pytest.mark.parametrize("width, height, button", [(1400, 900, "close-btn"), (390, 844, "ph-close"), (820, 1180, "ph-close")])
-    async def test_close_leaves_an_empty_pane(self, tmp_path, monkeypatch, width, height, button):
+    @pytest.mark.parametrize("width, height", [(1400, 900), (390, 844), (820, 1180)])
+    async def test_close_leaves_an_empty_pane(self, tmp_path, monkeypatch, width, height):
         """One press, on a computer, phone or tablet: no script, a way to choose or start one, and no buttons for a script that isn't there."""
-        got = await self.look(tmp_path, monkeypatch, """const b = $$('""" + button + """'); out.push(vis(b)); b.click(); out.push(await until(() => vis(empty())));
+        got = await self.look(tmp_path, monkeypatch, """$$('ph-more').click(); const b = document.querySelector('[data-more="close"]'); out.push(vis(b)); b.click(); out.push(await until(() => vis(empty()) && !vis(b)));
           out.push(wordEls.length, state.loadedScript, vis(b), vis($$('edit-btn')), libScripts().some(s => s.filename === 'Mine.md'));
           const r = empty().parentElement.getBoundingClientRect(); out.push(r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight);""", width, height)
         assert got == [True, True, 0, None, False, False, True, True]
