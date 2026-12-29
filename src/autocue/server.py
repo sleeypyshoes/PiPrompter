@@ -4143,7 +4143,10 @@ class WebServer:
         def db(value: float) -> float:
             return round(20 * math.log10(value), 1) if value > 1e-5 else -100.0
         now = time.monotonic()
+        if self.room.on:            # its microphones are the room's: the loudest of them
+            return {"prompting": bool(self.is_prompting), "rate": 0, "asked": 0, **self.room.loudest()}
         lately = [entry for entry in self._levels if now - entry[0] <= 2.0]
+        lent = now < self.lent_until        # Studio has it for a moment: not missing
         fresh = [entry for entry in lately if now - entry[0] <= 0.3]
         is_open = not self.audio_idle() if callable(getattr(self, "audio_idle", None)) else bool(lately)
         return {"open": bool(is_open and lately), "prompting": bool(self.is_prompting),
@@ -4153,7 +4156,7 @@ class WebServer:
                 "clipping": any(e[1] >= 0.999 for e in lately),
                 "rate": self.mic_opened.get("rate", 0), "asked": self.mic_opened.get("asked", 0),
                 # Asked for a while now and still nothing: the mic is not there
-                "missing": not lately and now - self.meter_since > 4.0,
+                "missing": not lately and not lent and now - self.meter_since > 4.0, "lent": lent,
                 **self.ear.says(now)}
 
     def _keep_mic_open(self) -> None:

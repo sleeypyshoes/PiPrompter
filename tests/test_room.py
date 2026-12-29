@@ -245,6 +245,17 @@ class TestStudiosWay:
         await asyncio.sleep(0.15)
         assert not server.room.on and server._room_task.done()
 
+    async def test_the_level_meters_show_the_loudest(self, server, box):
+        """What the remote and the cameras' page ask for (/level) is the room's own microphones while it has them."""
+        await server._handle_room_do(studio_asks("open", {"device": BOX, "people": TWO}))
+        box.play(0.01, 0, 0.5, 0)
+        server.room.step()
+        said = server.level()
+        assert said["open"] and not said["missing"] and said["state"] == "Working"
+        assert said["now"] == max(server.room._levels) > min(server.room._levels)
+        await server._handle_room_do(studio_asks("close"))
+        assert not server.room.on and server.level()["open"] is False
+
     async def test_the_devices(self, server):
         """With how many inputs each has."""
         said = json.loads((await server._handle_room(studio_asks("", method="GET", query={"devices": "1"}))).text)

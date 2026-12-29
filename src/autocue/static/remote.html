@@ -147,7 +147,7 @@
         overflow-y: auto;
         padding: 0 18px;
         font-family: Georgia, serif;
-        font-size: 19px;
+        font-size: calc(19px * var(--read-size, 1));        /* A− and A+: this page's own (readSize) */
         line-height: 1.55;
         color: var(--gg-text);
         -webkit-overflow-scrolling: touch;
@@ -990,6 +990,9 @@
     #ph-rows .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px 14px 12px; border-bottom: 1px solid var(--gg-line-soft); }
     #ph-rows .pair .ctl { min-height: 52px; font-size: 15px; }
     #ph-shade[hidden], #ph-sheet[hidden] { display: none; }
+    .ph-size { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 2px 14px 2px 18px; border-bottom: 1px solid var(--gg-line-soft); }
+    .ph-size b { flex: 1; font-weight: 400; } .ph-size span { color: var(--gg-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+    .ph-size .ctl { flex: none; width: 52px; min-width: 0; min-height: 44px; padding: 0; font-size: 15px; }
 
     /* ======================================================== phone layout
        Everything narrower than the laptop layout: fingers, not a mouse. */
@@ -1130,7 +1133,7 @@
     }
     /* Any tablet: the script in letters to be read from the desk, in lines that aren't too long, and More as wide as a phone's */
     @media (min-width: 640px) and (max-width: 1119px) and (min-height: 521px) {
-        #preview { font-size: 25px; padding-inline: max(28px, 50% - 390px); }
+        #preview { font-size: calc(25px * var(--read-size, 1)); padding-inline: max(28px, 50% - 390px); }
         #ph-sheet { left: max(0px, 50% - 300px); right: max(0px, 50% - 300px); }
     }
 
@@ -1231,11 +1234,11 @@
         header > nav.seg { margin-left: auto; }
         body.offline header, header { flex: none; }
         main { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-        body.cams-beside main { grid-template-columns: minmax(0, 1fr) clamp(240px, 24vw, 360px); }
+        body.cams-beside main { --cam-w: clamp(200px, var(--cams-w, clamp(240px, 24vw, 360px)), calc(100% - 540px)); grid-template-columns: minmax(0, 1fr) var(--cam-w); }
         .tab { position: static; display: none; min-height: 0; }
         #tab-live { display: flex; grid-area: 1 / 1; min-width: 0; container-type: inline-size; }
         /* The cameras: beside the script, or the whole page */
-        body.cams-beside #tab-cams { display: flex; grid-area: 1 / 2; border-left: 1px solid var(--gg-line-soft); }
+        body.cams-beside #tab-cams { display: flex; grid-area: 1 / 2; position: relative; }
         body.cams-open main { grid-template-columns: minmax(0, 1fr); }
         body.cams-open #tab-live, body.cams-open :is(#pick, #cams-side, .sz, nav, #ph-more) { display: none; }
         body.cams-open #tab-cams { display: flex; grid-area: 1 / 1; border: 0; }
@@ -1253,7 +1256,7 @@
         .ph-sq { flex: none; width: 40px; height: 40px; border: 0; border-radius: var(--gg-radius-sm); background: none; color: var(--gg-text); font-size: 20px; cursor: pointer; } .ph-sq:hover { background: var(--gg-raised); }
         header > .pill { cursor: default; } header > .pill[role="button"] { cursor: pointer; }
         /* One job at a time, as on a phone: read, freestyle, or look the read over */
-        #preview { font-size: 27px; padding: 0 max(32px, 50% - 440px); }
+        #preview { font-size: calc(27px * var(--read-size, 1)); padding: 0 max(32px, 50% - 440px * max(1, var(--read-size, 1))); }
         #preview-wrap { display: flex; flex-direction: column; }
         #preview { order: 1; position: relative; inset: auto; flex: 1; min-height: 0; }
         #over-bar { order: 0; position: static; flex: none; align-items: center; padding: 5px 10px; border-bottom: 1px solid var(--gg-line-soft); }
@@ -1314,15 +1317,60 @@
     @media (max-width: 560px) { #pick .chg i, #pick .kind { display: none; } #cams-side { padding: 0 11px; } header { gap: 4px; } }
     @media (max-width: 1119px) and (orientation: landscape) {
         header > nav.seg button { min-width: 0; padding: 0 12px; }
-        body.cams-beside:is([data-view="read"], [data-view="free"]) #tab-cams { left: auto; width: clamp(180px, 26vw, 280px); border-left: 1px solid var(--gg-line-soft); }
-        body.cams-beside:is([data-view="read"], [data-view="free"]) #tab-live { right: clamp(180px, 26vw, 280px); }
+        body.cams-beside:is([data-view="read"], [data-view="free"]) #tab-cams { left: auto; width: var(--cam-w); }
+        body.cams-beside:is([data-view="read"], [data-view="free"]) #tab-live { right: var(--cam-w); }
+        body.cams-beside main { --cam-w: clamp(150px, var(--cams-w, clamp(180px, 26vw, 280px)), calc(100% - 440px)); }
     }
     @media (max-width: 1119px) and (orientation: portrait) {
-        body.cams-beside:is([data-view="read"], [data-view="free"]) #tab-cams { bottom: auto; height: clamp(130px, 40vw, 320px); border-bottom: 1px solid var(--gg-line-soft); }
-        body.cams-beside:is([data-view="read"], [data-view="free"]) #tab-live { top: clamp(130px, 40vw, 320px); }
+        body.cams-beside:is([data-view="read"], [data-view="free"]) #tab-cams { bottom: auto; height: var(--cam-h); }
+        body.cams-beside:is([data-view="read"], [data-view="free"]) #tab-live { top: var(--cam-h); }
+        body.cams-beside main { --cam-h: clamp(130px, var(--cams-h, clamp(130px, 40vw, 320px)), 72%); }
     }
     body.cams-beside:not(.cams-open) :is(#cam-bar, #cams-page) { display: none !important; } body.cams-beside:not(.cams-open) #tab-cams > #cam-stage { display: block; }
     body.cams-beside:not(.cams-open) #cam-why { padding: 14px; font-size: 14px; }
+    /* A camera's settings are open in it: they need more room than a row of pictures */
+    @media (min-width: 1120px) { body.cams-beside.cams-set:not(.cams-open) main { grid-template-columns: minmax(0, 1fr) max(var(--cam-w), clamp(380px, 36vw, 540px)); } }
+    @media (max-width: 1119px) and (orientation: landscape) {
+        body.cams-beside.cams-set:is([data-view="read"], [data-view="free"]) #tab-cams { width: max(var(--cam-w), clamp(320px, 50vw, 460px)); }
+        body.cams-beside.cams-set:is([data-view="read"], [data-view="free"]) #tab-live { right: max(var(--cam-w), clamp(320px, 50vw, 460px)); }
+    }
+    @media (max-width: 1119px) and (orientation: portrait) {
+        body.cams-beside.cams-set:is([data-view="read"], [data-view="free"]) #tab-cams { height: 72%; }
+        body.cams-beside.cams-set:is([data-view="read"], [data-view="free"]) #tab-live { top: 72%; }
+    }
+    /* Between the script and the cameras: dragged to make either larger */
+    #cams-drag { display: none; position: absolute; z-index: 3; touch-action: none; }
+    body.cams-beside:not(.cams-open) #cams-drag { display: block; }
+    #cams-drag::before { content: ''; position: absolute; background: var(--gg-panel); }
+    #cams-drag::after { content: ''; position: absolute; border-radius: 3px; background: var(--gg-muted); }
+    #cams-drag:is(:hover, :focus-visible, .on)::after { background: var(--gg-text); }
+    #cams-drag:focus-visible { outline: 2px solid var(--gg-focus); outline-offset: -2px; }
+    @media (min-width: 1120px), (orientation: landscape) {
+        body.cams-beside:not(.cams-open) #tab-cams { padding-left: 14px; }
+        #cams-drag { left: 0; top: 0; bottom: 0; width: 22px; cursor: col-resize; }
+        #cams-drag::before { left: 0; top: 0; bottom: 0; width: 14px; }
+        #cams-drag::after { left: 5px; top: calc(50% - 24px); width: 4px; height: 48px; }
+    }
+    @media (max-width: 1119px) and (orientation: portrait) {
+        body.cams-beside:not(.cams-open) #tab-cams { padding-bottom: 14px; z-index: 2; }
+        #cams-drag { left: 0; right: 0; bottom: -8px; height: 24px; cursor: row-resize; }
+        #cams-drag::before { left: 0; right: 0; bottom: 8px; height: 14px; }
+        #cams-drag::after { left: calc(50% - 24px); bottom: 13px; width: 48px; height: 4px; }
+    }
+    body.cams-dragging { user-select: none; } body.cams-dragging #cam-frame { pointer-events: none; }
+    /* How loud the microphone is, on every page of the remote. The whole scale is drawn, and as much of it shown as is heard */
+    #sound-bar { flex: none; display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; height: 22px; margin: 0; padding: 0 14px; border: 0; border-bottom: 1px solid var(--gg-line-soft); border-radius: 0;
+        background: var(--gg-panel); color: var(--gg-muted); font: 13px var(--gg-font); font-variant-numeric: tabular-nums; cursor: pointer; }
+    #sound-bar[hidden], html.only-settings #sound-bar { display: none; }
+    #sound-bar svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+    #sound-bar .track { position: relative; flex: 1; height: 8px; border-radius: 4px; background: var(--gg-raised); }
+    #sound-bar i { position: absolute; inset: 0; border-radius: 4px; clip-path: inset(0 100% 0 0); transition: clip-path .14s linear; background: linear-gradient(90deg, var(--gg-ok) 80%, var(--gg-warn) 80% 95%, var(--gg-rec) 95%); }
+    #sound-bar .track b { position: absolute; top: -2px; bottom: -2px; left: 0; width: 2px; background: var(--gg-text); }
+    #sound-bar .say { flex: none; min-width: 6.6em; text-align: right; }
+    #sound-bar.low .say { color: var(--gg-warn); } #sound-bar.bad .say { color: var(--gg-error-text); font-weight: 600; }
+    @media (max-width: 1119px) and (orientation: landscape) and (max-height: 520px) {      /* the cameras fill the height there: over the top of them */
+        body.cams-open > #sound-bar { grid-area: 1 / 1; align-self: start; z-index: 3; }
+    }
     @media (min-width: 1120px) { #cams-page { padding: 0 32px 32px; } .cp-strip { margin: 0 -32px; padding: 8px 32px; } .cp-title, .cp-btns { flex: 1 1 0; } .cp-cams { grid-template-columns: 1fr 1fr; } .cp-pic { min-height: 200px; } }
 </style>
 </head>
@@ -1340,8 +1388,8 @@
     <button id="pick" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="tab-scripts" title="Choose a script, a part or a project"><svg class="ic kind" aria-hidden="true"><use href="#i-doc"/></svg>
         <span class="w"><b class="title" id="script-title">No script open</b><small id="pick-of"></small></span><span class="chg"><i>Change</i><svg class="ic" aria-hidden="true"><use href="#i-ch"/></svg></span></button>
     <button class="hb" id="cams-side" type="button" aria-pressed="false" title="Show the cameras beside the script">Cameras</button>
-    <button class="hb sz" id="hd-less" type="button" aria-label="Smaller text" title="Smaller text">A−</button>
-    <button class="hb sz" id="hd-more" type="button" aria-label="Larger text" title="Larger text">A+</button>
+    <button class="hb sz" id="hd-less" type="button" aria-label="Smaller text on this page" title="Smaller text on this page">A−</button>
+    <button class="hb sz" id="hd-more" type="button" aria-label="Larger text on this page" title="Larger text on this page">A+</button>
     <button class="pill" id="studio-home" type="button" title="Back to GORILLAGEAR Studio" hidden>Home</button>
     <button class="pill" id="add-device" type="button" title="Let another phone, tablet or computer in: the PIN, the address and a code to scan">Add a device</button>
     <button class="pill" id="to-screen" type="button" title="Show the script here, as the prompter">Prompter</button>
@@ -1359,6 +1407,7 @@
     <!-- In this corner on every section, on any screen, and in full screen the way out (22 Dec: "just be there at all times") -->
     <button id="full-btn" type="button" aria-label="Full screen" title="Full screen" hidden><svg viewBox="0 0 24 24"><path class="in" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path class="out" d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg></button>
 </header>
+<button id="sound-bar" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span class="track"><i></i><b></b></span><span class="say"></span></button>
 <div id="conn-bar" role="status">Reconnecting to the prompter</div>
 <div id="batt-banner" role="alert"><span id="batt-banner-text"></span><button type="button" id="batt-banner-ok">OK</button></div>
 
@@ -1471,6 +1520,7 @@
 
     <!-- ========================================================= CAMERAS -->
     <section class="tab" id="tab-cams">
+        <div id="cams-drag" role="separator" tabindex="0" aria-label="Size of the cameras" title="Drag to make the script or the cameras larger. Double click puts it back"></div>
         <div id="cams-page"></div>
         <div id="cam-stage">
             <iframe id="cam-frame" title="Cameras" hidden></iframe>
@@ -1525,9 +1575,9 @@
             <!-- What is changed in the middle of a shoot. Each is the setting's own control again (filmTwins) -->
             <div id="film-box">
                 <h2>While you film</h2>
-                <div class="row"><span class="lbl">Text size <span class="val" id="fb-size"></span></span>
-                    <span><button class="small-btn" id="fb-less" type="button" aria-label="Smaller text">A−</button>
-                    <button class="small-btn" id="fb-more" type="button" aria-label="Larger text">A+</button></span></div>
+                <div class="row"><span class="lbl">Text on the prompter <span class="val" id="fb-size"></span></span>
+                    <span><button class="small-btn" id="fb-less" type="button" aria-label="Smaller text on the prompter">A−</button>
+                    <button class="small-btn" id="fb-more" type="button" aria-label="Larger text on the prompter">A+</button></span></div>
                 <div class="row"><span class="lbl">Mirror</span>
                     <label class="switch"><input type="checkbox" id="fb-mirror" aria-label="Mirror left to right"><span></span></label></div>
                 <div class="row"><span class="lbl">Microphone</span><select id="fb-mic" aria-label="Microphone"></select></div>
@@ -3059,6 +3109,7 @@
         const frame = $('cam-frame');
         if (frame.hasAttribute('src')) frame.removeAttribute('src');
         frame.hidden = true;
+        document.body.classList.toggle('cams-set', false);
         Object.assign(mcam, { origin: '', ready: false, button: false, told: '', loaded: 0, clean: null, grants: 0 });
         camsLet(null);
         camsBar();
@@ -3241,8 +3292,11 @@
     // Its controls would fill the narrow column: put away there, and given back on the cameras' own page if they were out
     let camsHad = false;
     function camsPlain() {
-        if (!mcam.ready || mcam.clean == null) return;
+        if (!mcam.ready) return;
         const beside = besideOn() && !document.body.classList.contains('cams-open'), ask = on => $('cam-frame').contentWindow.postMessage({ type: 'multicam-set-clean', on }, mcam.origin);
+        // Live switching and each camera's settings are in reach there all the same (multicam 0.50)
+        if (!!mcam.side !== beside) { mcam.side = beside; $('cam-frame').contentWindow.postMessage({ type: 'multicam-host', side: beside }, mcam.origin); }
+        if (mcam.clean == null) return;
         if (beside && !mcam.clean) { camsHad = true; ask(true); } else if (!beside && camsHad) { camsHad = false; ask(false); }
     }
     $('cams-side').addEventListener('click', () => { const on = !besideOn(); remember('pp-cams-beside', on ? '1' : '0'); camsBeside(on); });
@@ -3287,13 +3341,15 @@
         if (d.type === 'multicam-toast') { toastFromMulticam(d); return; }
         if (d.type === 'multicam-needs-grant') { mcam.ready = false; camsGrant(); return; }
         if (d.type === 'multicam-grant-refused') { mcam.grants = 3; return; }       // its PIN can still be typed
+        if (d.type === 'multicam-settings') { document.body.classList.toggle('cams-set', d.on === true); return; }      // a camera's settings: room for them
         if (d.type === 'multicam-fullscreen') { fullPage(d.on === true); return; }
         // Its own button there, which it is told below never to show: should it all the same, ours goes, so there is one
         if (d.type === 'multicam-record-in-clean' && typeof d.on === 'boolean') { mcam.inClean = d.on; camsBar(); return; }
         if (d.type === 'multicam-clean' && typeof d.on === 'boolean') { mcam.clean = d.on; camsBar(); return; }     // it comes before its ready
         if (d.type !== 'multicam-pad') return;
         if (d.ready) {
-            Object.assign(mcam, { ready: true, button: !!d.recordButton, told: '', grants: 0 });
+            Object.assign(mcam, { ready: true, side: null, button: !!d.recordButton, told: '', grants: 0 });
+            document.body.classList.toggle('cams-set', false);
             camsLet(null);
             e.source.postMessage({ type: 'multicam-host', toasts: true, recordFloat: false }, mcam.origin);      // its messages are drawn here, and so is Record in the clean view
             Object.assign(mcam, { themed: d.theme === true, theme: '' });
@@ -5720,6 +5776,84 @@
         micTimer = setTimeout(micTick, 0);
     });
 
+    // The same, slim, on every page of the remote and always there: asked for only while this page is looked at, as asking keeps the mic open
+    const loud = { timer: null, busy: false, drop: 0 };
+    const loudWanted = () => !window.ONLY_SETTINGS && document.visibilityState === 'visible';
+    function loudShow(l) {
+        const bar = $('sound-bar'), hears = l.open && !l.missing;
+        bar.hidden = false;
+        loud.drop = hears ? Math.max(micPos(l.now), loud.drop - 5) : 0;       // up at once, down gently
+        bar.querySelector('i').style.clipPath = `inset(0 ${(100 - loud.drop).toFixed(1)}% 0 0)`;
+        bar.querySelector('.track b').style.left = (hears ? micPos(l.peak) : 0).toFixed(1) + '%';
+        const bad = !!(l.missing || l.clipping || ['No sound', 'Too loud'].includes(l.state)), low = !bad && ['Too quiet', 'A little quiet'].includes(l.state);
+        const say = l.missing ? 'No microphone' : l.lent ? 'In use by Studio' : l.clipping ? 'Too loud' : !l.open ? 'Opening' : bad || low ? l.state : Math.round(l.peak) + ' dB';
+        bar.classList.toggle('bad', bad); bar.classList.toggle('low', low);
+        const word = bar.querySelector('.say'), label = 'Microphone: ' + (hears && !bad && !low ? 'working' : say.toLowerCase()) + '. Open its settings';
+        if (word.textContent !== say) word.textContent = say;
+        if (bar.title !== label) { bar.title = label; bar.setAttribute('aria-label', label); }
+    }
+    async function loudTick() {
+        clearTimeout(loud.timer);
+        if (loud.busy || !loudWanted()) return;
+        loud.busy = true;
+        let wait = 1000;
+        try {
+            const r = await fetch('/level', { cache: 'no-store' });
+            if (r.ok) { const l = await r.json(); loudShow(l); wait = l.missing || l.lent ? 2000 : 150; }
+        } catch (e) { $('sound-bar').hidden = true; }           // the page says itself that the prompter is away
+        loud.busy = false;
+        loud.timer = setTimeout(loudTick, wait);
+    }
+    $('sound-bar').addEventListener('click', () => openSettingsSection('Sound check'));
+    document.addEventListener('visibilitychange', loudTick);
+
+    // The line between the script and the cameras: dragged, moved with the arrow keys, and put back with a double click or
+    // Enter. Kept on this device, once for side by side and once for the cameras over the script
+    const camsUpright = matchMedia('(max-width: 1119px) and (orientation: portrait)');
+    const camsSizeName = () => camsUpright.matches ? '--cams-h' : '--cams-w';
+    function camsShare() {      // what the cameras have now, of 100
+        const a = $('tab-cams').getBoundingClientRect(), m = document.querySelector('main').getBoundingClientRect();
+        return camsUpright.matches ? 100 * a.height / m.height : 100 * a.width / m.width;
+    }
+    function camsSize(share, keep) {
+        const name = camsSizeName(), put = share == null ? '' : Math.min(90, Math.max(5, share)).toFixed(1);
+        document.body.style.setProperty(name, put && put + '%');
+        const bar = $('cams-drag'); bar.setAttribute('aria-orientation', camsUpright.matches ? 'horizontal' : 'vertical');
+        const now = Math.round(camsShare()); if (now >= 0) bar.setAttribute('aria-valuenow', now);
+        // As far as it went, not as far as the finger did: the next press starts from there
+        if (keep) { remember('pp' + name.slice(1), put && camsShare().toFixed(1)); if (!PHONE.matches) followNow(); }
+    }
+    for (const name of ['--cams-w', '--cams-h']) { const kept = parseFloat(remembered('pp' + name.slice(1))); if (kept > 0 && kept < 100) document.body.style.setProperty(name, kept + '%'); }
+    {
+        const bar = $('cams-drag'); let from = null;
+        bar.addEventListener('pointerdown', e => {
+            if (e.button) return;
+            const m = document.querySelector('main').getBoundingClientRect();
+            from = { at: camsUpright.matches ? e.clientY : e.clientX, share: camsShare(), of: camsUpright.matches ? m.height : -m.width, moved: false };
+            bar.setPointerCapture(e.pointerId); bar.classList.add('on'); document.body.classList.add('cams-dragging');
+        });
+        bar.addEventListener('pointermove', e => {
+            if (!from) return;
+            const by = (camsUpright.matches ? e.clientY : e.clientX) - from.at;
+            if (!from.moved && Math.abs(by) < 3) return;
+            from.moved = true; camsSize(from.share + 100 * by / from.of);
+        });
+        const done = () => {
+            if (!from) return;
+            const moved = from.moved; from = null; bar.classList.remove('on'); document.body.classList.remove('cams-dragging');
+            if (moved) camsSize(camsShare(), true);
+        };
+        for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) bar.addEventListener(end, done);
+        bar.addEventListener('dblclick', () => camsSize(null, true));
+        bar.addEventListener('keydown', e => {
+            const by = { ArrowLeft: 4, ArrowRight: -4 }, up = { ArrowUp: -4, ArrowDown: 4 }, step = (camsUpright.matches ? up : by)[e.key];
+            if (e.key !== 'Enter' && !step) return;
+            e.preventDefault(); e.stopPropagation();        // the arrows move the script elsewhere on the page
+            camsSize(step ? camsShare() + step : null, true);
+        });
+    }
+    addEventListener('load', loudTick);
+
     // ---------------------------------------------- listening on this phone
     // The mic's bare sound (/listen.pcm) is played as it arrives: each piece
     // is put on the clock about a tenth of a second ahead. If the phone
@@ -7946,8 +8080,22 @@
         phoneGo(phoneFrom);
         $('pick').focus({ preventScroll: true });
     });
-    $('hd-less').addEventListener('click', () => $('fb-less').click());
-    $('hd-more').addEventListener('click', () => $('fb-more').click());
+    // The size of the script on this page, kept on this device. The glass has its own (fontSize), in the settings
+    const READ_SIZES = [.6, .7, .8, .9, 1, 1.15, 1.3, 1.5, 1.75, 2, 2.5];
+    let readAt = READ_SIZES.indexOf(parseFloat(remembered('pp-read-size')));
+    function readSize(by) {
+        const box = $('preview'), high = box.scrollHeight, top = box.scrollTop;
+        readAt = Math.min(READ_SIZES.length - 1, Math.max(0, (readAt < 0 ? READ_SIZES.indexOf(1) : readAt) + by));
+        document.body.style.setProperty('--read-size', READ_SIZES[readAt]);
+        $('hd-less').disabled = readAt === 0; $('hd-more').disabled = readAt === READ_SIZES.length - 1;
+        if (!by) return;
+        remember('pp-read-size', String(READ_SIZES[readAt]));
+        // The same words stay in view
+        if (following) followNow(); else if (high) box.scrollTop = top * box.scrollHeight / high;
+    }
+    readSize(0);
+    $('hd-less').addEventListener('click', () => readSize(-1));
+    $('hd-more').addEventListener('click', () => readSize(1));
     PHONE.addEventListener('change', () => { navSeat(); renderFree(); phoneSheet(false); phoneOnScript(false); });
     function phoneLine() {
         if (lineAt.of !== wordEls) lineAt = { of: wordEls, starts: wordEls.map((el, i) => i).filter(i => wordEls[i] && isSentenceStart(i)) };
@@ -8090,14 +8238,17 @@
         showme: () => showMe.open(), keys: () => $('keys-btn').click(), cams: () => $('cams-wide').click(),
         check: () => openSettingsSection('Sound check'), vlock: () => openSettingsSection('Battery'), wifi: () => openSettingsSection('Wi-Fi'),
     };
+    const sizeNow = of => of === 'here' ? Math.round(READ_SIZES[readAt] * 100) + '%' : document.querySelector('[data-setting="fontSize"]').value;
     function phoneSheet(on) {
         $('ph-sheet').hidden = $('ph-shade').hidden = !on;
         if (!on) return;
         const row = (what, text, say, low) => `<button class="ph-row" type="button" data-more="${what}"><b>${text}</b>${say ? `<span${low ? ' class="low"' : ''}>${escapeHtml(say)}</span>` : ''}</button>`;
         const pair = (...two) => `<div class="pair">${two.map(([w, t, c]) => `<button class="ctl ${c || ''}" type="button" data-more="${w}">${t}</button>`).join('')}</div>`;
+        const sizes = (of, text) => `<div class="ph-size"><b>${text}</b><span data-size-of="${of}">${sizeNow(of)}</span><button class="ctl" type="button" data-size="${of}" data-by="-1" aria-label="Smaller text ${text.slice(5)}">A−</button><button class="ctl" type="button" data-size="${of}" data-by="1" aria-label="Larger text ${text.slice(5)}">A+</button></div>`;
         const lit = el => /low|critical|missing/.test(el.className), on1 = el => el.classList.contains('on');
         $('ph-rows').innerHTML = (state.prompting ? '<div class="sub">The line just read</div>' + pair(['good', 'Good', 'good'], ['ng', 'No good', 'ng'])
                 : PHONE.matches && phoneAt === 'read' && wordEls.length ? '<div class="sub">Where the read starts</div>' + pair(['prev', 'Back a line'], ['next', 'Next line']) : '') +
+            (phoneAt === 'read' || phoneAt === 'free' ? (PHONE.matches ? sizes('here', 'Text on this page') : '') + sizes('glass', 'Text on the prompter') : '') +
             (wordEls.length ? row('top', 'Back to the top') : '') +
             (PHONE.matches && phoneAt === 'review' ? row('onscript', document.body.classList.contains('on-script') ? 'Show as a list' : 'Show on the script, with the files') : '') +
             (PHONE.matches ? row('scripts', 'Scripts and sessions') : '') +
@@ -8116,6 +8267,13 @@
     $('ph-shade').addEventListener('click', () => phoneSheet(false));
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('ph-sheet').hidden) phoneSheet(false); });
     $('ph-rows').addEventListener('click', e => {
+        const size = e.target.closest('[data-size]');
+        if (size) {         // pressed several times over: the sheet stays
+            const of = size.dataset.size, by = +size.dataset.by;
+            if (of === 'here') readSize(by); else $(by < 0 ? 'fb-less' : 'fb-more').click();
+            $('ph-rows').querySelector(`[data-size-of="${of}"]`).textContent = sizeNow(of);
+            return;
+        }
         const b = e.target.closest('[data-more]');
         if (!b) return;
         phoneSheet(false);
