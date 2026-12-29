@@ -44,43 +44,43 @@ class TestWhatARecordingSaysOfItsPlace:
     def test_one_with_the_sessions_says_nothing(self, tmp_path):
         """Nor does a folder that only looks like a part's."""
         assert projectfolder.said(recording(tmp_path / "sessions", "x")) is None
-        assert projectfolder.said(recording(tmp_path / "Projects" / "Potato history" / "2 The famine", "x")) is None
+        assert projectfolder.said(recording(tmp_path / "Projects" / "Potato history" / "Recordings" / "2 The famine", "x")) is None
 
 
 class TestWhereItIsKeptOnTheOtherMachine:
     def test_the_same_folders_with_the_same_ids(self, tmp_path):
         """Made when it is fetched, so that Studio there knows whose they are."""
         home = projectfolder.fetched(tmp_path, HOME, make=True)
-        assert home == tmp_path / "Potato history" / "2 The famine"
-        assert json.loads((home.parent / "project.json").read_text())["id"] == "s1"
+        assert home == tmp_path / "Potato history" / "Recordings" / "2 The famine"
+        assert json.loads((home.parent.parent / "project.json").read_text())["id"] == "s1"
         assert json.loads((home / "part.json").read_text()) == {"format": "part", "version": 1, "project": "s1", "id": "p2", "name": "The famine"}
 
     def test_asked_before_anything_is_fetched_it_makes_nothing(self, tmp_path):
         """Only where it would go."""
-        assert projectfolder.fetched(tmp_path, HOME) == tmp_path / "Potato history" / "2 The famine" and not any(tmp_path.iterdir())
+        assert projectfolder.fetched(tmp_path, HOME) == tmp_path / "Potato history" / "Recordings" / "2 The famine" and not any(tmp_path.iterdir())
 
     def test_folders_renamed_here_are_still_found_by_id(self, tmp_path):
         """And nothing second is made."""
         home = projectfolder.fetched(tmp_path, HOME, make=True)
         home.rename(home.parent / "Famine, the")
         (tmp_path / "Potato history").rename(tmp_path / "Spuds")
-        assert projectfolder.fetched(tmp_path, HOME, make=True) == tmp_path / "Spuds" / "Famine, the"
+        assert projectfolder.fetched(tmp_path, HOME, make=True) == tmp_path / "Spuds" / "Recordings" / "Famine, the"
         assert [p.name for p in tmp_path.iterdir()] == ["Spuds"]
 
     def test_a_folder_of_that_name_from_an_earlier_version_becomes_the_projects(self, tmp_path):
         """Sessions were fetched straight into a folder called as the project: they stay, and the parts go beside them."""
         (tmp_path / "Potato history" / "2026-12-20 Old session").mkdir(parents=True)
-        assert projectfolder.fetched(tmp_path, HOME, make=True) == tmp_path / "Potato history" / "2 The famine"
+        assert projectfolder.fetched(tmp_path, HOME, make=True) == tmp_path / "Potato history" / "Recordings" / "2 The famine"
         assert (tmp_path / "Potato history" / "2026-12-20 Old session").is_dir()
 
     def test_another_projects_folder_of_the_same_name_is_left_alone(self, tmp_path):
         """Two projects can be called the same: each has a folder."""
         projectfolder.fetched(tmp_path, {"project": {"id": "other", "name": "Potato history", "folder": "Potato history"}, "part": None}, make=True)
         home = projectfolder.fetched(tmp_path, HOME, make=True)
-        assert home.parent.name == "Potato history 2" and json.loads((tmp_path / "Potato history" / "project.json").read_text())["id"] == "other"
+        assert home.parent.parent.name == "Potato history 2" and json.loads((tmp_path / "Potato history" / "project.json").read_text())["id"] == "other"
 
     def test_no_part_goes_in_unsorted(self, tmp_path):
-        assert projectfolder.fetched(tmp_path, {"project": HOME["project"], "part": None}, make=True) == tmp_path / "Potato history" / "Unsorted"
+        assert projectfolder.fetched(tmp_path, {"project": HOME["project"], "part": None}, make=True) == tmp_path / "Potato history" / "Recordings" / "Not in a part yet"
 
     @pytest.mark.parametrize("told", [None, "x", {}, {"project": {}}, {"project": {"id": ""}, "part": None}, {"project": {"id": "s1"}, "part": {"id": ""}},
                                       {"project": {"id": "s1", "folder": "../../up"}, "part": {"id": "p", "folder": "..\\x/..:y"}}])
@@ -89,7 +89,7 @@ class TestWhereItIsKeptOnTheOtherMachine:
         base = tmp_path / "Videos"
         base.mkdir()
         home = projectfolder.fetched(base, told, make=True)
-        assert home is None or (base in home.parents and len(home.relative_to(base).parts) == 2)
+        assert home is None or (base in home.parents and len(home.relative_to(base).parts) == 3 and home.parent.name == "Recordings")
         assert list(tmp_path.iterdir()) == [base]
 
 
@@ -152,7 +152,7 @@ class TestAWholeProjectFetched:
         pi, _server = prompter
         edits, said = tmp_path / "Videos", []
         made = await off_thread(lambda: pull.pull_project(pi, edits, "potato history", say=said.append))
-        assert made == [edits / "Potato history" / "1 Intro" / "2026-12-26 1000 Intro", edits / "Potato history" / "2 The famine" / "2026-12-27 1402 The famine"]
+        assert made == [edits / "Potato history" / "Recordings" / "1 Intro" / "2026-12-26 1000 Intro", edits / "Potato history" / "Recordings" / "2 The famine" / "2026-12-27 1402 The famine"]
         assert all((root / "Audio" / "run_01.wav").stat().st_size == 40_000 and (root / "shoot.json").is_file() for root in made)
         assert projectfolder.said(made[1]) == HOME                              # the same ids here
         assert said[0] == "Potato history: 2 finished sessions on the prompter."
@@ -172,10 +172,10 @@ class TestAWholeProjectFetched:
         edits, said = tmp_path / "Videos", []
         first = await off_thread(lambda: pull.pull_project(pi, edits, "Potato history", say=lambda line: None))
         assert all(pull.settled(s, edits) for s in pull.of_project(await off_thread(lambda: pull.sessions(pi)), "s1"))
-        (edits / "Potato history" / "2 The famine").rename(edits / "Potato history" / "Hunger")
+        (edits / "Potato history" / "Recordings" / "2 The famine").rename(edits / "Potato history" / "Recordings" / "Hunger")
         again = await off_thread(lambda: pull.pull_project(pi, edits, "Potato history", say=said.append))
-        assert again == [first[0], edits / "Potato history" / "Hunger" / first[1].name]
-        assert said.count("Everything was here already.") == 2 and sorted(p.name for p in (edits / "Potato history").iterdir()) == ["1 Intro", "Hunger", "project.json"]
+        assert again == [first[0], edits / "Potato history" / "Recordings" / "Hunger" / first[1].name]
+        assert said.count("Everything was here already.") == 2 and sorted(p.name for p in (edits / "Potato history" / "Recordings").iterdir()) == ["1 Intro", "Hunger"]
 
     async def test_two_recordings_called_the_same_each_go_to_their_own_part(self, prompter, tmp_path):
         """Film this pressed twice in a minute with one script: the folders are called the same, the parts are not."""
@@ -184,7 +184,7 @@ class TestAWholeProjectFetched:
         server.pipeline.jobs["2026-12-27_14-02-30"] = {**server.pipeline.jobs["2026-12-27_14-02-00"], "stamp": "2026-12-27_14-02-30", "facts": {"session": str(twin)}}
         edits = tmp_path / "Videos"
         made = await off_thread(lambda: pull.pull_project(pi, edits, "s1", say=lambda line: None))
-        assert sorted(str(m.relative_to(edits / "Potato history")) for m in made) == [
+        assert sorted(str(m.relative_to(edits / "Potato history" / "Recordings")) for m in made) == [
             "1 Intro/2026-12-26 1000 Intro", "1 Intro/2026-12-27 1402 The famine", "2 The famine/2026-12-27 1402 The famine"]
 
     async def test_one_fetched_by_an_earlier_version_stays_where_it_is(self, prompter, tmp_path):
@@ -195,7 +195,7 @@ class TestAWholeProjectFetched:
         old.mkdir(parents=True)
         (old / pull.MARK).write_text("{}")
         made = await off_thread(lambda: pull.pull(pi, edits, "2026-12-27_14-02-00", say=lambda line: None))
-        assert made == old and not (edits / "Potato history" / "2 The famine").exists()
+        assert made == old and not (edits / "Potato history" / "Recordings" / "2 The famine").exists()
 
     async def test_a_session_with_the_sessions_is_fetched_as_before(self, prompter, tmp_path):
         """Straight into the folder, and Studio's list is left alone."""

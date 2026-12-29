@@ -328,7 +328,7 @@ class TestFetchPressedForAShootFromAnotherDevice:
                 break
             await asyncio.sleep(0.05)
         (folder,) = projectfolder.projects(Path(alone.media_dir))
-        assert projectfolder.about(folder) == {"id": "s1", "name": "Potato history"} and alone.shoots.root(STAMP).parent.parent == folder
+        assert projectfolder.about(folder) == {"id": "s1", "name": "Potato history"} and alone.shoots.root(STAMP).parent.parent.parent == folder
         assert alone.shoots.root(STAMP).parent.name == "2 The famine"         # numbered as on the machine it came from
 
     async def test_everything_brings_recordings_of_no_project_too(self, tablet, laptop):

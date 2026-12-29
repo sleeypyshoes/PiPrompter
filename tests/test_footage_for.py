@@ -62,7 +62,7 @@ class TestAClipIsForAPart:
         assert footage.pick("/dev/sda1", clip(footage, "C0003.MP4")["id"], "", place(FAMINE, said)) == ""
         (stamp, job), = queue.jobs.items()
         await settle(lambda: stage(queue, stamp=stamp)["state"] == "done")
-        root = next((media / "Projects" / "Potato history" / "2 The famine").glob("*/shoot.json")).parent
+        root = next((media / "Projects" / "Potato history" / "Recordings" / "2 The famine").glob("*/shoot.json")).parent
         assert said == [stamp] and job["name"] == "The famine" and job["facts"]["placed"] == "part:mine:p2"
         assert [p.name for p in (root / "Footage").rglob("*.MP4")] == ["C0003.MP4"]
         assert json.loads((root / "shoot.json").read_text())["for"] == FAMINE
@@ -90,8 +90,8 @@ class TestAClipIsForAPart:
         assert len(queue.jobs) == 3
         for stamp in queue.jobs:
             await settle(lambda stamp=stamp: stage(queue, stamp=stamp)["state"] == "done")
-        assert len(list((media / "Projects" / "Potato history" / "2 The famine").glob("*/shoot.json"))) == 2
-        assert len(list((media / "Projects" / "Potato history" / "1 Intro").glob("*/shoot.json"))) == 1
+        assert len(list((media / "Projects" / "Potato history" / "Recordings" / "2 The famine").glob("*/shoot.json"))) == 2
+        assert len(list((media / "Projects" / "Potato history" / "Recordings" / "1 Intro").glob("*/shoot.json"))) == 1
 
     async def test_nothing_on_the_card_is_changed(self, loose, tmp_path):
         """It is copied: the card keeps every clip."""
@@ -120,7 +120,7 @@ class TestAWholeShootingIsForAPart:
         assert footage.bring(evening["key"], place(FAMINE)) == ""
         (stamp, job), = queue.jobs.items()
         await settle(lambda: stage(queue, stamp=stamp)["state"] == "done")
-        root = next((media / "Projects" / "Potato history" / "2 The famine").glob("*/shoot.json")).parent
+        root = next((media / "Projects" / "Potato history" / "Recordings" / "2 The famine").glob("*/shoot.json")).parent
         assert {p.name for p in (root / "Footage").rglob("*.MP4")} == {"C0003.MP4", "C0004.MP4"} and job["name"] == "The famine"
 
     async def test_with_no_place_it_is_a_shoot_of_its_own_as_before(self, loose):
@@ -186,7 +186,7 @@ class TestWhatItCanBeFor:
         said = server._footage_place(f"project:{pid}")
         assert said["part"] is None and said["name"] == ""
         said["label"]("2026-12-27_14-02-00")
-        assert server._home_of("2026-12-27_14-02-00", {}) == Path(server.media_dir) / "Projects" / "Potato history" / "Unsorted"
+        assert server._home_of("2026-12-27_14-02-00", {}) == Path(server.media_dir) / "Projects" / "Potato history" / "Recordings" / "Not in a part yet"
 
     @pytest.mark.parametrize("to", ["part:nope:p2", "part:{pid}:gone", "project:nope", "part:{own}:p1", "project:{own}"])
     def test_a_part_or_project_that_isnt_there_is_refused(self, to, server):

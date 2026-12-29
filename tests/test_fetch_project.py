@@ -78,7 +78,7 @@ class TestTheScriptsAndEditComeWithTheProject:
         await off_thread(lambda: pull.pull_project(pi, edits, "s1", say=lambda line: None))
         assert (edits / "Potato history" / "Scripts" / "Intro.md").read_text() == "# Intro\n\nHello, potatoes.\n"
         assert (edits / "Potato history" / "Edit" / "Potato history.xml").read_text() == "<xmeml/>"
-        assert (edits / "Potato history" / "1 Intro" / "2026-12-26 1000 Intro").is_dir()
+        assert (edits / "Potato history" / "Recordings" / "1 Intro" / "2026-12-26 1000 Intro").is_dir()
 
     async def test_a_project_with_no_finished_recording_still_brings_its_scripts(self, prompter, tmp_path):
         """Planned and scripted on one machine, filmed on another."""
@@ -116,7 +116,7 @@ class TestTheScriptsAndEditComeWithTheProject:
         pi, server = prompter
         beside(server)
         edits = tmp_path / "Videos"
-        mine = projectfolder.fetched(edits, {"project": {"id": "s1", "name": "Potato history"}, "part": None}, make=True).parent / "Edit" / "Potato history.xml"
+        mine = projectfolder.fetched(edits, {"project": {"id": "s1", "name": "Potato history"}, "part": None}, make=True).parent.parent / "Edit" / "Potato history.xml"
         mine.parent.mkdir()
         mine.write_text("<xmeml>my own edit</xmeml>")
         await off_thread(lambda: pull.pull_project(pi, edits, "s1", say=lambda line: None))
@@ -189,7 +189,7 @@ class TestFetchPressedInStudio:
         assert state["error"] == "" and state["recordings"] == 2 and state["scripts"] == 1
         assert state["said"] == "Fetched: 2 recordings and 1 script."
         home = Path(server.media_dir) / "Projects" / "Potato history"
-        assert projectfolder.said(home / "2 The famine" / "2026-12-27 1402 The famine")["part"]["id"] == "p2"
+        assert projectfolder.said(home / "Recordings" / "2 The famine" / "2026-12-27 1402 The famine")["part"]["id"] == "p2"
         assert state["done"] == state["total"] > 0
 
     async def test_its_scripts_become_this_prompters_in_the_same_project(self, prompter, laptop):

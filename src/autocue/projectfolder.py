@@ -94,6 +94,18 @@ def parts_in(project: Path) -> list[Path]:
     return [p for p in _dirs(project) if p.name != RECORDINGS] + _dirs(inside)
 
 
+def tucked(project: Path) -> bool:
+    """
+    Whether a project's folder keeps its parts' folders in Recordings (Suhail, 28 and 29 Dec 2026: the edits at the
+    top, the rest tucked below). One made now does. One with a part's folder or an Unsorted at its top was laid out
+    the first way and stays so, until the person has it tidied: nothing of theirs is moved for this.
+    """
+    inside = project / RECORDINGS
+    if (inside / PART).is_file():
+        return False
+    return not any(p.name == UNSORTED or (p / PART).is_file() for p in _dirs(project))
+
+
 def above(part: Path) -> Path:
     """The project's folder a part's folder (or Unsorted) is in: the one above it, or above the Recordings folder it is in."""
     part = Path(part)
@@ -160,7 +172,7 @@ def part_dir(folder: Path, project: str, part: str, name: str = "", number: int 
             return each
     if not make or not part:
         return None
-    made = _free(folder, f"{number} {safe(name)}" if number > 0 else safe(name))
+    made = _free(folder / RECORDINGS if tucked(folder) else folder, f"{number} {safe(name)}" if number > 0 else safe(name))
     made.mkdir(parents=True)
     write_safely(made / PART, json.dumps({"format": "part", "version": VERSION, "project": project, "id": part, "name": str(name or "")}, indent=2, ensure_ascii=False))
     return made
@@ -180,10 +192,9 @@ def home(media: Path, filmed: object, number: int = 0) -> Path | None:
     folder = project_dir(media, project, str(filmed.get("project_name") or ""), make=True)
     assert folder is not None
     if not filmed.get("part"):
-        if (folder / RECORDINGS / LOOSE).is_dir():
-            return folder / RECORDINGS / LOOSE
-        (folder / UNSORTED).mkdir(exist_ok=True)
-        return folder / UNSORTED
+        loose = folder / RECORDINGS / LOOSE if tucked(folder) else folder / UNSORTED
+        loose.mkdir(parents=True, exist_ok=True)
+        return loose
     return part_dir(folder, project, str(filmed["part"]), str(filmed.get("part_name") or ""), number, make=True)
 
 
@@ -196,6 +207,8 @@ def under(media: Path, root: Path) -> tuple[str, str]:
             continue
         # The project's folder can be in folders of the person's own, so it is found by what it holds, not by how deep it is
         project = above(Path(root).parent)
+        if project == Path(root).parent.parent and Path(root).parent.name == RECORDINGS and not (Path(root).parent / PART).is_file():
+            continue        # a part's own folder in Recordings, not a recording in one
         if 3 <= len(parts) <= DEEPEST + 3 and (project / PROJECT).is_file():
             return project.name, parts[-2]
     return "", ""
@@ -210,7 +223,7 @@ def said(root: Path) -> dict[str, Any] | None:
     root = Path(root)
     whole = above(root.parent)
     project = _read(whole / PROJECT, "project")
-    if not project.get("id"):
+    if not project.get("id") or (root.parent.name == RECORDINGS and whole == root.parent.parent and not (root.parent / PART).is_file()):
         return None
     part = _read(root.parent / PART, "part")
     if not part.get("id") and root.parent.name not in (UNSORTED, LOOSE):
@@ -243,11 +256,12 @@ def fetched(base: Path, told: object, make: bool = False) -> Path | None:
             folder.mkdir(parents=True, exist_ok=True)
             write_safely(folder / PROJECT, json.dumps({"format": "project", "version": VERSION, "id": pid, "name": str(about.get("name") or "")[:120]}, indent=2, ensure_ascii=False))
     if inner is None:
-        return folder / RECORDINGS / LOOSE if (folder / RECORDINGS / LOOSE).is_dir() else folder / UNSORTED
+        return folder / RECORDINGS / LOOSE if tucked(folder) else folder / UNSORTED
     made = next((f for f in parts_in(folder) if _read(f / PART, "part").get("id") == inner[0]), None)
     if made is None:
-        wanted = folder / inner[1]
-        made = wanted if not wanted.exists() or (wanted.is_dir() and not any(wanted.iterdir())) else _free(folder, inner[1])
+        within = folder / RECORDINGS if tucked(folder) else folder
+        wanted = within / inner[1]
+        made = wanted if not wanted.exists() or (wanted.is_dir() and not any(wanted.iterdir())) else _free(within, inner[1])
         if make:
             made.mkdir(parents=True, exist_ok=True)
             write_safely(made / PART, json.dumps({"format": "part", "version": VERSION, "project": pid, "id": inner[0], "name": inner[2]}, indent=2, ensure_ascii=False))

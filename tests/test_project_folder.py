@@ -30,8 +30,8 @@ class TestProjectFolder:
     def test_a_part_gets_a_folder_in_its_projects(self, tmp_path):
         """It is numbered by its place in the order, and both folders say by id whose they are."""
         home = projectfolder.home(tmp_path, FOR, 2)
-        assert home == tmp_path / "Projects" / "Potato history" / "2 The famine"
-        assert said(home.parent, "project.json") == {"format": "project", "version": 1, "id": "s1", "name": "Potato history"}
+        assert home == tmp_path / "Projects" / "Potato history" / "Recordings" / "2 The famine"
+        assert said(projectfolder.above(home), "project.json") == {"format": "project", "version": 1, "id": "s1", "name": "Potato history"}
         assert said(home, "part.json") == {"format": "part", "version": 1, "project": "s1", "id": "p2", "name": "The famine"}
 
     def test_a_renamed_or_moved_part_keeps_its_folder(self, tmp_path):
@@ -44,7 +44,7 @@ class TestProjectFolder:
     def test_with_no_part_it_is_the_projects_unsorted(self, tmp_path):
         """Filmed in the project with no part chosen: Studio's Sort it places it later."""
         home = projectfolder.home(tmp_path, {"project": "s1", "project_name": "Potato history"})
-        assert home == tmp_path / "Projects" / "Potato history" / "Unsorted" and home.is_dir()
+        assert home == tmp_path / "Projects" / "Potato history" / "Recordings" / "Not in a part yet" and home.is_dir()
 
     @pytest.mark.parametrize("filmed", [None, {}, {"part": "p2"}, "s1", {"project": ""}])
     def test_with_no_project_it_goes_with_the_sessions(self, filmed, tmp_path):
@@ -56,12 +56,12 @@ class TestProjectFolder:
         """Capitals apart, too: Windows and a Mac take those for one name."""
         first = projectfolder.home(tmp_path, FOR, 1)
         other = projectfolder.home(tmp_path, {**FOR, "project": "s9", "project_name": "POTATO HISTORY"}, 1)
-        assert other.parent.name == "POTATO HISTORY 2" and other.parent != first.parent
+        assert projectfolder.above(other).name == "POTATO HISTORY 2" and projectfolder.above(other) != projectfolder.above(first)
 
     def test_a_folder_somebody_made_by_that_name_is_not_taken_over(self, tmp_path):
         """One with no project.json isn't ours: the project gets its own beside it."""
         (tmp_path / "Projects" / "Potato history").mkdir(parents=True)
-        assert projectfolder.home(tmp_path, FOR, 1).parent.name == "Potato history 2"
+        assert projectfolder.above(projectfolder.home(tmp_path, FOR, 1)).name == "Potato history 2"
 
     @pytest.mark.parametrize("name, safe", [("Bike: review?", "Bike review"), ("a/b\\c", "a b c"), ("  .. ", "Untitled"), ("", "Untitled"),
                                              ("Ends in a dot.", "Ends in a dot"), ("x" * 200, "x" * 80)])
@@ -81,7 +81,7 @@ class TestProjectFolder:
         old.mkdir(parents=True)
         (old / "project.json").write_text(text, encoding="utf-8")
         assert projectfolder.project_dir(tmp_path, "s1") is None
-        assert projectfolder.home(tmp_path, FOR, 1).parent.name == "Potato history 2"
+        assert projectfolder.above(projectfolder.home(tmp_path, FOR, 1)).name == "Potato history 2"
         assert (old / "project.json").read_text(encoding="utf-8") == text
 
     def test_what_a_recordings_folders_are_called(self, tmp_path):
@@ -95,7 +95,7 @@ class TestProjectFolder:
         """The sessions folder first, then each part's and each Unsorted: never the edit's, or a folder that isn't a project's."""
         home = projectfolder.home(tmp_path, FOR, 2)
         loose = projectfolder.home(tmp_path, {"project": "s1"})
-        (home.parent / "Edit").mkdir()
+        (projectfolder.above(home) / "Edit").mkdir()
         (tmp_path / "Projects" / "Holiday" / "Day 1").mkdir(parents=True)
         assert list(projectfolder.homes(tmp_path)) == [tmp_path / "sessions", home, loose]
 
@@ -103,7 +103,7 @@ class TestProjectFolder:
         """Each editor has a folder at the top of the project (Suhail, 29 Dec 2026): no recordings are looked for in them."""
         home = projectfolder.home(tmp_path, FOR, 2)
         for name in ("Premiere", "DaVinci Resolve", "Final Cut Pro", "Finished", "Sounds and music", "Studio's own files"):
-            (home.parent / name).mkdir()
+            (projectfolder.above(home) / name).mkdir()
         assert list(projectfolder.homes(tmp_path)) == [tmp_path / "sessions", home]
 
     def test_a_part_called_as_one_of_those_folders_is_still_a_part(self, tmp_path):
@@ -127,7 +127,7 @@ class TestWhereProjectsAreKept:
         chosen = tmp_path / "Videos" / "GORILLAGEAR Studio"
         choose(chosen)
         home = projectfolder.home(tmp_path / "takes", FOR, 2)
-        assert home == chosen / "Potato history" / "2 The famine"
+        assert home == chosen / "Potato history" / "Recordings" / "2 The famine"
         assert not (tmp_path / "takes" / "Projects").exists()
 
     def test_a_project_made_before_stays_where_it_is(self, tmp_path):
@@ -136,7 +136,7 @@ class TestWhereProjectsAreKept:
         first = projectfolder.home(media, FOR, 2)
         choose(tmp_path / "Videos")
         assert projectfolder.home(media, FOR, 2) == first
-        assert projectfolder.home(media, {**FOR, "part": "p3", "part_name": "After"}, 3) == first.parent / "3 After"
+        assert projectfolder.home(media, {**FOR, "part": "p3", "part_name": "After"}, 3) == projectfolder.above(first) / "Recordings" / "3 After"
         assert not (tmp_path / "Videos").exists()
 
     def test_both_places_are_looked_in(self, tmp_path):
@@ -145,9 +145,9 @@ class TestWhereProjectsAreKept:
         old = projectfolder.home(media, FOR, 1)
         choose(tmp_path / "Videos")
         new = projectfolder.home(media, {"project": "s2", "part": "q1", "project_name": "Bikes", "part_name": "Intro"}, 1)
-        assert new == tmp_path / "Videos" / "Bikes" / "1 Intro"
+        assert new == tmp_path / "Videos" / "Bikes" / "Recordings" / "1 Intro"
         assert list(projectfolder.homes(media)) == [media / "sessions", new, old]
-        assert projectfolder.projects(media) == [new.parent, old.parent]
+        assert projectfolder.projects(media) == [projectfolder.above(new), projectfolder.above(old)]
         assert projectfolder.under(media, new / "2026-12-28 Take") == ("Bikes", "1 Intro")
         assert projectfolder.under(media, old / "2026-12-28 Take") == ("Potato history", "1 The famine")
         assert projectfolder.under(media, media / "sessions" / "x") == ("", "")
@@ -172,19 +172,19 @@ class TestProjectsInFoldersOfThePersonsOwn:
         home = projectfolder.home(tmp_path, FOR, 2)
         show = tmp_path / "Projects" / "The show" / "Series one"
         show.mkdir(parents=True)
-        shutil.move(str(home.parent), str(show / "Episode one"))
+        shutil.move(str(projectfolder.above(home)), str(show / "Episode one"))
         assert projectfolder.project_dir(tmp_path, "s1") == show / "Episode one"
-        assert projectfolder.home(tmp_path, FOR, 2) == show / "Episode one" / "2 The famine"
+        assert projectfolder.home(tmp_path, FOR, 2) == show / "Episode one" / "Recordings" / "2 The famine"
         assert projectfolder.projects(tmp_path) == [show / "Episode one"]
-        assert show / "Episode one" / "2 The famine" in list(projectfolder.homes(tmp_path))
+        assert show / "Episode one" / "Recordings" / "2 The famine" in list(projectfolder.homes(tmp_path))
 
     def test_what_its_recordings_folders_are_called(self, tmp_path):
         """A recording in a part of a project in a folder is still called by its project and part."""
         home = projectfolder.home(tmp_path, FOR, 2)
         show = tmp_path / "Projects" / "The show"
         show.mkdir()
-        shutil.move(str(home.parent), str(show / "Episode one"))
-        assert projectfolder.under(tmp_path, show / "Episode one" / "2 The famine" / "A recording") == ("Episode one", "2 The famine")
+        shutil.move(str(projectfolder.above(home)), str(show / "Episode one"))
+        assert projectfolder.under(tmp_path, show / "Episode one" / "Recordings" / "2 The famine" / "A recording") == ("Episode one", "2 The famine")
         assert projectfolder.under(tmp_path, show / "Not a project" / "Folder" / "A recording") == ("", "")
 
     def test_it_is_looked_for_eight_folders_deep_and_no_deeper(self, tmp_path):
@@ -198,7 +198,7 @@ class TestProjectsInFoldersOfThePersonsOwn:
     def test_nothing_is_looked_for_inside_a_project_a_recording_or_a_hidden_folder(self, tmp_path):
         """A copy of a project kept inside another, or put aside under a dot name, is not a second project."""
         home = projectfolder.home(tmp_path, FOR, 2)
-        project = home.parent
+        project = projectfolder.above(home)
         text = (project / "project.json").read_text(encoding="utf-8").replace("s1", "s9")
         recording = tmp_path / "Projects" / "A recording"
         for inside in (project / "Scripts" / "Copy", recording / "Copy", tmp_path / "Projects" / ".old copies" / "Copy"):
@@ -220,7 +220,7 @@ class TestARecordingMadeInItsPartsFolder:
             return projectfolder.home(tmp_path, about["for"], 2)
 
         root = shootfolder.make(tmp_path, STAMP, home=home)
-        assert root == tmp_path / "Projects" / "Potato history" / "2 The famine" / "2026-12-04 1000 Show"
+        assert root == tmp_path / "Projects" / "Potato history" / "Recordings" / "2 The famine" / "2026-12-04 1000 Show"
         assert (root / "shoot.json").is_file() and (root / "Misc" / "Session" / f"session_{STAMP}.json").is_file()
         assert asked == [(STAMP, FOR)] and not (tmp_path / "sessions").exists()
 
@@ -238,7 +238,7 @@ class TestARecordingMadeInItsPartsFolder:
         recorded(tmp_path)
         old = shootfolder.make(tmp_path, STAMP)
         assert shootfolder.make(tmp_path, STAMP, home=lambda stamp, about: projectfolder.home(tmp_path, FOR, 2)) == old
-        assert old.parent == tmp_path / "sessions"
+        assert projectfolder.above(old) == tmp_path / "sessions"
 
     def test_renamed_before_anything_was_done_it_stays_in_its_part(self, tmp_path):
         """The folder takes the script's new name, in the same place."""
@@ -373,12 +373,12 @@ class TestThePrompterChoosesTheFolder:
     def test_filmed_for_a_part_it_goes_in_that_parts_folder(self, server):
         """Numbered as Studio's order has it now."""
         media = Path(server.media_dir)
-        assert server._home_of(STAMP, {"for": FOR}) == media / "Projects" / "Potato history" / "2 The famine"
+        assert server._home_of(STAMP, {"for": FOR}) == media / "Projects" / "Potato history" / "Recordings" / "2 The famine"
 
     def test_put_in_the_project_with_no_part_it_goes_in_unsorted(self, server):
         """The project chosen on the prompter is one of Studio's, and Film this wasn't pressed."""
         server.projects.put_recording(STAMP, server.projects.by_studio("s1")["id"])
-        assert server._home_of(STAMP, {}) == Path(server.media_dir) / "Projects" / "Potato history" / "Unsorted"
+        assert server._home_of(STAMP, {}) == Path(server.media_dir) / "Projects" / "Potato history" / "Recordings" / "Not in a part yet"
 
     def test_a_project_only_the_prompter_has_keeps_to_the_sessions(self, server):
         """An older project of the prompter's own has no folder: its recordings are as they were."""
@@ -398,7 +398,7 @@ class TestThePrompterChoosesTheFolder:
         media = Path(server.media_dir)
         recorded(media, **{"for": FOR})
         root = server.shoots.ready(STAMP)
-        assert root.parent == media / "Projects" / "Potato history" / "2 The famine"
+        assert root.parent == media / "Projects" / "Potato history" / "Recordings" / "2 The famine"
         assert server._part_folder(STAMP) == "2 The famine" and server._part_folder("2026-12-05_10-00-00") == ""
 
 
@@ -432,65 +432,77 @@ class TestTheSameFoldersInTheDrive:
 
 class TestPartsInARecordingsFolder:
     """Suhail, 28 and 29 Dec 2026: a project's folder shows the edits first, with the parts' folders tucked into
-    Recordings. Nothing makes that layout yet: it is read wherever a part's folder is looked for, so that a project
-    tidied that way goes on working."""
+    Recordings. A project made now is laid out so; one laid out the first way stays as it is until it is tidied."""
 
     @staticmethod
-    def tidied(tmp_path: Path) -> tuple[Path, Path]:
-        """A project with its part moved into Recordings: (the project's folder, the part's)."""
+    def first_way(tmp_path: Path) -> tuple[Path, Path]:
+        """A project as they were first made, its part's folder at its top: (the project's folder, the part's)."""
         part = projectfolder.home(tmp_path, FOR, 2)
-        project = part.parent
-        (project / "Recordings").mkdir()
-        shutil.move(str(part), str(project / "Recordings" / part.name))
-        return project, project / "Recordings" / part.name
+        project = part.parent.parent
+        shutil.move(str(part), str(project / part.name))
+        (project / "Recordings").rmdir()
+        return project, project / part.name
 
-    def test_a_part_in_recordings_is_found_and_no_second_folder_is_made(self, tmp_path):
-        """A new recording for that part goes in the folder it has."""
-        project, part = self.tidied(tmp_path)
+    def test_a_new_projects_parts_go_in_recordings(self, tmp_path):
+        """With what is in no part yet beside them, and nothing but Recordings at the project's top."""
+        part = projectfolder.home(tmp_path, FOR, 2)
+        project = tmp_path / "Projects" / "Potato history"
+        assert part == project / "Recordings" / "2 The famine" and projectfolder.above(part) == project
+        assert projectfolder.home(tmp_path, {"project": "s1"}) == project / "Recordings" / "Not in a part yet"
         assert projectfolder.home(tmp_path, FOR, 2) == part
         assert [p.name for p in project.iterdir() if p.is_dir()] == ["Recordings"]
 
     def test_its_recordings_are_looked_for_there(self, tmp_path):
         """The part's folder is one that recordings are kept in, and Recordings itself is not."""
-        project, part = self.tidied(tmp_path)
+        part = projectfolder.home(tmp_path, FOR, 2)
+        loose = projectfolder.home(tmp_path, {"project": "s1"})
         homes = list(projectfolder.homes(tmp_path))
-        assert part in homes and project / "Recordings" not in homes
+        assert part in homes and loose in homes and part.parent not in homes
 
     def test_a_recording_there_says_whose_it_is(self, tmp_path):
         """Its project is the folder above Recordings, for its name and for a machine that fetches it."""
-        project, part = self.tidied(tmp_path)
-        assert projectfolder.under(tmp_path, part / "A recording") == (project.name, part.name)
-        told = projectfolder.said(part / "A recording")
-        assert told["project"] == {"id": "s1", "name": "Potato history", "folder": project.name}
-        assert told["part"]["id"] == "p2" and told["part"]["folder"] == part.name
-
-    def test_what_is_in_no_part_yet(self, tmp_path):
-        """A project that has "Not in a part yet" in Recordings gets its loose recordings there, and they say so."""
-        project, _ = self.tidied(tmp_path)
-        loose = project / "Recordings" / "Not in a part yet"
-        loose.mkdir()
-        assert projectfolder.home(tmp_path, {"project": "s1"}) == loose
-        assert projectfolder.said(loose / "A recording")["part"] is None
-        assert not (project / "Unsorted").exists()
-
-    def test_a_project_without_it_keeps_unsorted(self, tmp_path):
-        """A project laid out the first way is not changed."""
         part = projectfolder.home(tmp_path, FOR, 2)
-        assert projectfolder.home(tmp_path, {"project": "s1"}) == part.parent / "Unsorted"
-        assert not (part.parent / "Recordings").exists()
-
-    def test_a_fetched_recording_goes_to_the_part_in_recordings(self, tmp_path):
-        """On a machine whose copy of the project is tidied, a recording fetched for the part joins it."""
-        project, part = self.tidied(tmp_path)
+        loose = projectfolder.home(tmp_path, {"project": "s1"})
+        assert projectfolder.under(tmp_path, part / "A recording") == ("Potato history", "2 The famine")
         told = projectfolder.said(part / "A recording")
-        assert projectfolder.fetched(project.parent, told, make=True) == part
-        assert [p.name for p in project.iterdir() if p.is_dir()] == ["Recordings"]
+        assert told["project"] == {"id": "s1", "name": "Potato history", "folder": "Potato history"}
+        assert told["part"]["id"] == "p2" and told["part"]["folder"] == "2 The famine"
+        assert projectfolder.said(loose / "A recording")["part"] is None
+
+    def test_a_parts_own_folder_is_no_recording(self, tmp_path):
+        """The part's folder in Recordings isn't taken for a recording in a part called Recordings."""
+        part = projectfolder.home(tmp_path, FOR, 2)
+        assert projectfolder.under(tmp_path, part) == ("", "") and projectfolder.said(part) is None
+
+    def test_a_project_laid_out_the_first_way_stays_so(self, tmp_path):
+        """Its part is found where it is, a new part goes beside it and what is in no part goes in Unsorted."""
+        project, part = self.first_way(tmp_path)
+        assert projectfolder.home(tmp_path, FOR, 2) == part
+        assert projectfolder.home(tmp_path, {**FOR, "part": "p3", "part_name": "After"}, 3) == project / "3 After"
+        assert projectfolder.home(tmp_path, {"project": "s1"}) == project / "Unsorted"
+        assert not (project / "Recordings").exists()
+        assert projectfolder.under(tmp_path, part / "A recording") == (project.name, part.name)
+
+    def test_one_with_only_unsorted_stays_so_too(self, tmp_path):
+        """A project that so far holds only recordings in no part was laid out the first way."""
+        project = projectfolder.project_dir(tmp_path, "s1", "Potato history", make=True)
+        (project / "Unsorted").mkdir()
+        assert projectfolder.home(tmp_path, FOR, 2) == project / "2 The famine"
+
+    def test_a_fetched_recording_joins_the_part_where_it_is(self, tmp_path):
+        """On a machine whose copy is laid out either way, a recording fetched for the part goes to that part's folder."""
+        part = projectfolder.home(tmp_path, FOR, 2)
+        told = projectfolder.said(part / "A recording")
+        assert projectfolder.fetched(tmp_path / "Projects", told, make=True) == part
+        project, old = self.first_way(tmp_path / "other")
+        assert projectfolder.fetched(project.parent, told, make=True) == old and not (project / "Recordings").exists()
 
     def test_a_part_called_recordings_is_still_a_part(self, tmp_path):
         """A part of that name at the top of a project says by its part.json that it is one."""
-        home = projectfolder.home(tmp_path, {**FOR, "part_name": "Recordings"}, 0)
-        assert home.name == "Recordings" and home in list(projectfolder.homes(tmp_path))
-        assert projectfolder.under(tmp_path, home / "A recording") == (home.parent.name, "Recordings")
-        assert projectfolder.above(home) == home.parent
+        project, _ = self.first_way(tmp_path)
+        home = projectfolder.home(tmp_path, {**FOR, "part": "p7", "part_name": "Recordings"}, 0)
+        assert home == project / "Recordings" and home in list(projectfolder.homes(tmp_path))
+        assert projectfolder.under(tmp_path, home / "A recording") == (project.name, "Recordings")
+        assert projectfolder.above(home) == project
         (home / "A recording").mkdir()
         assert home / "A recording" not in list(projectfolder.homes(tmp_path))
