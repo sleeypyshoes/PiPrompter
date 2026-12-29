@@ -99,6 +99,19 @@ class TestProjectFolder:
         (tmp_path / "Projects" / "Holiday" / "Day 1").mkdir(parents=True)
         assert list(projectfolder.homes(tmp_path)) == [tmp_path / "sessions", home, loose]
 
+    def test_an_editors_folder_is_not_taken_for_a_part(self, tmp_path):
+        """Each editor has a folder at the top of the project (Suhail, 29 Dec 2026): no recordings are looked for in them."""
+        home = projectfolder.home(tmp_path, FOR, 2)
+        for name in ("Premiere", "DaVinci Resolve", "Final Cut Pro", "Finished", "Sounds and music", "Studio's own files"):
+            (home.parent / name).mkdir()
+        assert list(projectfolder.homes(tmp_path)) == [tmp_path / "sessions", home]
+
+    def test_a_part_called_as_one_of_those_folders_is_still_a_part(self, tmp_path):
+        """A part with no number named Finished has a part.json, and its recordings are found."""
+        home = projectfolder.home(tmp_path, {**FOR, "part_name": "Finished"})
+        assert home.name == "Finished"
+        assert home in list(projectfolder.homes(tmp_path))
+
 
 def choose(place: object) -> None:
     """Studio's choice of where projects are kept, as it writes it for the whole suite."""
