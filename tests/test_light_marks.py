@@ -65,8 +65,8 @@ def read(monkeypatch):
     """A read with a look at word 0, another at 20 over 4 seconds, and a flash at 30. `did` is what the lights were asked."""
     did = []
 
-    async def light_cue(url, look="", seconds=0.0, flash=False):
-        did.append("flash" if flash else (look, seconds))
+    async def light_cue(url, look="", seconds=0.0, flash=False, before=None):
+        did.append("flash" if flash else (look, seconds, before) if before else (look, seconds))
         return ""
     monkeypatch.setattr(multicam_link, "light_cue", light_cue)
     marks = [LightMark(0, "Dawn"), LightMark(20, "Storm", 4.0), LightMark(30)]
@@ -109,17 +109,19 @@ class TestGoingThroughTheScript:
         assert await go(read, 30) == ["flash"]
 
     async def test_starting_in_the_middle(self, read):
-        """The look of that place, at once, and no flash that was before it."""
+        """The look of that place, at once, and no flash that was before it. What came before it goes along: a colour may stand on that."""
         read.marks.begin(33)
-        assert await go(read) == [("Storm", 0.0)]
+        assert await go(read) == [("Storm", 0.0, ["Dawn"])]
         read.marks.begin(30)
-        assert await go(read) == [("Storm", 0.0), "flash"]
+        assert await go(read) == [("Storm", 0.0, ["Dawn"]), "flash"]
+        read.marks.begin(20)
+        assert await go(read) == [("Storm", 4.0, ["Dawn"])]
 
     async def test_a_jump_past_a_flash_does_not_flash(self, read):
         """It wasn't read."""
         read.marks.begin(0)
         await go(read)
-        assert await go(read, 80) == [("Storm", 0.0)]
+        assert await go(read, 80) == [("Storm", 0.0, ["Dawn"])]
 
     @pytest.mark.parametrize("why", ["is_paused", "stopped", "freestyle"])
     async def test_nothing_is_done_while_nothing_is_read(self, read, why):
@@ -184,6 +186,40 @@ class TestAskingMulticam:
         assert (await tried({}))[0] == (await tried({"lights": " "}))[0] == 400
         me.is_prompting = True
         assert (await tried({"flash": True}))[0] == 409 and len(multicam.got) == 3
+
+
+class TestColoursAndAnimations:
+    @pytest.mark.parametrize("said, look, seconds", [
+        ("blue, 40%, 2 seconds", "blue, 40%", 2.0), ("breathe, red and blue on Shelf strip and Desk lamp, over 3 s", "breathe, red and blue on Shelf strip and Desk lamp", 3.0),
+        ("#ff8800", "#ff8800", 0.0)])
+    def test_multicam_gets_it_as_it_was_typed(self, said, look, seconds):
+        """The prompter only takes off how long it takes, and it may be longer than a name."""
+        assert parsed(f"[lights: {said}] Hello").light_marks == [LightMark(0, look, seconds)]
+
+    async def test_what_comes_before_is_sent(self, multicam):
+        """Only when there is any, as an older multicam doesn't know it."""
+        await multicam_link.light_cue(multicam.url, "blue", before=["Dawn"])
+        await multicam_link.light_cue(multicam.url, "blue", before=[])
+        assert multicam.got == [{"look": "blue", "seconds": 0.0, "before": ["Dawn"]}, {"look": "blue", "seconds": 0.0}]
+
+    async def test_which_marks_cannot_be_done(self, multicam):
+        """Multicam says so, once for each. One from before colours knows only its looks, and without one nothing is called wrong."""
+        async def check(request):
+            names = (await request.json())["names"]
+            return web.json_response({"ok": True, "unknown": {n: "There is no such thing" for n in names if n == "Bleu"}, "looks": ["Dawn"], "colours": ["Blue"], "animations": ["Breathe"], "lights": []})
+        app = web.Application()
+        app.router.add_post("/api/lights/cue/check", check)
+        me = SimpleNamespace(multicam_url="", parsed_script=parsed("[lights: Bleu] One [lights: blue, 2 s] two [flash] three [lights: Bleu] four."))
+
+        async def asked(url):
+            me.multicam_url = url
+            return json.loads((await WebServer._handle_light_marks(me, None)).text)
+        async with TestServer(app) as new:
+            said = await asked(str(new.make_url("")).rstrip("/"))
+        assert list(said["unknown"]) == ["Bleu"] and said["colours"] == ["Blue"]
+        old = await asked(multicam.url)
+        assert set(old["unknown"]) == {"Bleu", "blue"} and old["looks"] == ["Dawn"] and old["colours"] == []
+        assert await asked("http://127.0.0.1:9") == {"looks": None}
 
 
 class TestTheScreens:

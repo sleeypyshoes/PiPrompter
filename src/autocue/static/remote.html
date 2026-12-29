@@ -2218,22 +2218,29 @@
         if (pick._html !== options) pick.innerHTML = pick._html = options;
     }
     // [lights: Dawn] and [flash]: the looks are multicam's, and only when it has said them is one called unknown
-    let looks = null, looksAt = 0;
+    // A mark can also say a colour or an animation: multicam says which it can't do, and why
+    let lightsSay = null, looksAt = 0;
+    const plainMark = s => String(s).trim().replace(/\s+/g, ' ').toLowerCase();
     const lookOf = said => said.replace(/^(.+?)[ \t]*,[ \t]*(?:over[ \t]+)?\d{1,3}(?:\.\d+)?[ \t]*(?:s|secs?|seconds?)$/i, '$1');
     async function lightMarks(ask) {
         if (ask && Date.now() - looksAt > 5000) {
             looksAt = Date.now();
-            looks = await fetch('/light-marks', { cache: 'no-store' }).then(r => r.json()).then(d => d.looks).catch(() => null) || null;
+            lightsSay = await fetch('/light-marks', { cache: 'no-store' }).then(r => r.json()).then(d => d.looks ? d : null).catch(() => null);
         }
-        const plain = s => String(s).trim().replace(/\s+/g, ' ').toLowerCase(), names = (looks || []).map(plain);
+        const wrong = new Map(Object.entries((lightsSay || {}).unknown || {}).map(([name, why]) => [plainMark(name), why]));
         document.querySelectorAll('#preview .lights-mark').forEach(el => {
             el.dataset.look = lookOf(el.dataset.lights);
-            el.classList.toggle('unknown', !!looks && !names.includes(plain(el.dataset.look)) && !names.includes(plain(el.dataset.lights)));
-            el.title = 'Tap to try it';
+            const why = wrong.get(plainMark(el.dataset.look));
+            el.classList.toggle('unknown', !!why);
+            el.title = why || 'Tap to try it';
         });
         document.querySelectorAll('#preview .flash-mark').forEach(el => { el.title = 'Tap to try it'; });
-        const pick = $('edit-lights'), options = '<option value="">Lights</option>' + (looks || []).map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option><option value="${escapeHtml(n)}, 3 seconds">${escapeHtml(n)}, over 3 seconds</option>`).join('') + '<option value="flash" data-flash="1">One flash</option>';
-        pick.hidden = !looks;
+        const pick = $('edit-lights'), offer = n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`,
+            slowly = n => offer(n) + `<option value="${escapeHtml(n)}, 3 seconds">${escapeHtml(n)}, over 3 seconds</option>`,
+            group = (label, names, each) => names?.length ? `<optgroup label="${label}">${names.map(each).join('')}</optgroup>` : '',
+            say = lightsSay || {}, options = '<option value="">Lights</option>' + group('Looks', say.looks, slowly) + group('Colours', say.colours, offer) + group('Animations', say.animations, offer)
+                + `<optgroup label="Other">${say.colours?.length ? offer('Off') : ''}<option value="flash" data-flash="1">One flash</option></optgroup>`;
+        pick.hidden = !lightsSay;
         if (pick._html !== options) pick.innerHTML = pick._html = options;
     }
     async function tryLights(el) {

@@ -41,16 +41,16 @@ def strip_frontmatter(text: str) -> str:
 # never read, counted or matched: in the HTML it is an element with nothing in it, which the screens draw a label in.
 # "[language: Spanish]" says that what comes next, to the end of the paragraph or "[language: English]", is in another language,
 # whose words the recogniser doesn't have (other_language.py).
-# "[lights: Thunderstorm]" brings on a look saved in multicam, "[lights: Thunderstorm, 4 seconds]" over that long, and "[flash]" is one
+# "[lights: Thunderstorm]" brings on a look saved in multicam, "[lights: blue]" or "[lights: breathe on Shelf]" what multicam reads in it, "[lights: Thunderstorm, 4 seconds]" over that long, and "[flash]" is one
 # burst of light that goes back to how it was.
-SCRIPT_MARK = re.compile(r"\[[ \t]*(?:(?:camera|language|lights)[ \t]*:[ \t]*([^\[\]\n]{1,60}?)|flash)[ \t]*\](?!\()", re.IGNORECASE)
+SCRIPT_MARK = re.compile(r"\[[ \t]*(?:(?:camera|language|lights)[ \t]*:[ \t]*([^\[\]\n]{1,120}?)|flash)[ \t]*\](?!\()", re.IGNORECASE)
 _SECONDS = re.compile(r"^(.+?)[ \t]*,[ \t]*(?:over[ \t]+)?(\d{1,3}(?:\.\d+)?)[ \t]*(?:s|secs?|seconds?)$", re.IGNORECASE)
 LONGEST_FADE = 60.0     # seconds, as multicam has it
 
 
 @dataclass(frozen=True)
 class LightMark:
-    """What the lights do at a word: a look by its name, coming over some seconds, or one flash (no name)."""
+    """What the lights do at a word: a look by its name, or a colour or an animation as multicam reads it, coming over some seconds, or one flash (no name)."""
     at: int
     look: str = ""
     seconds: float = 0.0
