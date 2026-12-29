@@ -52,6 +52,7 @@ const els = {}; const make = id => { const c = new Set(); return { id, textConte
 const document = { getElementById: id => els[id] = els[id] || make(id) };
 let scriptHtml = '<p>x</p>', totalWords = 300, missingAudioName = null, currentAudioDevice = 1, audioDevices = [{ index: 1, name: 'DJI MIC MINI: USB Audio' }];
 let retakes = { of: 0 }, voiceOn = false, tileEar = '', onComputer = false;
+const glass = { on: false };        // Studio's Home, on the prompter's own screen (test_studio_on_the_glass.py)
 const pj = { current: 'p' }, pjName = () => 'Spring launch', ptNow = () => null, ptBare = () => false, ptFree = () => null;
 const standbyTitle = () => 'A script', etaWords = () => '', FT_CARD = { copied: 'copied' };
 const standby = { mode: 'video', backend: 'multicam', engineUp: true, cameras: [['Wide', 90], ['Close', 65], ['Nano', 74], ['Action', 80]].map(([name, battery]) => ({ name, battery, connected: true })) };

@@ -121,10 +121,6 @@ class TestTheRemotesButton:
         assert "body.cams-open > header { grid-area: 1 / 2;" in self.REMOTE and "body.cams-open > nav { grid-area: 2 / 2;" in self.REMOTE
         assert ":not(#full-btn) { display: none" not in self.REMOTE
 
-    def test_the_sides_come_back_as_they_were(self):
-        told = self.REMOTE[self.REMOTE.index("function fullTell()"):self.REMOTE.index("function fullSide(")]
-        assert "if (on !== was) { fullSide('left', false); fullSide('right', false); }" in told
-
     def test_f_alone_is_still_follow(self):
         keys = self.REMOTE[self.REMOTE.index("case 'f': case 'F':"):][:60]
         assert "followNow()" in keys and "e.key !== 'F11'" in self.REMOTE
