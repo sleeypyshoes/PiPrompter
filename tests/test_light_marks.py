@@ -15,6 +15,7 @@ from autocue.script_diff import insert_before_line
 from autocue.script_parser import LightMark, parse_script, render_markdown, strip_camera_marks
 from autocue.server import WebServer, render_script_with_word_indices
 from autocue.tracker import ScriptTracker
+from tests.test_recorder import server as server  # noqa: F401 - the fixture
 
 SCRIPT = "[lights: Dawn] Hello there everyone. [Lights: Storm, 4 seconds] Then the sky [flash] cracked.\n\n[camera: Wide] [flash]Goodbye now."
 PLAIN = "Hello there everyone. Then the sky cracked.\n\nGoodbye now."
@@ -65,14 +66,21 @@ def read(monkeypatch):
     """A read with a look at word 0, another at 20 over 4 seconds, and a flash at 30. `did` is what the lights were asked."""
     did = []
 
-    async def light_cue(url, look="", seconds=0.0, flash=False, before=None):
+    async def light_cue(url, look="", seconds=0.0, flash=False, before=None, read=""):
+        reads.append(read)
         did.append("flash" if flash else (look, seconds, before) if before else (look, seconds))
         return ""
+
+    async def lights_back(url, read):
+        did.append(("back", read))
+        return ""
+    reads = []
     monkeypatch.setattr(multicam_link, "light_cue", light_cue)
+    monkeypatch.setattr(multicam_link, "lights_back", lights_back)
     marks = [LightMark(0, "Dawn"), LightMark(20, "Storm", 4.0), LightMark(30)]
     server = SimpleNamespace(parsed_script=SimpleNamespace(camera_marks=[], light_marks=marks), is_prompting=True, is_paused=False,
                              free=SimpleNamespace(on=False), multicam_url="http://127.0.0.1:9", recorder=None)
-    return SimpleNamespace(server=server, did=did, marks=CameraMarks(server))
+    return SimpleNamespace(server=server, did=did, reads=reads, marks=CameraMarks(server))
 
 
 async def go(read, *words):
@@ -134,6 +142,74 @@ class TestGoingThroughTheScript:
         assert await go(read, 21, 31) == []
 
 
+class TestTheLightsGoBack:
+    async def settled(self, read):
+        for _ in range(5):
+            await asyncio.sleep(0)
+        said, read.did[:] = list(read.did), []
+        return said
+
+    async def test_when_the_read_is_stopped(self, read):
+        """Part way or at the end: once, after its marks, under the name those marks were sent with. A flash has no name."""
+        read.marks.begin(0)
+        await go(read, 1, 21, 31)
+        name = read.reads[0]
+        assert name and read.reads == [name, name, ""]
+        read.marks.end()
+        assert await self.settled(read) == [("back", name)]
+        read.marks.end()
+        assert await self.settled(read) == []
+
+    async def test_not_when_no_mark_changed_them(self, read):
+        """A read that was stopped before its first look, or only came to a flash, which goes back by itself."""
+        read.server.parsed_script.light_marks = [LightMark(20, "Storm"), LightMark(30)]
+        read.marks.begin(0)
+        await go(read, 5)
+        read.marks.end()
+        read.server.parsed_script.light_marks = [LightMark(30)]
+        read.marks.begin(25)
+        assert await go(read, 31) == ["flash"]
+        read.marks.end()
+        assert await self.settled(read) == []
+
+    async def test_after_the_cameras_have_stopped(self, read):
+        """So the change isn't in the footage. A camera that never stops doesn't keep the lights for ever."""
+        stopped = asyncio.get_running_loop().create_future()
+        read.marks.begin(0)
+        await go(read, 1)
+        read.marks.end(stopped)
+        assert await self.settled(read) == []
+        stopped.set_result(None)
+        assert [x[0] for x in await self.settled(read)] == ["back"]
+
+    async def test_the_next_read_waits_for_it(self, read):
+        """Started straight after: the lights are back before its first mark, which gets a name of its own."""
+        stopped = asyncio.get_running_loop().create_future()
+        read.marks.begin(0)
+        await go(read, 1)
+        read.marks.end(stopped)
+        read.marks.begin(0)
+        assert await go(read, 1) == []
+        stopped.set_result(None)
+        said = await self.settled(read)
+        assert [x[0] for x in said] == ["back", "Dawn"] and read.reads[1] not in ("", read.reads[0]) and said[0][1] == read.reads[0]
+
+    async def test_a_read_that_goes_on_keeps_its_name(self, read):
+        """Start pressed again without a stop: what to go back to is still from before the first mark."""
+        read.marks.begin(0)
+        await go(read, 1)
+        read.marks.begin(20)
+        await go(read, 21)
+        assert read.reads[0] == read.reads[1]
+
+    async def test_a_mark_sent_as_the_read_stops_is_not_overtaken(self, read):
+        """The mark was asked for in the same moment: it is done first, then undone."""
+        read.marks.begin(0)
+        read.marks.reached(1)
+        read.marks.end()
+        assert [x[0] for x in await self.settled(read)] == ["Dawn", "back"]
+
+
 @pytest.fixture
 async def multicam():
     """Its Lights, as far as marks go: one look, and what was asked."""
@@ -148,7 +224,11 @@ async def multicam():
     async def lights(_request):
         return web.json_response({"looks": [{"id": "1", "name": "Dawn"}]})
     app = web.Application()
+    async def end(request):
+        got.append({"end": (await request.json())["read"]})
+        return web.json_response({"ok": True, "back": True})
     app.router.add_post("/api/lights/cue", cue)
+    app.router.add_post("/api/lights/cue/end", end)
     app.router.add_get("/api/lights", lights)
     async with TestServer(app) as there:
         yield SimpleNamespace(url=str(there.make_url("")).rstrip("/"), got=got)
@@ -166,6 +246,15 @@ class TestAskingMulticam:
             url = str(old.make_url("")).rstrip("/")
             assert "too old" in await multicam_link.light_cue(url, "Dawn") and await multicam_link.looks(url) is None
         assert "running" in await multicam_link.light_cue("http://127.0.0.1:9", "Dawn") and await multicam_link.looks("http://127.0.0.1:9") is None
+
+    async def test_the_name_of_the_read_and_its_end(self, multicam):
+        """A mark says which read it is in, and the end of that read is told once. An older multicam is left as it is, in words."""
+        assert await multicam_link.light_cue(multicam.url, "Dawn", read="r1") == "" and await multicam_link.light_cue(multicam.url, flash=True, read="r1") == ""
+        assert await multicam_link.lights_back(multicam.url, "r1") == ""
+        assert multicam.got == [{"look": "Dawn", "seconds": 0.0, "read": "r1"}, {"flash": True}, {"end": "r1"}]
+        async with TestServer(web.Application()) as old:
+            assert "too old" in await multicam_link.lights_back(str(old.make_url("")).rstrip("/"), "r1")
+        assert "running" in await multicam_link.lights_back("http://127.0.0.1:9", "r1")
 
     async def test_trying_one_before_recording(self, multicam):
         """Tapping it on the remote does what the mark will do, but never in the middle of a read."""
@@ -186,6 +275,21 @@ class TestAskingMulticam:
         assert (await tried({}))[0] == (await tried({"lights": " "}))[0] == 400
         me.is_prompting = True
         assert (await tried({"flash": True}))[0] == 409 and len(multicam.got) == 3
+
+
+class TestStoppingTheRead:
+    async def test_stop_puts_the_lights_back(self, server, multicam):  # noqa: F811
+        """Stop on the prompter, part way through: multicam hears the mark under a name, and then that the read with that name is over."""
+        server.multicam_url = multicam.url
+        server.parsed_script = parsed(SCRIPT)
+        await server._on_start_prompting_message(None, {})
+        await asyncio.gather(*server.camera_marks.lights._telling)
+        assert [x.get("look") for x in multicam.got] == ["Dawn"] and multicam.got[0]["read"]
+        await server._on_stop_prompting_message(None, {})
+        await server.camera_marks.lights._ending
+        assert multicam.got[1:] == [{"end": multicam.got[0]["read"]}]
+        await server._on_stop_prompting_message(None, {})
+        assert server.camera_marks.lights._ending.done() and len(multicam.got) == 2
 
 
 class TestColoursAndAnimations:

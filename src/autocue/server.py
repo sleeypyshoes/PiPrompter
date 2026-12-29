@@ -5989,6 +5989,7 @@ class WebServer:
         self.is_listening = False
         self.is_paused = False
         self._roll_soon(False)
+        self.camera_marks.end(self._recorder_task)       # the lights go back once the cameras have stopped
         if self.redos is not None:
             self.redos = None
             self.line_check.note_asked(None)

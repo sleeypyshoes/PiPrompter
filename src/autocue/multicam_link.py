@@ -239,19 +239,40 @@ async def script_camera(url: str, camera_id: str | None, timeout: float = TIMEOU
         return ""
 
 
-async def light_cue(url: str, look: str = "", seconds: float = 0.0, flash: bool = False, before: list[str] | None = None, timeout: float = TIMEOUT) -> str:
+async def light_cue(url: str, look: str = "", seconds: float = 0.0, flash: bool = False, before: list[str] | None = None, read: str = "",
+                    timeout: float = TIMEOUT) -> str:
     """
     Bring on a look saved in multicam, by its name, or a colour or an animation, or flash the lights once. "" if it did, else why not.
-    ``before``: the marks before this one, where the reader didn't come past them: a colour stands on the look before it. Never raises.
+    ``before``: the marks before this one, where the reader didn't come past them: a colour stands on the look before it.
+    ``read``: a name for the read this is in, so that lights_back() can undo all its marks at once. Never raises.
     """
     try:
         async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session,
-                    session.post(f"{url}/api/lights/cue", json={"flash": True} if flash else {"look": look, "seconds": seconds, **({"before": before} if before else {})},
+                    session.post(f"{url}/api/lights/cue", json={"flash": True} if flash else {"look": look, "seconds": seconds, **({"before": before} if before else {}),
+                                                                         **({"read": read} if read else {})},
                                  headers=key_headers(url), allow_redirects=False) as r):
             if r.status == 200:
                 return ""
             if r.status in (404, 405):
                 return "This Multicam is too old for light marks: update it"
+            data = await r.json(content_type=None) if r.status == 400 else None
+            return str((data or {}).get("error") or "Multicam didn't do it")
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError, AttributeError):
+        return "Multicam isn't running"
+
+
+async def lights_back(url: str, read: str, timeout: float = TIMEOUT) -> str:
+    """
+    That read is over: the lights go back to how they were before its first mark. "" if multicam took it, else why not
+    (one from before 0.46.0 leaves them as the last mark set them). Never raises.
+    """
+    try:
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session,
+                    session.post(f"{url}/api/lights/cue/end", json={"read": read}, headers=key_headers(url), allow_redirects=False) as r):
+            if r.status == 200:
+                return ""
+            if r.status in (404, 405):
+                return "This Multicam is too old to put the lights back after a read: update it"
             data = await r.json(content_type=None) if r.status == 400 else None
             return str((data or {}).get("error") or "Multicam didn't do it")
     except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError, AttributeError):
