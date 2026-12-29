@@ -27,7 +27,7 @@
 .lent-ask h2{margin:0;font:600 22px/1.3 Inter,"Segoe UI",system-ui,sans-serif;color:var(--text)} .lent-ask p{margin:0;color:var(--muted)}
 .lent-ask .lent-do{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:6px}
 .lent-ask button{min-height:52px;padding:0 24px;border:0;border-radius:12px;background:var(--raised);color:var(--text);font:600 17px/1.2 Inter,"Segoe UI",system-ui,sans-serif;cursor:pointer}
-.lent-ask button.p{background:var(--accent);color:var(--on-accent)} .lent-ask button:disabled{opacity:.6} .lent-ask .lent-wrong{color:var(--error-text)}
+.lent-ask button:focus-visible{outline:3px solid var(--focus,var(--gg-focus));outline-offset:2px} .lent-ask button.p{background:var(--accent);color:var(--on-accent)} .lent-ask button:disabled{opacity:.6} .lent-ask .lent-wrong{color:var(--error-text)}
 .lent-line{position:fixed;z-index:2147482000;top:calc(18px + env(safe-area-inset-top));left:18px;right:18px;pointer-events:none;color:var(--text);font:400 15px/1.35 Inter,"Segoe UI",system-ui,sans-serif}
 .lent-strip{display:flex;flex-direction:column;gap:6px} .lent-strip p{margin:0;display:flex;align-items:center;gap:12px;min-height:30px}
 .stage>.lent-strip{flex:none;padding:5px 12px;background:var(--panel);font-size:14px} .lent-line p>span{padding:10px 14px;border-radius:10px;background:var(--raised)}
@@ -62,12 +62,14 @@
         if (!held && !busy) no.focus({ preventScroll: true });
       }
     }
+    if (dialog && use.theme) dialog.dataset.ggTheme = use.theme();
     const says = shows.line ? strip() : '';
     if (!says) { line?.remove(); line = null; }
     else {
       line ||= el('div', { class: 'lent-line' });
       if (line.dataset.of !== JSON.stringify(all)) { line.dataset.of = JSON.stringify(all); line.innerHTML = says; }
       line.style.transform = shows.flip || '';
+      if (use.theme) line.dataset.ggTheme = use.theme();
       if (!line.isConnected) document.body.append(line);
     }
     const camera = shows.picture && !document.hidden && all.length ? (all.find((u) => u.recording) || all[0]).camera : '';
@@ -91,12 +93,13 @@
   }
 
   /** look() gives { asks, using, device, now } or null; answer(what, id); picture(camera) an address; shows() which of { ask, line, picture } belong on this
-   *  page now, and { flip } a transform for a screen read in a mirror; where() the machine's name on a page of another device. */
+   *  page now, and { flip } a transform for a screen read in a mirror; theme() the colours, where the page itself hasn't them;
+   *  where() the machine's name on a page of another device. */
   function start(what) {
     use = what;
     document.head.append(el('style', {}, STYLE));
     let at = 0;
-    const again = async () => { clearTimeout(at); await look(); at = setTimeout(again, LOOK); };
+    const again = async () => { clearTimeout(at); try { await look(); } finally { clearTimeout(at); at = setTimeout(again, LOOK); } };
     document.addEventListener('visibilitychange', again);
     setInterval(() => { for (const t of document.querySelectorAll('[data-lent]')) { const s = clock(Number(t.dataset.lent)); if (t.textContent !== s) t.textContent = s; } }, 500);
     again();
