@@ -699,9 +699,9 @@ class Assist:
         return data if isinstance(data, dict) else {}
 
     async def _handle_do(self, request: web.Request) -> web.Response:
-        """{"do": clear, line, redo, use_take, correct, play, edit_script, put_script, copy_script, delete_script or restore_script, ...}: each a method below."""
+        """{"do": clear, bring_up, line, redo, use_take, correct, play, edit_script, put_script, copy_script, delete_script or restore_script, ...}: each a method below."""
         data = await self._body(request)
-        act = {"clear": self.clear, "line": self.to_line, "redo": self.redo, "use_take": self.use_take, "correct": self.correct, "play": self.play, "edit_script": self.edit_script, "put_script": self.put_script, "copy_script": self.copy_script, "delete_script": self.delete_script,
+        act = {"clear": self.clear, "bring_up": self.bring_up, "line": self.to_line, "redo": self.redo, "use_take": self.use_take, "correct": self.correct, "play": self.play, "edit_script": self.edit_script, "put_script": self.put_script, "copy_script": self.copy_script, "delete_script": self.delete_script,
                "restore_script": self.restore_script, "delete_project": self.delete_project,
                "restore_project": self.restore_project}.get(str(data.get("do")))
         if act is None:
@@ -720,6 +720,17 @@ class Assist:
         self._free()
         await self.server.close_script()
         return {"cleared": True}
+
+    async def bring_up(self, _data: dict[str, Any]) -> dict[str, Any]:
+        """Bring the script that is loaded up on every screen, to be seen before the read. Nothing records until Start."""
+        self._free()
+        if not self.server.script_text.strip():
+            raise Refused("There's no script on the prompter")
+        await self.server.broadcast({"type": "look_through"})
+        until = time.monotonic() + 1.5      # for a screen to draw it and say so
+        while time.monotonic() < until and not self._in_view():
+            await asyncio.sleep(0.05)
+        return self.now()
 
     async def _open(self, stamp: str) -> None:
         """The recording is the one in hand, with its script up."""

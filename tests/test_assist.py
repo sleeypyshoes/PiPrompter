@@ -403,6 +403,29 @@ class TestScripts:
             assert (await do(server, what, filename="Facts.md", text="x"))[0] == 409
         await server._on_stop_prompting_message(None, {})
 
+    async def test_the_script_is_brought_up_to_be_seen(self, server):
+        """An AI has the loaded script come up on the screens before the read; with none, or during a read, it is refused."""
+        assert await do(server, "bring_up") == (409, {"error": "There's no script on the prompter"})
+        ref = await save(server)
+        await server._handle_script_open(Request({"filename": ref["filename"], "source": "saved"}))
+        screen = Glass()
+        said = []
+
+        async def broadcast(message):
+            said.append(message["type"])
+            if message["type"] == "look_through":       # the page draws it, and says so
+                await server.assist.seen(screen, {"key": key_of(server.script_html), "reading": True, "seen": True})
+
+        server.broadcast = broadcast
+        server.websockets.add(screen)
+        status, now = await do(server, "bring_up")
+        assert status == 200 and said == ["look_through"] and now["doing"] == "stopped"
+        assert [(x["reading_view"], x["right_script"], x["awake"]) for x in now["screens"]] == [(True, True, True)]
+        server.websockets.clear()
+        server.is_prompting = True
+        assert (await do(server, "bring_up"))[0] == 409
+        server.is_prompting = False
+
     async def test_clearing_the_prompter_leaves_the_file(self, server):
         await server._handle_script_open(Request(await save(server)))
         assert await do(server, "clear") == (200, {"cleared": True})
