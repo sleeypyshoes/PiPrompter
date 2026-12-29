@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import stat
 import sys
 from pathlib import Path
@@ -351,6 +352,20 @@ class TestSending:
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
         for needle in ('id="dl-dest"', "case 'delivery':", "/delivery/signin", 'id="dl-code"', 'type="password" id="dl-client-secret"'):
             assert needle in page
+
+    def test_the_remote_says_where_a_google_client_comes_from(self):
+        """Beside the client ID and secret boxes: the steps, each with its link to Google's own pages."""
+        page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
+        how = page[page.index('id="dl-client-how"'):]
+        how = how[:how.index("</details>")]
+        assert page.index('id="dl-client-secret"') < page.index('id="dl-client-how"') < page.index('<div class="section-title">Transcripts</div>')
+        for needle in ("Where do I get a Google client ID and secret?", "TVs and Limited Input devices", "Publish app",
+                       "apis/library/drive.googleapis.com", "/auth/clients"):
+            assert needle in how
+        links = re.findall(r'href="([^"]+)"', how)
+        assert len(links) == 5 and all(link.startswith("https://console.developers.google.com/") for link in links)
+        assert how.count('target="_blank" rel="noopener"') == len(links)
+        assert "Not set up yet: it needs a Google client ID and secret first" in page
 
 
 class TestGoingEasyOnTheWiFi:

@@ -775,6 +775,8 @@
     .sp-line { font-size: 19px; line-height: 1.4; }
     .sp-line:empty { display: none; }
     .note { color: var(--gg-muted); font-size: 13px; padding: 10px 16px 20px; line-height: 1.45; }
+    details.note summary { cursor: pointer; color: var(--gg-text); min-height: 28px; }
+    details.note ol { margin: 8px 0; padding-left: 22px; } details.note li { margin: 6px 0; } details.note p { margin: 8px 0 0; }
 
     /* -------------------------------------------------------------- edit */
     #reading {
@@ -1803,6 +1805,19 @@
             <div class="row"><input type="text" id="dl-client-id" placeholder="Google client ID" autocomplete="off" style="flex: 1; min-width: 0;">
                 <input type="password" id="dl-client-secret" placeholder="Client secret" autocomplete="off" style="width: 9em;">
                 <button class="small-btn" id="dl-client-save" type="button">Save</button></div>
+            <details class="note" id="dl-client-how">
+                <summary>Where do I get a Google client ID and secret?</summary>
+                <p>From Google, free, once. It takes about five minutes, and it is what lets this prompter put files in your own Google Drive. It only ever sees the files it puts there itself.</p>
+                <ol>
+                    <li>Open <a href="https://console.developers.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud: new project</a>, signed in with the Google account whose Drive you want. Give the project any name, such as My Studio, and press Create.</li>
+                    <li>Open <a href="https://console.developers.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener">the Google Drive API</a> and press Enable.</li>
+                    <li>Open <a href="https://console.developers.google.com/auth/overview" target="_blank" rel="noopener">Google Auth Platform</a> and press Get started. Type an app name and your email address, choose External, and finish.</li>
+                    <li>Open <a href="https://console.developers.google.com/auth/audience" target="_blank" rel="noopener">Audience</a> and press Publish app. Without this, Google ends the sign-in after 7 days.</li>
+                    <li>Open <a href="https://console.developers.google.com/auth/clients" target="_blank" rel="noopener">Clients</a>, press Create client, choose <b>TVs and Limited Input devices</b>, and press Create.</li>
+                    <li>Copy the Client ID and the Client secret it shows into the two boxes above, press Save, then press Sign in.</li>
+                </ol>
+                <p>The same ID and secret work on every device you own, so you only do this once.</p>
+            </details>
 
             <div class="section-title">Transcripts</div>
             <div class="row"><span class="lbl">Names and words to spell right</span></div>
@@ -5950,9 +5965,10 @@
         $('dl-signout').hidden = !d.signedIn;
         $('dl-code-row').hidden = !d.signin;
         if (d.signin) { $('dl-url').textContent = d.signin.url.replace(/^https?:\/\//, ''); $('dl-code').textContent = d.signin.code; }
+        if (!d.clientSaved && !d.signedIn && !$('dl-client-how').dataset.seen) { $('dl-client-how').open = true; $('dl-client-how').dataset.seen = '1'; }
         $('dl-client-id').placeholder = d.clientSaved ? 'Client saved. Paste a new ID to replace it' : 'Google client ID';
         const wrong = d.problem || (!d.rclone ? 'rclone is not installed on the prompter yet'
-            : !d.clientSaved ? 'Save your Google client ID and secret below, then sign in' : '');
+            : !d.clientSaved ? 'Not set up yet: it needs a Google client ID and secret first. The steps are below' : '');
         $('dl-status').textContent = wrong || (d.signedIn ? 'Signed in to Google Drive' : d.signin ? 'Waiting for the code to be typed in' : 'Not signed in');
         $('dl-status').classList.toggle('ng', !!wrong);
         $('dl-now').textContent = wrong && !d.problem ? 'Not set up yet' : $('dl-status').textContent;
