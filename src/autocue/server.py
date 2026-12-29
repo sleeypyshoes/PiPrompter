@@ -1285,6 +1285,8 @@ class WebServer:
         self.app.router.add_get('/recorder', self._handle_recorder)
         self.app.router.add_get('/multicam', self._handle_multicam)
         self.app.router.add_post('/multicam', self._handle_multicam_save)
+        self.app.router.add_get('/multicam/lending', self._handle_lending)
+        self.app.router.add_post('/multicam/lending', self._handle_lending_answer)
         self.app.router.add_get('/light-marks', self._handle_light_marks)
         self.app.router.add_post('/light-marks/try', self._handle_try_light_mark)
         self.app.router.add_get('/camera-access', self.camera_access.handle_get)
@@ -1318,7 +1320,7 @@ class WebServer:
         self.app.router.add_get('/sound-page', self._handle_sound_page)
         self.app.router.add_post('/sound-page', self._handle_sound_page_do)
         self.app.router.add_get('/sound-page.js', self._handle_sound_page_script)
-        for name in ('pace.js', 'glide.js', 'motion.js'):            # how the script moves, on every screen, and the page round it
+        for name in ('pace.js', 'glide.js', 'motion.js', 'lent.js'):            # how the script moves, on every screen, and the page round it
             self.app.router.add_get(f'/{name}', self._handle_scroll_script)
         self.app.router.add_get('/profiles', self._handle_profiles)
         self.app.router.add_post('/clean-check', self._handle_clean_check)
@@ -1993,6 +1995,19 @@ class WebServer:
         """Whether the multicam engine is running, on which port, and its cameras."""
         st, phones = await asyncio.gather(multicam_link.status(self.multicam_url), multicam_link.phones_on(self.multicam_url))
         return web.json_response({**st, "phones": phones}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_lending(self, _request: web.Request) -> web.Response:
+        """The cameras of this machine that another one uses, and who asks to (lent.js); with the port its picture is on."""
+        _status, said = await multicam_link.lending(self.multicam_url)
+        return web.json_response({**said, "url": self.multicam_url, "port": multicam_link.port_of(self.multicam_url)}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_lending_answer(self, request: web.Request) -> web.Response:
+        """{do: allow or decline, id}: the person's answer to a machine that asks to use the cameras here."""
+        data = await self._recorder_body(request)
+        if data is None or data.get("do") not in ("allow", "decline") or not isinstance(data.get("id"), str):
+            return web.json_response({"error": "Bad request"}, status=400)
+        status, said = await multicam_link.lending(self.multicam_url, {"do": data["do"], "id": data["id"]})
+        return web.json_response(said, status=status)
 
     async def _handle_light_marks(self, _request: web.Request) -> web.Response:
         """What "[lights: ...]" can say, and which in this script can't be done (light_names); {looks: null} when multicam doesn't answer."""
@@ -4371,7 +4386,7 @@ class WebServer:
                                 headers={"Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache"})
 
     async def _handle_scroll_script(self, request: web.Request) -> web.StreamResponse:
-        name = request.path.lstrip("/")            # one of the three it is asked for by, and nothing else gets here
+        name = request.path.lstrip("/")            # one of those it is asked for by, and nothing else gets here
         return web.FileResponse(Path(__file__).parent / "static" / name,
                                 headers={"Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache"})
 

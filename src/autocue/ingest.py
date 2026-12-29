@@ -206,6 +206,15 @@ def webcams() -> dict[str, dict[str, str]]:
             for about in (said.values() if isinstance(said, dict) else ()) if isinstance(about, dict) and about.get("folder")}
 
 
+def borrowed_clips() -> list[dict[str, Any]]:
+    """The clips of cameras of other devices that Multicam is bringing here (footlist.borrowed)."""
+    try:
+        said = json.loads((shared_folder() / "clips-coming.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return footlist.borrowed(said, time.time())
+
+
 def of_this_clock(parts: list[Path], session: Path, lines: Path) -> bool:
     """
     Whether a clip filmed by this device's own camera, or a webcam of this computer, is a recording's: its times need no working out, as they are by the
@@ -624,7 +633,7 @@ class Footage:
         shown = {s: j for s, j in self.pipeline.jobs.items() if not self.pipeline.hidden(s)}      # not those in the bin or the Archive
         return footlist.build(shown, self.copying, self.waiting, self.unmatched, self.receiving, sorted(set(cut_off)),
                               any(not c.get("inbox") for c in self.cards.values()), self.pipeline.busy(),
-                              others=sum(row["clips"] for row in self.older), left=self.left())
+                              others=sum(row["clips"] for row in self.older), left=self.left(), borrowing=borrowed_clips())
 
     def _look_at_whats_arriving(self) -> None:
         """How much of each file coming over Wi-Fi is here, and how fast it comes."""
@@ -750,7 +759,7 @@ class Footage:
 
     async def scan(self) -> bool:
         """Look at what is plugged in: mount a new card (read-only) and queue its clips. True if anything changed."""
-        if not self.settings["card"] and not self.settings["ftp"] and self.own is None and not webcams():
+        if not self.settings["card"] and not self.settings["ftp"] and self.own is None and not webcams() and not borrowed_clips():
             return False
         if self.tests is not None and self.tests.busy:
             return False                # until the camera test is over, its clips can't be told from a recording's

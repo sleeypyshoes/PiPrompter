@@ -169,3 +169,39 @@ class TestAsItCopies:
         await q.stop()
         assert [r["name"] for r in check.recordings()] == ["Clip C0003"] and foot.unmatched == []
         assert foot.coming()["line"] == "All copied, safe to take the card out"
+
+
+class TestFromOtherDevices:
+    """A camera of another device filmed it, and Multicam brings it over the Wi-Fi (borrowed)."""
+    CLIP = {"camera": "iPad front", "machine": "iPad", "name": "a.mov", "size": 3_400_000_000, "got": 2_100_000_000, "speed": 10_000_000, "state": "coming", "why": None}
+
+    def made(self, at=NOW - 5, **about):
+        return footlist.build({A: job("TEST")}, None, [], [], [], [], False, False, NOW, borrowing=footlist.borrowed({"at": at, "clips": [{**self.CLIP, **about}]}, NOW))
+
+    def test_one_on_its_way_says_where_from_and_how_far(self):
+        """The row has a bar and the words of the drawing, and the top line says what must stay open."""
+        got = self.made()
+        [row] = got["rows"]
+        assert (row["state"], row["done"], row["left"]) == ("arriving", 0.618, 130)
+        assert row["about"].startswith("iPad front, on the iPad · Over your Wi-Fi, 2.1 of 3.4 GB") and row["about"].endswith("Keep Studio open on the iPad")
+        assert (got["line"], got["look"]) == ("Still coming in over Wi-Fi, keep Studio open on the iPad", "busy")
+
+    def test_a_machine_with_a_name_is_called_by_it(self):
+        """Not "the Desktop"."""
+        assert self.made(machine="Desktop")["line"].endswith("open on Desktop")
+
+    def test_one_that_cannot_come_says_why(self):
+        """It is not called copied, and nothing is said to be moving."""
+        got = self.made(state="away", why="This machine's disk is too full for it")
+        assert (got["line"], got["look"]) == ("1 clip still on the iPad", "ask")
+        assert got["rows"][0]["state"] == "away" and got["rows"][0]["why"] == "This machine's disk is too full for it"
+
+    def test_an_old_note_moves_nothing(self):
+        """Multicam was closed half way."""
+        [row] = self.made(at=NOW - 600)["rows"]
+        assert row["state"] == "away" and row["why"] == "It goes on when Cameras is open on this machine" and row["left"] is None
+
+    def test_a_damaged_note_is_no_matter(self):
+        """Whatever is in the file, the list is drawn."""
+        for said in (None, [], {}, {"at": "x", "clips": []}, {"at": NOW, "clips": 3}, {"at": NOW, "clips": [1, {}, {"name": "a"}]}):
+            assert footlist.borrowed(said, NOW) == []

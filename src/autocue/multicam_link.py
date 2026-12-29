@@ -315,6 +315,23 @@ async def light_names(url: str, names: list[str], timeout: float = TIMEOUT) -> d
             "looks": there, "colours": [], "animations": [], "lights": []}
 
 
+async def lending(url: str, answer: dict[str, Any] | None = None, timeout: float = 3.0) -> tuple[int, dict[str, Any]]:
+    """
+    Which machines use a camera of this one, or ask to: {asks, using, device, now}. With `answer`, {do, id}: what the
+    person says to one that asks. An older multicam, or none running, lends nothing. Never raises.
+    """
+    try:
+        limit, keyed = aiohttp.ClientTimeout(total=timeout), key_headers(url)
+        async with aiohttp.ClientSession(timeout=limit) as session, session.request(
+                "POST" if answer else "GET", f"{url}/api/lending", json=answer, headers=keyed, allow_redirects=False) as r:
+            said = await r.json()
+            if isinstance(said, dict) and (r.status == 200 or answer):
+                return r.status, said
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+        pass
+    return (502, {"error": "The cameras part of Studio isn't answering"}) if answer else (200, {"asks": [], "using": []})
+
+
 async def picture(url: str, camera_id: str, timeout: float = 3.0) -> tuple[bytes, float | None, bool] | None:
     """
     A camera's newest picture (JPEG), how old it is in seconds where multicam
