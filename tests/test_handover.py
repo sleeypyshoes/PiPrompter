@@ -344,3 +344,71 @@ class TestWhichTimelineToImport:
                               capture_output=True, text=True, timeout=120)
         assert done.returncode == 0, done.stderr
         assert (told in done.stdout.splitlines()) if told else "File, Import" not in done.stdout
+
+
+class TestTheLauncherOpensAPartsCut:
+    """A recording filmed for a part has its Premiere project in the project's Premiere folder (AnySync writes it
+    there and says its name in Misc/AnySync/cut.json): the launcher in the recording opens that one."""
+
+    @staticmethod
+    def run(folder, monkeypatch):
+        """What the launcher says in that folder, and the project it would have opened."""
+        import shutil
+        import subprocess
+
+        from autocue.conform.launcher import PREMIERE_BAT
+        shell = shutil.which("powershell") or shutil.which("pwsh")
+        if not shell:
+            pytest.skip("no PowerShell here")
+        # With nothing opened on the desktop of whoever runs the tests
+        stand_in = "function Start-Process { param($FilePath, $ArgumentList) if ($FilePath -like '*.prproj') { Write-Host ('OPENED ' + $FilePath) } }\n"
+        script = folder.parent / "run.ps1"
+        script.write_text(stand_in + PREMIERE_BAT.split("#POWERSHELL#")[-1], encoding="utf-8")
+        monkeypatch.setenv("AUTOCUE_SELF", str(folder / "Open in Premiere (Windows).bat"))
+        done = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                              capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+
+    @staticmethod
+    def recording(tmp_path, name):
+        """A recording in part 1 of a project, whose note says its cut is called `name`."""
+        folder = tmp_path / "The Last Shot" / "1 Warm evening" / "2026-12-28 0311 Warm evening"
+        (folder / "Misc" / "AnySync").mkdir(parents=True)
+        (folder / "Misc" / "AnySync" / "cut.json").write_text(json.dumps({"format": "cut", "version": 1, "name": name}), encoding="utf-8")
+        (tmp_path / "The Last Shot" / "Premiere").mkdir()
+        for made in ("1 Warm evening", "1 Warm evening take 2", "The Last Shot"):
+            (tmp_path / "The Last Shot" / "Premiere" / f"{made}.prproj").write_bytes(b"x")
+        return folder
+
+    @pytest.mark.parametrize("name", ["1 Warm evening", "1 Warm evening take 2"])
+    def test_it_opens_the_cut_in_the_projects_premiere_folder(self, tmp_path, monkeypatch, name):
+        """The part's cut, or its second recording's, is opened from the project's Premiere folder."""
+        said = self.run(self.recording(tmp_path, name), monkeypatch)
+        assert f"Opening the project: {name}.prproj" in said
+        assert [line for line in said.splitlines() if line.startswith("OPENED ")] == [
+            "OPENED " + str(tmp_path / "The Last Shot" / "Premiere" / f"{name}.prproj")]
+
+    @pytest.mark.parametrize("name", ["The Last Shot", "1 Warm evening take x", "1 Warm evening take ", "..\\Premiere\\The Last Shot", ""])
+    def test_a_name_that_is_not_the_parts_own_opens_nothing(self, tmp_path, monkeypatch, name):
+        """A note naming another file, or carried in from elsewhere, is not gone by."""
+        said = self.run(self.recording(tmp_path, name), monkeypatch)
+        assert "No Premiere project in this folder" in said and "OPENED" not in said
+
+    def test_a_project_inside_the_recording_comes_first(self, tmp_path, monkeypatch):
+        """A recording with its own Premiere project, as all had before, opens that one."""
+        folder = self.recording(tmp_path, "1 Warm evening")
+        (folder / "Premiere").mkdir()
+        (folder / "Premiere" / "Older.prproj").write_bytes(b"x")
+        assert "Opening the project: Older.prproj" in self.run(folder, monkeypatch)
+
+    def test_a_note_that_cannot_be_read_opens_nothing(self, tmp_path, monkeypatch):
+        """A broken note is the same as none."""
+        folder = self.recording(tmp_path, "1 Warm evening")
+        (folder / "Misc" / "AnySync" / "cut.json").write_text("{not json", encoding="utf-8")
+        assert "No Premiere project in this folder" in self.run(folder, monkeypatch)
+
+    def test_the_launcher_says_where_it_looks(self):
+        """Wherever the tests run, the launcher's text looks for the note and the project's Premiere folder."""
+        from autocue.conform.launcher import PREMIERE_BAT
+        assert "Misc\\AnySync\\cut.json" in PREMIERE_BAT and "'Premiere'" in PREMIERE_BAT
