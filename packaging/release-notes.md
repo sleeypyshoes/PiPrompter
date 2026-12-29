@@ -4,7 +4,7 @@
 
 **"Open in Premiere" opens the right project.** In a recording made for a part, it opens that part's cut from the project's own Premiere folder. A recording that has a Premiere project inside it still opens that one first.
 
-**Parts can sit in a Recordings folder.** If you tidy a project's parts into a folder called Recordings, they are still found, and new recordings still go to the right part.
+**A new project keeps its parts together.** Each part's folder now goes in the project's **Recordings** folder, and what you film for the project but no part goes in **Not in a part yet** there. A project you've already filmed for stays laid out as it is. If you use GORILLAGEAR Studio, use 0.30.0 or newer with this.
 
 Tried with automatic tests. Not tried yet with a real project in Premiere, or on a real Raspberry Pi.
 
