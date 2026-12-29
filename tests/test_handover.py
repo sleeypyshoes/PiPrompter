@@ -402,6 +402,16 @@ class TestTheLauncherOpensAPartsCut:
         (folder / "Premiere" / "Older.prproj").write_bytes(b"x")
         assert "Opening the project: Older.prproj" in self.run(folder, monkeypatch)
 
+    def test_a_part_in_the_projects_recordings_folder(self, tmp_path, monkeypatch):
+        """With the parts' folders tucked into Recordings, the cut is still the one in the project's Premiere folder."""
+        import shutil
+        folder = self.recording(tmp_path, "1 Warm evening")
+        project = tmp_path / "The Last Shot"
+        (project / "Recordings").mkdir()
+        shutil.move(str(folder.parent), str(project / "Recordings" / "1 Warm evening"))
+        said = self.run(project / "Recordings" / "1 Warm evening" / folder.name, monkeypatch)
+        assert "OPENED " + str(project / "Premiere" / "1 Warm evening.prproj") in said.splitlines()
+
     def test_a_note_that_cannot_be_read_opens_nothing(self, tmp_path, monkeypatch):
         """A broken note is the same as none."""
         folder = self.recording(tmp_path, "1 Warm evening")
