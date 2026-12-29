@@ -1,12 +1,12 @@
 ## What's new in 0.46.0
 
-**Home on the prompter's own screen no longer strands you.** On a Raspberry Pi with only a prompter on it, Home opened GORILLAGEAR Studio's page on that same screen, with no way back by controller. It isn't offered there any more. Phones, tablets and other computers keep it.
+**Studio's Home on the prompter's own screen.** On a Raspberry Pi with only a prompter on it, Home used to open a page you couldn't leave by controller. Now that screen has its own Home, with your projects and parts, all on the controller: pick a part, record it, and go on to the next. Hold ☰ to flip the screen from any page. Phones, tablets and other computers keep the screens they had.
 
 **A new remote.** The script has most of the page, with your live cameras beside it. One button opens every project, part and script, and you can record without a project.
 
 **Your lights go back after a read.** When you stop a read that has light marks in it, the lights return to how they were before the first one. This needs Multicam 0.46.0 or newer.
 
-Tried with automatic tests and made-up lights. Not tried yet on a real Raspberry Pi or phone, or with real cameras or lights.
+Tried with automatic tests, a pretend controller and made-up lights. Not tried yet on a real Raspberry Pi or phone, or with a real controller, cameras or lights. Show me how still draws the old front page.
 
 **Installing**
 
