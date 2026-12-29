@@ -1,18 +1,18 @@
-## What's new in 0.47.0
+## What's new in 0.48.0
 
-**Empty the Archive in one step.** A recording can be deleted whatever is being done with it: the work stops, and goes on if you restore it. Before, one with work waiting said "Still being worked on" and could never be deleted. The one step itself is in GORILLAGEAR Studio 0.35.0 or newer.
+**Camera controls beside the script, on the remote.** Switch cameras live and change their settings without leaving the script. Drag the line between the script and the cameras to give either one more room, and size the script with **A−** and **A+**. This needs Multicam 0.50.0 or newer.
 
-**Deleting permanently leaves no empty folders.** A Premiere project you have saved always stays, and so does any file you put there yourself. A file that is open somewhere else is named, and the recording stays in the bin until you try again.
+**The microphone's level always shows**, so you can see that it hears you before you start.
 
-Tried with automatic tests and made-up recordings. Not tried yet on a real Raspberry Pi or with real footage.
+Tried with automatic tests, made-up cameras and a made-up sound level only.
 
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
 
-**Windows:** download **PiPrompter-Setup-0.47.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
+**Windows:** download **PiPrompter-Setup-0.48.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
 
-**Mac** (macOS 11 or newer): open **PiPrompter-0.47.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.47.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
+**Mac** (macOS 11 or newer): open **PiPrompter-0.48.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.48.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
 
 It opens in a Google Chrome or Microsoft Edge window, so it needs one of them. Your settings, scripts and recordings are in a folder called PiPrompter in your own folder, and removing the app leaves them there. It doesn't update itself yet: install the new version over the old one.
 
