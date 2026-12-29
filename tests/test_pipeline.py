@@ -281,9 +281,9 @@ class TestInTheServer:
         server.pipeline.register("ingest", ingest)
         r = await server._handle_jobs_ask(self.Asked({"stamp": A, "stage": "ingest"}))
         assert r.status == 200 and server.sent[-1]["type"] == "jobs" and server.line_check.held() == {A}
-        # A recording with work queued is not deleted from under it
+        # What is queued for a recording doesn't stop it being deleted
         await server._on_delete_recording_message(None, {"stamp": A})
-        assert server.sent[-1]["type"] == "recorder_warning"
+        assert server.sent[-1]["type"] != "recorder_warning"
 
     async def test_the_edit_is_made_from_the_footage_that_was_brought_in(self, server, tmp_path, monkeypatch):
         from autocue.conform import cli

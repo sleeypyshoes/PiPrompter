@@ -3889,15 +3889,10 @@ class WebServer:
         # Discarded straight after the read: what was queued for it, and its cleaning if that has begun, is called off first
         if data.get("force") is True and not self.is_prompting:
             await self.pipeline.drop(str(data.get("stamp")))
-        if self.pipeline.at_work(stamp):
-            await self.broadcast({"type": "recorder_warning",
-                                  "message": "That session still has work queued: wait for it, then delete"})
-            return
-        if stamp in self.pipeline.unfinished():     # all that is left of it is what failed: not to be tried again
-            await self.pipeline.drop(stamp)
         if self.line_check.read_recording(stamp) is None or self.bin.gone(stamp):
             return
         await self.bin.put_recording(stamp)                 # nothing of it is removed: it can be restored (bin.py)
+        await self.pipeline.pause(stamp)                    # and what was being done for it stops until it is
         if self.line_check.stamp == stamp:
             self.line_check.close()
         await self.broadcast({"type": "line_check_state", **self.line_check.state()})

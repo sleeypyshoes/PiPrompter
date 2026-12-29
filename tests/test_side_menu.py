@@ -14,7 +14,6 @@ import pytest
 
 from autocue import server as server_module
 from autocue.drive_sync import DriveError, DriveSync
-from autocue.pipeline import fresh
 from autocue.server import WebServer, _safe_name, _Sending
 
 PAGE = (Path(server_module.__file__).parent / "static" / "remote.html").read_text(encoding="utf-8")
@@ -117,18 +116,14 @@ class TestDeletingAScript:
 
 
 class TestDeletingARecording:
-    async def test_not_while_it_is_made_sent_or_copied(self, server, monkeypatch):
-        deliver = server.pipeline.jobs[STAMP]["stages"]["deliver"]
-        deliver.update(state="running")
-        await server._on_delete_recording_message(None, {"stamp": STAMP})
-        deliver.update(fresh())
+    async def test_not_while_it_is_made_or_copied(self, server, monkeypatch):
         server.copying_out[STAMP] = 1
         await server._on_delete_recording_message(None, {"stamp": STAMP, "force": True})
         server.copying_out.clear()
         monkeypatch.setattr(type(server.line_check), "stamp", property(lambda self: STAMP))
         server.is_prompting = True
         await server._on_delete_recording_message(None, {"stamp": STAMP})
-        assert recording(server) and len(warned(server)) == 3
+        assert recording(server) and len(warned(server)) == 2
 
     async def test_one_whose_copy_failed_can_be(self, server):
         server.pipeline.jobs[STAMP]["stages"]["ingest"].update(state="failed", asked=True)
