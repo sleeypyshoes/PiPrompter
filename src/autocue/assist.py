@@ -259,6 +259,9 @@ class Assist:
             problems.append("A screen still shows another script")
         if s.is_prompting and not self._in_view():
             problems.append("The prompter isn't in view on any screen: open it in Studio, or on the tablet that shows the script")
+        if s.ear.waiting and not s.room.on:
+            problems.append("The microphone chosen has heard nothing since it was plugged in: it may be a socket with no mic in it. "
+                            "Have the person check it and say something, then look at audio_status, before anything is recorded")
         if doing == "stopped" and (quiet := s.quiet_mic.says()):
             problems.append(quiet)
         return {"doing": doing, "sound": sound, "script": self._script(), "screens": screens, "remotes": self.remotes(), "sound_only": s.mode_now() == "audio",
@@ -296,7 +299,7 @@ class Assist:
     async def _sound(self, listen: float = 0.0) -> dict[str, Any]:
         s = self.server
         level, until = s.level(), time.monotonic() + listen
-        while listen and time.monotonic() < until:
+        while listen and time.monotonic() < until + (2.0 if level.get("state") == "Listening" else 0.0):     # it had just opened
             s._keep_mic_open()
             await asyncio.sleep(0.1)
             level = s.level()

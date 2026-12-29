@@ -149,8 +149,17 @@ def inputs(paired: list[dict[str, Any]]) -> list[dict[str, str]]:
 OWN_MIC = "This phone's microphone"      # what the phone app calls it, on a tablet too: the name it is remembered by
 
 
+# USB adapters with a socket for a microphone, and none of their own, by the names they give. Only ones known for sure:
+# the chips in others, such as "USB PnP Sound Device", are in real microphones too
+ADAPTERS = ("USB Advanced Audio Device",)
+ADAPTER = "Mic socket on the USB adapter"
+
+
 def label(name: str, paired: list[dict[str, Any]]) -> str:
-    """How an input is shown: a Bluetooth mic by its device's name, a phone's or tablet's own by what it is, any other as it is."""
+    """How an input is shown: a Bluetooth mic by its device's name, a phone's or tablet's own by what it is, a USB adapter
+    as the socket it is, any other as it is."""
+    if any(a in name for a in ADAPTERS):
+        return ADAPTER
     if name == OWN_MIC:
         return f"This {os.environ.get('GORILLAGEAR_DEVICE', '').strip() or 'phone'}'s microphone"
     for mic in inputs(paired):

@@ -593,6 +593,7 @@ class AutocueApp:
             self.audio = None
             self._mic_missing = True
             self._next_mic_retry = now + 2.0
+            self._mic_unplugged()
             if getattr(self.server, "sound_check", None) is not None:
                 await self.server.sound_check.lost()
             if getattr(self.server, "cameras_page", None) is not None:
@@ -615,6 +616,9 @@ class AutocueApp:
             else:
                 with contextlib.suppress(Exception):
                     rescan_devices()
+            with contextlib.suppress(Exception):
+                if self.audio_device_name and find_input(self.audio_device_name) is None:
+                    self._mic_unplugged()
             await self.server.broadcast({"type": "audio_devices_changed"})
 
         if (self._mic_missing and self.audio is None and self._prompting_active()
@@ -624,6 +628,10 @@ class AutocueApp:
                 print(f"[AUDIO] Input back: {self.audio.description if self.audio else ''}")
                 if self.transcriber:
                     self.transcriber.reset()
+
+    def _mic_unplugged(self) -> None:
+        if (ear := getattr(self.server, "ear", None)) is not None:
+            ear.unplugged()
 
     def _prompting_active(self) -> bool:
         """True while prompting (the recogniser is loaded)."""

@@ -1,18 +1,16 @@
-## What's new in 0.48.0
+## What's new in 0.49.0
 
-**Camera controls beside the script, on the remote.** Switch cameras live and change their settings without leaving the script. Drag the line between the script and the cameras to give either one more room, and size the script with **A−** and **A+**. This needs Multicam 0.50.0 or newer.
+**A USB adapter with no microphone in it now says "Waiting for a mic"**, not "Working", before you record. Say something and it clears. It never stops a recording.
 
-**The microphone's level always shows**, so you can see that it hears you before you start.
-
-Tried with automatic tests, made-up cameras and a made-up sound level only.
+Tried with automatic tests and made-up sound only, not yet with a real microphone or adapter.
 
 **Installing**
 
 PiPrompter opens as a normal app on Windows and on a Mac. No Python needed. It comes with a small British English speech model, so it follows your voice without the internet.
 
-**Windows:** download **PiPrompter-Setup-0.48.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
+**Windows:** download **PiPrompter-Setup-0.49.0.exe** and run it. No admin rights needed. Windows may say *"Windows protected your PC"*, because it isn't code-signed: click **More info**, then **Run anyway**.
 
-**Mac** (macOS 11 or newer): open **PiPrompter-0.48.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.48.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
+**Mac** (macOS 11 or newer): open **PiPrompter-0.49.0-mac-apple.dmg** (M1 and newer) or **PiPrompter-0.49.0-mac-intel.dmg**, and drag PiPrompter onto Applications. It isn't signed by Apple: the first time, press **Done**, then **Open Anyway** in System Settings > Privacy & Security. Say yes when it asks for the microphone.
 
 It opens in a Google Chrome or Microsoft Edge window, so it needs one of them. Your settings, scripts and recordings are in a folder called PiPrompter in your own folder, and removing the app leaves them there. It doesn't update itself yet: install the new version over the old one.
 

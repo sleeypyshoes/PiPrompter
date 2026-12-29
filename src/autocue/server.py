@@ -87,7 +87,7 @@ from .ingest import Footage, rolls
 from .interview import Interview
 from .linecheck import LineCheck
 from .localwords import LocalWords
-from .monitor import Monitor, playing_to
+from .monitor import ADAPTER, Monitor, playing_to
 from .monitor import inputs as bluetooth_mics
 from .monitor import label as input_label
 from .monitor import outputs as sound_outputs
@@ -4149,7 +4149,7 @@ class WebServer:
         now = time.monotonic()
         self._levels.append((now, float(np.abs(samples).max()), float(np.mean(samples * samples))))
         self._levels = [entry for entry in self._levels if now - entry[0] <= 2.0]
-        self.ear.note(now, self._levels[-1][1])
+        self.ear.note(now, self._levels[-1][1], float(self.line_check.settings.get("gain_db") or 0.0))
 
     def level(self) -> dict[str, Any]:
         """What the meter shows: the level now, the highest of the last two seconds, in dB below full scale."""
@@ -6297,7 +6297,7 @@ class WebServer:
             for device in device_list:
                 device["label"] = input_label(device["name"], paired)
                 own = names.get(base_name(device["name"]))
-                if device["label"] != device["name"]:
+                if device["label"] not in (device["name"], ADAPTER):
                     device["channels"] = 1      # a Bluetooth mic is mono; its plug would offer a hundred
                 device["label"] = own or device["label"]
             config = load_config()

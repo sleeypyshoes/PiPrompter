@@ -190,6 +190,19 @@ class TestHotplug:
         await check(app)
         assert first.stopped and app.audio is not None and app.audio is not first
 
+    async def test_only_the_chosen_mic_going_makes_it_unheard(self, app):
+        """What was heard of it holds until it is unplugged itself, with the mic open or closed."""
+        from autocue.soundpage import Ear
+        app.server.ear, app.transcriber = Ear(), None
+        app.server.ear.met = True
+        await check(app)
+        app.world["cards"] = "card A\ncard B\n"
+        await check(app)
+        assert app.server.ear.met
+        app.world.update(cards="card B\n", devices=devices("Headphones"))
+        await check(app)
+        assert not app.server.ear.met
+
     async def test_not_waiting_when_stopped(self, app):
         """Stopping prompting stops waiting for the mic."""
         app.world["devices"] = devices("Headphones")
