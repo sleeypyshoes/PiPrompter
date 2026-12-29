@@ -151,7 +151,9 @@ class Delivery:
 
     # ------------------------------------------------------------- settings
 
-    def configure(self, settings: dict[str, Any] | None) -> None:
+    @staticmethod
+    def fitting(settings: dict[str, Any] | None) -> dict[str, Any]:
+        """Settings made whole: what makes no sense is as it usually is."""
         merged = dict(DEFAULTS)
         for key, value in (settings or {}).items():
             if key == "destination" and value in DESTINATIONS:
@@ -167,7 +169,10 @@ class Delivery:
                 merged[key] = list(dict.fromkeys(e for e in given if EMAIL.fullmatch(e)))[:10]
             elif key == "role" and value in ROLES or key == "versions" and value in VERSIONS:
                 merged[key] = value
-        self.settings = merged
+        return merged
+
+    def configure(self, settings: dict[str, Any] | None) -> None:
+        self.settings = merged = self.fitting(settings)
         on = merged["auto"] and merged["destination"] != "none"
         (self.pipeline.auto.add if on else self.pipeline.auto.discard)("deliver")
         (self.pipeline.manual.add if merged["destination"] != "none" and not on else self.pipeline.manual.discard)("deliver")

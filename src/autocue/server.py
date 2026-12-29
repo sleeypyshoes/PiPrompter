@@ -32,6 +32,7 @@ from yarl import URL
 
 from . import (
     __version__,
+    copysetup,
     debug_log,
     handover,
     interview,
@@ -1262,6 +1263,8 @@ class WebServer:
         self.app.router.add_get('/fetch/others', self._handle_fetch_others)
         self.app.router.add_get('/cloud', self._handle_cloud)
         self.app.router.add_post('/cloud/orders', self._handle_cloud_orders)
+        self.app.router.add_post('/copy-setup/give', self._handle_copy_setup)
+        self.app.router.add_post('/copy-setup/take', self._handle_copy_setup)
         self.app.router.add_get('/cloud/handover', self._handle_cloud_handover)
         self.app.router.add_get('/cloud/handover/file', self._handle_cloud_file)
         self.app.router.add_post('/cloud/handover/taken', self._handle_cloud_taken)
@@ -3267,6 +3270,28 @@ class WebServer:
     async def _handle_cloud(self, request: web.Request) -> web.Response:
         """Whether the projects are kept in the cloud from here, and how the last look went."""
         return web.json_response({**self.cloud.state(), "shoots": self.cloud_shoots.state()}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_copy_setup(self, request: web.Request) -> web.Response:
+        """
+        Copy my setup, for Studio on this same computer only (see copysetup.py). POST /copy-setup/give {"accounts": true}
+        answers with what is copied, the keys in it. POST /copy-setup/take puts the same in here.
+        """
+        if not self._only_studio_here(request):
+            return web.json_response({"error": "Only Studio on this computer can do that"}, status=403)
+        data = await self._recorder_body(request)
+        if data is None:
+            return web.json_response({"error": "Bad request"}, status=400)
+        if request.path.endswith("/give"):
+            return web.json_response(copysetup.give(self, data.get("accounts") is True), headers={"Cache-Control": "no-store"})
+        if self.is_prompting:
+            return web.json_response({"error": "Not while somebody is reading. Stop first"}, status=409)
+        try:
+            await copysetup.take(self, data)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        except OSError:
+            return web.json_response({"error": "Couldn't save it. Is the disk full?"}, status=500)
+        return web.json_response({"ok": True})
 
     async def _handle_cloud_orders(self, request: web.Request) -> web.Response:
         """
