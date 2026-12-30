@@ -69,3 +69,29 @@ async def test_the_level_is_in_sight(tmp_path, monkeypatch, width, height):
     """It was only in the sound's settings. Pressing it opens them."""
     out = await seen(tmp_path, monkeypatch, "/remote", width, height, SOUND)
     assert out == {"shown": True, "says": ["-12 dB", "Too loud", "No microphone", "In use by Studio", "Too quiet"], "opens": True}
+
+
+LISTEN = START + """
+  const b = $('listen-btn'), real = window.fetch, word = () => b.textContent.trim(); let to = null, asked = 0, cut = 0;
+  window.fetch = (url, o) => { if (!String(url).startsWith('/listen.pcm')) return real(url, o); asked++; o.signal.addEventListener('abort', () => cut++);
+    return Promise.resolve(new Response(new ReadableStream({ start(c) { to = c; } }), { headers: { 'X-Rate': '16000' } })); };
+  const send = (level, seconds) => { to.enqueue(new Uint8Array(new Int16Array(16000 * seconds).fill(level * 32767).buffer)); return wait(80); };
+  clearTimeout(loud.timer); loud.busy = true; loudShow({ open: true, now: -20, peak: -12, state: 'Working' });
+  const r = at('listen-btn'), s = at('sound-bar'); out.sight = b.checkVisibility() && r.right <= innerWidth && s.right <= r.x + 1 && s.w > 150;
+  out.off = word(); b.click(); await wait(50); out.first = [word(), asked];
+  b.click(); await wait(100); await send(.3, .1); out.second = [word(), asked, b.getAttribute('aria-pressed')];
+  out.settings = $('mic-listen').textContent;
+  b.click(); await wait(50); out.stopped = [word(), cut];
+  b.click(); await wait(100); out.again = [word(), asked];
+  await send(1, 1); await send(.2, .1); await send(1, 1); out.loudSpeech = word();
+  await send(1, 1); out.howl = [word(), cut, [...document.querySelectorAll('.toast.warning')].some(t => t.textContent.includes('howl'))];
+  return JSON.stringify(out); })()"""
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (1024, 768), (390, 844), (844, 390)])
+async def test_the_microphone_is_heard_from_the_level_in_one_place(tmp_path, monkeypatch, width, height):
+    """It was only in the settings. The first press asks for headphones, later ones don't, and a howl ends it by itself."""
+    out = await seen(tmp_path, monkeypatch, "/remote", width, height, LISTEN)
+    assert out == {"sight": True, "off": "Listen", "first": ["Headphones in?", 0], "second": ["Listening", 1, "true"],
+                   "settings": "🎧 Stop listening", "stopped": ["Listen", 1], "again": ["Listening", 2], "loudSpeech": "Listening",
+                   "howl": ["Listen", 2, True]}
