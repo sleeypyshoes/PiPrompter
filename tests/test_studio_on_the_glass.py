@@ -183,6 +183,24 @@ class TestTheFlipStaysOnTheGlass:
         assert got == [f"page {turned} {turned}", f"script {turned} {turned}", "saved true true true"]
 
 
+class TestTheCameraViewIsTurnedWhole:
+    """30 Dec 2026: with the glass flipped, the bar over Multicam's pictures stayed as it was: at the bottom of the glass, upside down."""
+
+    TURNED = """(async () => { await new Promise(r => setTimeout(r, 1200)); const view = document.getElementById('cams-view'); view.hidden = document.getElementById('cams-frame').hidden = false; const out = [];
+      const way = id => { let x = 1, y = 1; for (let e = document.getElementById(id); e; e = e.parentElement) { const t = new DOMMatrix(getComputedStyle(e).transform); x *= Math.sign(t.a); y *= Math.sign(t.d); } return x + ' ' + y; };
+      for (const [h, v, mirror] of [[false, false, 'text'], [false, true, 'text'], [true, false, 'text'], [true, true, 'text'], [false, true, 'off']]) {
+        localStorage.setItem('autocue.camsMirror', mirror); applySettings({ ...settings, mirrorHorizontal: h, mirrorVertical: v, mirrorMenus: true });
+        out.push(['cams-bar', 'cams-foot', 'cams-captions', 'cams-frame'].map(way).join(', ')); }
+      localStorage.removeItem('autocue.camsMirror'); return JSON.stringify(out); })()"""
+
+    @pytest.mark.skipif(not browser(), reason="no browser here")
+    @pytest.mark.asyncio
+    async def test_the_bar_goes_with_the_pictures(self, tmp_path, monkeypatch):
+        """Bar, strip, captions and pictures are turned one way, at once when the flip changes. Only the pictures can be left out."""
+        got = await seen(tmp_path, monkeypatch, "/", 1920, 1080, self.TURNED)
+        assert got == [", ".join([way] * 4) for way in ("1 1", "1 -1", "-1 1", "-1 -1")] + ["1 -1, 1 -1, 1 -1, 1 1"]
+
+
 class TestWhichScreenItIsFor:
     """The page itself says whether it is on the prompter's own screen."""
 

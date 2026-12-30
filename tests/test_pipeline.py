@@ -65,24 +65,81 @@ class TestJobs:
         assert queue.unfinished() == set() and queue.jobs[B]["stages"]["ingest"]["state"] == "waiting"
 
     async def test_the_stages_before_are_done_first_and_one_at_a_time(self, queue):
-        order, at_once = [], [0, 0]
+        """In order for each recording, and one at a time but for the copying, which has a turn of its own."""
+        order, going, together = [], [], []
 
         def worker(name):
             async def work(job, q):
-                at_once[0] += 1
-                at_once[1] = max(at_once)
+                going.append((job["stamp"], name))
+                together.append(list(going))
                 await asyncio.sleep(0.02)
                 order.append((job["stamp"], name))
-                at_once[0] -= 1
+                going.remove((job["stamp"], name))
             return work
         queue.register("ingest", worker("ingest"))
         queue.register("deliver", worker("deliver"))        # nobody makes the edit: that stage is passed over
         queue.ask(B, "deliver")
         queue.ask(A, "deliver")
         await settle(lambda: all(queue.jobs[s]["stages"]["deliver"]["state"] == "done" for s in (A, B)))
-        assert order == [(A, "ingest"), (A, "deliver"), (B, "ingest"), (B, "deliver")] and at_once[1] == 1
+        for stamp in (A, B):
+            assert [name for s, name in order if s == stamp] == ["ingest", "deliver"]
+        assert [s for s, name in order if name == "deliver"] == [A, B] and [s for s, name in order if name == "ingest"] == [A, B]
+        assert all(len({s for s, _n in now}) == len(now) and len({n for _s, n in now}) == len(now) for now in together)
         assert queue.jobs[A]["stages"]["conform"] == {"state": "skipped", "asked": False, "progress": None,
                                                       "message": "Not set up"}
+
+    async def test_copying_does_not_wait_for_an_edit(self, queue):
+        """A card was held up by the edit of an older recording (30 Dec 2026). The recording being edited itself is left alone till then."""
+        edited, copied = asyncio.Event(), []
+
+        async def edit(job, q):
+            await edited.wait()
+
+        async def ingest(job, q):
+            copied.append(job["stamp"])
+        queue.register("ingest", ingest)
+        queue.register("conform", edit)
+        queue.ask(A, "conform")
+        await settle(lambda: queue.jobs[A]["stages"]["conform"]["state"] == "running")
+        queue.ask(A, "ingest")
+        queue.ask(B, "ingest")
+        await settle(lambda: queue.jobs[B]["stages"]["ingest"]["state"] == "done")
+        assert queue.jobs[A]["stages"]["conform"]["state"] == "running" and copied == [A, B]
+        edited.set()
+        await settle(lambda: queue.jobs[A]["stages"]["ingest"]["state"] == "done")
+        assert copied == [A, B, A]
+
+    async def test_a_recordings_clips_come_in_while_its_sound_is_cleaned(self, queue):
+        """Cleaning can take as long as the recording. Its edit waits for both, and throwing it away stops both."""
+        async def long(job, q):
+            await asyncio.sleep(60)
+        for stage in ("clean", "ingest", "conform"):
+            queue.register(stage, long)
+        for stage in ("clean", "conform"):
+            queue.ask(A, stage)
+        stages = queue.jobs[A]["stages"]
+        await settle(lambda: stages["clean"]["state"] == stages["ingest"]["state"] == "running")
+        assert stages["conform"]["state"] == "waiting"
+        await queue.drop(A)
+        assert not queue.at_work(A) and {st["state"] for st in stages.values()} == {"waiting"}
+
+    async def test_one_of_two_side_by_side_is_called_off_and_the_other_goes_on(self, queue):
+        """Throwing a recording away stops only its own work, and stopping stops both, to be carried on with."""
+        async def long(job, q):
+            await asyncio.sleep(60)
+        queue.jobs[B]["stages"]["ingest"]["state"] = "done"
+        queue.register("ingest", long)
+        queue.register("conform", long)
+        queue.ask(A, "ingest")
+        queue.ask(B, "conform")
+        running = lambda: {(s, n) for s, j in queue.jobs.items() for n, st in j["stages"].items() if st["state"] == "running"}      # noqa: E731
+        await settle(lambda: running() == {(A, "ingest"), (B, "conform")})
+        await queue.drop(A)
+        assert running() == {(B, "conform")} and not queue.at_work(A)
+        queue.ask(A, "ingest")
+        await settle(lambda: len(running()) == 2)
+        await queue.stop()
+        assert running() == set() and queue.unfinished() == {A, B}
 
     async def test_a_failure_is_kept_and_can_be_tried_again(self, queue):
         tries = []

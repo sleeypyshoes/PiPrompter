@@ -23,6 +23,16 @@
   // Studio's Settings, at one of its entries and, if named, at a setting there. False with a Studio that hasn't the one for all
   window.toStudioSettings = (settings, find = "") => { if (one) tell({ type: "studio-open", settings, find }); return one; };
 
+  // Alt+Enter is full screen, on every page of Studio. All of Studio goes, not only this part of it, so Studio is asked. It comes
+  // before the page's own keys and presses nothing: not the button that has the focus, nor a new line where something is typed
+  window.studioFull = () => tell({ type: "studio-full" });
+  addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!e.repeat) window.studioFull();
+  }, true);
+
   // Studio's own window is an Edge or Chrome window, which would open web pages in itself. There Studio has them opened in the
   // browser that the person uses. In a browser's tab, and with a Studio from before this, they open as from any page.
   let links = false;

@@ -567,13 +567,13 @@ class TestTheRestOfTheJobDoesNotWaitForIt:
         await settle(lambda: queue.jobs[A]["stages"]["ingest"]["state"] == "done")
         assert queue.jobs[A]["stages"]["clean"]["state"] == "failed"       # and not tried again by the ask for footage
 
-    async def test_asked_for_together_the_cleaning_goes_first(self, queue):
+    async def test_asked_for_together_the_cleaning_goes_before_the_edit(self, queue):
         """So the edit made after it has the clean sound to use."""
         queue.register("clean", queue.worker("clean"))
         queue.ask(A, "conform")
         queue.ask(A, "clean")
         await settle(lambda: queue.jobs[A]["stages"]["conform"]["state"] == "done")
-        assert queue.ran == ["clean", "ingest", "conform"]
+        assert sorted(queue.ran[:2]) == ["clean", "ingest"] and queue.ran[2:] == ["conform"]        # the copying goes beside it
 
     async def test_cleaning_done_does_not_start_the_footage_by_itself(self, queue):
         queue.register("clean", queue.worker("clean"))
