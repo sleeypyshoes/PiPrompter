@@ -1259,6 +1259,7 @@
         #preview { font-size: calc(27px * var(--read-size, 1)); padding: 0 max(32px, 50% - 440px * max(1, var(--read-size, 1))); }
         #preview-wrap { display: flex; flex-direction: column; }
         #preview { order: 1; position: relative; inset: auto; flex: 1; min-height: 0; }
+        #follow-btn { z-index: 1; }     /* over the script, whose place in the order put it on top and took its presses */
         #over-bar { order: 0; position: static; flex: none; align-items: center; padding: 5px 10px; border-bottom: 1px solid var(--gg-line-soft); }
         #view-bar { flex-wrap: wrap; justify-content: flex-end; flex: 0 1 auto; }
         #hint { flex: 1 1 60px; }
@@ -2442,6 +2443,7 @@
 
     function followNow() {
         following = true;
+        touchUntil = 0;         // asked for: the movement back is not the hand still scrolling
         $('follow-btn').classList.remove('show');
         requestAnimationFrame(() => scrollToReader(true));
     }
