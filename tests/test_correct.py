@@ -94,6 +94,20 @@ class TestFit:
         cuts, _runs, missing = check.voiceover_plan()
         assert missing == 0 and cuts[0]["start"] == pytest.approx(0.8, abs=0.05)
 
+    async def test_a_line_told_another_way_is_given_what_was_said(self, recorded, monkeypatch):
+        """No read of it was whole, so it was in no edit and no subtitles. It is told why it is still to be read again, and can be undone."""
+        async def hear(_path):
+            return [[h.word, h.start, h.end, h.conf] for h in (*SAID[:-7], *heard("people eat about five billion of them", 9.0))]
+        monkeypatch.setattr(recorded.assist, "hear", hear)
+        check = recorded.line_check
+        check._record(check.sentences[3], heard("eat about five billion of", 0.3), 0.0, 2.5, True).update(at=1_700_000_011.5)
+        status, got = await do(recorded, "correct", how="fit")
+        assert status == 200 and got["changed"][-1]["line"] == 3 and got["changed"][-1]["heard"] == "people eat about five billion of them"
+        three = (await report(recorded))["lines"][2]
+        assert three["read_again"] and "as it is written" in three["why"] and "cut_wrong" not in three
+        await do(recorded, "correct", how="undo", undo=got["undo"])
+        assert rows(recorded)[3]["best"] is None
+
     async def test_nothing_to_do(self, recorded):
         await do(recorded, "correct", how="fit")
         status, got = await do(recorded, "correct", how="fit")

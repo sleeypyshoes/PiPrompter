@@ -3534,7 +3534,7 @@
         });
     }
     // During a read nothing is judged: only a line somebody asked for again is marked (linecheck.quiet)
-    const wantsRedo = l => !l.gone && !l.out && (lineCheck.quiet ? l.redo : (!l.best || l.retake || l.redo));
+    const wantsRedo = l => !l.gone && !l.out && (lineCheck.quiet ? l.redo && !l.best.unfinished : (!l.best || l.retake || l.redo));
     // Delete takes two presses: the first arms it for a moment
     let binArmed = { key: null, t: 0 };
     const binIs = key => binArmed.key === String(key) && Date.now() - binArmed.t < 4000;
@@ -3598,7 +3598,7 @@
             : line.out ? 'left out of the edit' : (count > 1 ? `${count} reads, no good one yet` : 'No good read yet');
         if (line.gone) meta += ' · no longer in the script';
         if (line.retake) meta += ' · reworded since: retake';
-        if (line.redo) meta += ' · flagged to redo';
+        if (line.redo) meta += best && best.unfinished ? ' · not read as written' : ' · flagged to redo';
         const key = section + ':' + line.sentence;
         return `<div class="line-v ${stateName}${openLines.has(key) ? ' open' : ''}" data-key="${key}">` +
             `<span class="badge">${line.retake ? '↻' : BADGE[stateName] || '?'}</span>` +

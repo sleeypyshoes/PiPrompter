@@ -525,6 +525,8 @@ class Assist:
             return "It wasn't read, though lines after it were"
         if line["best"] is None:
             return "Marked no good" if any(t.get("rating") == "ng" for t in line["takes"]) else "It was begun and never finished"
+        if line["redo"] and line["best"].get("unfinished"):
+            return "It wasn't read to its end as it is written. What was said is in the edit until it is read again"
         if line["redo"]:
             return "Flagged to read again"
         return "The script has changed since it was read" if line["retake"] else "It wants another go"
@@ -896,6 +898,8 @@ class Assist:
             if wrong is not None:
                 change.cut(check.sentences[line], wrong["run"], wrong["at"], wrong["ends"], by_hand=False)
                 done.append(line)
+        if not asked:               # and what was said, and is in no take the edit uses
+            done += [line for line in change.keep_lost() if line not in done]
         return done
 
     def _times(self, change: correct.Correction, data: dict[str, Any]) -> list[int]:
