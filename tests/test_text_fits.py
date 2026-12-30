@@ -109,7 +109,8 @@ WIDER = "(async () => {" + WALK + """
 OLD_ROWS = """(async () => { const s = document.createElement('style'); s.textContent = '#sb-ft-steps > * { flex: 0 1 auto !important; }'; document.head.append(s); })();"""
 
 
-async def seen(tmp_path, monkeypatch, path: str, width: int, height: int, script: str, *flags: str) -> list[str]:
+async def seen(tmp_path, monkeypatch, path: str, width: int, height: int, script: str, *flags: str,
+               host: str = "127.0.0.1") -> list[str]:
     """What the finder finds, on a prompter with one recording, in a real browser."""
     own = dict(os.environ)          # the browser keeps its own home
     config: dict = {"footage": {"edit": False}}
@@ -162,7 +163,7 @@ async def seen(tmp_path, monkeypatch, path: str, width: int, height: int, script
                 await ask("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=width < 1000)
                 await ask("Page.enable")
                 await ask("Page.addScriptToEvaluateOnNewDocument", source=LONGEST)
-                await ask("Page.navigate", url=f"http://127.0.0.1:{port}{path}")
+                await ask("Page.navigate", url=f"http://{host}:{port}{path}")
                 for _ in range(100):
                     ready = await ask("Runtime.evaluate", expression="document.readyState === 'complete' && location.port !== ''")
                     if ready.get("result", {}).get("value"):
