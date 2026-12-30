@@ -3315,13 +3315,23 @@
         const say = on ? 'Leave full screen' : 'Full screen';
         $('full-btn').setAttribute('aria-label', say);
         $('full-btn').hidden = !fullCan() || inApp || fullFixed();
-        $('full-btn').title = say + (PHONE.matches ? '' : ' (F11)');
+        $('full-btn').title = say + (PHONE.matches ? '' : ' (F11 or Alt+Enter)');
         if (on !== was && !PHONE.matches) requestAnimationFrame(() => followNow());      // the lines are another length now
     }
     // An iPhone has none, and the PiPrompter app for Android fills the screen already
     const inApp = 'PiPrompterApp' in window || /\bPiPrompterApp\//.test(navigator.userAgent);
     document.body.classList.toggle('in-app', inApp);
     $('full-btn').addEventListener('click', () => fullPage(!fullOn()));
+    // Alt+Enter, wherever the page is and whatever has the focus: it comes first and presses nothing else. In Studio all of Studio goes
+    function fullKey() {
+        if (window.IN_STUDIO) window.studioFull(); else if (!$('full-btn').hidden && !fullFixed()) fullPage(!fullOn());
+    }
+    addEventListener('keydown', e => {
+        if (e.key !== 'Enter' || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!e.repeat) fullKey();
+    }, true);
     // F11 as anywhere, but the page's own, so the button and the layout go with it. It types nothing, in any box
     document.addEventListener('keydown', e => {
         if (e.key !== 'F11' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || $('full-btn').hidden || fullFixed()) return;
@@ -3343,6 +3353,7 @@
         if (d.type === 'multicam-grant-refused') { mcam.grants = 3; return; }       // its PIN can still be typed
         if (d.type === 'multicam-settings') { document.body.classList.toggle('cams-set', d.on === true); return; }      // a camera's settings: room for them
         if (d.type === 'multicam-fullscreen') { fullPage(d.on === true); return; }
+        if (d.type === 'multicam-full-key') { fullKey(); return; }
         // Its own button there, which it is told below never to show: should it all the same, ours goes, so there is one
         if (d.type === 'multicam-record-in-clean' && typeof d.on === 'boolean') { mcam.inClean = d.on; camsBar(); return; }
         if (d.type === 'multicam-clean' && typeof d.on === 'boolean') { mcam.clean = d.on; camsBar(); return; }     // it comes before its ready

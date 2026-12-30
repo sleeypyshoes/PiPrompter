@@ -287,6 +287,12 @@
     function fullSay() { $('full').hidden = !canFull || asApp; $('full').textContent = inFull() ? 'Leave full screen' : 'Full screen'; }
     document.addEventListener('fullscreenchange', fullSay);
     document.addEventListener('webkitfullscreenchange', fullSay);
+    addEventListener('keydown', e => {          // Alt+Enter, as on every page. It presses nothing else
+        if (e.key !== 'Enter' || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!e.repeat && canFull) fullScreen(!inFull());
+    }, true);
 
     // ------------------------------------------------------- touches
     let byHand = false, shutTimer = null;

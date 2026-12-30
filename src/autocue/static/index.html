@@ -3197,6 +3197,20 @@ Ready when you are."></textarea>
             if (w) w.postMessage({ type: 'multicam-fullscreen-state', on: fullWindow() || fullEl() === document.documentElement }, '*');
         }
         function toggleFullscreen() { fullPage(!fullOn()); }
+        // Alt+Enter, wherever the page is and whatever has the focus: it comes first and presses nothing else. In Studio all of Studio goes
+        // (in-studio.js). On the presenter's screen it never leaves: that key was meant for the other one. F11 does
+        function fullKey() {
+            if (window.IN_STUDIO) { window.studioFull(); return; }
+            if (fullFixed()) return;
+            if (secondScreen() && padsHere()) { if (!prompterActive()) toast('This is the presenter’s screen. F11 leaves full screen here'); return; }
+            toggleFullscreen();
+        }
+        addEventListener('keydown', e => {
+            if (e.key !== 'Enter' || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (!e.repeat) fullKey();
+        }, true);
 
         // Update fullscreen button text when fullscreen state changes
         document.addEventListener('fullscreenchange', updateFullscreenButton);
@@ -6979,6 +6993,7 @@ Ready when you are."></textarea>
             if (d.type === 'multicam-toast') { toastFromMulticam(d); return; }
             if (d.type === 'multicam-pad-capture') { if (d.stick === 'right' && typeof d.on === 'boolean') stickLend(d.on, true); return; }
             if (d.type === 'multicam-fullscreen') { fullPage(d.on === true); return; }
+            if (d.type === 'multicam-full-key') { fullKey(); return; }
             // Asked only where multicam trusts nobody on this computer without a sign-in, or by another computer showing this page
             if (d.type === 'multicam-needs-grant') { camsGrant(e.source, e.origin); return; }
             if (d.type === 'multicam-grant-refused') { cams.grants = 3; return; }        // its PIN can still be typed
