@@ -581,6 +581,7 @@ class Inbox(Tray):
             return False
         from pyftpdlib.authorizers import DummyAuthorizer
         from pyftpdlib.handlers import DTPHandler, FTPHandler
+        from pyftpdlib.ioloop import IOLoop
         from pyftpdlib.servers import FTPServer
         inbox = self
         self.make()
@@ -732,7 +733,7 @@ class Inbox(Tray):
         if self.passive is not None:
             Handler.passive_ports = self.passive
         try:
-            self._server = FTPServer(("0.0.0.0", self.port), Handler)
+            self._server = FTPServer(("0.0.0.0", self.port), Handler, ioloop=IOLoop())    # its own: the shared one is closed by whichever stops first
         except OSError as e:
             self.problem = f"Couldn't listen for the camera on port {self.port} ({e.strerror or e})"
             return False
