@@ -1500,7 +1500,8 @@ def main() -> None:
     # Started again while it is open: that one comes to the front, and there is no second
     if wants_window and window.running(args.port):
         print(f"PiPrompter is already open, on port {args.port}")
-        if not window.forward(True if args.fullscreen else False if args.window else None, wait=15.0 if window.has_one(args.port) else 0.0):
+        if not window.forward(True if args.fullscreen else False if args.window else None, wait=15.0 if window.has_one(args.port) else 0.0,
+                              display=args.display):
             window.show(window.address(args.host, args.port), args.fullscreen, args.display)
         return
 
