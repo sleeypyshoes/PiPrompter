@@ -297,7 +297,7 @@ class WiFi:
         out = ""
         for radio in await radios(self.run) or [Radio(IFACE)]:
             look = ("-t", "-f", asked, "device", "wifi", "list", "ifname", radio.device, "--rescan")
-            code, said, _ = await self.run(*look, "no" if radio.connection in (HOTSPOT, LINK) else "yes")
+            code, said, _ = await self.run(*look, "no" if radio.own else "yes")
             if code != 0:
                 code, said, _ = await self.run(*look, "no")
             out += said + "\n" if code == 0 else ""
@@ -438,7 +438,7 @@ class WiFi:
         # few seconds: one look is not enough. Several, further apart, and
         # the hotspot again only if no known network turned up in any of them.
         for wait in self.RETRIES:
-            await self.run("device", "wifi", "rescan")
+            await self.run("device", "wifi", "rescan", "ifname", device)
             await asyncio.sleep(wait)
             code, _, _ = await self.run("--wait", "20", "device", "connect", device)
             if code == 0:

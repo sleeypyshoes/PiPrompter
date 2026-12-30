@@ -368,6 +368,13 @@ class TestWhatTheRealPiDoes:
         await change(jobs, wifi="Travel")
         assert pi.on["wlan0"] == "T5"
 
+    async def test_the_hotspot_is_never_told_to_scan(self, pi, jobs):
+        """Under any name: looking for networks would take the cameras off it."""
+        await jobs.wifi.scan()
+        await jobs.wifi._automatic(device="wlan0")
+        looks = [c for c in pi.calls if "rescan" in c or c[-2:] == ("--rescan", "yes")]
+        assert looks and all("wlan0" in c for c in looks)
+
     async def test_joining_never_takes_the_hotspot_down(self, pi, jobs):
         """Whatever its entry is called, and also when the network can't be joined."""
         pi.on["wlan0"] = ""
