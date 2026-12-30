@@ -193,3 +193,20 @@ class TestFiledUnderTheirRecordings:
         page = (Path(__file__).parent.parent / "src" / "autocue" / "static" / "remote.html").read_text(encoding="utf-8")
         for needle in ('id="ft-ftp"', "/footage/wifi", "line('Password', w.password)", "passive mode on"):
             assert needle in page
+
+
+class TestTwoInOneProcess:
+    def test_stopping_one_leaves_the_other_receiving(self, tmp_path):
+        """The library shares one loop between every server in a process: stopping one closed the other's connections,
+        and two threads took each other's clips. One that is slow to stop can still be there when the next begins."""
+        first, second = (Inbox(tmp_path / n / "ftp_inbox", tmp_path / n / "secret", port=0, passive=None) for n in ("one", "two"))
+        try:
+            assert first.start() and second.start()
+            ftp = camera(second)
+            first.stop()
+            ftp.storbinary("STOR C0001.MP4", io.BytesIO(clip(SHOT + 100, 60)))
+            ftp.quit()
+            assert second.running and (second.clips / "C0001.MP4").exists()
+        finally:
+            first.stop()
+            second.stop()

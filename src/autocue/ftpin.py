@@ -581,6 +581,7 @@ class Inbox(Tray):
             return False
         from pyftpdlib.authorizers import DummyAuthorizer
         from pyftpdlib.handlers import DTPHandler, FTPHandler
+        from pyftpdlib.ioloop import IOLoop
         from pyftpdlib.servers import FTPServer
         inbox = self
         self.make()
@@ -731,9 +732,11 @@ class Inbox(Tray):
         Handler.banner = "Autocue"
         if self.passive is not None:
             Handler.passive_ports = self.passive
+        loop = IOLoop()             # its own: the library's is shared, and one server's stopping closes the other's connections
         try:
-            self._server = FTPServer(("0.0.0.0", self.port), Handler)
+            self._server = FTPServer(("0.0.0.0", self.port), Handler, ioloop=loop)
         except OSError as e:
+            loop.close()
             self.problem = f"Couldn't listen for the camera on port {self.port} ({e.strerror or e})"
             return False
         self.port = self._server.address[1]
