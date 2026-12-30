@@ -20,7 +20,7 @@ from typing import Any
 
 import numpy as np
 
-from . import bestwords, follow
+from . import bestwords, follow, rescue
 from .judge import Heard, Sentence, choose_words, same_word
 from .linecheck import LineCheck, public
 from .safefile import write_safely
@@ -125,8 +125,8 @@ def faults(check: LineCheck, found: list[Go], line: int, take: dict[str, Any] | 
         go = last_whole(found, line)
         return {"kept": False, "at": go.cut[0], "ends": go.cut[1], "run": go.run} if go else None
     place = where.get(take["id"])
-    if place is None or take.get("exact") or take.get("cut") or take.get("madeGood"):
-        return None                     # put there by hand, words were cut from it on purpose, or somebody said it is good
+    if place is None or take.get("exact") or take.get("cut") or take.get("madeGood") or take.get("unfinished"):
+        return None                     # put there by hand, words were cut from it on purpose, somebody said it is good, or it is all there is
     run, a, b = place
     go = last_whole(found, line, run, (a, b))
     if go is None or min(go.ends, b) <= max(go.begins, a):
@@ -310,6 +310,14 @@ class Correction:
             raise Wrong("That is all of the line. Leave the line out of the edit instead (leave_out), or read it again")
         record["cut"] = record["cutByHand"] = sorted(gone)
         return lost
+
+    def keep_lost(self) -> list[int]:
+        """What was read and is in no take the edit uses is given one (rescue.py). Returns the lines."""
+        there = {r["id"] for r in self.check.results}
+        found = rescue.all_of(self.check, self.words)
+        self.made += [r["id"] for r in found if r["id"] not in there]
+        self.check.send_for_words(found)
+        return [r["sentence"] for r in found]
 
     def leave_out(self, line: Sentence, out: bool) -> None:
         """A whole line out of the edit, or back in it. Its takes, the recording and the script stay as they are."""
