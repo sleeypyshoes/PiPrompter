@@ -41,6 +41,7 @@ FIRST_LEVEL = 30        # per cent: an output used here for the first time is tu
 STEP, PAUSE = 10, 0.12  # turned up no faster than this many per cent at a time, with a moment between
 STAYS = 8.0             # seconds "Hear yourself" goes on after the page was last heard from
 NAME_MOST = 40
+LOOK_EVERY = 4.0        # seconds between looks at the adapter's own input level
 
 # The live level, in decibels under the loudest there is (peaks)
 SILENT = -80.0          # under this is nothing at all: a mic that is switched off or muted
@@ -48,10 +49,13 @@ QUIET = -24.0           # a voice whose peaks stay under this wants turning up
 LOUD = -3.0             # and over this, turning down
 SPEAKING = 10.0         # a voice stands this far over the room
 
-# An adapter with nothing in its socket sounds almost like nothing: peaks of about -78 on the Pi's (29 Dec 2026). Both before the gain
-EMPTY = -70.0           # nothing ever heard, and all of it under this: there may be no mic at all
-HEARD = -60.0           # over this for half a second, not the click of a plug: there is one, however quiet the room is afterwards
+# An adapter with nothing in its socket: peaks of about -78 on the Pi's, and a steady hiss of -67 with its own level at 70% (29 Dec 2026).
+# Both before the gain
+EMPTY = -55.0           # nothing ever heard, and all of it under this: there may be no mic at all, only its hiss
+HEARD = -60.0           # a word or two over this, and as far over the rest as a voice is: there is a mic, however quiet it is afterwards
+NOTHING = -90.0         # under this the samples are bare zeros, which no mic gives for long: what was heard before has gone
 WAITING = "Waiting for a mic"
+AT_ZERO, MUTED = "Level at zero", "Muted"       # the adapter's own input level, which lets nothing through
 
 
 def db(value: float) -> float:
@@ -65,6 +69,7 @@ class Ear:
 
     def __init__(self) -> None:
         self.heard: list[tuple[float, float]] = []      # (when, highest peak) of each tenth of a second
+        self.shut = ""              # AT_ZERO or MUTED, as the adapter's own level was last seen
         self.unplugged()
 
     def afresh(self) -> None:
@@ -78,10 +83,16 @@ class Ear:
         self.waiting = False        # nothing was, though it was listened to. Kept while the mic is closed
 
     def _meet(self, now: float, gain: float) -> None:
-        if self.met or now - self.heard[0][0] < 2.0:
+        if now - self.heard[0][0] < (5.0 if self.met else 2.0):
+            return
+        if self.met:        # the mic may have been pulled out of an adapter that stays. A blip now and then is not a mic
+            self.met = sum(db(p) >= NOTHING for _, p in self.heard) > len(self.heard) / 5
+        if self.met:
             return
         peaks = [db(p) - gain for _, p in self.heard]
-        self.met = sum(p > HEARD for p in peaks[-30:]) >= 5
+        over = max(HEARD, float(np.percentile(peaks, 10)) + SPEAKING)      # hiss is even, however loud. A voice is not
+        lately = [p > over for (at, _), p in zip(self.heard, peaks, strict=True) if now - at <= 3.0]
+        self.met = sum(lately) >= max(4, len(lately) / 4)       # most of a second out of three
         self.waiting = not self.met and float(np.percentile(peaks, 90)) < EMPTY
 
     def note(self, now: float, peak: float, gain: float = 0.0) -> None:
@@ -105,13 +116,18 @@ class Ear:
             return {"state": "Listening", "say": ""}
         peaks = [db(p) for _, p in self.heard]
         lately = max(db(p) for at, p in self.heard if now - at <= 3.0)
-        if self.waiting and lately > -100.0:        # not a sound at all is a mic that is off, or muted
-            return {"state": WAITING, "say": "Nothing heard yet. Check a microphone is plugged in and switched on, then say something"}
+        if self.shut and lately < EMPTY:            # some adapters let sound through at 0 all the same
+            return {"state": self.shut, "say": "The input level inside the adapter is " + ("at 0" if self.shut == AT_ZERO else "muted")
+                    + ", so nothing can be heard. Turn it up on the Sound page"}
+        if self.waiting and max(peaks) > -100.0:        # not a sound at all is a mic that is off, or muted
+            return {"state": WAITING, "say": "No voice heard yet. Check a microphone is plugged in, switched on and turned up, then say something"}
         if lately < SILENT:
             return {"state": "No sound", "say": "Is it switched on, or muted?"}
         if any(db(p) > LOUD for at, p in self.heard if now - at <= 3.0):
             return {"state": "Too loud", "say": "Turn the input level down"}
         room, voice = np.percentile(peaks, 10), np.percentile(peaks, 95)
+        if not self.met and voice - room < SPEAKING:
+            return {"state": "Listening", "say": "Say something to check the microphone"}
         if voice - room < SPEAKING or lately - room < SPEAKING:
             return {"state": "Working", "say": "Say something to check your level"}
         if voice < QUIET:
@@ -164,6 +180,8 @@ class SoundPage:
         self._playing: asyncio.subprocess.Process | None = None
         self._hushed = False            # it was stopped, not broken
         self._watch: asyncio.Task[None] | None = None
+        self._looked = -100.0           # when the input level inside the adapter was last looked at
+        self._looking: asyncio.Task[None] | None = None
         self.doing = ""                 # what is being done with a headset, for every screen
         self.trouble: dict[str, str] = {}       # what went wrong with it: {what, address, say}
         self.found: list[dict[str, Any]] | None = None      # the headsets showing themselves, None before looking
@@ -239,6 +257,22 @@ class SoundPage:
         found = re.search(r"\(hw:(\d+)", device)
         return found.group(1) if found else ""
 
+    def _saw(self, level: dict[str, Any] | None) -> None:
+        self._looked = time.monotonic()
+        self.server.ear.shut = "" if level is None else MUTED if level["muted"] else AT_ZERO if level["level"] == 0 else ""
+
+    async def look(self) -> None:
+        """Whether the level inside the chosen microphone's adapter lets anything through: said with the live level."""
+        self._looked = time.monotonic()
+        _, mic, _, _ = self._mics([])
+        card = self._card_of(mic["device"]) if mic else ""
+        self._saw(await asyncio.to_thread(self.mixer.input, card) if card else None)
+
+    def look_again(self) -> None:
+        """Now and then, while a page shows the level. Never in a read, which has better things to do."""
+        if time.monotonic() - self._looked > LOOK_EVERY and not self.server.is_prompting and (self._looking is None or self._looking.done()):
+            self._looking = asyncio.get_running_loop().create_task(self.look())
+
     async def state(self) -> dict[str, Any]:
         s = self.server
         paired = await s._paired_sound()
@@ -252,6 +286,7 @@ class SoundPage:
             name = "First one found" if mics else "None found"
         card = self._card_of(mic["device"]) if mic else ""
         level = await asyncio.to_thread(self.mixer.input, card) if card else None
+        self._saw(level)
         found, now = await self._outputs()
         volume = jack = None
         if now is not None and now["id"].startswith("card:"):

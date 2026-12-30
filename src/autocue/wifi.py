@@ -289,13 +289,18 @@ class WiFi:
         """Networks in range, strongest first, one entry per name."""
         if not self.available:
             return []
-        # While the hotspot is on the radio may not scan: fall back to the
-        # last results (and the user can type a name)
-        code, out, _ = await self.run("-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY",
-                                      "device", "wifi", "list", "--rescan", "yes")
-        if code != 0:
-            code, out, _ = await self.run("-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY",
-                                          "device", "wifi", "list", "--rescan", "no")
+        # An adapter that runs a network of the Pi's own is never told to scan: it
+        # would leave everyone on it, cameras included, to go and listen, and some
+        # drivers don't come back. What it already knows is read (and the user can
+        # type a name).
+        asked = "IN-USE,SSID,SIGNAL,SECURITY"
+        out = ""
+        for radio in await radios(self.run) or [Radio(IFACE)]:
+            look = ("-t", "-f", asked, "device", "wifi", "list", "ifname", radio.device, "--rescan")
+            code, said, _ = await self.run(*look, "no" if radio.connection in (HOTSPOT, LINK) else "yes")
+            if code != 0:
+                code, said, _ = await self.run(*look, "no")
+            out += said + "\n" if code == 0 else ""
         best: dict[str, dict[str, Any]] = {}
         hotspot_ssid = await self._hotspot_ssid()
         ours = await self.name()            # two adapters can be on two networks: "in use" is the main one's

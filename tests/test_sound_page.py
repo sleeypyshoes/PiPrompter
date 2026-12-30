@@ -165,7 +165,7 @@ def heard(*parts):
 
 class TestWhatTheMicSoundsLike:
     @pytest.mark.parametrize("parts, state", [
-        (((5, 0.0),), "No sound"), (((5, 0.004),), "Working"),
+        (((5, 0.0),), "No sound"), (((5, 0.004),), "Listening"),
         (((4, 0.002), (3, 0.3)), "Working"), (((4, 0.001), (3, 0.03)), "Too quiet"), (((4, 0.002), (3, 0.9)), "Too loud")])
     def test_in_a_word_or_two(self, parts, state):
         ear, now = heard(*parts)
@@ -173,6 +173,8 @@ class TestWhatTheMicSoundsLike:
 
     def test_a_quiet_room_is_not_a_quiet_voice(self):
         ear, now = heard((6, 0.003))
+        assert ear.says(now) == {"state": "Listening", "say": "Say something to check the microphone"}
+        ear, now = heard(*VOICE, (6, 0.003))
         assert ear.says(now) == {"state": "Working", "say": "Say something to check your level"}
 
     def test_nothing_is_said_of_a_mic_that_stopped(self):
@@ -469,6 +471,9 @@ def at(level):
 EMPTY_SOCKET = ((1, at(-79)), (1, at(-88)), (3, at(-78)))       # as measured on the Pi's adapter, 29 Dec 2026
 
 
+VOICE = ((0.5, at(-70)), *[(0.3, at(-12)), (0.2, at(-45))] * 6)
+
+
 class TestWhetherAMicIsThere:
     def test_a_socket_with_nothing_in_it_waits_for_a_mic(self):
         """It was called Working, and the empty recording was found out about afterwards."""
@@ -476,8 +481,68 @@ class TestWhetherAMicIsThere:
         assert ear.waiting and ear.says(now)["state"] == "Waiting for a mic" and "plugged in" in ear.says(now)["say"]
         assert heard((1.5, at(-78)))[0].says(101.5)["state"] == "Listening"        # not judged before it was listened to
 
+    def test_the_hiss_of_a_socket_is_not_a_mic(self):
+        """29 Dec 2026, on the Pi's adapter: with its level at 70% nothing but hiss was called Working."""
+        for parts in ([(10, at(-67))], [(3, at(-78))] + [(0.3, at(-61)), (1, at(-71))] * 6, [(20, at(-57))]):
+            ear, now = heard(*parts)
+            assert ear.waiting and not ear.met and ear.says(now)["state"] == "Waiting for a mic"
+
+    def test_blips_over_bare_silence_are_not_a_mic(self):
+        """The same evening, with the adapter's level at 0: an average of -100, blips of -71 to -61, and "Working"."""
+        blips = [(0.9, 0.0), (0.1, at(-71)), (1.9, 0.0), (0.1, at(-61))] * 7
+        ear, now = heard(*blips)
+        assert ear.says(now)["state"] == "Waiting for a mic"
+        ear, now = heard(*VOICE, *blips)        # a mic was there, and was pulled out of the adapter
+        assert not ear.met and ear.says(now)["state"] == "Waiting for a mic"
+        for part in VOICE:                      # and is put back
+            for _ in range(round(part[0] * 10)):
+                now += 0.1
+                ear.note(now, part[1])
+        assert ear.met and ear.says(now)["state"] != "Waiting for a mic"
+
+    def test_a_voice_over_the_hiss_is(self):
+        ear, now = heard((5, at(-67)), *[(0.2, at(-34)), (0.1, at(-60))] * 5)
+        assert ear.met and not ear.waiting and ear.says(now)["state"] != "Waiting for a mic"
+
+    def test_even_noise_is_neither_missing_nor_working(self):
+        """A fan, or a hum: a mic may well be there, but nobody has been heard by it."""
+        ear, now = heard((20, at(-45)))
+        assert not ear.waiting and not ear.met and ear.says(now) == {"state": "Listening", "say": "Say something to check the microphone"}
+
+    def test_a_level_that_lets_nothing_through_is_said(self):
+        ear, now = heard((5, at(-90)))
+        ear.shut = soundpage.AT_ZERO
+        assert ear.says(now)["state"] == "Level at zero" and "Turn it up" in ear.says(now)["say"]
+        ear, now = heard(*VOICE)
+        ear.shut = soundpage.AT_ZERO            # this adapter lets sound through all the same
+        assert ear.says(now)["state"] == "Working"
+
+    async def test_the_adapters_level_is_looked_at_with_the_meter(self, desk):
+        """At 0 it was silent, and nothing on any screen said why."""
+        await do(desk, "mic", 3)
+        for level, on, shut in ((0, True, "Level at zero"), (70, False, "Muted"), (70, True, "")):
+            desk.cards.take.update(dict.fromkeys(desk.cards.take, level))
+            desk.cards.on.update(dict.fromkeys(desk.cards.take, on))
+            desk.sound_page._looked = -100.0
+            await desk._handle_level(None)
+            await desk.sound_page._looking
+            assert desk.ear.shut == shut
+            assert any("inside the microphone's adapter" in p for p in desk.assist.now()["problems"]) is bool(shut)
+        desk.cards.take.update(dict.fromkeys(desk.cards.take, 0))
+        await do(desk, "input", 60)
+        assert desk.ear.shut == ""
+
+    async def test_a_read_is_not_disturbed_to_look(self, desk):
+        desk.sound_page._looked, desk.is_prompting = -100.0, True
+        await desk._handle_level(None)
+        assert desk.sound_page._looking is None
+
+    async def test_an_open_mic_is_not_called_heard(self, desk):
+        """An AI was told heard: true of a socket with nothing in it."""
+        desk.ear, _ = heard(*EMPTY_SOCKET)
+        assert (await desk.assist._sound())["level"]["heard"] is False
+
     def test_a_mic_in_a_quiet_room_is_there(self):
-        assert heard((20, at(-64)))[0].waiting is False
         ear, now = heard((3, at(-78)), (1, at(-35)), (20, at(-78)))         # once heard it stays, however quiet it gets
         assert ear.met and not ear.waiting and ear.says(now)["state"] == "Working"
 
@@ -486,7 +551,7 @@ class TestWhetherAMicIsThere:
         assert ear.waiting and not ear.met
 
     def test_the_gain_makes_no_mic_of_noise_and_no_noise_of_a_mic(self):
-        for gain, peak, waits in ((24, -54, True), (-24, -90, False)):
+        for gain, peak, waits in ((24, -54, True), (-24, -70, False)):
             ear = Ear()
             for i in range(50):
                 ear.note(100 + i / 10, at(peak), gain)
@@ -500,7 +565,7 @@ class TestWhetherAMicIsThere:
         ear, now = heard(*EMPTY_SOCKET)
         ear.note(now + 60, at(-78))
         assert ear.waiting
-        ear, _ = heard((5, at(-30)))
+        ear, _ = heard(*VOICE)
         ear.afresh()
         assert ear.met
         ear.unplugged()
@@ -508,11 +573,11 @@ class TestWhetherAMicIsThere:
 
     async def test_an_ai_is_told_before_anything_is_recorded(self, desk):
         desk.ear, _ = heard(*EMPTY_SOCKET)
-        assert any("heard nothing since it was plugged in" in p for p in desk.assist.now()["problems"])
-        desk.ear, _ = heard((5, at(-30)))
-        assert not any("heard nothing" in p for p in desk.assist.now()["problems"])
+        assert any("heard no voice since it was plugged in" in p for p in desk.assist.now()["problems"])
+        desk.ear, _ = heard(*VOICE)
+        assert not any("heard no voice" in p for p in desk.assist.now()["problems"])
 
     async def test_turning_the_level_does_not_lose_the_mic(self, desk):
-        desk.ear, _ = heard((5, at(-30)))
+        desk.ear, _ = heard(*VOICE)
         await do(desk, "gain", 6)
         assert desk.ear.met and desk.ear.heard == []

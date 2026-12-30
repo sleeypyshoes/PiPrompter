@@ -350,6 +350,76 @@ class TestFootage:
         await settle(lambda: queue.jobs[STAMP]["stages"]["ingest"]["state"] == "failed")
         assert "Plug in the camera" in queue.jobs[STAMP]["stages"]["ingest"]["message"]
 
+    @pytest.mark.parametrize("by_itself", [True, False])
+    async def test_a_camera_pulled_out_mid_copy_is_carried_on_with_for_every_recording(self, rig, monkeypatch, by_itself):
+        """The one being copied went on by itself, but those behind it in the queue waited for Retry (30 Dec 2026)."""
+        footage, queue, volumes, media, card = rig
+        footage.configure({"auto": by_itself, "edit": False})
+        away, real = card.with_name("away"), ingest.copy_checked
+
+        async def pulled(source, target, between):
+            volumes.volumes = []
+            card.rename(away)
+            raise OSError("The device is not ready")
+        monkeypatch.setattr(ingest, "copy_checked", pulled)
+        await footage.scan()
+        for stamp in () if by_itself else (STAMP, OTHER):
+            queue.ask(stamp, "ingest")
+        stages = [queue.jobs[s]["stages"]["ingest"] for s in (STAMP, OTHER)]
+        await settle(lambda: all(st["state"] == "failed" for st in stages))
+        assert "unplugged" in stages[0]["message"] and "by itself" in stages[1]["message"]
+        monkeypatch.setattr(ingest, "copy_checked", real)
+        away.rename(card)
+        volumes.volumes = [volume("/dev/sda1")]
+        await footage.scan()
+        await settle(lambda: all(st["state"] == "done" for st in stages))
+        assert (media / f"footage_{STAMP}" / "C0002.MP4").is_file() and (media / f"footage_{OTHER}" / "C0003.MP4").is_file()
+        assert not any(queue.jobs[s]["facts"].get("cut_off") for s in (STAMP, OTHER))
+
+    async def test_a_camera_pulled_out_while_it_is_looked_through_is_carried_on_with(self, rig, monkeypatch):
+        """Gone after it was listed and before the first clip: its files can't be looked at, and that isn't a failure for Retry."""
+        footage, queue, volumes, media, card = rig
+        footage.configure({"auto": False, "edit": False})
+        await footage.scan()
+        real = footage.wanted
+        monkeypatch.setattr(footage, "wanted", lambda stamp, of: [(card / "gone" / "C0002.MP4", "")])
+        monkeypatch.setattr(footage, "_still_there", lambda of: False)
+        queue.ask(STAMP, "ingest")
+        stage = queue.jobs[STAMP]["stages"]["ingest"]
+        await settle(lambda: stage["state"] == "failed")
+        assert "was unplugged" in stage["message"]
+        monkeypatch.undo()
+        assert footage.wanted == real
+        await footage.scan()
+        await settle(lambda: stage["state"] == "done")
+
+    async def test_what_an_earlier_version_left_for_retry_goes_by_itself(self, rig):
+        """It marked nothing on them: they are known by what they say."""
+        footage, queue, volumes, media, card = rig
+        queue.jobs[STAMP]["stages"]["ingest"].update(state="failed", asked=True, message="Plug in the camera (USB, Mass Storage) or its card, then try again")
+        await footage.scan()
+        await settle(lambda: queue.jobs[STAMP]["stages"]["ingest"]["state"] == "done")
+
+    @pytest.mark.parametrize("rolled,said", [
+        (["A7 III", "A7 IV"], "The A7 III recorded too, and its clips aren't in yet"),
+        (["A7 III", "A7 IV", "Action 5"], "The A7 III and the Action 5 recorded too, and their clips aren't in yet"),
+        (["Wide", "Close"], "2 cameras recorded, and the clips of 1 of them aren't in yet"),
+        (["A7 IV"], ""), (["Wide"], ""), ([], "")])
+    async def test_a_camera_whose_clips_are_missing_is_said(self, rig, monkeypatch, rolled, said):
+        """It said "all checked" with one camera's clips in and another's card out, and a card is formatted on that (30 Dec 2026)."""
+        footage, queue, volumes, media, card = rig
+        monkeypatch.setattr(ingest.cameras, "body", lambda path: ("ILCE-7M4", "123"))
+        (media / f"session_{STAMP}.json").write_text(json.dumps({"events": [
+            {"event": e, "camera": c, "t": SHOT + at} for c in rolled for e, at in (("recording", 0), ("stopped", 200))]}), encoding="utf-8")
+        await footage.scan()
+        stage = queue.jobs[STAMP]["stages"]["ingest"]
+        await settle(lambda: stage["state"] == "done")
+        told = next(j for j in queue.state()["jobs"] if j["stamp"] == STAMP)["told"]
+        if said:
+            assert said in stage["message"] and "all checked" not in stage["message"] and [t.startswith(said) for t in told] == [True]
+        else:
+            assert stage["message"].endswith("all checked") and told == []
+
     async def test_a_drive_that_is_not_a_card_is_mounted_to_write_to(self, tmp_path):
         ssd = tmp_path / "ssd"
         ssd.mkdir()
@@ -622,3 +692,76 @@ class TestAWebcamOfThisComputer:
         finally:
             await jobs.stop()
         assert not footage.cards
+
+
+class TestALookIsLight:
+    """
+    With 80 recordings and a card in, each look for new clips held the prompter up for longer than the microphone's sound is
+    kept, every three seconds (29 Dec 2026: "transcription fell behind" 99 times in five minutes, on the Pi).
+    """
+
+    @pytest.fixture
+    async def many(self, tmp_path):
+        """Thirty recordings, and a card with four clips that are none of theirs."""
+        media, card = tmp_path / "media", tmp_path / "card"
+        stamps = [f"2026-11-{n:02}_10-00-00" for n in range(1, 31)]
+        for n, stamp in enumerate(stamps):
+            make_recording(media, stamp, SHOT + n * 86400)
+            events = [{"t": SHOT + n * 86400 + at, "camera": "A", "event": what} for at, what in ((0, "recording"), (90, "stopped"))]
+            (media / f"session_{stamp}.json").write_text(json.dumps({"name": stamp, "events": events}))
+        make_card(card, {f"C{n:04}": SHOT + n * 86400 + 6 * 3600 + 700 for n in range(4)})
+        queue = Pipeline(media)
+        queue.sync([{"stamp": stamp, "name": stamp} for stamp in stamps])
+        volumes = FakeVolumes(volume("/dev/sda1"))
+        volumes.where["/dev/sda1"] = str(card)
+
+        async def changed():
+            pass
+        return Footage(queue, media, changed, volumes), media, stamps
+
+    async def test_a_second_look_reads_no_recording_again(self, many, monkeypatch):
+        """Nothing has changed since the first, so no recording's files are opened."""
+        footage, _media, _stamps = many
+        await footage.scan()
+        opened, real = [], Path.read_text
+
+        def read_text(self, *args, **kwargs):
+            opened.append(self.name)
+            return real(self, *args, **kwargs)
+        monkeypatch.setattr(Path, "read_text", read_text)
+        await footage.scan()
+        assert [n for n in opened if n.startswith(("session_", "lines_"))] == []
+
+    async def test_a_cards_clock_is_worked_out_once_in_a_look(self, many, monkeypatch):
+        """Not once for each recording: by all of them it is the same. The next look works it out again."""
+        footage, _media, stamps = many
+        await footage.scan()
+        asked, real = [], footage._offset
+
+        def offset(clips, sessions, sure=False):
+            if len(sessions) == len(stamps):
+                asked.append(sure)
+            return real(clips, sessions, sure)
+        monkeypatch.setattr(footage, "_offset", offset)
+        footage.queue("/dev/sda1")
+        assert asked == [True, False]
+        footage.queue("/dev/sda1")
+        assert asked == [True, False] * 2
+
+    def test_a_recording_that_changed_is_read_again(self, tmp_path):
+        """A take added, the file gone: each is seen at the next look."""
+        make_recording(tmp_path, STAMP, SHOT)
+        lines = tmp_path / f"lines_{STAMP}.jsonl"
+        first = ingest.window(lines)
+        with lines.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"id": 9, "at": SHOT + 900}) + "\n")
+        assert ingest.window(lines) == (first[0], SHOT + 960)
+        lines.unlink()
+        assert ingest.window(lines) is None
+
+    def test_what_is_given_is_the_callers_own(self, tmp_path):
+        """Adding to the list given changes nothing for the next to ask."""
+        session = tmp_path / "session.json"
+        session.write_text(json.dumps({"events": [{"t": 1.0, "camera": "A", "event": "recording"}, {"t": 9.0, "camera": "A", "event": "stopped"}]}))
+        ingest.rolls(session).append((0.0, 0.0))
+        assert ingest.rolls(session) == [(1.0, 9.0)]
