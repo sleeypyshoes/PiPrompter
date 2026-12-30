@@ -11,7 +11,8 @@ worker may run.
 One stage runs at a time, and none while the prompter is running: the
 voice tracking comes first. Only the copying has a turn of its own, beside
 the others: a card is waited for by a person, and must not wait for an
-edit. The same recording is never worked on by both. Jobs are kept in jobs.json, so a restart
+edit. A recording's own edit, sync and upload never go beside its copying,
+as they use the clips; its sound may be cleaned meanwhile. Jobs are kept in jobs.json, so a restart
 picks up where it was. Each shoot's own folder has a list of how far the
 work on it is, for the suite's other apps (jobslist.py).
 """
@@ -181,8 +182,8 @@ class Pipeline:
         self.poll = 0.5                 # seconds between looks at whether the prompter has stopped
         self._task: asyncio.Future[None] | None = None
         self._work: dict[str, asyncio.Future[str | None]] = {}  # the piece of work each lane is doing now
-        self._working: dict[str, str] = {}                      # and the recording it is for
-        self._dropped: set[str] = set()
+        self._working: dict[str, tuple[str, str]] = {}          # and the recording it is for, and the stage
+        self._dropped: set[str] = set()                         # the lanes whose piece was called off
         self._wake = asyncio.Event()
         self._told = 0.0
         self.visiting = False           # a drive's own list, opened only to look at or clear: another prompter may write to it too
@@ -410,9 +411,11 @@ class Pipeline:
             return
         for st in job["stages"].values():
             st["asked"] = False
-        work = next((self._work[lane] for lane, its in self._working.items() if its == stamp and lane in self._work), None)
-        if work is not None and not work.done():
-            self._dropped.add(stamp)
+        for lane in [lane for lane, (its, _stage) in self._working.items() if its == stamp]:
+            work = self._work.get(lane)
+            if work is None or work.done():
+                continue
+            self._dropped.add(lane)
             work.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await work
@@ -491,12 +494,11 @@ class Pipeline:
     def _next(self, runnable: bool = True, lane: str = "") -> tuple[dict[str, Any], str] | tuple[()]:
         """
         The next stage to run (of a lane's, or any): the oldest recording's first, and a stage only once those before it
-        are over. A recording another lane is at work on is passed by.
+        are over. What can't go beside the other lane's work on the same recording is passed by.
         """
-        elsewhere = {its for other, its in self._working.items() if lane and other != lane}
         for stamp in sorted(self.jobs):
             job = self.jobs[stamp]
-            if stamp in elsewhere or self.held(job) or job["facts"].get("cleared") or self.hidden(stamp):
+            if self.held(job) or job["facts"].get("cleared") or self.hidden(stamp):
                 continue
             for name in STAGES:
                 stage = job["stages"].setdefault(name, fresh())
@@ -505,7 +507,7 @@ class Pipeline:
                     stage.pop("waits", None)
                     stage["asked"] = True           # long enough: it goes with what there is
                 if stage["state"] == "waiting" and stage["asked"] and (name in self.workers or not runnable) and self._may(job, name) \
-                        and (not lane or (name == "ingest") == (lane == "copying")):
+                        and (not lane or ((name == "ingest") == (lane == "copying") and self._beside(stamp, name))):
                     return job, name
                 if name in OPTIONAL or stage["state"] in OVER or (name == BESIDE and stage["state"] != "running"):
                     continue
@@ -513,6 +515,10 @@ class Pipeline:
                     continue                # the sync can still be made of its clips, and that sent (see _may)
                 break
         return ()
+
+    def _beside(self, stamp: str, name: str) -> bool:
+        """Whether a stage can go beside what is being done for the same recording: not two that use its clips."""
+        return name in OPTIONAL or all(its != stamp or stage in OPTIONAL for its, stage in self._working.values())
 
     def _may(self, job: dict[str, Any], name: str) -> bool:
         """Whether a stage has what it needs: there is something to send once the edit or the sync is made, or can't be."""
@@ -576,9 +582,9 @@ class Pipeline:
             await self.clear()
             stage = job["stages"][name]
             if stage["state"] != "waiting" or name not in self.workers or job["stamp"] not in self.jobs \
-                    or job["stamp"] in self._working.values():
+                    or not self._beside(job["stamp"], name):
                 continue                    # it changed while the prompter ran
-            self._working[lane] = job["stamp"]
+            self._working[lane] = job["stamp"], name
             stage.update(state="running", progress=None, message="", started=time.time())
             stage.pop("behind", None)       # made from the lines as they are now
             stage.pop("waits", None)
@@ -599,8 +605,8 @@ class Pipeline:
             except asyncio.CancelledError:
                 stage.pop("started", None)
                 stage.pop("eta", None)
-                if job["stamp"] in self._dropped:               # only this piece was called off: the queue goes on
-                    self._dropped.discard(job["stamp"])
+                if lane in self._dropped:                       # only this piece was called off: the queue goes on
+                    self._dropped.discard(lane)
                     self._leave(lane)
                     stage.update(state="waiting", asked=False, progress=None, message="")
                     self.save()

@@ -109,6 +109,20 @@ class TestJobs:
         await settle(lambda: queue.jobs[A]["stages"]["ingest"]["state"] == "done")
         assert copied == [A, B, A]
 
+    async def test_a_recordings_clips_come_in_while_its_sound_is_cleaned(self, queue):
+        """Cleaning can take as long as the recording. Its edit waits for both, and throwing it away stops both."""
+        async def long(job, q):
+            await asyncio.sleep(60)
+        for stage in ("clean", "ingest", "conform"):
+            queue.register(stage, long)
+        for stage in ("clean", "conform"):
+            queue.ask(A, stage)
+        stages = queue.jobs[A]["stages"]
+        await settle(lambda: stages["clean"]["state"] == stages["ingest"]["state"] == "running")
+        assert stages["conform"]["state"] == "waiting"
+        await queue.drop(A)
+        assert not queue.at_work(A) and {st["state"] for st in stages.values()} == {"waiting"}
+
     async def test_one_of_two_side_by_side_is_called_off_and_the_other_goes_on(self, queue):
         """Throwing a recording away stops only its own work, and stopping stops both, to be carried on with."""
         async def long(job, q):
