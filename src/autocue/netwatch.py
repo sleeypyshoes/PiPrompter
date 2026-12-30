@@ -180,7 +180,7 @@ class NetWatch:
         found = await radios(self.nmcli)
         main, other = main_radio(found), standby_radio(found)
         connection, gateway = main.connection if main.connection != LINK else "", main.gateway
-        hotspot = connection == HOTSPOT
+        hotspot = connection == HOTSPOT or main.ap
         radio, five = (None, False) if hotspot or not connection else await self._radio(main.device)
         if (main.device, gateway) != self._way:           # another router, or the same one through the other adapter
             self.rounds.clear()
