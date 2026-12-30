@@ -3222,7 +3222,9 @@ Ready when you are."></textarea>
         // The flip is for the glass this machine's own screen stands behind. The settings are one set for every page of the prompter,
         // so a phone, tablet or computer looking on from elsewhere keeps the switches as they are, and is never turned itself
         const ownScreen = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-        function turned(s) { return ownScreen ? s || {} : { ...s, mirrorHorizontal: false, mirrorVertical: false }; }
+        // Studio's page beside a second screen isn't the glass either: that is the script's own window there
+        const besideGlass = () => !!window.IN_STUDIO && screen.isExtended === true;
+        function turned(s) { return ownScreen && !besideGlass() ? s || {} : { ...s, mirrorHorizontal: false, mirrorVertical: false }; }
         function applySettings(s) {
             if (glass.on) s.mirrorMenus = true;         // one flip there, for the menus and the script
             const root = document.documentElement;
@@ -4155,10 +4157,52 @@ Ready when you are."></textarea>
             return document.getElementById('prompter-container').classList.contains('active');
         }
 
+        // On a computer with a second screen the controller is the presenter's, for the prompter that fills that screen: the one in
+        // Studio's page, or in a window, leaves it alone (30 Dec). A browser gives it to every page in sight, in front or not. The
+        // main screen has its corner at 0, but for a taskbar or a Dock, as Studio tells them apart
+        const atMain = n => n >= 0 && n < 200;
+        const secondScreen = () => !glass.on && screen.isExtended === true;
+        // Windows gives a browser the controller only while its window is in front, and the laptop is used beside the presenter. So the
+        // prompter reads it from Windows itself and says how it stands (winpad.py), and that takes the browser's place here
+        const winPad = { ws: null, at: 0, pads: [], next: 0, on: false };
+        const winPadOn = () => winPad.pads.length > 0 && performance.now() - winPad.at < 2000;
+        if (navigator.getGamepads) {
+            const browsers = navigator.getGamepads.bind(navigator);
+            navigator.getGamepads = () => winPadOn() ? winPad.pads : browsers();
+        }
+        function winPadSee() {
+            const want = ownScreen && !window.IN_STUDIO && /Windows/.test(navigator.userAgent) && secondScreen() && padsHere();
+            if (!want) { if (winPad.ws) winPad.ws.close(); return; }
+            if (winPad.ws || performance.now() < winPad.next) return;
+            winPad.next = performance.now() + 5000;
+            const ws = winPad.ws = new WebSocket('ws://' + location.host + '/pad');
+            ws.onmessage = e => {
+                winPad.pads = JSON.parse(e.data).pads.map(p => ({ index: p.index, mapping: 'standard', connected: true, id: 'Xbox', axes: p.axes,
+                    buttons: p.buttons.map(v => ({ value: v, pressed: v > 0.1, touched: v > 0 })) }));
+                winPad.at = performance.now();
+                if (winPad.pads.length) startGamepadPolling();
+            };
+            ws.onclose = () => { if (winPad.ws === ws) { winPad.ws = null; winPad.pads = []; } };
+        }
+        setInterval(winPadSee, 500);
+        const padsHere = () => !secondScreen() || (fullOn() && !(atMain(screen.availLeft || 0) && atMain(screen.availTop || 0)));
+
         function pollGamepads(ts) {
             const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
             if (!pads.length) {
                 gamepadState.polling = false;
+                return;
+            }
+            const from = winPadOn();
+            if (!padsHere() || winPad.on !== from) {
+                if (from !== winPad.on) { winPad.on = from; gamepadState.pressed = {}; }
+                for (const pad of pads) pad.buttons.forEach((button, i) => {
+                    const key = pad.index + ':' + i;
+                    if (button.pressed && !gamepadState.pressed[key] && !window.IN_STUDIO && !padsHere()) toast('The controller works once this is full screen on the second screen', 'info', 'controller');
+                    gamepadState.pressed[key] = button.pressed;     // held on the way to full screen, it isn't a press there
+                });
+                gamepadState.lastTs = 0;
+                requestAnimationFrame(pollGamepads);
                 return;
             }
             const dt = gamepadState.lastTs ? Math.min(0.1, (ts - gamepadState.lastTs) / 1000) : 0;
@@ -4503,6 +4547,7 @@ Ready when you are."></textarea>
             const pop = document.getElementById('phone-pop');
             if (pop && !pop.hidden && scope.contains(pop)) scope = pop;
             return Array.from(scope.querySelectorAll(PAD_FOCUSABLE))
+                .filter(el => !(secondScreen() && ['sb-full', 'fullscreen-btn', 'sb-to-remote', 'studio-home'].includes(el.id)))     // each leaves the page the controller works
                 .filter(el => !el.disabled && el.type !== 'hidden' && padShown(el));
         }
 

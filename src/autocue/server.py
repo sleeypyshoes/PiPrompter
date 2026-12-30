@@ -44,6 +44,7 @@ from . import (
     storage,
     suite,
     takelogs,
+    winpad,
 )
 from . import battery as batteries
 from . import director as director_keys
@@ -1352,6 +1353,7 @@ class WebServer:
         self.app.router.add_post('/line-check/tidy', self._handle_tidy)
         self.app.router.add_delete('/line-check/key', self._handle_line_check_key)
         self.app.router.add_get('/ws', self._handle_websocket)
+        self.app.router.add_get('/pad', self._handle_pad)
         self.app.router.add_post('/script', self._handle_script_upload)
         self.app.router.add_post('/settings', self._handle_settings)
         self.app.router.add_get('/settings', self._handle_get_settings)
@@ -5366,6 +5368,12 @@ class WebServer:
     def screens_here(self) -> int:
         """How many pages are open on this computer itself (window.py: whether its window is there still, on a Mac)."""
         return sum(1 for ws in self.websockets if getattr(ws, "here", False))
+
+    async def _handle_pad(self, request: web.Request) -> web.StreamResponse:
+        """The controller, for the prompter on this computer's second screen while another window is in front (winpad.py)."""
+        if self.gate is not None and self.gate.is_public(request):
+            raise web.HTTPNotFound
+        return await winpad.serve(request, HERE, on=load_config().get("controller_from_windows") is not False)
 
     async def _handle_websocket(self, request: web.Request) -> web.WebSocketResponse:
         """Handle WebSocket connections for real-time updates."""
