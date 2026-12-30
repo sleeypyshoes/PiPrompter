@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from . import footlist, ftpin, plugged, unlined
-from .conform import cameras
+from .conform import cameras, live
 from .conform.cards import CLIPS, card_at, kept_as, maker, raw_said, recordings, sorted_out
 from .pipeline import CLEARED, Pipeline, Skip
 from .safefile import write_safely
@@ -557,6 +557,10 @@ class Volumes:
             raise OSError(out or "udisksctl is not there")
 
 
+NO_CARD = "Plug in the camera (USB, Mass Storage) or its card"
+ABSENT = "aren't in yet. Keep every card as it is until they are"
+
+
 class CalledOff(Exception):
     """The person stopped this clip while it was being copied."""
 
@@ -835,8 +839,13 @@ class Footage:
             for dev, card in self.cards.items():
                 if card["state"] in ("found", "safe"):
                     self.queue(dev)
-        elif self.refresh is not None:
-            self.refresh()
+        else:
+            if self.refresh is not None:
+                self.refresh()
+            if any(self._cut_off(job) for job in self.pipeline.jobs.values()):
+                for dev, card in self.cards.items():
+                    if card["state"] in ("found", "safe"):
+                        self.queue(dev, True)           # a copy they asked for, and the card had gone
         self._look_for_strays()
         self._shoot_of_their_own()
         if json.dumps(self.state(), sort_keys=True) == before and not self.took_a_test:
@@ -981,7 +990,7 @@ class Footage:
             if stage["state"] == "failed" and ident not in due and stamp not in due:      # what had failed is not wanted
                 have = job["facts"].get("footage") or {}
                 stage.update(state="done" if have else "waiting", asked=False, progress=1.0 if have else None,
-                             message=self._summary(have) if have else "")
+                             message=self._summary(stamp, have) if have else "")
         self.pipeline.save()
         return "", about
 
@@ -1130,7 +1139,7 @@ class Footage:
         job = self.pipeline.jobs[stamp]
         stage, have = job["stages"]["ingest"], job["facts"].get("footage")
         if have:
-            stage.update(state="done", asked=False, progress=1.0, message=self._summary(have))
+            stage.update(state="done", asked=False, progress=1.0, message=self._summary(stamp, have))
         else:
             stage.update(state="waiting", asked=False, progress=None, message=none)
         self.pipeline.save()
@@ -1549,7 +1558,7 @@ class Footage:
                 self.filed(s)
             stage = jobs[s]["stages"]["ingest"]
             if facts["footage"]:
-                stage.update(state="done", asked=False, progress=1.0, message=self._summary(facts["footage"]))
+                stage.update(state="done", asked=False, progress=1.0, message=self._summary(s, facts["footage"]))
             else:
                 stage.update(state="waiting", asked=False, progress=None, message="Its clip was moved to another session")
         self.pipeline.save()
@@ -1711,27 +1720,36 @@ class Footage:
             return None
         return clock_offset(stops, written, [whole_seconds(parts) for parts in whole], sure)
 
-    def queue(self, dev: str) -> list[str]:
-        with self._one_look():
-            return self._queue(dev)
+    @staticmethod
+    def _cut_off(job: dict[str, Any]) -> bool:
+        """Whether a copy that was asked for stopped only because the card had gone. Before 0.50 those behind it in the queue weren't marked."""
+        stage = job["stages"].get("ingest") or {}
+        return bool(job["facts"].get("cut_off")) or (stage.get("state") == "failed" and str(stage.get("message") or "").startswith(NO_CARD))
 
-    def _queue(self, dev: str) -> list[str]:
-        """Ask for the ingest of every recording with clips on a card that are not here yet, but for the old ones. Returns their stamps."""
+    def queue(self, dev: str, only_cut_off: bool = False) -> list[str]:
+        with self._one_look():
+            return self._queue(dev, only_cut_off)
+
+    def _queue(self, dev: str, only_cut_off: bool = False) -> list[str]:
+        """
+        Ask for the ingest of every recording with clips on a card that are not here yet, but for the old ones. Returns their
+        stamps. `only_cut_off`: only of those whose copy was asked for and stopped because no card was in.
+        """
         card, asked, left = self.cards[dev], [], False
         if self.refresh is not None:
             self.refresh()
         for stamp in sorted(self.pipeline.jobs):
-            if self.pipeline.hidden(stamp):
+            if self.pipeline.hidden(stamp) or (only_cut_off and not self._cut_off(self.pipeline.jobs[stamp])):
                 continue
             stage = self.pipeline.jobs[stamp]["stages"]["ingest"]
-            if self.old(self.pipeline.jobs[stamp]) and not self.pipeline.jobs[stamp]["facts"].get("cut_off"):
+            if self.old(self.pipeline.jobs[stamp]) and not self._cut_off(self.pipeline.jobs[stamp]):
                 left = left or bool(self.wanted(stamp, card))
                 continue                    # it waits for the person: only a copy they asked for is carried on with
-            if (stage["state"] == "failed" and not self.pipeline.jobs[stamp]["facts"].get("cut_off")) or (stage["state"] == "waiting" and stage["asked"]):
+            if (stage["state"] == "failed" and not self._cut_off(self.pipeline.jobs[stamp])) or (stage["state"] == "waiting" and stage["asked"]):
                 continue                    # a failure waits for Retry, unless only the card had gone; one already queued needs no asking
             if self.wanted(stamp, card) and not self.pipeline.ask(stamp, "ingest"):
                 asked.append(stamp)
-        card["state"] = "queued" if asked else card["state"] if card["state"] == "queued" else "found" if left else "safe"
+        card["state"] = "queued" if asked else card["state"] if card["state"] == "queued" or only_cut_off else "found" if left else "safe"
         return asked
 
     async def eject(self, dev: str) -> str:
@@ -1766,6 +1784,16 @@ class Footage:
 
     async def work(self, job: dict[str, Any], queue: Pipeline) -> str:
         """The ingest stage: this recording's clips, from every card plugged in."""
+        try:
+            return await self._bring_in(job, queue)
+        except OSError as e:            # a card pulled out while it was being looked through
+            gone = next((card for card in self.cards.values() if not card.get("inbox") and not self._still_there(card)), None)
+            if e.errno == errno.ENOSPC or gone is None:
+                raise
+            job["facts"]["cut_off"] = True
+            raise RuntimeError(f"{gone['name']} was unplugged. Plug it in again and the copy goes on by itself") from e
+
+    async def _bring_in(self, job: dict[str, Any], queue: Pipeline) -> str:
         if self.sound_only(job["stamp"]):
             raise Skip("Sound only: no footage to copy")
         await self.scan()
@@ -1773,7 +1801,9 @@ class Footage:
             job.setdefault("facts", {})["no_camera"] = True
             raise Skip("No camera was used and no card is in, so the edit is made of the sound alone. Filmed it? Put the card in and make the edit again")
         if not self.cards:
-            raise RuntimeError("Plug in the camera (USB, Mass Storage) or its card, then try again")
+            # Asked for with nothing plugged in, or left in the queue when the card was pulled out: it goes when the card is in
+            job.setdefault("facts", {})["cut_off"] = True
+            raise RuntimeError(f"{NO_CARD}, and the copy starts by itself")
         if all(card.get("inbox") and not card["clips"] for card in self.cards.values()) and not job.get("facts", {}).get("footage"):
             # Not a failure: it is filed by itself when the camera sends it
             raise Skip("Nothing has arrived from the camera over Wi-Fi yet" if any(not card.get("own") for card in self.cards.values()) else "This device's camera has no clips waiting")
@@ -1783,8 +1813,9 @@ class Footage:
         have: dict[str, Any] = job.setdefault("facts", {}).setdefault("footage", {})
         todo = [(card, path, sub) for card in list(self.cards.values()) for path, sub in self.wanted(stamp, card)]
         if not todo:
+            job["facts"].pop("cut_off", None)
             if have:
-                return self._summary(have)
+                return self._summary(stamp, have)
             raise Skip("No clips of this session on the card")
         total = sum(path.stat().st_size for _card, path, _sub in todo)
         room = sum(path.stat().st_size for card, path, _sub in todo if not card.get("own"))        # our own are here already
@@ -1915,7 +1946,7 @@ class Footage:
                                             for s in queue.jobs) else "safe"
         if self.changed is not None:
             await self.changed()
-        return self._summary(have) + (f". {len(failed)} could not be read" if failed else "")
+        return self._summary(stamp, have) + (f". {len(failed)} could not be read" if failed else "")
 
     def _still_there(self, card: dict[str, Any]) -> bool:
         """Whether a card can still be read at all."""
@@ -1940,13 +1971,41 @@ class Footage:
                     os.replace(target / name, target / "Proxy" / name)
                     about.update(folder="Proxy", proxy=True)
 
-    @staticmethod
-    def _summary(have: dict[str, Any]) -> str:
+    def absent(self, stamp: str, have: dict[str, Any]) -> str:
+        """
+        The cameras that recorded and have no clip here, in words, or "". multicam says who recorded; whose the clips here are
+        is known by their folders (cameras.py). Nobody is to format a card because the other cameras' clips came in.
+        """
+        try:
+            session = json.loads((self.folder / f"session_{stamp}.json").read_text(encoding="utf-8"))
+            rolled = list(dict.fromkeys(str(e["camera"]) for e in session.get("events") or [] if e.get("event") == "recording" and e.get("camera")))
+        except (OSError, ValueError, AttributeError):
+            return ""
+        said = cameras.notes(self.target(stamp))
+        here = {about.get("in", ""): said.get(about.get("in", ""), {}) for key, about in have.items()
+                if not about.get("proxy") and Path(key).suffix.lower() in CLIPS}
+        cams: dict[str, dict[str, Any]] = {}
+        for folder, about in here.items():
+            cams.setdefault(str(about.get("id") or folder), about)      # one camera may have two folders
+        short = len(rolled) - len(cams)
+        if short <= 0:
+            return ""
+        found = live.who(session, {c: str(about.get("model") or "") for c, about in cams.items()}, cams)
+        unseen = [name for name in rolled if name not in found]
+        if len(unseen) == short:
+            return f"The {' and the '.join(unseen)} recorded too, and {'its' if short == 1 else 'their'} clips {ABSENT}"
+        return f"{len(rolled)} cameras recorded, and the clips of {short} of them {ABSENT}"
+
+    def _summary(self, stamp: str, have: dict[str, Any]) -> str:
+        missing, job = self.absent(stamp, have), self.pipeline.jobs.get(stamp, {})
+        kept = [n for n in (job.get("notes") or {}).get("ingest") or [] if ABSENT not in n] + [missing] * bool(missing)
+        if kept or (job.get("notes") or {}).get("ingest"):
+            job.setdefault("notes", {})["ingest"] = kept
         clips = sum(1 for name, about in have.items() if not about["proxy"] and Path(name).suffix.lower() in CLIPS)
         proxies = sum(1 for about in have.values() if about["proxy"])
         size = sum(about["size"] for about in have.values())
         return (f"{clips} clip{'' if clips == 1 else 's'}" + (f" and {proxies} prox{'y' if proxies == 1 else 'ies'}" if proxies else "") +
-                f", {size / 1e9:.1f} GB, all checked" + (f". {raw}" if (raw := raw_said([Path(name) for name in have])) else ""))
+                f", {size / 1e9:.1f} GB, {'' if missing else 'all '}checked" + (f". {missing}" if missing else "") + (f". {raw}" if (raw := raw_said([Path(name) for name in have])) else ""))
 
     # ------------------------------------------------------------ the watch
 

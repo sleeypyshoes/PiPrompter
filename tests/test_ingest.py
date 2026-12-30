@@ -350,6 +350,76 @@ class TestFootage:
         await settle(lambda: queue.jobs[STAMP]["stages"]["ingest"]["state"] == "failed")
         assert "Plug in the camera" in queue.jobs[STAMP]["stages"]["ingest"]["message"]
 
+    @pytest.mark.parametrize("by_itself", [True, False])
+    async def test_a_camera_pulled_out_mid_copy_is_carried_on_with_for_every_recording(self, rig, monkeypatch, by_itself):
+        """The one being copied went on by itself, but those behind it in the queue waited for Retry (30 Dec 2026)."""
+        footage, queue, volumes, media, card = rig
+        footage.configure({"auto": by_itself, "edit": False})
+        away, real = card.with_name("away"), ingest.copy_checked
+
+        async def pulled(source, target, between):
+            volumes.volumes = []
+            card.rename(away)
+            raise OSError("The device is not ready")
+        monkeypatch.setattr(ingest, "copy_checked", pulled)
+        await footage.scan()
+        for stamp in () if by_itself else (STAMP, OTHER):
+            queue.ask(stamp, "ingest")
+        stages = [queue.jobs[s]["stages"]["ingest"] for s in (STAMP, OTHER)]
+        await settle(lambda: all(st["state"] == "failed" for st in stages))
+        assert "unplugged" in stages[0]["message"] and "by itself" in stages[1]["message"]
+        monkeypatch.setattr(ingest, "copy_checked", real)
+        away.rename(card)
+        volumes.volumes = [volume("/dev/sda1")]
+        await footage.scan()
+        await settle(lambda: all(st["state"] == "done" for st in stages))
+        assert (media / f"footage_{STAMP}" / "C0002.MP4").is_file() and (media / f"footage_{OTHER}" / "C0003.MP4").is_file()
+        assert not any(queue.jobs[s]["facts"].get("cut_off") for s in (STAMP, OTHER))
+
+    async def test_a_camera_pulled_out_while_it_is_looked_through_is_carried_on_with(self, rig, monkeypatch):
+        """Gone after it was listed and before the first clip: its files can't be looked at, and that isn't a failure for Retry."""
+        footage, queue, volumes, media, card = rig
+        footage.configure({"auto": False, "edit": False})
+        await footage.scan()
+        real = footage.wanted
+        monkeypatch.setattr(footage, "wanted", lambda stamp, of: [(card / "gone" / "C0002.MP4", "")])
+        monkeypatch.setattr(footage, "_still_there", lambda of: False)
+        queue.ask(STAMP, "ingest")
+        stage = queue.jobs[STAMP]["stages"]["ingest"]
+        await settle(lambda: stage["state"] == "failed")
+        assert "was unplugged" in stage["message"]
+        monkeypatch.undo()
+        assert footage.wanted == real
+        await footage.scan()
+        await settle(lambda: stage["state"] == "done")
+
+    async def test_what_an_earlier_version_left_for_retry_goes_by_itself(self, rig):
+        """It marked nothing on them: they are known by what they say."""
+        footage, queue, volumes, media, card = rig
+        queue.jobs[STAMP]["stages"]["ingest"].update(state="failed", asked=True, message="Plug in the camera (USB, Mass Storage) or its card, then try again")
+        await footage.scan()
+        await settle(lambda: queue.jobs[STAMP]["stages"]["ingest"]["state"] == "done")
+
+    @pytest.mark.parametrize("rolled,said", [
+        (["A7 III", "A7 IV"], "The A7 III recorded too, and its clips aren't in yet"),
+        (["A7 III", "A7 IV", "Action 5"], "The A7 III and the Action 5 recorded too, and their clips aren't in yet"),
+        (["Wide", "Close"], "2 cameras recorded, and the clips of 1 of them aren't in yet"),
+        (["A7 IV"], ""), (["Wide"], ""), ([], "")])
+    async def test_a_camera_whose_clips_are_missing_is_said(self, rig, monkeypatch, rolled, said):
+        """It said "all checked" with one camera's clips in and another's card out, and a card is formatted on that (30 Dec 2026)."""
+        footage, queue, volumes, media, card = rig
+        monkeypatch.setattr(ingest.cameras, "body", lambda path: ("ILCE-7M4", "123"))
+        (media / f"session_{STAMP}.json").write_text(json.dumps({"events": [
+            {"event": e, "camera": c, "t": SHOT + at} for c in rolled for e, at in (("recording", 0), ("stopped", 200))]}), encoding="utf-8")
+        await footage.scan()
+        stage = queue.jobs[STAMP]["stages"]["ingest"]
+        await settle(lambda: stage["state"] == "done")
+        told = next(j for j in queue.state()["jobs"] if j["stamp"] == STAMP)["told"]
+        if said:
+            assert said in stage["message"] and "all checked" not in stage["message"] and [t.startswith(said) for t in told] == [True]
+        else:
+            assert stage["message"].endswith("all checked") and told == []
+
     async def test_a_drive_that_is_not_a_card_is_mounted_to_write_to(self, tmp_path):
         ssd = tmp_path / "ssd"
         ssd.mkdir()

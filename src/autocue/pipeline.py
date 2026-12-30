@@ -9,7 +9,9 @@ in here: this module only keeps the queue, saves it, and says when a
 worker may run.
 
 One stage runs at a time, and none while the prompter is running: the
-voice tracking comes first. Jobs are kept in jobs.json, so a restart
+voice tracking comes first. Only the copying has a turn of its own, beside
+the others: a card is waited for by a person, and must not wait for an
+edit. The same recording is never worked on by both. Jobs are kept in jobs.json, so a restart
 picks up where it was. Each shoot's own folder has a list of how far the
 work on it is, for the suite's other apps (jobslist.py).
 """
@@ -46,6 +48,7 @@ STATES = ("waiting", "running", "done", "failed", "skipped")
 DOING = {"clean": "Its sound is being cleaned", "enhance": "Its sound is being made better", "ingest": "Its clips are being copied",
          "conform": "Its edit is being made", "sync": "It is being synced", "deliver": "It is being uploaded"}
 CLEARED = "That session was cleared off the prompter: it is on Google Drive"     # nothing can be made of it here, nor should be (clearing.py)
+LANES = ("copying", "rest")         # what goes side by side: footage coming in, and everything else
 OVER = ("done", "skipped")          # a stage that the next one need not wait for
 
 # A worker does one stage of one job. It is given the job and the queue
@@ -177,8 +180,8 @@ class Pipeline:
         self.beat = 20.0                # seconds between looks at whether a shoot's list is to be saved again
         self.poll = 0.5                 # seconds between looks at whether the prompter has stopped
         self._task: asyncio.Future[None] | None = None
-        self._work: asyncio.Future[str | None] | None = None    # the piece of work being done now
-        self._working = ""                                      # and the recording it is for
+        self._work: dict[str, asyncio.Future[str | None]] = {}  # the piece of work each lane is doing now
+        self._working: dict[str, str] = {}                      # and the recording it is for
         self._dropped: set[str] = set()
         self._wake = asyncio.Event()
         self._told = 0.0
@@ -407,8 +410,8 @@ class Pipeline:
             return
         for st in job["stages"].values():
             st["asked"] = False
-        work = self._work
-        if work is not None and self._working == stamp and not work.done():
+        work = next((self._work[lane] for lane, its in self._working.items() if its == stamp and lane in self._work), None)
+        if work is not None and not work.done():
             self._dropped.add(stamp)
             work.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -485,11 +488,15 @@ class Pipeline:
         if self.changed is not None:
             asyncio.ensure_future(self.changed(self.state()))
 
-    def _next(self, runnable: bool = True) -> tuple[dict[str, Any], str] | tuple[()]:
-        """The next stage to run: the oldest recording's first, and a stage only once those before it are over."""
+    def _next(self, runnable: bool = True, lane: str = "") -> tuple[dict[str, Any], str] | tuple[()]:
+        """
+        The next stage to run (of a lane's, or any): the oldest recording's first, and a stage only once those before it
+        are over. A recording another lane is at work on is passed by.
+        """
+        elsewhere = {its for other, its in self._working.items() if lane and other != lane}
         for stamp in sorted(self.jobs):
             job = self.jobs[stamp]
-            if self.held(job) or job["facts"].get("cleared") or self.hidden(stamp):
+            if stamp in elsewhere or self.held(job) or job["facts"].get("cleared") or self.hidden(stamp):
                 continue
             for name in STAGES:
                 stage = job["stages"].setdefault(name, fresh())
@@ -497,7 +504,8 @@ class Pipeline:
                     stage.pop("until")
                     stage.pop("waits", None)
                     stage["asked"] = True           # long enough: it goes with what there is
-                if stage["state"] == "waiting" and stage["asked"] and (name in self.workers or not runnable) and self._may(job, name):
+                if stage["state"] == "waiting" and stage["asked"] and (name in self.workers or not runnable) and self._may(job, name) \
+                        and (not lane or (name == "ingest") == (lane == "copying")):
                     return job, name
                 if name in OPTIONAL or stage["state"] in OVER or (name == BESIDE and stage["state"] != "running"):
                     continue
@@ -554,8 +562,11 @@ class Pipeline:
         self.save()
 
     async def _run(self) -> None:
+        await asyncio.gather(*(self._lane(lane) for lane in LANES), return_exceptions=True)     # stopped: until both have put things away
+
+    async def _lane(self, lane: str) -> None:
         while True:
-            found = self._next()
+            found = self._next(lane=lane)
             if not found:
                 self._wake.clear()
                 with contextlib.suppress(asyncio.TimeoutError):
@@ -564,8 +575,10 @@ class Pipeline:
             job, name = found
             await self.clear()
             stage = job["stages"][name]
-            if stage["state"] != "waiting" or name not in self.workers or job["stamp"] not in self.jobs:
+            if stage["state"] != "waiting" or name not in self.workers or job["stamp"] not in self.jobs \
+                    or job["stamp"] in self._working.values():
                 continue                    # it changed while the prompter ran
+            self._working[lane] = job["stamp"]
             stage.update(state="running", progress=None, message="", started=time.time())
             stage.pop("behind", None)       # made from the lines as they are now
             stage.pop("waits", None)
@@ -574,11 +587,10 @@ class Pipeline:
             self.save()
             self._tell()
             try:
-                self._working = job["stamp"]
-                self._work = asyncio.ensure_future(self.workers[name](job, self))
-                while not (await asyncio.wait({self._work}, timeout=self.beat))[0]:
+                work = self._work[lane] = asyncio.ensure_future(self.workers[name](job, self))
+                while not (await asyncio.wait({work}, timeout=self.beat))[0]:
                     self._list(job)         # still at it, whatever the worker says or doesn't
-                said = await self._work
+                said = await work
                 stage.update(state="done", progress=1.0, message=said or "")
             except Skip as e:
                 stage.update(state="skipped", progress=None, message=str(e))
@@ -589,22 +601,22 @@ class Pipeline:
                 stage.pop("eta", None)
                 if job["stamp"] in self._dropped:               # only this piece was called off: the queue goes on
                     self._dropped.discard(job["stamp"])
-                    self._work = None
+                    self._leave(lane)
                     stage.update(state="waiting", asked=False, progress=None, message="")
                     self.save()
                     self._tell()
                     continue
-                if self._work is not None:
-                    self._work.cancel()                         # stopped with the prompter: so is the work
-                    with contextlib.suppress(asyncio.CancelledError, Exception):
-                        await self._work
+                work.cancel()                                   # stopped with the prompter: so is the work
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await work
+                self._leave(lane)
                 stage.update(state="waiting", asked=True)       # and it goes again
                 self.save()
                 raise
             except Exception as e:                              # a worker's failure is the job's, not the queue's
                 logger.exception("The %s stage failed for %s", name, job["stamp"])
                 stage.update(state="failed", message=in_words(e))
-            self._work = None
+            self._leave(lane)
             if stage["state"] != "waiting":
                 self._follow(job, name)
             stage["asked"] = stage["state"] == "failed"
@@ -612,3 +624,9 @@ class Pipeline:
             stage.pop("eta", None)
             self.save()
             self._tell()
+
+    def _leave(self, lane: str) -> None:
+        """A lane is done with its recording, which the other may have passed by."""
+        self._work.pop(lane, None)
+        self._working.pop(lane, None)
+        self._wake.set()
