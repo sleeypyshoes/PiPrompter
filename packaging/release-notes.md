@@ -4,6 +4,8 @@
 
 **Recordings you already have don't change by themselves.** To put them right, have each recording's takes fitted to what was heard, then make its edit again. Fitting can be undone, and edits already made stay as they are.
 
+**On Windows with two screens, a prompter window that is already open can be sent to the screen you ask for**, full screen or not. Not yet tried between two real screens.
+
 **On a Raspberry Pi: choose what each network device does.** A Network page picks which adapter is the hotspot and which has the internet. A change goes back by itself after two minutes unless you press Keep it. This has never been run on a real Pi, and it also changes how the Pi joins Wi-Fi by itself, so be beside the Pi, with a screen, the first time. It does nothing on Windows or a Mac.
 
 Tried with automatic tests, not yet with a live read or real microphones.
