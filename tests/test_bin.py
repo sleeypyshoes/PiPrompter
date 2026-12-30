@@ -7,6 +7,7 @@ import asyncio
 import gzip
 import hashlib
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -556,3 +557,52 @@ class TestARecordingStudioDoesNotKnow:
         script(server, "Old.md", pid)
         said = json.loads((await server.bin._handle_about(Asks(projects=[pid]))).text)
         assert list(said["recordings"]) == [A] and len(said["scripts"]) == 1
+
+
+class TestOneStudioDoesNotKnow:
+    """A recording with no shoot folder has no id to be told of by."""
+
+    async def test_its_folder_is_not_looked_for_at_every_look(self, server, monkeypatch):
+        """Once, and then not for a while; at once when Studio says anything new."""
+        recorded(server, A)
+        server.bin.data["told"] = {"other": "deleted"}
+        looked = []
+        monkeypatch.setattr(server.shoots, "root", lambda stamp: looked.append(stamp))
+        assert [server.bin.gone(A) for _ in range(5)] == [False] * 5 and looked == [A]
+        server.bin._none.clear()
+        assert not server.bin.gone(A) and looked == [A, A]
+
+
+class TestTheStoragePageIsLight:
+    """The Storage page asks every few seconds; reading every recording each time kept a Pi busy (29 Dec 2026)."""
+
+    async def test_many_askers_share_one_look(self, server, monkeypatch):
+        """Asked again while it looks, and just after a look that took long: the recordings are read once."""
+        looks = []
+
+        def slow():
+            looks.append(1)
+            time.sleep(0.2)
+            return {"places": [], "prompting": False}
+        monkeypatch.setattr(server, "_storage_state", slow)
+        await asyncio.gather(*(server._storage_looked() for _ in range(4)))
+        await server._storage_looked()
+        assert len(looks) == 1
+
+    async def test_a_change_is_looked_at_again(self, server, monkeypatch):
+        """What was cleared or binned shows at once, also when a look was under way."""
+        looks = []
+
+        def slow():
+            looks.append(1)
+            time.sleep(0.2)
+            return {"places": [], "look": len(looks)}
+        monkeypatch.setattr(server, "_storage_state", slow)
+        first = asyncio.ensure_future(server._storage_looked())
+        await asyncio.sleep(0.05)
+        server._storage_changed()
+        assert (await server._storage_looked())["look"] == 2
+        await first
+        assert (await server._storage_looked())["look"] == 2, "the older look doesn't take its place"
+        server.bin._save()
+        assert (await server._storage_looked())["look"] == 3

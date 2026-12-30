@@ -6,13 +6,16 @@ lines want reading again and why, and scripts changed or deleted with a copy kep
 import asyncio
 import json
 import re
+import threading
 import time
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from aiohttp.test_utils import TestClient, TestServer
 
 from autocue.assist import compare, key_of, sound_of
 from autocue.judge import Heard
@@ -687,3 +690,32 @@ class TestWhatARecordingIsOf:
         assert "being made out now" in (await self.about(server, "s", listen=True))["note"]
         await server.assist._listening["s"]
         assert (await self.about(server, "s"))["begins"] == "Hello there"
+
+
+class TestASlowDriveHoldsNobodyUp:
+    """A take's log still being written holds up the request that reads it, and not the prompter (29 Dec 2026)."""
+
+    @pytest.mark.parametrize("path", ["/recordings", "/jobs", "/scripts", "/assist/recording/2026-12-29_10-00-00"])
+    async def test_the_loop_goes_on(self, server, path):  # noqa: F811
+        """While the drive takes its time, everything else goes on; the answer comes once the log is there."""
+        check, done = server.line_check, threading.Event()
+        check._writer = ThreadPoolExecutor(max_workers=1)
+        check._written = check._writer.submit(done.wait, 5)
+        async with TestClient(TestServer(server.app)) as client:
+            asked = asyncio.ensure_future(client.get(path))
+            began = time.monotonic()
+            for _ in range(20):
+                await asyncio.sleep(0.01)
+            assert time.monotonic() - began < 2, "the main loop was held up"
+            assert not asked.done()
+            done.set()
+            assert (await asked).status in (200, 404)
+
+    async def test_what_a_read_needs_never_waits(self, server):  # noqa: F811
+        """What Claude asks to know if it is recording is answered with a take still being written."""
+        check, done = server.line_check, threading.Event()
+        check._writer = ThreadPoolExecutor(max_workers=1)
+        check._written = check._writer.submit(done.wait, 5)
+        async with TestClient(TestServer(server.app)) as client:
+            assert (await asyncio.wait_for(client.get("/assist"), 2)).status == 200
+        done.set()

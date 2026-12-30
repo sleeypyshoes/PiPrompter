@@ -71,6 +71,28 @@ async def test_the_level_is_in_sight(tmp_path, monkeypatch, width, height):
     assert out == {"shown": True, "says": ["-12 dB", "Too loud", "No microphone", "In use by Studio", "Too quiet"], "opens": True}
 
 
+FOLLOW = START + """
+  $('preview').insertAdjacentHTML('beforeend', '<div style="height: 3000px"></div>');      // long enough to scroll
+  camsBeside(true); await wait(300);
+  state.prompting = true; phoneStatus(); followNow(); await wait(200);
+  const v = $('preview'), away = () => { v.dispatchEvent(new WheelEvent('wheel', { bubbles: true })); v.scrollTop = v.scrollHeight; };
+  out.follows = following && v.scrollTop < 5;
+  away(); await wait(200); out.leaves = !following && $('follow-btn').checkVisibility();
+  const r = $('follow-btn').getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+  out.reached = top && top.id;
+  top.click(); await wait(300);           // straight after the scroll, while a trackpad would still be running on
+  out.back = following && !$('follow-btn').checkVisibility(); out.moved = v.scrollTop < v.scrollHeight - v.clientHeight - 20;
+  return JSON.stringify(out); })()"""
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (1120, 760), (1024, 768), (390, 844)])
+async def test_follow_reader_can_be_pressed(tmp_path, monkeypatch, width, height):
+    """On a wide screen the script was drawn over the button and took its presses (30 Dec 2026, on a shoot). It also has to
+    hold when pressed straight after scrolling away."""
+    out = await seen(tmp_path, monkeypatch, "/remote", width, height, FOLLOW)
+    assert out == {"follows": True, "leaves": True, "reached": "follow-btn", "back": True, "moved": True}
+
+
 LISTEN = START + """
   const b = $('listen-btn'), real = window.fetch, word = () => b.textContent.trim(); let to = null, asked = 0, cut = 0;
   window.fetch = (url, o) => { if (!String(url).startsWith('/listen.pcm')) return real(url, o); asked++; o.signal.addEventListener('abort', () => cut++);

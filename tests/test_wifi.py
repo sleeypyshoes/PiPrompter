@@ -187,6 +187,19 @@ class TestScan:
         assert nets[0]["inUse"] and nets[0]["signal"] == 70
         assert nets[2]["secure"] is False
 
+    async def test_an_adapter_running_a_hotspot_is_never_told_to_scan(self, nm):
+        """Looking for networks scans with the free adapter only: the cameras' hotspot is left alone."""
+        nm.connection, nm.second = "Home", "autocue-link"
+        await make(nm).scan()
+        assert has_call(nm, "wlan0", "--rescan", "yes")
+        assert has_call(nm, "wlan1", "--rescan", "no") and not has_call(nm, "wlan1", "yes")
+
+    async def test_with_only_a_hotspot_nothing_scans(self, nm):
+        """One adapter, and it is the hotspot: what it knows is read, and no scan is asked for."""
+        nm.connection = HOTSPOT
+        await make(nm).scan()
+        assert has_call(nm, "wlan0", "--rescan", "no") and not has_call(nm, "--rescan", "yes")
+
 
 class TestConnect:
     async def test_join_new_network(self, nm):

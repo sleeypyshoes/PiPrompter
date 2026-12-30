@@ -824,6 +824,10 @@ class WebServer:
         if self.gate:
             self.app.middlewares.append(self.gate.middleware)
         self.app.middlewares.append(self.camera_access.door)     # after the gate: every page, request and socket
+        self.app.middlewares.append(self._log_first)
+        self._storage_last: tuple[float, dict[str, Any] | None] = (0.0, None)    # good until, and what was found
+        self._storage_look: asyncio.Future[dict[str, Any]] | None = None
+        self._storage_count = 0
 
         self._setup_routes()
         self.bin = Bin(self)                        # what is archived or deleted
@@ -1192,6 +1196,21 @@ class WebServer:
         if script_path.exists() and script_path.suffix == ".md":
             return script_path.read_text(encoding="utf-8")
         return None
+
+    # What reads the recordings from the drive, and so wants the last take's log to be there
+    READS_LOG = ("/recordings", "/recording", "/jobs", "/scripts", "/projects", "/line-check", "/assist/", "/bin", "/clearing", "/footage")
+    NO_LOG = ("/assist/sound", "/assist/look", "/assist/settings", "/assist/asks")
+
+    @web.middleware
+    async def _log_first(self, request: web.Request, handler: Any) -> web.StreamResponse:
+        """
+        A request that reads the recordings waits here for a take still being
+        written. The reading waited for it on the main loop, up to half a
+        minute on a slow card, and nothing was heard or shown meanwhile.
+        """
+        if request.path.startswith(self.READS_LOG) and not request.path.startswith(self.NO_LOG):
+            await self.line_check.settled()
+        return await handler(request)
 
     def _setup_routes(self) -> None:
         """Set up HTTP routes."""
@@ -2689,8 +2708,31 @@ class WebServer:
 
     async def _handle_storage(self, request: web.Request) -> web.Response:
         """Every place recordings are kept, what is in each and the room it takes."""
-        state = await asyncio.get_event_loop().run_in_executor(None, self._storage_state)
-        return web.json_response(state, headers={"Cache-Control": "no-store"})
+        return web.json_response({**await self._storage_looked(), "prompting": bool(self.is_prompting)}, headers={"Cache-Control": "no-store"})
+
+    async def _storage_looked(self) -> dict[str, Any]:
+        """
+        What is kept, looked at once however many ask. The page asks every few seconds and a look reads every recording:
+        one that took long is good for five times as long as it took (30 s at most), so a Pi with a lot kept gets a rest.
+        """
+        made, state = self._storage_last
+        if state is not None and time.monotonic() < made:
+            return state
+        if self._storage_look is None or self._storage_look.done():
+            async def look() -> dict[str, Any]:
+                count, began = self._storage_count, time.monotonic()
+                found = await asyncio.to_thread(self._storage_state)
+                now = time.monotonic()
+                if count == self._storage_count:            # nothing was cleared meanwhile
+                    self._storage_last = (now + min(30.0, 5 * (now - began)), found)
+                return found
+            self._storage_look = asyncio.ensure_future(look())
+        return await asyncio.shield(self._storage_look)
+
+    def _storage_changed(self) -> None:
+        """Something kept was cleared, binned or brought back: the next to ask gets a new look."""
+        self._storage_count += 1
+        self._storage_last, self._storage_look = (0.0, None), None
 
     async def _storage_body(self, request: web.Request) -> dict[str, Any] | None:
         try:
@@ -2719,6 +2761,7 @@ class WebServer:
             freed = await asyncio.get_event_loop().run_in_executor(None, storage.clear, place["folder"], stamp, part)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=404)
+        self._storage_changed()
         if place["active"]:
             self._cleared(stamp, part)
             await self.broadcast({"type": "line_check_state", **self.line_check.state()})
@@ -3010,6 +3053,7 @@ class WebServer:
             return web.json_response({"error": str(e)}, status=409)
         except OSError as e:
             return web.json_response({"error": f"Couldn't delete it ({e.strerror or e})"}, status=500)
+        self._storage_changed()
         return web.json_response({"freed": freed})
 
     # For the suite's other apps, such as the connector in GORILLAGEAR Studio: the screens use /ws
