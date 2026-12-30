@@ -1319,7 +1319,7 @@ class WebServer:
         self.app.router.add_get('/sound-page', self._handle_sound_page)
         self.app.router.add_post('/sound-page', self._handle_sound_page_do)
         self.app.router.add_get('/sound-page.js', self._handle_sound_page_script)
-        for name in ('pace.js', 'glide.js', 'motion.js'):            # how the script moves, on every screen, and the page round it
+        for name in ('pace.js', 'glide.js', 'motion.js', 'listen.js'):   # how the script moves, on every screen, and the page round it
             self.app.router.add_get(f'/{name}', self._handle_scroll_script)
         self.app.router.add_get('/profiles', self._handle_profiles)
         self.app.router.add_post('/clean-check', self._handle_clean_check)
@@ -4374,7 +4374,7 @@ class WebServer:
                                 headers={"Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache"})
 
     async def _handle_scroll_script(self, request: web.Request) -> web.StreamResponse:
-        name = request.path.lstrip("/")            # one of the three it is asked for by, and nothing else gets here
+        name = request.path.lstrip("/")            # one of those it is asked for by, and nothing else gets here
         return web.FileResponse(Path(__file__).parent / "static" / name,
                                 headers={"Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache"})
 

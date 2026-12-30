@@ -1359,9 +1359,15 @@
     }
     body.cams-dragging { user-select: none; } body.cams-dragging #cam-frame { pointer-events: none; }
     /* How loud the microphone is, on every page of the remote. The whole scale is drawn, and as much of it shown as is heard */
-    #sound-bar { flex: none; display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; height: 22px; margin: 0; padding: 0 14px; border: 0; border-bottom: 1px solid var(--gg-line-soft); border-radius: 0;
-        background: var(--gg-panel); color: var(--gg-muted); font: 13px var(--gg-font); font-variant-numeric: tabular-nums; cursor: pointer; }
-    #sound-bar[hidden], html.only-settings #sound-bar { display: none; }
+    #sound-row { flex: none; display: flex; align-items: center; box-sizing: border-box; width: 100%; height: 34px; border-bottom: 1px solid var(--gg-line-soft); background: var(--gg-panel); }
+    #sound-row:not(:has(> #sound-bar:not([hidden]))), html.only-settings #sound-row { display: none; }
+    #listen-btn { flex: none; position: relative; display: flex; align-items: center; gap: 6px; height: 28px; margin: 0 8px 0 0; padding: 0 12px; border: 0; border-radius: 8px; background: var(--gg-raised); color: var(--gg-text); font: 600 13px var(--gg-font); white-space: nowrap; cursor: pointer; }
+    #listen-btn::after { content: ''; position: absolute; inset: -8px 0; }      /* a finger's worth of room */
+    #listen-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    #listen-btn.on { background: var(--gg-accent); color: var(--gg-on-accent); } #listen-btn.ask { background: var(--gg-warn); color: var(--gg-on-warn); }
+    #sound-bar { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 100%; margin: 0; padding: 0 10px 0 14px; border: 0; border-radius: 0;
+        background: none; color: var(--gg-muted); font: 13px var(--gg-font); font-variant-numeric: tabular-nums; cursor: pointer; }
+    #sound-bar[hidden] { display: none; }
     #sound-bar svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
     #sound-bar .track { position: relative; flex: 1; height: 8px; border-radius: 4px; background: var(--gg-raised); }
     #sound-bar i { position: absolute; inset: 0; border-radius: 4px; clip-path: inset(0 100% 0 0); transition: clip-path .14s linear; background: linear-gradient(90deg, var(--gg-ok) 80%, var(--gg-warn) 80% 95%, var(--gg-rec) 95%); }
@@ -1369,7 +1375,7 @@
     #sound-bar .say { flex: none; min-width: 6.6em; text-align: right; }
     #sound-bar.low .say { color: var(--gg-warn); } #sound-bar.bad .say { color: var(--gg-error-text); font-weight: 600; }
     @media (max-width: 1119px) and (orientation: landscape) and (max-height: 520px) {      /* the cameras fill the height there: over the top of them */
-        body.cams-open > #sound-bar { grid-area: 1 / 1; align-self: start; z-index: 3; }
+        body.cams-open > #sound-row { grid-area: 1 / 1; align-self: start; z-index: 3; }
     }
     @media (min-width: 1120px) { #cams-page { padding: 0 32px 32px; } .cp-strip { margin: 0 -32px; padding: 8px 32px; } .cp-title, .cp-btns { flex: 1 1 0; } .cp-cams { grid-template-columns: 1fr 1fr; } .cp-pic { min-height: 200px; } }
 </style>
@@ -1407,7 +1413,7 @@
     <!-- In this corner on every section, on any screen, and in full screen the way out (22 Dec: "just be there at all times") -->
     <button id="full-btn" type="button" aria-label="Full screen" title="Full screen" hidden><svg viewBox="0 0 24 24"><path class="in" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path class="out" d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg></button>
 </header>
-<button id="sound-bar" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span class="track"><i></i><b></b></span><span class="say"></span></button>
+<div id="sound-row"><button id="sound-bar" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span class="track"><i></i><b></b></span><span class="say"></span></button><button id="listen-btn" type="button" aria-pressed="false" title="Hear the microphone in your headphones, on this device"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg><span>Listen</span></button></div>
 <div id="conn-bar" role="status">Reconnecting to the prompter</div>
 <div id="batt-banner" role="alert"><span id="batt-banner-text"></span><button type="button" id="batt-banner-ok">OK</button></div>
 
@@ -2045,6 +2051,7 @@
 <script src="/add-device.js"></script>
 <script src="/prompter-screens.js"></script>
 <script src="/one-sound.js"></script>
+<script src="/listen.js"></script>
 <script src="/sound-pick.js"></script>
 <script src="/clearing.js"></script>
 <script src="/quiet-mic.js"></script>
@@ -5874,72 +5881,27 @@
     }
     addEventListener('load', loudTick);
 
-    // ---------------------------------------------- listening on this phone
-    // The mic's bare sound (/listen.pcm) is played as it arrives: each piece
-    // is put on the clock about a tenth of a second ahead. If the phone
-    // falls behind or the sound stops coming, the clock starts again from
-    // now, so the delay never grows. A player for a WAV stream (as this
-    // was) gathers seconds of sound before it plays.
-    const mon = { on: false, ctx: null, stop: null, at: 0 };
-    async function monStart() {
-        const Ctx = window.AudioContext || window.webkitAudioContext;
-        if (!Ctx) { flash('This browser cannot play live sound', 'warning'); return; }
-        mon.ctx = mon.ctx || new Ctx();
-        try { await mon.ctx.resume(); } catch (e) { /* played as soon as it may */ }
-        const stop = new AbortController();
-        mon.stop = stop;
-        mon.on = true;
-        monShow();
-        while (mon.on && mon.stop === stop) {
-            try {
-                const r = await fetch('/listen.pcm?' + Date.now(), { signal: stop.signal, cache: 'no-store' });
-                if (!r.ok || !r.body) throw new Error('no sound');
-                const rate = Number(r.headers.get('X-Rate')) || 16000;
-                const reader = r.body.getReader();
-                let carry = null;
-                for (;;) {
-                    const { value, done } = await reader.read();
-                    if (done) break;
-                    let bytes = value;
-                    if (carry) { bytes = new Uint8Array(carry.length + value.length); bytes.set(carry); bytes.set(value, carry.length); carry = null; }
-                    const n = bytes.length >> 1;
-                    if (bytes.length & 1) carry = bytes.slice(n * 2);
-                    if (n) monPlay(new DataView(bytes.buffer, bytes.byteOffset, n * 2), n, rate);
-                }
-            } catch (e) {
-                if (stop.signal.aborted) return;
-            }
-            // Cut off (the prompter restarting, the Wi-Fi dropping): again in a moment
-            await new Promise(ok => setTimeout(ok, 1500));
-        }
-    }
-    function monPlay(view, n, rate) {
-        const ctx = mon.ctx, buffer = ctx.createBuffer(1, n, rate), out = buffer.getChannelData(0);
-        for (let i = 0; i < n; i++) out[i] = view.getInt16(i * 2, true) / 32768;
-        const now = ctx.currentTime;
-        if (mon.at < now + 0.02 || mon.at > now + 0.4) mon.at = now + 0.1;
-        const source = ctx.createBufferSource();
-        source.buffer = buffer;
-        source.connect(ctx.destination);
-        source.start(mon.at);
-        mon.at += buffer.duration;
-    }
-    function monStop() {
-        mon.on = false;
-        if (mon.stop) { mon.stop.abort(); mon.stop = null; }
-        monShow();
-    }
+    // ---------------------------------------------- listening on this device (listen.js)
+    // Two buttons for the one thing: beside the level, always in sight, and with the microphone in the settings
+    const mon = Listening({ url: '/listen.pcm', changed: monShow, say: text => flash(text, 'warning') });
     function monShow() {
-        $('mic-listen').textContent = mon.on ? '🎧 Stop listening' : '🎧 Listen';
-        $('mic-listen').classList.toggle('armed', mon.on);
-        $('mic-listen-note').hidden = !mon.on;
+        const b = $('listen-btn'), word = mon.asking ? 'Headphones in?' : mon.waiting ? 'No sound yet' : mon.on ? 'Listening' : 'Listen';
+        b.querySelector('span').textContent = word;
+        b.classList.toggle('on', mon.on); b.classList.toggle('ask', mon.asking);
+        b.setAttribute('aria-pressed', mon.on ? 'true' : 'false');
+        b.title = mon.on ? 'The microphone is in your headphones. Press to stop' : mon.asking ? 'Press again if your headphones are in. A loudspeaker would be heard by the microphone' : 'Hear the microphone in your headphones, on this device';
+        $('mic-listen').textContent = mon.on ? '🎧 Stop listening' : mon.asking ? '🎧 Headphones in?' : '🎧 Listen';
+        $('mic-listen').classList.toggle('armed', mon.on || mon.asking);
+        $('mic-listen-note').hidden = !mon.on && !mon.asking;
     }
+    $('listen-btn').addEventListener('click', () => mon.press());
     $('mic-listen').addEventListener('click', () => {
-        if (mon.on) { monStop(); micStop(); return; }
-        monStart();
+        const was = mon.on;
+        mon.press();
+        if (was) { micStop(); return; }
         // The level shows while listening, however long that is
         if (micTimer === null) $('mic-check').click();
-        micUntil = Date.now() + 1e10;
+        if (mon.on) micUntil = Date.now() + 1e10;
     });
 
     // ------------------------------------------- what is kept, and clearing it
