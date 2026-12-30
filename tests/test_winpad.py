@@ -65,6 +65,12 @@ class TestReadingIt:
         pads = winpad.Pads(broken)
         assert pads.read() == [] and pads.get is None and pads.read() == []
 
+    @pytest.mark.skipif(winpad.sys.platform != "win32", reason="Windows itself is asked")
+    def test_windows_itself_answers(self):
+        """No controller on a machine that builds the program, but every place is asked without harm."""
+        pads = winpad.Pads()
+        assert pads.get is not None and pads.read() == [] and pads.get is not None and len(pads.empty) == 4
+
 
 class TestItsSocket:
     async def test_a_press_a_release_and_unplugged(self):
