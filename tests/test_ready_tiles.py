@@ -66,7 +66,7 @@ const say = id => document.getElementById(id).textContent, dot = id => document.
 console.log(JSON.stringify({ script: [say('sb-script-proj'), say('sb-script-more')], ready: say('sb-ready'), mic: [say('sb-mic'), dot('sb-mic-dot')], cam: [say('sb-cam'), dot('sb-cam-dot')],
   last: [say('sb-last'), say('sb-last-more'), dot('sb-last-dot')] }));
 """
-    code = "\n".join((between("function micShort(mic) {", "function standbyAll()"), between("function camIssue(c) {", "        // Video (the cameras roll)"),
+    code = "\n".join((between("const MIC_WAITS", "let tileEar"), between("function micShort(mic) {", "function standbyAll()"), between("function camIssue(c) {", "        // Video (the cameras roll)"),
                       between("function footageNow() {", "        // What the prompter is busy with now")))
     js = js.replace("CODE", code, 1).replace("CHANGE", change, 1)
     done = subprocess.run([NODE, "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=60)
@@ -88,7 +88,8 @@ class TestWhatTheySay:
 
     @pytest.mark.parametrize("heard, mic, dot, word", [
         ("Working", "DJI MIC MINI", "", "Ready"), ("Listening", "DJI MIC MINI", "", "Ready"), ("Too quiet", "Too quiet: DJI MIC MINI", "warn", "Ready"),
-        ("Too loud", "Too loud: DJI MIC MINI", "bad", "Check the mic"), ("No sound", "No sound: DJI MIC MINI", "bad", "Check the mic")])
+        ("Too loud", "Too loud: DJI MIC MINI", "bad", "Check the mic"), ("No sound", "No sound: DJI MIC MINI", "bad", "Check the mic"),
+        ("Waiting for a mic", "Waiting for a mic: DJI MIC MINI", "warn", "Check the mic"), ("Level at zero", "Level at zero: DJI MIC MINI", "warn", "Check the mic")])
     def test_how_the_microphone_sounds(self, heard, mic, dot, word):
         said = ready(f"tileEar = '{heard}';")
         assert said["mic"] == [mic, dot] and said["ready"] == word

@@ -251,10 +251,11 @@ class TestOnThePhone:
     def test_listen_is_with_the_mic_and_plays_as_it_comes(self):
         html = page("remote.html")
         assert 'id="mic-listen"' in html and "pv-listen" not in html and "listen.wav" not in html
-        play = between(html, "const mon = {", "function monStop()")
-        assert "fetch('/listen.pcm?' + Date.now()" in play
+        assert "url: '/listen.pcm'" in html and 'src="/listen.js"' in html
+        play = page("listen.js")
+        assert "fetch(use.url + '?' + Date.now()" in play
         # Each piece put on the clock just ahead; behind or too far ahead, the clock starts again from now
-        assert "if (mon.at < now + 0.02 || mon.at > now + 0.4) mon.at = now + 0.1;" in play
+        assert "if (at < now + 0.02 || at > now + 0.4) at = now + 0.1;" in play
 
     def test_listening_shows_the_level_and_goes_on_on_another_tab(self):
         html = page("remote.html")
