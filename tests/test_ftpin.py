@@ -57,6 +57,21 @@ class TestInbox:
         assert box.new_password() != first
         assert box.state()["on"] is False and box.state()["password"] == ""     # shown only while it is listening
 
+    def test_one_that_stops_late_leaves_the_next_alone(self, tmp_path):
+        """Switched off and on while the first is still finishing: closing the first doesn't close the second."""
+        first = Inbox(tmp_path / "a", tmp_path / "secret-a", port=0, passive=None)
+        second = Inbox(tmp_path / "b", tmp_path / "secret-b", port=0, passive=None)
+        assert first.start() is True and second.start() is True
+        try:
+            ftp = camera(second)
+            first.stop()
+            ftp.storbinary("STOR C0001.MP4", io.BytesIO(clip(SHOT + 100, 60)))
+            ftp.quit()
+            assert second.waiting() == 1
+        finally:
+            first.stop()
+            second.stop()
+
     def test_a_clip_is_dated_by_its_own_header(self, tmp_path):
         path = tmp_path / "C0001.MP4"
         path.write_bytes(clip(SHOT, 67.5))
