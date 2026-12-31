@@ -241,7 +241,7 @@ class TestInTheApp:
 
     async def test_the_old_way_has_no_follower(self, running):
         running.tracking_settings = {**running.tracking_settings, "follow": "classic"}
-        running.transcriber, running.listener = object(), type("L", (), {"stop": lambda self: None})()
+        running.transcriber, running.listener = object(), type("L", (), {"stop": lambda self: None, "words": lambda self, *a: []})()
         running.server.line_check.configure({"enabled": True})
         running._sync_listener()
         assert running.follower is None and running.server.line_check.placed is None
