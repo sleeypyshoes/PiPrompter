@@ -50,6 +50,7 @@ import numpy as np
 
 from . import bestwords, edl, follow, rescue, subtitles, takelogs, unlined
 from .director import Director
+from .ending import QUIET as QUIET_AT_END
 from .judge import (
     Heard,
     Sentence,
@@ -93,6 +94,7 @@ DEFAULTS: dict[str, Any] = {
     "keep_audio": True,     # keep the sound of each take, to play back in the remote
     "auto_tidy": False,     # have Claude tidy each line as its accurate words arrive (needs a key)
     "shorten_pauses": 0,    # seconds: a silence longer than this inside a line is cut short (0: never, as the edit keeps the read's own pauses)
+    "end_quiet": QUIET_AT_END,     # seconds with nothing said, after the script's last word, before the recording stops (ending.py)
     "audio_bits": 32,       # each run's whole recording: 32 (float), 24 or 16 bits
     "gain_db": 0.0,         # the mic turned up or down by so many decibels, before it is recognised and recorded
     "audio_rate": 0,        # the sample rate asked of the mic (0: its own); it gives the nearest it can

@@ -78,6 +78,8 @@ from .devices import Bluetooth
 from .devices import inputs as control_devices
 from .drive_imports import DriveImports, mark
 from .drive_sync import MANIFEST_NAME, DriveSync, load_manifest
+from .ending import CHOICES as END_QUIETS
+from .ending import Ending
 from .enhance import Enhancing, credit_needed, enhanced_path
 from .fetching import Fetching
 from .fetching import others as fetching_others
@@ -560,7 +562,6 @@ class WebServer:
         self._redo_since = 0.0
         self.tell_studio: Callable[[], Any] | None = None      # main.py: where the recordings are kept
         self._redo_task: asyncio.Future[None] | None = None
-        self.end_pause = 1.5        # seconds on the script's last word before the read counts as finished
         self._end_task: asyncio.Future[None] | None = None
         # Scripts edited or saved on the prompter itself
         self.saved_dir: Path = Path(takes_dir) / "scripts"
@@ -735,7 +736,8 @@ class WebServer:
         self.footage.tests = self.cameras_page.tests
         self.quiet_mic = QuietMic(self)     # the last read was quiet: said before the next
         self.sound_page = SoundPage(self)   # the page where all of it is set up (soundpage.py)
-        self.pauses = Pauses()              # whether somebody is speaking, for multicam's Auto
+        self.pauses = Pauses()              # whether somebody is speaking, for multicam's Auto and the end of a read
+        self.ending = Ending(self.pauses)   # and whether it is over
         self.room = Room()                  # a microphone for each of several people, for Studio's podcasts
         self.room_wants = False             # it is about to open them: the prompter lets go of its own
         self._room_task: asyncio.Task[None] | None = None
@@ -4256,8 +4258,8 @@ class WebServer:
         return now >= self.lent_until and (now < self.meter_until or self.spoken.wants_mic())
 
     def note_speech(self, chunk: bytes) -> None:
-        """A chunk of the mic's sound (16-bit mono), while multicam's Auto wants to know when somebody speaks."""
-        if isinstance(self.recorder, recorders.Multicam) and self.recorder.auto():
+        """A chunk of the mic's sound (16-bit mono), while it matters whether somebody speaks: in a read, and to multicam's Auto."""
+        if self.is_prompting or isinstance(self.recorder, recorders.Multicam) and self.recorder.auto():
             self.pauses.note(chunk)
 
     def note_level(self, chunk: bytes) -> None:
@@ -5435,6 +5437,8 @@ class WebServer:
             current["audio_rate"] = int(data["audio_rate"])     # asked of the mic the next time it is opened
         if isinstance(data.get("shorten_pauses"), (int, float)) and not isinstance(data["shorten_pauses"], bool):
             current["shorten_pauses"] = min(10.0, max(0.0, float(data["shorten_pauses"])))
+        if data.get("end_quiet") in END_QUIETS:
+            current["end_quiet"] = int(data["end_quiet"])
         config["line_check"] = current
         if not save_config(config):
             return web.json_response({"error": "Couldn't save the settings"}, status=500)
@@ -6124,6 +6128,7 @@ class WebServer:
         self.start_prompting_requested = True
         self.loop_wake.set()
         self.is_prompting = True
+        self.ending.begin()
         # Carry on from where the reader stopped (from the top once the end was reached)
         last = len(self.parsed_script.raw_tokens) - 1 if self.parsed_script else 0
         if self.take_log.position >= last - 1 and self.redos is None:
@@ -6526,24 +6531,39 @@ class WebServer:
         await self.broadcast({"type": "redos", "lines": lines, "index": 0, "done": False})
 
     def _end_moved(self, word_index: int) -> None:
-        """The reader is on the last word of the script: that is the end of the read."""
+        """The reader is on the last word of the script: that is the end of the read, once they have stopped talking."""
         sentences = self.line_check.sentences
         if self.mover.steady:
             return      # the script running out is not the end of the read: Stop is
         if (not self.is_prompting or self.is_paused or self.redos is not None or self._end_task is not None
                 or not sentences or word_index < sentences[-1].last_raw):
             return
-        self._end_task = asyncio.ensure_future(self._end_reached(sentences[-1].last_raw))
+        self._end_task = asyncio.ensure_future(self._end_reached())
 
-    async def _end_reached(self, last: int) -> None:
+    async def _said_no_more(self, still: Callable[[], bool]) -> bool:
+        """
+        Waits until nobody has said anything, on the script or off it, for as long as is set. False once `still` no longer
+        holds: they went back, or stopped it themselves. Nothing is counted while it is paused.
+        """
+        self.ending.wait()
+        while still():
+            if self.is_paused:
+                self.ending.wait()
+            elif self.ending.quiet(float(self.line_check.settings["end_quiet"])):
+                return True
+            await asyncio.sleep(0.1)
+        return False
+
+    def _at_the_end(self) -> bool:
+        """In a read, with the reader on the last word of the script as it is now."""
+        sentences = self.line_check.sentences
+        return bool(self.is_prompting and self.redos is None and not self.mover.steady
+                    and sentences and self.take_log.position >= sentences[-1].last_raw)
+
+    async def _end_reached(self) -> None:
         try:
-            await asyncio.sleep(self.end_pause)     # the last word is still being said
-            for _ in range(80):                     # and in another language nobody can tell which word that is
-                if self.follower is None or not self.follower.still_saying(self.end_pause):
-                    break
-                await asyncio.sleep(0.1)
-            if not self.is_prompting or self.is_paused or self.take_log.position < last:
-                return                              # they went back, or stopped it themselves
+            if not await self._said_no_more(self._at_the_end):
+                return
             await self._on_stop_prompting_message(None, {})
             # The remotes offer to play the whole read back
             await self.broadcast({"type": "finished"})
@@ -6601,8 +6621,9 @@ class WebServer:
             check.finish_line()
             self.redo_at += 1
             if self.redo_at >= len(self.redos) or self.redos[self.redo_at] >= len(check.sentences):
-                await asyncio.sleep(self.redo_pause)
-                await self._on_stop_prompting_message(None, {})
+                run = self.redos
+                if await self._said_no_more(lambda: self.is_prompting and self.redos is run):
+                    await self._on_stop_prompting_message(None, {})
                 return
             await self._on_jump_to_message(
                 None, {"wordIndex": check.sentences[self.redos[self.redo_at]].first_raw, "noted": True})

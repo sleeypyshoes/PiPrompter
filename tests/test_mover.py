@@ -71,7 +71,7 @@ async def test_it_runs_with_no_microphone_and_no_speech_model(app):
 
 async def test_the_end_of_the_script_does_not_stop_the_recording(app):
     s = app.server
-    s.end_pause = 0.05
+    s.line_check.settings["end_quiet"] = 0.05
     await s._on_start_prompting_message(None, {})
     s.mover.report(s.total_words - 1)
     s._end_moved(s.total_words - 1)

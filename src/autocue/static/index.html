@@ -5714,7 +5714,9 @@ Ready when you are."></textarea>
                         mxSwitch('lc-enabled', 'Note what was said on each read', lc.enabled) + mxSay(lc.unavailable, true) +
                         mxSwitch('lc-audio', 'Keep the sound of each read', lc.keep_audio !== false) +
                         mxPick('lc-pause', 'Cut short a silence longer than', lc.shorten_pauses == null ? 0 : lc.shorten_pauses,
-                            [[0, 'Never'], [1, '1 second'], [1.5, '1.5 seconds'], [2, '2 seconds'], [3, '3 seconds']]));
+                            [[0, 'Never'], [1, '1 second'], [1.5, '1.5 seconds'], [2, '2 seconds'], [3, '3 seconds']]) +
+                        mxPick('lc-end', 'At the end, stop after quiet for', lc.end_quiet || 7,
+                            [[3, '3 seconds'], [5, '5 seconds'], [7, '7 seconds'], [10, '10 seconds'], [15, '15 seconds']]));
                 }
                 return out;
             },
@@ -5806,6 +5808,7 @@ Ready when you are."></textarea>
             'media-drive': v => ['storage', '/media', { path: v }],
             'lc-enabled': v => ['words', '/line-check', { enabled: v }], 'lc-audio': v => ['words', '/line-check', { keep_audio: v }],
             'lc-auto': v => ['accounts', '/line-check', { auto_tidy: v }], 'lc-pause': v => ['words', '/line-check', { shorten_pauses: parseFloat(v) }],
+            'lc-end': v => ['words', '/line-check', { end_quiet: parseFloat(v) }],
             'on-enabled': v => ['accounts', '/online', { enabled: v }], 'on-region': v => ['accounts', '/online', { region: v }],
         };
         const MX_PRESS = {

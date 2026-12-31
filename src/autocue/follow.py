@@ -209,12 +209,6 @@ class Follower:
                 place = f.pass_to(to, f.steps[-1].end)
                 self.place = self._new = Place(self._raw(place.node), True, False, False, now)
 
-    def still_saying(self, within: float) -> bool:
-        """Is the script's end in another language, and was anything heard in the last `within` seconds?"""
-        with self._lock:
-            steps = self._finder.steps
-            return bool(self.nodes and self.nodes[-1].any and steps and self.clock() - steps[-1].end < within)
-
     def _spoken(self, first: int, last: int) -> tuple[float, int]:
         """For how long words `first` to `last` were being said, up to now and without a break, and how many were made out."""
         said, hits = [], set()

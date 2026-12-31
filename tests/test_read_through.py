@@ -133,7 +133,7 @@ class TestFinishingByHand:
     """The last line said some other way never matches: moving to the last word ends the read."""
 
     async def start(self, server):
-        server.end_pause = 0.05
+        server.line_check.settings["end_quiet"] = 0.05
         await server._on_script_message(None, {"text": SCRIPT})
         await server._on_start_prompting_message(None, {})
         return server.line_check.sentences[-1].last_raw

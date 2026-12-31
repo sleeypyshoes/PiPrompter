@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import cleaning, suite
 from .config import DEFAULT_CONFIG, get_config_path, load_config, save_config
+from .ending import CHOICES as END_QUIETS
 from .mover import FASTEST, SLOWEST, STEADY, VOICE
 from .safefile import write_safely
 
@@ -78,6 +79,7 @@ PLAIN: dict[tuple[str, str], Callable[[object], bool]] = {
     ("tracking", "steady_wpm"): _pace,
     ("tracking", "learned_wpm"): _pace,
     ("line_check", "shorten_pauses"): _number(0, 10),
+    ("line_check", "end_quiet"): _one_of(*END_QUIETS),
     ("line_check", "audio_bits"): _one_of(32, 24, 16),
 }
 

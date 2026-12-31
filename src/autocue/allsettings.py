@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
-from . import cleaning, mover, suite
+from . import cleaning, ending, mover, suite
 from .config import load_config
 
 if TYPE_CHECKING:
@@ -208,6 +208,9 @@ SETTINGS: list[Setting] = [
     Setting("voice_control", "Prompter", "Listen for “Hey Studio”", "Commands spoken to the prompter. The microphone stays open between reads while it is on.", lambda s: s.spoken.on, _voice_control),
     _lines("what_was_said", "Prompter", "Note what was said on each read", "What was said: a second recogniser writes down roughly what was said on each read, ad-libs included. Without the internet, and it makes mistakes.", "enabled"),
     _lines("keep_sound", "Prompter", "Keep the sound of each read", "So that a read can be played back.", "keep_audio", standard=True),
+    _lines("stop_after_quiet", "Prompter", "At the end, stop after quiet for",
+           "Seconds with nothing said, once the script's last word was reached, before the recording stops. Talking on, in any words, keeps it going.",
+           "end_quiet", {n: f"{n} seconds" for n in ending.CHOICES}, ending.QUIET),
     _lines("cut_silences", "Prompter", "Cut short a silence in a read", "A silence longer than this many seconds is cut down in the edit. 0 is never.", "shorten_pauses", (0, 10), 0),
 
     Setting("records", "Cameras and lights", "Record", "What is made: the cameras and the sound, or the sound only.", lambda s: s.mode, _post("_handle_mode_save", "mode"),

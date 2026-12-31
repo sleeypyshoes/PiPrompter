@@ -17,6 +17,8 @@ ENOUGH = 3.0        # and at least this many before anything is said
 APART = 8.0         # dB between the quiet and the loud: less is a hum, or nobody there
 LINE = 0.4          # speech is above this much of the way from quiet to loud
 HOLD = 0.2          # seconds: the gaps inside words and between them are no pause
+FAINT = 0.25        # after the last word of a script somebody may talk more quietly, or turned away: speech is above this much
+BESIDE = 0.4        # seconds: how far out the times of a word can be
 STALE = 1.0         # with no sound from the microphone for this long nothing is known
 
 
@@ -43,6 +45,25 @@ class Pauses:
         quiet, loud = np.percentile([db for _, db in self._levels], (5, 95))
         if now - self._levels[0][0] >= ENOUGH and loud - quiet >= APART and level > quiet + LINE * (loud - quiet):
             self._spoke, self._heard = now, True
+
+    @property
+    def last(self) -> float | None:
+        """When there was last any sound from the microphone, loud or not."""
+        return self._levels[-1][0] if self._levels else None
+
+    def loud(self, start: float, end: float) -> float | bool | None:
+        """
+        When it was last loud enough for speech between two moments (give or take), or False. None where that can't be told:
+        nothing was measured then, or the place is about as loud as anybody in it.
+        """
+        import numpy as np
+        near = [(at, db) for at, db in self._levels if start - BESIDE <= at <= end + BESIDE]
+        if not near or self._levels[-1][0] - self._levels[0][0] < ENOUGH:
+            return None
+        quiet, loud = np.percentile([db for _, db in self._levels], (5, 95))
+        if loud - quiet < APART:
+            return None
+        return max((at for at, db in near if db > quiet + FAINT * (loud - quiet)), default=False)
 
     def says(self, now: float | None = None) -> tuple[bool, float] | None:
         """(speaking, seconds it has been quiet), or None while that isn't known."""
