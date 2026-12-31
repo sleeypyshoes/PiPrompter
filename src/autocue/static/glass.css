@@ -37,6 +37,12 @@ html[data-glass] #standby:has(#sb-glass:not([hidden])) #sb-side { display: none;
 .gl-go { flex: none; display: flex; align-items: center; gap: calc(var(--u) * 1.5); padding-bottom: calc(var(--u) * 1); }
 #sb-glass .gl-go button, #gl-up button { height: calc(var(--u) * 6.9); padding: 0 calc(var(--u) * 3); border-radius: calc(var(--u) * 1.6); background: var(--gg-raised); font-size: calc(var(--u) * 2.5); font-weight: 700; white-space: nowrap; }
 #sb-glass .gl-go .p, #gl-up .p { background: var(--gg-accent); color: var(--gg-on-accent); } #sb-glass .gl-go .r { background: var(--gg-rec); color: var(--gg-on-rec); } #sb-glass .gl-go button:disabled { opacity: 0.4; }
+/* The Network page: more rows on a page, and what a change would do */
+.gl-rows { flex: none; display: flex; flex-direction: column; gap: calc(var(--u) * 0.8); } #sb-glass :is(.gl-tight, .gl-rows) .gl-row { height: calc(var(--u) * 5.9); }
+.gl-row > .bad { color: var(--gg-error-text); } .gl-row > i + .act { min-width: calc(var(--u) * 10); }
+.gl-say { flex: 1; min-height: 0; overflow: hidden; font-size: calc(var(--u) * 2.1); line-height: 1.35; } #sb-glass .gl-say p + p { margin-top: calc(var(--u) * 0.6); }
+.gl-fact { flex: 1; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: calc(var(--u) * 1.6) calc(var(--u) * 3); align-content: start; align-items: baseline; padding-top: calc(var(--u) * 1); font-size: calc(var(--u) * 2.5); }
+.gl-fact span { color: var(--gg-muted); } .gl-fact b { font-size: calc(var(--u) * 3.2); overflow-wrap: anywhere; user-select: text; }
 /* What each button on the controller does, along the bottom of every page. In the page, so it is turned with it */
 html[data-glass] #gl-hint { position: absolute; left: calc(var(--u) * 3.4); bottom: 0; height: calc(var(--u) * 5); display: flex; align-items: center; gap: calc(var(--u) * 1.8); font: 500 calc(var(--u) * 1.7)/1 var(--ui-font); color: var(--gg-muted); white-space: nowrap; pointer-events: none; }
 html[data-glass] #editor-container { position: relative; } #gl-hint b { margin-right: 0.35em; color: var(--gg-text); }

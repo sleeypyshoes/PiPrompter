@@ -228,28 +228,39 @@ def _windows(pid: int) -> list[Any]:
     return found
 
 
+def _press_f11(window: Any) -> None:
+    """Full screen or back, as a person would."""
+    user = _user32()
+    user.PostMessageW(window, 0x100, 0x7A, 1)
+    user.PostMessageW(window, 0x101, 0x7A, 1)
+
+
+def _move(window: Any, screen: Screen) -> None:
+    """Put a window that isn't full screen on a screen."""
+    left, top, width, height = screen
+    user = _user32()
+    user.ShowWindow(window, 9)              # SW_RESTORE: one that fills a screen can't be moved
+    for _ in range(2):                      # the first move may change its scale, and so its size
+        user.SetWindowPos(window, None, left + width // 10, top + height // 10, width * 4 // 5, height * 4 // 5, 0x14)
+
+
 def _place(process: subprocess.Popen[bytes], screen: Screen, full: bool) -> None:
     """Put the window on a screen, once it is there."""
-    left, top, width, height = screen
     until = time.monotonic() + 15
     while process.poll() is None and time.monotonic() < until:
         for window in _windows(process.pid)[:1]:
-            user = _user32()
-            user.ShowWindow(window, 9)              # SW_RESTORE: one that fills a screen can't be moved
-            for _ in range(2):                      # the first move may change its scale, and so its size
-                user.SetWindowPos(window, None, left + width // 10, top + height // 10, width * 4 // 5, height * 4 // 5, 0x14)
+            _move(window, screen)
             if full:
                 time.sleep(0.5)
-                user.PostMessageW(window, 0x100, 0x7A, 1)       # F11, as a person would
-                user.PostMessageW(window, 0x101, 0x7A, 1)
+                _press_f11(window)
             return
         time.sleep(0.2)
 
 
-def forward(full: bool | None = None, wait: float = 15.0) -> bool:
+def forward(full: bool | None = None, wait: float = 15.0, display: int | None = None) -> bool:
     """
-    Bring the window that is open to the front, full screen or not if that is said. False if there is none, or it can't be
-    told on this system. A prompter answers before its window is there: that is waited for, because a second browser started
+    Bring the window that is open to the front, full screen or not if that is said, on the screen that is said. False if there
+    is none, or it can't be told on this system. A prompter answers before its window is there: that is waited for, because a second browser started
     beside the first takes its place, and the prompter would think its window was closed.
     """
     if sys.platform != "win32" or browser() is None:
@@ -266,19 +277,39 @@ def forward(full: bool | None = None, wait: float = 15.0) -> bool:
         if user.IsIconic(window):
             user.ShowWindow(window, 9)          # SW_RESTORE
         user.SetForegroundWindow(window)
-        if full is not None and full != _fills_screen(window):
-            user.PostMessageW(window, 0x100, 0x7A, 1)       # F11, as a person would
-            user.PostMessageW(window, 0x101, 0x7A, 1)
+        there = screens() if display is not None else []
+        if display is not None and 1 <= display <= len(there) and not _is_on(window, there[display - 1]):
+            was = _fills_screen(window)
+            if was:
+                _press_f11(window)
+                time.sleep(0.5)
+            _move(window, there[display - 1])
+            time.sleep(0.5)
+            if was if full is None else full:
+                _press_f11(window)
+        elif full is not None and full != _fills_screen(window):
+            _press_f11(window)
     return bool(found)
 
 
-def _fills_screen(window: Any) -> bool:
-    """Whether a window is full screen (a maximized one leaves room for the taskbar, or has its frame still)."""
+def _where(window: Any) -> Screen:
     import ctypes
     from ctypes import wintypes
     r = wintypes.RECT()
     _user32().GetWindowRect(window, ctypes.byref(r))
-    return (r.left, r.top, r.right - r.left, r.bottom - r.top) in screens()
+    return (r.left, r.top, r.right - r.left, r.bottom - r.top)
+
+
+def _fills_screen(window: Any) -> bool:
+    """Whether a window is full screen (a maximized one leaves room for the taskbar, or has its frame still)."""
+    return _where(window) in screens()
+
+
+def _is_on(window: Any, screen: Screen) -> bool:
+    """Whether the middle of a window is on a screen."""
+    left, top, width, height = _where(window)
+    x, y = left + width // 2, top + height // 2
+    return screen[0] <= x < screen[0] + screen[2] and screen[1] <= y < screen[1] + screen[3]
 
 
 def address(host: str, port: int) -> str:

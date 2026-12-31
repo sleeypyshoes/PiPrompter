@@ -757,6 +757,7 @@
         #batt-float.mini .bf-name { display: none; }
         /* In the camera view: the same, in the strip along the bottom. There is room there for the names and the time left */
         #batt-float.cams { z-index: 9001; bottom: 0; right: 1vw; height: var(--cams-foot); padding: 0; align-items: center; opacity: 1; }
+        body.menus-mirror-v #batt-float#batt-float.cams { bottom: auto; top: 0; } body.menus-mirror-h #batt-float#batt-float.cams { right: auto; left: 1vw; }
         #batt-float.cams .bf-name { min-width: 0; }
         #batt-float.mini .bf-row { opacity: 0.4; }
         #batt-float.mini .bf-row.low, #batt-float.mini .bf-row.critical { opacity: 1; }
@@ -1669,9 +1670,6 @@
         #cams-foot span { overflow: hidden; text-overflow: ellipsis; }
         #cams-foot #cams-say { color: var(--gg-muted); }
         #cams-foot span:empty { display: none; }
-        #cams-foot.mh span { transform: scaleX(-1); }
-        #cams-foot.mv span { transform: scaleY(-1); }
-        #cams-foot.mh.mv span { transform: scale(-1, -1); }
         #cams-free-say { flex: none; font-variant-numeric: tabular-nums; }
         #cams-free-say.rec::before { content: '\25CF '; color: var(--gg-rec); }
         #cams-stage { flex: 1; position: relative; display: flex; min-height: 0; }
@@ -1684,6 +1682,10 @@
         #cams-captions.mv { transform: scaleY(-1); }
         #cams-captions.mh.mv { transform: scale(-1, -1); }
         #cams-view[hidden] { display: none; }
+        /* Turned whole with the menus, bar, list and strip; what is turned another way is turned within it (camsMirrorApply) */
+        #cams-view.mh { transform: scaleX(-1); }
+        #cams-view.mv { transform: scaleY(-1); }
+        #cams-view.mh.mv { transform: scale(-1, -1); }
         #cams-bar { display: flex; align-items: center; gap: 1vw; padding: 0.5vw 1vw; background: var(--gg-picture); flex: none;
             font-family: var(--ui-font); font-size: 1.7vw; color: var(--gg-text); }
         #cams-bar .sb-btn { font-size: 1.5vw; font-weight: 700; letter-spacing: 0; padding: 0.45vw 0.8vw; }
@@ -2300,6 +2302,7 @@ Ready when you are."></textarea>
     <script src="/show-me.js"></script>
     <script src="/studio-home.js"></script>
     <script src="/script-folders.js"></script>
+    <script src="/network.js"></script>
     <script src="/glass.js"></script>
     <script src="/lent.js"></script>
     <script>
@@ -3200,6 +3203,20 @@ Ready when you are."></textarea>
             if (w) w.postMessage({ type: 'multicam-fullscreen-state', on: fullWindow() || fullEl() === document.documentElement }, '*');
         }
         function toggleFullscreen() { fullPage(!fullOn()); }
+        // Alt+Enter, wherever the page is and whatever has the focus: it comes first and presses nothing else. In Studio all of Studio goes
+        // (in-studio.js). On the presenter's screen it never leaves: that key was meant for the other one. F11 does
+        function fullKey() {
+            if (window.IN_STUDIO) { window.studioFull(); return; }
+            if (fullFixed()) return;
+            if (secondScreen() && padsHere()) { if (!prompterActive()) toast('This is the presenter’s screen. F11 leaves full screen here'); return; }
+            toggleFullscreen();
+        }
+        addEventListener('keydown', e => {
+            if (e.key !== 'Enter' || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (!e.repeat) fullKey();
+        }, true);
 
         // Update fullscreen button text when fullscreen state changes
         document.addEventListener('fullscreenchange', updateFullscreenButton);
@@ -3287,6 +3304,7 @@ Ready when you are."></textarea>
             prompter.classList.toggle('mirror-v', !!way.mirrorVertical);
             document.body.classList.toggle('menus-mirror-h', !!(way.mirrorMenus && way.mirrorHorizontal));
             document.body.classList.toggle('menus-mirror-v', !!(way.mirrorMenus && way.mirrorVertical));
+            if (!document.getElementById('cams-view').hidden) camsMirrorApply();     // turned while the cameras show
             const eyeLine = clampEyeLine(s.eyeLine);
             prompterScroller.eyeLine = eyeLine;
             root.style.setProperty('--eye-line', eyeLine + '%');
@@ -5675,7 +5693,7 @@ Ready when you are."></textarea>
                     mxSay(w.busy ? 'Changing network' : (w.lastResult && w.lastResult.message) || mx.busy, w.lastResult && w.lastResult.ok === false) +
                     mxFact('The Pi\'s own hotspot', w.hotspot || w.hotspotOn ? 'On' : 'Off') +
                     (w.standby && !w.hotspotOn ? mxSay('It uses the standby antenna, so ' + w.standby.address + ' stops working while it is on') : '') +
-                    mxBtns(mxBtn('wifi-hotspot', w.hotspot || w.hotspotOn ? 'Turn the hotspot off' : 'Turn the hotspot on', w.hotspot || w.hotspotOn ? 'off' : 'on'));
+                    (document.documentElement.hasAttribute('data-glass') ? mxSay('Choose what is the hotspot in Network, on Home') : mxBtns(mxBtn('wifi-hotspot', w.hotspot || w.hotspotOn ? 'Turn the hotspot off' : 'Turn the hotspot on', w.hotspot || w.hotspotOn ? 'off' : 'on')));
                 let nets = mxBtns(mxBtn('wifi-scan', 'Look for networks'));
                 if (mx.nets) {
                     const saved = w.saved || [];
@@ -5700,7 +5718,9 @@ Ready when you are."></textarea>
                         mxSwitch('lc-enabled', 'Note what was said on each read', lc.enabled) + mxSay(lc.unavailable, true) +
                         mxSwitch('lc-audio', 'Keep the sound of each read', lc.keep_audio !== false) +
                         mxPick('lc-pause', 'Cut short a silence longer than', lc.shorten_pauses == null ? 0 : lc.shorten_pauses,
-                            [[0, 'Never'], [1, '1 second'], [1.5, '1.5 seconds'], [2, '2 seconds'], [3, '3 seconds']]));
+                            [[0, 'Never'], [1, '1 second'], [1.5, '1.5 seconds'], [2, '2 seconds'], [3, '3 seconds']]) +
+                        mxPick('lc-end', 'At the end, stop after quiet for', lc.end_quiet || 7,
+                            [[3, '3 seconds'], [5, '5 seconds'], [7, '7 seconds'], [10, '10 seconds'], [15, '15 seconds']]));
                 }
                 return out;
             },
@@ -5792,6 +5812,7 @@ Ready when you are."></textarea>
             'media-drive': v => ['storage', '/media', { path: v }],
             'lc-enabled': v => ['words', '/line-check', { enabled: v }], 'lc-audio': v => ['words', '/line-check', { keep_audio: v }],
             'lc-auto': v => ['accounts', '/line-check', { auto_tidy: v }], 'lc-pause': v => ['words', '/line-check', { shorten_pauses: parseFloat(v) }],
+            'lc-end': v => ['words', '/line-check', { end_quiet: parseFloat(v) }],
             'on-enabled': v => ['accounts', '/online', { enabled: v }], 'on-region': v => ['accounts', '/online', { region: v }],
         };
         const MX_PRESS = {
@@ -6984,6 +7005,7 @@ Ready when you are."></textarea>
             if (d.type === 'multicam-toast') { toastFromMulticam(d); return; }
             if (d.type === 'multicam-pad-capture') { if (d.stick === 'right' && typeof d.on === 'boolean') stickLend(d.on, true); return; }
             if (d.type === 'multicam-fullscreen') { fullPage(d.on === true); return; }
+            if (d.type === 'multicam-full-key') { fullKey(); return; }
             // Asked only where multicam trusts nobody on this computer without a sign-in, or by another computer showing this page
             if (d.type === 'multicam-needs-grant') { camsGrant(e.source, e.origin); return; }
             if (d.type === 'multicam-grant-refused') { cams.grants = 3; return; }        // its PIN can still be typed
@@ -7030,20 +7052,15 @@ Ready when you are."></textarea>
         function camsMirrorApply() {
             const s = turned(typeof getSettings === 'function' ? getSettings() : null), m = camsMirror();
             const h = m === 'on' || (m === 'text' && !!s.mirrorHorizontal), v = m === 'text' && !!s.mirrorVertical;
-            const frame = document.getElementById('cams-frame');
-            frame.classList.toggle('mh', h);
-            frame.classList.toggle('mv', v);
+            // The whole view is turned as the menus are, or the bar was left upside down in the glass. The pictures and the
+            // captions have a way of their own, so they are turned within it only where that is another way than the menus'
+            const menuH = !!(s.mirrorMenus && s.mirrorHorizontal), menuV = !!(s.mirrorMenus && s.mirrorVertical);
+            const turn = (id, x, y) => { const c = document.getElementById(id).classList; c.toggle('mh', x); c.toggle('mv', y); };
+            turn('cams-view', menuH, menuV);
+            turn('cams-frame', h !== menuH, v !== menuV);
             // The captions are read in the glass, as the text is
-            const cc = document.getElementById('cams-captions');
-            [cc, document.getElementById('cams-sound')].forEach(el => {
-                el.classList.toggle('mh', !!s.mirrorHorizontal);
-                el.classList.toggle('mv', !!s.mirrorVertical);
-            });
+            for (const id of ['cams-captions', 'cams-sound']) turn(id, !!s.mirrorHorizontal !== menuH, !!s.mirrorVertical !== menuV);
             document.getElementById('cams-mirror').textContent = CAMS_MIRROR_SAY[m];
-            // The strip along the bottom is turned as the batteries in it are
-            const foot = document.getElementById('cams-foot').classList;
-            foot.toggle('mh', !!(s.mirrorMenus && s.mirrorHorizontal));
-            foot.toggle('mv', !!(s.mirrorMenus && s.mirrorVertical));
         }
         function camsMirrorNext() {
             localStorage.setItem('autocue.camsMirror', CAMS_MIRROR[(CAMS_MIRROR.indexOf(camsMirror()) + 1) % CAMS_MIRROR.length]);

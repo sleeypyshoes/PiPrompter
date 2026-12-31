@@ -125,10 +125,12 @@ async def test_reading_a_finished_line_again_makes_a_second_take(read):
 
 
 async def test_a_line_left_part_way_is_not_called_read(read):
+    """What there is of it is used, when nothing better was read, and it is asked for again (rescue.py)."""
     await read.say(LINES[0])
     await read.say("Engineers measured the bridge twice because")
     await read.check.end_session(None)
-    assert read.takes() == [(0, False), (2, True)]
+    left = read.check.results[-1]
+    assert left["sentence"] == 2 and left["unfinished"] and 2 in read.check.redo_lines()
 
 
 async def test_a_line_hardly_made_out_between_two_others_is_not_called_unread(read):
@@ -239,7 +241,7 @@ class TestInTheApp:
 
     async def test_the_old_way_has_no_follower(self, running):
         running.tracking_settings = {**running.tracking_settings, "follow": "classic"}
-        running.transcriber, running.listener = object(), type("L", (), {"stop": lambda self: None})()
+        running.transcriber, running.listener = object(), type("L", (), {"stop": lambda self: None, "words": lambda self, *a: []})()
         running.server.line_check.configure({"enabled": True})
         running._sync_listener()
         assert running.follower is None and running.server.line_check.placed is None

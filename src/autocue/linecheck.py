@@ -48,8 +48,9 @@ from typing import Any
 
 import numpy as np
 
-from . import bestwords, edl, follow, subtitles, takelogs, unlined
+from . import bestwords, edl, follow, rescue, subtitles, takelogs, unlined
 from .director import Director
+from .ending import QUIET as QUIET_AT_END
 from .judge import (
     Heard,
     Sentence,
@@ -65,6 +66,7 @@ from .safefile import clear_parts, free_stamp, write_safely
 from .script_diff import _key as word_key
 from .script_parser import ParsedScript
 from .takes import timecode
+from .wavs import read_wav
 
 SETTLE = 0.9        # seconds after a sentence ends before logging it
 TAIL = 0.6          # heard words this long after the end still belong to it
@@ -92,6 +94,7 @@ DEFAULTS: dict[str, Any] = {
     "keep_audio": True,     # keep the sound of each take, to play back in the remote
     "auto_tidy": False,     # have Claude tidy each line as its accurate words arrive (needs a key)
     "shorten_pauses": 0,    # seconds: a silence longer than this inside a line is cut short (0: never, as the edit keeps the read's own pauses)
+    "end_quiet": QUIET_AT_END,     # seconds with nothing said, after the script's last word, before the recording stops (ending.py)
     "audio_bits": 32,       # each run's whole recording: 32 (float), 24 or 16 bits
     "gain_db": 0.0,         # the mic turned up or down by so many decibels, before it is recognised and recorded
     "audio_rate": 0,        # the sample rate asked of the mic (0: its own); it gives the nearest it can
@@ -100,6 +103,7 @@ DEFAULTS: dict[str, Any] = {
 MIN_AUDIO = 0.3     # seconds: a clip shorter than this isn't worth keeping
 PLAY_LEAD = 0.25    # seconds before the first word that playback starts
 STAMP = re.compile(r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$")    # a recording's name on disk
+LONG_PAUSE = 2.0    # seconds: a take of what was said in place of a line (rescue.py) keeps no longer silence than this
 PAUSE_KEEP = 0.7    # seconds left of a silence that was cut short
 QUIET = 0.12        # of a take's speech level: at or under this is silence
 TRIM_PAD = 0.08     # seconds kept either side of the words left after a trim
@@ -529,6 +533,8 @@ class LineCheck:
         self.stale = False                      # the takes are of a script no longer loaded
         self._next_id = 1
         self.keep_master = False      # freestyle: the mic track is the recording, kept with no takes in it yet
+        self._read_from = 1           # the id the takes of this read began at, and the runs recorded since: looked through once it ends (rescue.py)
+        self._runs_new: list[str] = []
         self.listening = False        # main.py: the second recogniser is running
         # main.py, following the smooth way: every word heard since a moment, with the line it was said on (follow.py)
         self.steady = False           # the script moves at a set speed: where it is says nothing about what was read
@@ -760,6 +766,8 @@ class LineCheck:
                 self._began, self._sure = (self.wall(), self.clock()), self._sure and bool(self.clock_sure())
             self._clear_progress()
             self._cursor = self.clock()
+            if not self._runs_new:
+                self._read_from = self._next_id
             self.in_session = True
             return
         self.results = []
@@ -769,7 +777,8 @@ class LineCheck:
         self._peaks = {}
         self.stale = False
         self._text = self._latest_text
-        self._next_id = 1
+        self._next_id = self._read_from = 1
+        self._runs_new = []
         self._clear_progress()
         self._cursor = self.clock()
         self._began = (self.wall(), self.clock())
@@ -905,7 +914,7 @@ class LineCheck:
         """The lines a person wants read again: flagged, or marked no good. The only ones shown in a read."""
         return [line["sentence"] for line in self.lines()
                 if not line["retired"] and 0 <= line["sentence"] < len(self.sentences) and not line["out"]
-                and (line["redo"] or (line["best"] is None and any(t.get("rating") == "ng" for t in line["takes"])))]
+                and ((line["redo"] and not line["best"].get("unfinished")) or (line["best"] is None and any(t.get("rating") == "ng" for t in line["takes"])))]
 
     async def end_session(self, words: Callable[[float, float | None], list[Heard]] | None) -> None:
         """Log anything still waiting, then close the log."""
@@ -914,6 +923,7 @@ class LineCheck:
         self._pending = []
         self._false = {}
         self.in_session = False
+        self._save_from_loss()
         if self.placed is not None or self.steady:
             # Held back while the read was on: which lines were not read, or want another go
             await self.notify({"type": "line_check_state", **self.state()})
@@ -1251,11 +1261,50 @@ class LineCheck:
         lineless = not any(r.get("master") == name for r in self.results)
         self.masters = [m for m in self.masters if m.get("file") != name]
         self.masters.append(note)
+        self._runs_new.append(name)
+        self._save_from_loss()
         self._save()
         # With lines from its other runs, a run with none is kept and changes nothing: no cleaning, no edit made again
         listed = lineless and not self.keep_master and self.keep_unlined()
         if self.master_kept is not None and (listed or self.keep_master or not lineless):
             self.master_kept()
+
+    def _save_from_loss(self) -> None:
+        """
+        A read is over, and its recording closed: speech in it that no take
+        would have is given one (rescue.py), cut from that recording. Called
+        when either ends, and does its work at the second.
+        """
+        if self.in_session or self.master is not None:
+            return
+        self.settle()               # the words heard are read back from the drive
+        since, runs = self._read_from, [r for r in self._runs_new if (self.out_dir / r).is_file()]
+        self._read_from, self._runs_new = self._next_id, []
+        made = rescue.after_run(self, since, runs)
+        if not made:
+            return
+        print(f"[TAKE] Kept {len(made)} unfinished line{'s' if len(made) > 1 else ''} that would have been lost")
+        self.send_for_words(made)
+        self._save()
+        with contextlib.suppress(RuntimeError):         # no loop running: nobody is looking
+            asyncio.get_running_loop()
+            asyncio.ensure_future(self.notify({"type": "line_check_state", **self.state()}))
+
+    def send_for_words(self, takes: list[dict[str, Any]]) -> None:
+        """Takes cut from a run afterwards go for their accurate words like any other, where they haven't got them."""
+        online = self.online if self.online is not None and self.online.active else None
+        session = (self.results, self.file, self.cutlist)
+        for take in takes:
+            if online is None or take.get("online") or not take.get("audio"):
+                continue
+            try:
+                rate, sound = read_wav(self.out_dir / take["audio"])
+            except (OSError, ValueError) as e:
+                print(f"[TAKE] couldn't read the sound of a take: {e}")
+                continue
+            if online.submit((np.clip(sound, -1.0, 1.0) * 32767).astype("<i2").tobytes(), rate, self.terms,
+                             lambda result, r=take, o=-float(take["audioLead"]), s=session: self._said_online(r, o, s, result)):     # type: ignore[misc]
+                take["online"] = "waiting"
 
     def _note_away(self, stamp: str, run: dict[str, Any]) -> None:
         """The last run of a recording that was put away before its sound had ended: noted with it, or listed by itself."""
@@ -1305,7 +1354,6 @@ class LineCheck:
         marked line is rated no good. Returns the takes.
         """
         from . import freestyle
-        from .wavs import read_wav
         path = self.out_dir / master["file"]
         added: list[dict[str, Any]] = []
         for line, index in zip(lines, sentence_of, strict=True):
@@ -1484,9 +1532,14 @@ class LineCheck:
     def made_by_hand(self, sentence: Sentence, began: float, ended: float, words: list[Heard]) -> dict[str, Any]:
         """A take cut from a recording afterwards (correct.py): between two times of day, its words timed from its in-point."""
         record = self._record(sentence, words, 0.0, max(0.0, ended - began))
-        record.update(at=round(ended, 3), time=datetime.fromtimestamp(ended).isoformat(timespec="milliseconds"),
-                      startTimecode=timecode(began, self.fps), timecode=timecode(ended, self.fps), byHand=True)
+        self.set_times(record, began, ended)
+        record["byHand"] = True
         return record
+
+    def set_times(self, record: dict[str, Any], began: float, ended: float) -> None:
+        """When a take began and ended, by the time of day."""
+        record.update(at=round(ended, 3), time=datetime.fromtimestamp(ended).isoformat(timespec="milliseconds"),
+                      startTimecode=timecode(began, self.fps), timecode=timecode(ended, self.fps))
 
     async def _publish(self, record: dict[str, Any]) -> None:
         kind = "false start" if record["falseStart"] else "take"
@@ -1514,7 +1567,7 @@ class LineCheck:
             record.pop("tidied", None)
             # The Pi's own recogniser can miss that a line was begun again.
             # The accurate words show it: keep the last go
-            cut = last_go(record["text"], [w[0] for w in record["words"]])
+            cut = last_go(record["text"], [w[0] for w in record["words"]]) if not record.get("unfinished") else 0
             if cut:
                 self._keep_last_go(record, cut)
         results, file, cutlist = session
@@ -1534,7 +1587,7 @@ class LineCheck:
         sound. The prompter's own recogniser hadn't made them out (a name in them, mostly), so they were taken for an ad lib.
         """
         words = [*(record.get("earlier") or []), *record["words"]]
-        if record.get("freestyle") or record["falseStart"] or not record.get("audio") or not words:
+        if record.get("freestyle") or record["falseStart"] or record.get("unfinished") or not record.get("audio") or not words:
             return
         began = record.get("at", 0.0) - record["duration"]
         upto, made = len(words), []
@@ -1551,7 +1604,6 @@ class LineCheck:
             upto = found[0]
         if not made:
             return
-        from .wavs import read_wav
         lead, takes = float(record.get("audioLead") or 0.0), []
         for line, i, j in reversed(made):
             first, last = lead + words[i][1] / 1000, lead + words[j - 1][2] / 1000
@@ -1670,7 +1722,7 @@ class LineCheck:
                 continue
             rating = "GOOD" if best["rating"] == "good" else "not rated"
             if line["redo"]:
-                rating = "FLAGGED FOR REDO"
+                rating = "NOT READ AS WRITTEN" if best.get("unfinished") else "FLAGGED FOR REDO"
             if line["retake"]:
                 rating = "RETAKE: SCRIPT CHANGED"
             rows.append([number, line["text"], len(line["takes"]), best["take"],
@@ -1720,6 +1772,8 @@ class LineCheck:
             pause = max(0.0, float(self.settings.get("shorten_pauses") or 0))
         except (TypeError, ValueError):
             pause = 0.0
+        if take.get("unfinished") and not pause:
+            pause = LONG_PAUSE
         return kept_spans(take, pause, silent)
 
     def _kept_audio(self) -> list[tuple[dict[str, Any], float, float, list[int], int, int]]:
@@ -1880,7 +1934,6 @@ class LineCheck:
 
     def _speech_between(self, run: str, before: dict[str, Any], piece: dict[str, Any]) -> float:
         """Seconds of the recording between two pieces that are as loud as the speech either side."""
-        from .wavs import read_wav
         a, b = before["last"] + 0.35, piece["first"] - 0.25
         if b - a < ASIDE:
             return 0.0
@@ -2102,6 +2155,7 @@ class LineCheck:
             async with gate:
                 return await self.director.tidy(text, [w for _, w in kept])
         answers = await asyncio.gather(*(ask(text, kept) for text, _take, kept in todo))
+        ahead = {id(b["best"]): a["best"] for a, b in pairwise(x for x in self.lines() if x["best"] and not x["retired"])}
         changed: list[dict[str, Any]] = []
         for (_text, take, kept), answer in zip(todo, answers, strict=True):
             if answer is None:
@@ -2113,6 +2167,8 @@ class LineCheck:
             take["tidied"] = True
             if answer:
                 new = {kept[k][0] for k in answer}
+                # Not its line's words, but they end the sentence before it, which stops short without them
+                new -= set(rescue.runs_on(ahead.get(id(take)), take, sorted(new | set(take.get("cut") or []))))
                 take["cutByHand"] = sorted(set(by_hand(take)) | new)
                 take["cut"] = sorted(set(take.get("cut") or []) | new)
                 done["lines"] += 1
@@ -2377,7 +2433,8 @@ class LineCheck:
         self._began, self.clock_moved, self._sure = None, 0.0, True
         self.stale = False
         self.in_session = False
-        self._next_id = 1
+        self._next_id = self._read_from = 1
+        self._runs_new = []
         self._text = self._latest_text
         self._clear_progress()
         self._cursor, self._clip_from = heard_to, sent_to

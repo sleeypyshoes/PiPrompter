@@ -437,6 +437,10 @@ class Pipeline:
                 job["stages"][name]["asked"] = True
         self.save()
 
+    def wake(self) -> None:
+        """Look for work now: what held it back is over."""
+        self._wake.set()
+
     def register(self, stage: str, worker: Worker) -> None:
         assert stage in STAGES, stage
         self.workers[stage] = worker

@@ -78,6 +78,8 @@ from .devices import Bluetooth
 from .devices import inputs as control_devices
 from .drive_imports import DriveImports, mark
 from .drive_sync import MANIFEST_NAME, DriveSync, load_manifest
+from .ending import CHOICES as END_QUIETS
+from .ending import Ending
 from .enhance import Enhancing, credit_needed, enhanced_path
 from .fetching import Fetching
 from .fetching import others as fetching_others
@@ -94,6 +96,7 @@ from .monitor import label as input_label
 from .monitor import outputs as sound_outputs
 from .monitor import write_default as sound_default
 from .mover import STEADY, VOICE, Mover
+from .netjobs import NetJobs
 from .netwatch import NetWatch
 from .online import Online
 from .pauses import Pauses
@@ -559,7 +562,6 @@ class WebServer:
         self._redo_since = 0.0
         self.tell_studio: Callable[[], Any] | None = None      # main.py: where the recordings are kept
         self._redo_task: asyncio.Future[None] | None = None
-        self.end_pause = 1.5        # seconds on the script's last word before the read counts as finished
         self._end_task: asyncio.Future[None] | None = None
         # Scripts edited or saved on the prompter itself
         self.saved_dir: Path = Path(takes_dir) / "scripts"
@@ -734,7 +736,8 @@ class WebServer:
         self.footage.tests = self.cameras_page.tests
         self.quiet_mic = QuietMic(self)     # the last read was quiet: said before the next
         self.sound_page = SoundPage(self)   # the page where all of it is set up (soundpage.py)
-        self.pauses = Pauses()              # whether somebody is speaking, for multicam's Auto
+        self.pauses = Pauses()              # whether somebody is speaking, for multicam's Auto and the end of a read
+        self.ending = Ending(self.pauses)   # and whether it is over
         self.room = Room()                  # a microphone for each of several people, for Studio's podcasts
         self.room_wants = False             # it is about to open them: the prompter lets go of its own
         self._room_task: asyncio.Task[None] | None = None
@@ -790,6 +793,12 @@ class WebServer:
         # Wi-Fi settings (NetworkManager; only does anything on the Pi)
         self.wifi: WiFi = WiFi()
         self.net = NetWatch(self.broadcast)          # the Wi-Fi indicator on both screens
+        # What each network device does, chosen on the Network page
+        self.network: NetJobs = NetJobs(self.wifi, self.net.clients, Path(takes_dir) / "network.json", self._network_busy)
+        self.network.pause = self._pause_uploads
+        self.network.changed = self._network_changed
+        self.pipeline.held = lambda job: self._not_ready(job) or (self.network.phase == "doing" and job["stages"].get("deliver", {}).get("asked", False))
+        self.network_task: asyncio.Task[None] | None = None
         self.net_task: asyncio.Task[None] | None = None
         self.wifi_task: asyncio.Task[None] | None = None
 
@@ -1226,7 +1235,7 @@ class WebServer:
         self.app.router.add_get('/studio-home.js', self._handle_prompter_part)
         self.app.router.add_get('/script-folders.js', self._handle_prompter_part)
         self.app.router.add_get('/in-studio.js', self._handle_prompter_part)
-        for part in ('/glass.js', '/glass.css', '/studio-pixels.png'):
+        for part in ('/network.js', '/glass.js', '/glass.css', '/studio-pixels.png'):
             self.app.router.add_get(part, self._handle_prompter_part)
         self.app.router.add_get('/fonts/{name}', self._handle_font)
         self.app.router.add_get('/gg/{name}', self._handle_look)
@@ -1236,6 +1245,9 @@ class WebServer:
         self.app.router.add_post('/wifi/connect', self._handle_wifi_connect)
         self.app.router.add_post('/wifi/forget', self._handle_wifi_forget)
         self.app.router.add_post('/wifi/hotspot', self._handle_wifi_hotspot)
+        self.app.router.add_get('/network', self._handle_network)
+        for do in ('plan', 'try', 'keep', 'back', 'after', 'join'):
+            self.app.router.add_post('/network/' + do, self._handle_network_do)
         self.app.router.add_get('/system', self._handle_system_info)
         self.app.router.add_post('/system/{action}', self._handle_system_action)
         self.app.router.add_get('/ups', self._handle_ups)
@@ -1465,10 +1477,85 @@ class WebServer:
         while True:
             await asyncio.sleep(60)
             try:
-                if self.wifi_quiet():
+                if self.wifi_quiet() and not self.network.phase:
                     await self.wifi.tidy(self.net.clients)
             except Exception as e:      # never let a try stop the next
                 logger.warning("Wi-Fi: couldn't put it right: %s", e)
+
+    # ---------------------------------------------- what each device does
+
+    def _copying(self) -> bool:
+        """Whether clips are still being fetched: from a camera or card, or arriving by themselves."""
+        inbox = self.footage.inbox
+        return (inbox is not None and any(tray.arriving() for _i, _a, tray in inbox.trays())) \
+            or any(job["stages"].get("ingest", {}).get("state") == "running" for job in self.pipeline.jobs.values())
+
+    def _network_busy(self) -> str:
+        """Why the network is to be left as it is now ("" if it needn't)."""
+        if self._busy_with() or self.sound_check.busy() or self.cameras_page.test.busy() or self.others_recording:
+            return "Not while you're recording. Stop first"
+        return "Wait until the clips are copied" if self._copying() else ""
+
+    def _filming_over(self) -> bool:
+        """Ten minutes with nobody at the controls: between two set-ups the cameras are not to lose their hotspot."""
+        return time.monotonic() - self.last_activity > 600
+
+    def _sending(self) -> list[str]:
+        """The recordings being uploaded, or next to be."""
+        return [stamp for stamp, job in self.pipeline.jobs.items() if not self.pipeline.hidden(stamp) and (d := job["stages"].get("deliver"))
+                and (d["state"] == "running" or (d["state"] == "waiting" and d["asked"]))]
+
+    async def _pause_uploads(self) -> None:
+        """An upload stops for the change, and goes on after it."""
+        for stamp in self._sending():
+            if self.pipeline.jobs[stamp]["stages"]["deliver"]["state"] == "running":
+                await self.pipeline.pause(stamp)
+
+    def _network_changed(self) -> None:
+        self.pipeline.wake()
+
+    async def _network_watch(self) -> None:
+        """Every second: a change nobody kept goes back. Now and then: the adapter to the uploads, and the hotspot back on it."""
+        beat = 0
+        with contextlib.suppress(Exception):
+            await self.network.start()
+        while True:
+            await asyncio.sleep(1)
+            beat += 1
+            try:
+                await self.network.tick()
+                quiet = beat % 10 == 0 and self.wifi_quiet() and not self._network_busy()
+                if quiet and not await self.network.uploads(bool(self._sending()), self._copying() or not self._filming_over()) and beat % 30 == 0:
+                    await self.network.mend()
+            except Exception as e:      # never let a try stop the next
+                logger.warning("Network: %s", e)
+
+    async def _handle_network(self, request: web.Request) -> web.Response:
+        """What each network device on the Pi does. For the Network page, here and on the remote."""
+        public = self.gate is not None and self.gate.is_public(request)
+        state = await self.network.state("" if public else request.remote or "")
+        return web.json_response({**state, "away": public}, headers={"Cache-Control": "no-store"})
+
+    async def _handle_network_do(self, request: web.Request) -> web.Response:
+        """POST /network/plan, try, keep, back, after or join (netjobs.py)."""
+        data, do = await self._wifi_body(request), request.path.rpartition("/")[2]
+        ask, address, screen = {k: data[k] for k in ("device", "job", "band", "wifi") if k in data}, request.remote or "", self._own_screen(request)
+        try:
+            if do == "plan":
+                return web.json_response(await self.network.plan(ask, address, screen))
+            if do == "join":
+                return web.json_response(await self.network.join_facts(), headers={"Cache-Control": "no-store"})
+            if do == "try":
+                await self.network.attempt(ask, address, screen)
+            elif do == "keep":
+                self.network.keep()
+            elif do == "back":
+                await self.network.back()
+            else:
+                self.network.lend(bool(data.get("on")))
+        except WiFiError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response({"ok": True})
 
     async def _handle_wifi_scan(self, request: web.Request) -> web.Response:
         return web.json_response({"networks": await self.wifi.scan()})
@@ -1487,6 +1574,7 @@ class WebServer:
                               bool(data.get("hidden", False)))
         except WiFiError as e:
             return web.json_response({"error": str(e)}, status=400)
+        self.network.joining()
         return web.json_response({"started": True})
 
     async def _handle_wifi_forget(self, request: web.Request) -> web.Response:
@@ -1500,7 +1588,10 @@ class WebServer:
     async def _handle_wifi_hotspot(self, request: web.Request) -> web.Response:
         data = await self._wifi_body(request)
         try:
+            if self.network.phase:
+                raise WiFiError("Keep the last network change first, or go back")
             await self.wifi.hotspot(bool(data.get("on", False)))
+            self.network.forget()
         except WiFiError as e:
             return web.json_response({"error": str(e)}, status=400)
         return web.json_response({"ok": True})
@@ -4182,8 +4273,8 @@ class WebServer:
         return now >= self.lent_until and (now < self.meter_until or self.spoken.wants_mic())
 
     def note_speech(self, chunk: bytes) -> None:
-        """A chunk of the mic's sound (16-bit mono), while multicam's Auto wants to know when somebody speaks."""
-        if isinstance(self.recorder, recorders.Multicam) and self.recorder.auto():
+        """A chunk of the mic's sound (16-bit mono), while it matters whether somebody speaks: in a read, and to multicam's Auto."""
+        if self.is_prompting or isinstance(self.recorder, recorders.Multicam) and self.recorder.auto():
             self.pauses.note(chunk)
 
     def note_level(self, chunk: bytes) -> None:
@@ -5361,6 +5452,8 @@ class WebServer:
             current["audio_rate"] = int(data["audio_rate"])     # asked of the mic the next time it is opened
         if isinstance(data.get("shorten_pauses"), (int, float)) and not isinstance(data["shorten_pauses"], bool):
             current["shorten_pauses"] = min(10.0, max(0.0, float(data["shorten_pauses"])))
+        if data.get("end_quiet") in END_QUIETS:
+            current["end_quiet"] = int(data["end_quiet"])
         config["line_check"] = current
         if not save_config(config):
             return web.json_response({"error": "Couldn't save the settings"}, status=500)
@@ -5415,7 +5508,7 @@ class WebServer:
         return self._page(request, "tv.html")
 
     async def _handle_prompter_part(self, request: web.Request) -> web.StreamResponse:
-        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js", "script-folders.js", "in-studio.js", "tv.js", "glass.js", "glass.css", "studio-pixels.png") if request.path == "/" + n)
+        name = next(n for n in ("keep-awake.mp4", "prompter.js", "prompter-screens.js", "studio-home.js", "script-folders.js", "in-studio.js", "tv.js", "network.js", "glass.js", "glass.css", "studio-pixels.png") if request.path == "/" + n)
         kind = {"mp4": "video/mp4", "css": "text/css; charset=utf-8", "png": "image/png"}.get(name.rpartition(".")[2], "text/javascript; charset=utf-8")
         return web.FileResponse(Path(__file__).parent / "static" / name, headers={"Content-Type": kind, "Cache-Control": "no-cache"})
 
@@ -6050,6 +6143,7 @@ class WebServer:
         self.start_prompting_requested = True
         self.loop_wake.set()
         self.is_prompting = True
+        self.ending.begin()
         # Carry on from where the reader stopped (from the top once the end was reached)
         last = len(self.parsed_script.raw_tokens) - 1 if self.parsed_script else 0
         if self.take_log.position >= last - 1 and self.redos is None:
@@ -6452,24 +6546,39 @@ class WebServer:
         await self.broadcast({"type": "redos", "lines": lines, "index": 0, "done": False})
 
     def _end_moved(self, word_index: int) -> None:
-        """The reader is on the last word of the script: that is the end of the read."""
+        """The reader is on the last word of the script: that is the end of the read, once they have stopped talking."""
         sentences = self.line_check.sentences
         if self.mover.steady:
             return      # the script running out is not the end of the read: Stop is
         if (not self.is_prompting or self.is_paused or self.redos is not None or self._end_task is not None
                 or not sentences or word_index < sentences[-1].last_raw):
             return
-        self._end_task = asyncio.ensure_future(self._end_reached(sentences[-1].last_raw))
+        self._end_task = asyncio.ensure_future(self._end_reached())
 
-    async def _end_reached(self, last: int) -> None:
+    async def _said_no_more(self, still: Callable[[], bool]) -> bool:
+        """
+        Waits until nobody has said anything, on the script or off it, for as long as is set. False once `still` no longer
+        holds: they went back, or stopped it themselves. Nothing is counted while it is paused.
+        """
+        self.ending.wait()
+        while still():
+            if self.is_paused:
+                self.ending.wait()
+            elif self.ending.quiet(float(self.line_check.settings["end_quiet"])):
+                return True
+            await asyncio.sleep(0.1)
+        return False
+
+    def _at_the_end(self) -> bool:
+        """In a read, with the reader on the last word of the script as it is now."""
+        sentences = self.line_check.sentences
+        return bool(self.is_prompting and self.redos is None and not self.mover.steady
+                    and sentences and self.take_log.position >= sentences[-1].last_raw)
+
+    async def _end_reached(self) -> None:
         try:
-            await asyncio.sleep(self.end_pause)     # the last word is still being said
-            for _ in range(80):                     # and in another language nobody can tell which word that is
-                if self.follower is None or not self.follower.still_saying(self.end_pause):
-                    break
-                await asyncio.sleep(0.1)
-            if not self.is_prompting or self.is_paused or self.take_log.position < last:
-                return                              # they went back, or stopped it themselves
+            if not await self._said_no_more(self._at_the_end):
+                return
             await self._on_stop_prompting_message(None, {})
             # The remotes offer to play the whole read back
             await self.broadcast({"type": "finished"})
@@ -6527,8 +6636,9 @@ class WebServer:
             check.finish_line()
             self.redo_at += 1
             if self.redo_at >= len(self.redos) or self.redos[self.redo_at] >= len(check.sentences):
-                await asyncio.sleep(self.redo_pause)
-                await self._on_stop_prompting_message(None, {})
+                run = self.redos
+                if await self._said_no_more(lambda: self.is_prompting and self.redos is run):
+                    await self._on_stop_prompting_message(None, {})
                 return
             await self._on_jump_to_message(
                 None, {"wordIndex": check.sentences[self.redos[self.redo_at]].first_raw, "noted": True})
@@ -6975,6 +7085,7 @@ class WebServer:
         if self.net_task is None and self.net.available:
             self.net_task = asyncio.create_task(self.net.run())
             self.wifi_task = asyncio.create_task(self._wifi_tidy())
+            self.network_task = asyncio.create_task(self._network_watch())
 
         # Give event loop a moment to start accepting connections
         print("[SERVER] Yielding to event loop...")
@@ -7021,6 +7132,8 @@ class WebServer:
             self.net_task.cancel()
             if self.wifi_task:
                 self.wifi_task.cancel()
+            if self.network_task:
+                self.network_task.cancel()
             self.net_task = None
 
         if self.runner:

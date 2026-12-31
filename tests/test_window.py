@@ -66,7 +66,7 @@ class TestASecondStart:
     def test_the_open_one_comes_to_the_front_and_there_is_no_second(self, there, shared, monkeypatch, capsys):
         shown = []
         monkeypatch.setattr(window, "running", lambda port: port == 8123)
-        monkeypatch.setattr(window, "forward", lambda full=None, wait=15.0: there and full is True and wait == 15.0)
+        monkeypatch.setattr(window, "forward", lambda full=None, wait=15.0, display=None: there and full is True and wait == 15.0)
         monkeypatch.setattr(window, "has_one", lambda port: there)        # with none to wait for, one is opened at once
         monkeypatch.setattr(window, "show", lambda *a: shown.append(a))
         monkeypatch.setattr(main_mod, "AutocueApp", lambda **_: pytest.fail("a second one was started"))
@@ -116,6 +116,64 @@ class TestTwoStartsAtOnceOnWindows:
         assert not window.is_open(first)
         windows[5] = ["window"]
         assert window.is_open(first)
+
+
+class TestTheOpenWindowGoesToTheScreenAskedFor:
+    """30 Dec: the script went full screen on the laptop, not on the prompter's screen beside it."""
+
+    LAPTOP, GLASS = (0, 0, 1920, 1200), (1920, 0, 1920, 1080)
+
+    @pytest.fixture
+    def desk(self, shared, monkeypatch):
+        """A pretend Windows with one window on it, which can be moved, and full screen by F11."""
+        it = SimpleNamespace(at=(100, 100, 800, 600), kept=None, screens=[self.LAPTOP, self.GLASS], moves=0)
+
+        def on():
+            x, y = it.at[0] + it.at[2] // 2, it.at[1] + it.at[3] // 2
+            return next(s for s in it.screens if s[0] <= x < s[0] + s[2] and s[1] <= y < s[1] + s[3])
+
+        def key(_window, message, which, _more):
+            if (message, which) == (0x100, 0x7A):
+                it.at, it.kept = (it.kept, None) if it.kept else (on(), it.at)
+
+        def move(_window, _after, left, top, width, height, _how):
+            assert it.kept is None, "a full screen window can't be moved"
+            it.at, it.moves = (left, top, width, height), it.moves + 1
+        monkeypatch.setattr(window.sys, "platform", "win32")
+        monkeypatch.setattr(window, "browser", lambda: "chrome")
+        monkeypatch.setattr(window, "screens", lambda: it.screens)
+        monkeypatch.setattr(window, "_windows", lambda pid: ["window"])
+        monkeypatch.setattr(window, "_where", lambda w: it.at)
+        monkeypatch.setattr(window.time, "sleep", lambda s: None)
+        monkeypatch.setattr(window, "_user32", lambda: SimpleNamespace(
+            IsIconic=lambda w: False, SetForegroundWindow=lambda w: None, ShowWindow=lambda w, how: None, PostMessageW=key, SetWindowPos=move))
+        window.folder().mkdir(parents=True)
+        (window.folder() / window.NOTE).write_text(json.dumps({"pid": 5}), encoding="utf-8")
+        return it
+
+    @pytest.mark.parametrize("full_already", [False, True])
+    def test_it_is_moved_and_fills_that_screen(self, desk, full_already):
+        if full_already:
+            desk.at, desk.kept = self.LAPTOP, desk.at
+        assert window.forward(True, display=2) and desk.at == self.GLASS
+        assert window.forward(True, display=1) and desk.at == self.LAPTOP       # and back
+
+    def test_one_that_is_there_already_is_left_alone(self, desk):
+        desk.at, desk.kept = self.GLASS, (2000, 100, 800, 600)
+        assert window.forward(True, display=2) and desk.at == self.GLASS and not desk.moves
+
+    @pytest.mark.parametrize("display", [None, 2])
+    def test_with_no_such_screen_it_opens_as_it_always_has(self, desk, display):
+        desk.screens = [self.LAPTOP]
+        assert window.forward(True, display=display) and desk.at == self.LAPTOP and not desk.moves
+
+    def test_a_second_start_passes_the_screen_on(self, shared, monkeypatch):
+        asked = []
+        monkeypatch.setattr(window, "running", lambda port: True)
+        monkeypatch.setattr(window, "has_one", lambda port: True)
+        monkeypatch.setattr(window, "forward", lambda *a, **k: asked.append((a, k)) or True)
+        start(monkeypatch, "--fullscreen", "--display", "2")
+        assert asked == [((True,), {"wait": 15.0, "display": 2})]
 
 
 class TestClosingTheWindow:
