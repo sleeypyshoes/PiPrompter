@@ -293,3 +293,44 @@ class TestTheCameraWindow:
         hold = between(page(), "(function peekHold() {", "// The buttons around it come and go")
         assert "'touchstart', 'touchmove', 'touchend'" in hold and "e.stopPropagation()" in hold
         assert "localStorage.setItem('autocue.peek'" in hold
+
+
+class TestLending:
+    """Cameras of this machine that another one uses, passed on from multicam to the prompter's page (lent.js)."""
+
+    @pytest.mark.asyncio
+    async def test_who_asks_and_the_answer(self):
+        """The state comes through, and an answer goes back with multicam's own words when it can't be done."""
+        heard = []
+
+        async def answer(request):
+            heard.append(await request.json())
+            return web.json_response({"error": "Nobody asks"}, status=400)
+
+        app = web.Application()
+        app.router.add_get("/api/lending", lambda _r: _json({"asks": [{"id": "m1", "name": "Desktop"}], "using": []}))
+        app.router.add_post("/api/lending", answer)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+        try:
+            assert (await multicam_link.lending(url))[1]["asks"][0]["name"] == "Desktop"
+            assert await multicam_link.lending(url, {"do": "allow", "id": "m1"}) == (400, {"error": "Nobody asks"})
+        finally:
+            await runner.cleanup()
+        assert heard == [{"do": "allow", "id": "m1"}]
+
+    @pytest.mark.asyncio
+    async def test_an_older_multicam_or_none_lends_nothing(self):
+        """No error on the glass for a multicam that knows nothing of it."""
+        runner, url = await engine({})
+        assert await multicam_link.lending(url) == (200, {"asks": [], "using": []})
+        await runner.cleanup()
+        assert await multicam_link.lending(url) == (200, {"asks": [], "using": []})
+        assert (await multicam_link.lending(url, {"do": "allow", "id": "m1"}))[0] == 502
+
+
+async def _json(said):
+    return web.json_response(said)

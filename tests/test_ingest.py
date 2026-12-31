@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 import os
 from pathlib import Path
 
@@ -680,6 +681,15 @@ class TestAWebcamOfThisComputer:
         await footage.scan()
         [row] = footage.unmatched
         assert (row["name"], row["camera"]) == ("b.mov", "Desk") and "wifi" not in row
+
+    async def test_what_multicam_is_bringing_is_on_the_list(self, tmp_path, monkeypatch):
+        """Its note in the shared folder becomes rows, though nothing else here takes clips in."""
+        self._webcams(tmp_path, monkeypatch)
+        clip = {"camera": "Webcam", "machine": "Pi", "name": "a.mkv", "size": 1000, "got": 500, "speed": 100, "state": "coming"}
+        (tmp_path / "suite" / "clips-coming.json").write_text(json.dumps({"at": time.time(), "clips": [clip]}), encoding="utf-8")
+        jobs, footage = TestThisDevicesOwnCamera._footage(tmp_path, card=False, ftp=False)
+        await jobs.stop()
+        assert [(r["name"], r["state"]) for r in footage.coming()["rows"]] == [("a.mkv", "arriving")]
 
     @pytest.mark.parametrize("said", ["", "[]", '{"cameras": 3}', '{"cameras": {"a": 1, "b": {"name": "x"}, "c": {"folder": "/nowhere"}}}'])
     async def test_a_note_that_says_nothing_useful_is_no_matter(self, tmp_path, monkeypatch, said):

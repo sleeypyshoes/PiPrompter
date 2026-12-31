@@ -20,7 +20,7 @@ MOST = 40
 
 
 WORDS = {"arriving": "Arriving", "checking": "Checking", "waiting": "Waiting its turn", "ready": "Not copied yet",
-         "safe": "Copied and safe", "unmatched": "Not matched yet", "failed": "Failed", "stopped": "Not kept"}
+         "safe": "Copied and safe", "unmatched": "Not matched yet", "away": "Not here yet", "failed": "Failed", "stopped": "Not kept"}
 FILING = "Filing"        # for one that is on this machine already, and is only being put in its session: nothing is arriving
 
 
@@ -37,8 +37,42 @@ def _here(row: dict[str, Any]) -> bool:
     return bool(row.get("ours")) and "done" in row
 
 
+def the_machine(name: str) -> str:
+    """How to speak of a machine: "the iPad", but "Desktop"."""
+    return f"the {name}" if name in ("iPad", "iPhone", "Pi", "Android tablet", "Android phone") else name or "the other device"
+
+
+def borrowed(said: Any, now: float) -> list[dict[str, Any]]:
+    """
+    What cameras of other devices filmed and is still on its way here: Multicam brings it, and notes how far it is in
+    clips-coming.json. A note from a Multicam that has been closed since is old, and nothing comes then.
+    """
+    clips = said.get("clips") if isinstance(said, dict) and isinstance(said.get("at"), (int, float)) else None
+    rows = []
+    for c in clips if isinstance(clips, list) else ():
+        if not isinstance(c, dict) or not c.get("name") or not isinstance(c.get("size"), (int, float)):
+            continue
+        old = now - said["at"] > 90
+        fresh = not old and c.get("state") != "away"
+        got, speed = min(c.get("got") or 0, c["size"]), c.get("speed") if fresh else None
+        why = "" if fresh else "It goes on when Cameras is open on this machine" if old else str(c.get("why") or f"Open Studio on {the_machine(str(c.get('machine') or ''))}, and it goes on by itself")
+        rows.append({"name": str(c["name"]), "camera": str(c.get("camera") or "Camera"), "machine": str(c.get("machine") or ""), "size": c["size"], "got": got,
+                     "state": "away" if not fresh else "arriving" if c.get("state") == "coming" else "waiting",
+                     "done": round(got / c["size"], 3) if c["size"] else 0, "speed": speed, "left": round((c["size"] - got) / speed) if speed else None, **({"why": why} if why else {})})
+    return rows
+
+
 def about(row: dict[str, Any]) -> str:
     """The small words under a clip's name: its camera, its size, how fast it comes, and why it did not."""
+    if "machine" in row:
+        where = the_machine(row["machine"])
+        parts = [f"{row['camera']}, on {where}"]
+        if row["state"] == "away":
+            return f"{parts[0]} · {_size(row['size'])}"
+        parts.append(f"Over your Wi-Fi, {row['got'] / 1e9:.1f} of {_size(row['size'])}" if row["size"] >= 1e9 else f"Over your Wi-Fi, {_size(row['size'])}")
+        if row.get("left") is not None:
+            parts.append(_left(row["left"]))
+        return " · ".join(parts) + f". Keep Studio open on {where}"
     words = [str(row["camera"])]
     if row.get("size"):
         words.append(_size(row["size"]))
@@ -164,17 +198,23 @@ def the_line(rows: list[dict[str, Any]], card: bool, paused: bool, copying: bool
     def of(*states: str) -> list[dict[str, Any]]:
         return [r for r in rows if r["state"] in states]
     moving = of("arriving", "checking", "waiting")
-    from_card = [r for r in moving if not r.get("wifi")]
+    from_card = [r for r in moving if not r.get("wifi") and "machine" not in r]
+    others_have = list(dict.fromkeys(the_machine(r["machine"]) for r in moving if "machine" in r))
     if paused and moving:
-        return ("Copying waits while you record. " + ("Leave the card in" if from_card and card else "Leave the camera on")), "busy"
+        return ("Copying waits while you record. " + ("Leave the card in" if from_card and card else f"Keep Studio open on {' and '.join(others_have)}" if len(moving) and all("machine" in r for r in moving) else "Leave the camera on")), "busy"
     if from_card and all(_here(r) for r in from_card) and not any(r.get("wifi") for r in moving):
         return "Filing clips that are here already", "busy"
     if from_card or copying:
         return "Still copying, leave the card in" if card else "Still copying", "busy"
+    if moving and all("machine" in r for r in moving):
+        return f"Still coming in over Wi-Fi, keep Studio open on {' and '.join(others_have)}", "busy"
     if moving:
         return "Still coming in over Wi-Fi, leave the camera on", "busy"
     if failed := of("failed"):
         return f"{_plural(len(failed), 'clip')} didn't copy" + (", leave the card in" if card and any(not r.get("wifi") for r in failed) else ""), "ask"
+    if away := of("away"):
+        on = list(dict.fromkeys(the_machine(r["machine"]) for r in away))
+        return f"{_plural(len(away), 'clip')} still on {' and '.join(on)}", "ask"
     if ready := of("ready"):
         return f"{_plural(len(ready), 'clip')} not copied yet" + (", leave the card in" if card else ""), "ask"
     if strays := of("unmatched"):
@@ -195,10 +235,11 @@ def the_line(rows: list[dict[str, Any]], card: bool, paused: bool, copying: bool
 
 def build(jobs: dict[str, dict[str, Any]], copying: dict[str, Any] | None, waiting: list[dict[str, Any]], unmatched: list[dict[str, Any]],
           receiving: list[dict[str, Any]], cut_off: list[str], card: bool, paused: bool = False, now: float | None = None,
-          others: int = 0, left: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+          others: int = 0, left: list[dict[str, Any]] | None = None, borrowing: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     now = time.time() if now is None else now
     rows = live(copying, now)
     rows += [{**r, "wifi": True, "state": "arriving"} for r in receiving]
+    rows += borrowing or []
     busy_with = copying["stamp"] if copying else ""
     for clip in waiting:
         if clip["stamp"] == busy_with or clip["stamp"] not in jobs:

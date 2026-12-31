@@ -636,6 +636,8 @@
         .lvl-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--gg-ok); transition: width .12s linear; }
         .lvl-bar.warm { background: var(--gg-warn); } .lvl-bar.hot { background: var(--gg-error-text); }
         .lvl-peak { position: absolute; top: 0; bottom: 0; width: 3px; left: 0; background: var(--gg-text); transition: left .12s linear; }
+        .lent-ask, .lent-line { --panel: var(--gg-panel); --text: var(--gg-text); --line: var(--gg-line); --muted: var(--gg-muted); --raised: var(--gg-raised);
+            --accent: var(--gg-accent); --on-accent: var(--gg-on-accent); --rec: var(--gg-rec); --on-rec: var(--gg-on-rec); --error-text: var(--gg-error-text); }
         #mon-float { position: fixed; left: 1.2vw; bottom: 1.6vh; z-index: 3000; width: 22vw; padding: 0.8vh 1vw; border-radius: 1vh;
             background: color-mix(in srgb, var(--gg-picture) 75%, transparent); font-family: var(--ui-font); font-size: 1.6vw; font-weight: 700; color: var(--gg-text); pointer-events: none; }
         #mon-float[hidden] { display: none; }
@@ -1725,9 +1727,9 @@
         .osk-row button.on { background: var(--gg-accent); color: var(--gg-on-accent); }
         .osk-row button.go { background: var(--gg-accent); border-color: var(--gg-accent); color: var(--gg-on-accent); }
         #osk-hint { min-height: 4vh; margin-right: 18vw; font-size: 1.7vw; font-weight: 600; color: var(--gg-muted); }
-        body.menus-mirror-h #osk, body.menus-mirror-h #pj-pop, body.menus-mirror-h #snd-pop, body.menus-mirror-h #clr-pop { transform: scaleX(-1); }
-        body.menus-mirror-v #osk, body.menus-mirror-v #pj-pop, body.menus-mirror-v #snd-pop, body.menus-mirror-v #clr-pop { transform: scaleY(-1); }
-        body.menus-mirror-h.menus-mirror-v #osk, body.menus-mirror-h.menus-mirror-v #pj-pop, body.menus-mirror-h.menus-mirror-v #snd-pop, body.menus-mirror-h.menus-mirror-v #clr-pop { transform: scale(-1, -1); }
+        body.menus-mirror-h .lent-ask, body.menus-mirror-h #osk, body.menus-mirror-h #pj-pop, body.menus-mirror-h #snd-pop, body.menus-mirror-h #clr-pop { transform: scaleX(-1); }
+        body.menus-mirror-v .lent-ask, body.menus-mirror-v #osk, body.menus-mirror-v #pj-pop, body.menus-mirror-v #snd-pop, body.menus-mirror-v #clr-pop { transform: scaleY(-1); }
+        body.menus-mirror-h.menus-mirror-v .lent-ask, body.menus-mirror-h.menus-mirror-v #osk, body.menus-mirror-h.menus-mirror-v #pj-pop, body.menus-mirror-h.menus-mirror-v #snd-pop, body.menus-mirror-h.menus-mirror-v #clr-pop { transform: scale(-1, -1); }
         #record-btn { background: var(--gg-rec); border: 2px solid var(--gg-rec); color: var(--gg-on-rec); cursor: pointer; }
         #prompter-container:not(.preview) #record-btn { display: none !important; }
         #pad-hints.wide { font-size: 22px; padding: 14px 24px; }
@@ -2302,6 +2304,7 @@ Ready when you are."></textarea>
     <script src="/script-folders.js"></script>
     <script src="/network.js"></script>
     <script src="/glass.js"></script>
+    <script src="/lent.js"></script>
     <script>
         let ws = null;
         let totalWords = 0;  // Set by server
@@ -4545,6 +4548,7 @@ Ready when you are."></textarea>
             if (loading && padShown(loading)) return null;
             if (osk.open) return document.getElementById('osk');
             if (askUp()) return askUp();
+            if (document.querySelector('.lent-ask')) return document.querySelector('.lent-ask');     // another machine asks for the cameras here
             if (showMe.isOpen()) return document.getElementById('show-me');
             if (pjPop) return document.getElementById('pj-pop');
             if (soundPick && soundPick.isOpen()) return document.getElementById('snd-pop');
@@ -7561,6 +7565,30 @@ Ready when you are."></textarea>
         // A phone or computer that asks to use the cameras (camera-access.js). A controller answers on the card (askUp), or in Settings, Devices
         const access = CameraAccess({ busy: () => prompterActive() || previewing, toast, place: toastPlace, next: () => { if (padNav.scope && padNav.scope.id === 'cam-ask') padFocus(askRest()); },
             changed: () => { if (mx.data.access) mxLoad('devices'); } });
+
+        // Another machine uses a camera of this one, or asks to (lent.js). Inside Studio its own page says so, but not
+        // where this one fills the screen
+        let lentBase = '';
+        Lent.start({
+            async look() {
+                if (document.hidden || IN_STUDIO && !fullEl()) return null;
+                const r = await fetch('/multicam/lending', { cache: 'no-store' });
+                const d = r.ok ? await r.json() : null;
+                if (d) lentBase = engineBase(d);
+                return d;
+            },
+            async answer(what, id) {
+                const r = await fetch('/multicam/lending', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ do: what, id }) });
+                if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'That didn’t work. Try again');
+            },
+            picture: camera => `${lentBase}/stream/${encodeURIComponent(camera)}?q=light&fps=8`,
+            shows() {
+                const here = !IN_STUDIO || !!fullEl(), reading = prompterActive(), of = reading ? document.getElementById('prompter-container').classList : null;
+                const h = of ? of.contains('mirror-h') : document.body.classList.contains('menus-mirror-h'), v = of ? of.contains('mirror-v') : document.body.classList.contains('menus-mirror-v');
+                return { ask: here && !reading && !previewing && !osk.open, line: here, picture: here && reading, flip: h || v ? `scale(${h ? -1 : 1}, ${v ? -1 : 1})` : '' };
+            },
+            where: () => ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) ? '' : 'the prompter',
+        });
 
         // The Microphone and cameras page (cameras-page.js): the same, only while it is what the glass shows
         function standbyCams(open) {

@@ -83,3 +83,42 @@ async def test_the_controller_answers_who_asks_to_come_in():
     assert len(seen["camera"]) == 1         # the live switcher's button still reaches multicam, the direction doesn't
     assert seen["cameras"] == [{"do": "allow", "id": "eight"}] and seen["cameraBack"] == ["right"]
     assert (seen["typing"], seen["typed"]) == ("osk", "cam-ask")
+
+
+LENDING = """(async () => {
+  const out = {}, posts = [], held = new Set();
+  let ts = performance.now() + 1000, asks = [{ id: 'm1', name: 'Desktop' }], using = [];
+  window.requestAnimationFrame = () => 0;
+  const real = window.fetch;
+  window.fetch = async (url, o) => {
+    if (String(url) !== '/multicam/lending') return real(url, o);
+    if (o && o.body) { posts.push(JSON.parse(o.body)); asks = []; using = [{ id: 'm1', name: 'Desktop', camera: 'c', camera_name: 'this iPad\u2019s front camera', recording: true, since: 0 }]; }
+    return { ok: true, status: 200, json: async () => ({ asks, using, device: 'iPad', url: 'http://127.0.0.1:1', port: 1 }) };
+  };
+  navigator.getGamepads = () => [{ index: 0, mapping: 'standard', axes: [0, 0, 0, 0],
+    buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: held.has(i), value: held.has(i) ? 1 : 0 })) }];
+  const turn = () => { ts += 17; pollGamepads(ts); };
+  const press = i => { held.add(i); turn(); held.delete(i); turn(); };
+  const until = async what => { for (let n = 0; n < 100 && !what(); n++) await new Promise(r => setTimeout(r, 50)); };
+  document.getElementById('loading-overlay').style.display = 'none';
+  press(14);
+  document.dispatchEvent(new Event('visibilitychange'));
+  await until(() => document.querySelector('.lent-ask'));
+  out.asks = document.querySelector('.lent-ask h2').textContent;
+  turn(); out.first = padNav.el && padNav.el.textContent;
+  press(15); out.right = padNav.el.textContent;
+  press(0);
+  await until(() => document.querySelector('.lent-line'));
+  out.gone = !document.querySelector('.lent-ask'); out.line = document.querySelector('.lent-line').textContent; out.posts = posts;
+  return JSON.stringify(out);
+})()"""
+
+
+@pytest.mark.skipif(not browser(), reason="no browser to run it in")
+async def test_the_controller_answers_a_machine_that_asks_for_the_cameras():
+    """The question (lent.js) starts on Not now, one direction and A allow it, and then the screen says that it is used."""
+    seen = await look(1920, 1080, html=PAGE, script=LENDING)
+    assert seen["asks"] == "Let Desktop use this iPad’s cameras?"
+    assert (seen["first"], seen["right"]) == ("Not now", "Allow")
+    assert seen["posts"] == [{"do": "allow", "id": "m1"}] and seen["gone"]
+    assert "Desktop is recording with this iPad’s front camera" in seen["line"]
