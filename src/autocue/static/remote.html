@@ -1855,6 +1855,11 @@
                     <option value="0">Never</option><option value="1">1 second</option>
                     <option value="1.5">1.5 seconds</option><option value="2">2 seconds</option>
                     <option value="3">3 seconds</option></select></div>
+            <div class="row"><span class="lbl">At the end, stop after quiet for</span>
+                <select id="lc-end" title="Reaching the last word doesn't stop the recording by itself: it stops once nobody has said anything for this long. Stop always stops at once">
+                    <option value="3">3 seconds</option><option value="5">5 seconds</option>
+                    <option value="7">7 seconds</option><option value="10">10 seconds</option>
+                    <option value="15">15 seconds</option></select></div>
             <div class="note">Every read of a line is logged either way, and you say which are good (G and N on the keyboard, A and B on the controller). With this on, a second recogniser on the prompter writes down roughly what was said on each read, ad-libs included. It needs no internet, and it makes mistakes.</div>
             <div class="section-title">Google Drive</div>
             <div class="status-line" id="dl-status"></div>
@@ -3649,6 +3654,7 @@
         if (document.activeElement !== $('mic-gain') && micGainTimer === null) showGain(lc.gain_db || 0);
         $('mic-rate').value = String(lc.audio_rate || 0);
         $('lc-pause').value = String(lc.shorten_pauses == null ? 0 : lc.shorten_pauses);
+        $('lc-end').value = String(lc.end_quiet || 7);
         $('lc-auto').checked = !!lc.auto_tidy;
         $('lc-auto-status').textContent = !lc.auto_tidy ? ''
             : !lc.keySaved ? 'Save a Claude key above for this to work'
@@ -3702,6 +3708,7 @@
         await lineCheckRequest('POST', '/line-check', { shorten_pauses: parseFloat(e.target.value) });
         scheduleTimeline();
     });
+    $('lc-end').addEventListener('change', e => lineCheckRequest('POST', '/line-check', { end_quiet: parseFloat(e.target.value) }));
     // -------------------------------------------------------------- cameras
     let rec = { backend: 'off', cameras: [] }, camFound = null;
     // Audio mode has a shorter list of settings: these are only about cameras and their cards

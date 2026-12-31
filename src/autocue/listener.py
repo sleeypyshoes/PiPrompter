@@ -50,6 +50,7 @@ class Listener:
         self._seen: list[float] = []
         self._reset = threading.Event()
         self.dropped = 0
+        self.heard_to: float | None = None      # when the last sound it has listened to arrived
         # Told of everything heard of the stretch in progress, each time that changes, and when it is
         # finished (True): on this thread
         self.on_words: Callable[[list[Heard], bool], None] | None = None
@@ -164,3 +165,4 @@ class Listener:
                 fed = 0
                 self._origin = None
                 self._seen = []
+            self.heard_to = arrived

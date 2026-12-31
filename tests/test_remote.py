@@ -298,6 +298,7 @@ class TestRedos:
     async def test_a_run_of_retakes_says_which_line_is_the_one_to_read(self, server):
         """The line log is told, so that a short line badly heard still counts (follow.Asked)."""
         server.redo_pause = 0.0
+        server.line_check.settings["end_quiet"] = 0
         await server._on_script_message(None, {"text": self.SCRIPT})
         await server.start_redos([0, 2])
         asked = server.line_check._asked
@@ -311,6 +312,7 @@ class TestRedos:
 
     async def test_flagged_lines_are_redone_in_one_run(self, server):
         server.redo_pause = 0.0
+        server.line_check.settings["end_quiet"] = 0
         await server._on_script_message(None, {"text": self.SCRIPT})
         check = server.line_check
         now = [100.0]
@@ -605,7 +607,7 @@ class TestEndOfScript:
     """Reaching the last word stops the read, and the remotes offer to play it back."""
 
     async def run(self, server, then=None):
-        server.end_pause = 0.05
+        server.line_check.settings["end_quiet"] = 0.05
         await server._on_script_message(None, {"text": "One two three. Four five six."})
         await server._on_start_prompting_message(None, {})
         last = server.line_check.sentences[-1].last_raw

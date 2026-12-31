@@ -202,6 +202,7 @@ DEFAULT_CONFIG: Config = {
         "keep_audio": True,     # keep each take's sound, to play back in the remote
         "auto_tidy": False,     # Claude tidies each line as its accurate words arrive (needs a key)
         "shorten_pauses": 0,    # seconds: longer silences inside a line are cut short in the edit (0: never). Was trim_pauses, on unasked
+        "end_quiet": 7,         # seconds with nothing said, after the script's last word, before the recording stops
         "audio_bits": 32,       # each run's whole recording: 32 (float), 24 or 16 bits
         "gain_db": 0.0,          # the mic turned up or down, in decibels
         "audio_rate": 0,         # the sample rate asked of the mic (0: its own)

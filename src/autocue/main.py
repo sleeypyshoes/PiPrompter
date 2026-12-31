@@ -307,6 +307,11 @@ class AutocueApp:
                 check.unavailable = "Noting what was said needs a Vosk speech model"
                 print(f"[LINE] {check.unavailable}")
         check.listening = self.listener is not None and check.enabled
+        ending = getattr(self.server, "ending", None)
+        if ending is not None:
+            listener = self.listener
+            ending.words = listener.words if listener is not None else None
+            ending.heard_to = lambda: listener.heard_to if listener is not None else None
         self._sync_follower()
 
     # ------------------------------------------------- following the smooth way
